@@ -7,6 +7,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { FARM_HISTORY_KEY } from "../client/early-traversal";
 import {
   navigateFarmURLSearch,
   notifyHistoryChange,
@@ -219,10 +220,13 @@ const commitURLUpdate = (
   }
   if (!writeFarmURLSearchHistory(historyAction, newUrl)) {
     const historyState = window.history.state;
-    const nextHistoryState =
-      historyState && typeof historyState === "object" && "path" in historyState
-        ? { ...historyState, path: newUrl }
-        : historyState;
+    let nextHistoryState = historyState;
+    if (historyState && typeof historyState === "object" && !Array.isArray(historyState)) {
+      nextHistoryState = { ...historyState };
+      if ("path" in historyState) nextHistoryState.path = newUrl;
+      // A pushed entry is new: it must not share the scroll position of the one it leaves.
+      if (history === "pushState") delete nextHistoryState[FARM_HISTORY_KEY];
+    }
     window.history[history](nextHistoryState, "", newUrl);
   }
 

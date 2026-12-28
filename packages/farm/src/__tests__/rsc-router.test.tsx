@@ -112,6 +112,22 @@ describe("the router hooks where the RSC client is the router", () => {
     expect(panel!.scrollTop).toBe(120);
   });
 
+  it("keep where the page was scrolled when page state pushes an entry", () => {
+    let actions!: ReturnType<typeof useRouter>;
+    function Probe() {
+      actions = useRouter();
+      return null;
+    }
+    render(createElement(Probe));
+    const left = history.state.__farmHistoryKey;
+    vi.stubGlobal("scrollY", 1500);
+    act(() => actions.pushState({ modal: "cart" }));
+    expect(sessionStorage.getItem(`farm-scroll-${left}`)).toBe('{"x":0,"y":1500}');
+    expect(history.state).toMatchObject({ __farmPageState: { modal: "cart" } });
+    expect(history.state.__farmHistoryKey).toEqual(expect.any(String));
+    expect(history.state.__farmHistoryKey).not.toBe(left);
+  });
+
   it("write page state without navigating", async () => {
     let actions!: ReturnType<typeof useRouter>;
     function Probe() {
