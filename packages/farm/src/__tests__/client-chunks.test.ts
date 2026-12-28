@@ -8,6 +8,7 @@ import { rolldown, type OutputChunk, type OutputOptions } from "rolldown";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   FARM_CLIENT_INLINE_CHUNK_BYTES,
+  FARM_CLIENT_INLINE_CHUNK_DUPLICATED_BYTES,
   createFarmClientChunksPlugin,
 } from "../nitro/client-chunks";
 
@@ -134,6 +135,46 @@ describe("the production client's chunks", () => {
     expect(c.reads()).toEqual({ ac: 2, bc: 2 });
   });
 
+  it("keeps a shared chunk as a file with route chunks once its copies would repeat too much code", async () => {
+    // Six islands read an 8 KB module, whose five extra copies would add 40 KB. The first five also
+    // read a 1 KB module, whose four extra copies stay under the bound.
+    const pages = ["p1", "p2", "p3", "p4", "p5", "p6"];
+    const files: Record<string, string> = {
+      "entry.mjs": `globalThis.__farmChunkTest = [${pages.map((page) => `() => import("./${page}.mjs")`).join(", ")}];`,
+      "small.mjs": `export const small = ${JSON.stringify("s".repeat(1024))};`,
+      "large.mjs": `export const large = ${JSON.stringify("l".repeat(8 * 1024))};`,
+    };
+    for (const page of pages) {
+      const small = page !== "p6";
+      files[`${page}.mjs`] =
+        `${small ? `import { small } from "./small.mjs";\n` : ""}import { large } from "./large.mjs";
+export const length = ${small ? "small.length + " : ""}large.length + ${JSON.stringify(page)}.length;`;
+    }
+    expect(8 * 1024 * (pages.length - 1)).toBeGreaterThanOrEqual(
+      FARM_CLIENT_INLINE_CHUNK_DUPLICATED_BYTES,
+    );
+    const islands = createFarmClientChunksPlugin({
+      inlineCommonChunks: true,
+      islandsReact: false,
+      islandRoutes: {},
+    }).outputOptions.handler({ format: "esm" })!;
+    const { chunks } = await bundle(islands, files);
+    const holding = (found: OutputChunk[], marker: string) =>
+      found.filter((chunk) => chunk.code.includes(marker)).map((chunk) => chunk.fileName);
+
+    // The small module is copied into each of its islands' chunks; the large one stays in one file
+    // that every island imports.
+    expect(holding(chunks, "s".repeat(1024))).toHaveLength(pages.length - 1);
+    const [large] = holding(chunks, "l".repeat(8 * 1024));
+    expect(holding(chunks, "l".repeat(8 * 1024))).toHaveLength(1);
+    for (const page of pages) {
+      expect(pageChunk(chunks, page).imports).toContain(large);
+    }
+    // Without route chunks, both are copied.
+    const copied = (await bundle(webOutput()!, files)).chunks;
+    expect(holding(copied, "l".repeat(8 * 1024))).toHaveLength(pages.length);
+  });
+
   it("keeps the entry to a few files when a module it imports uses top-level await", async () => {
     // A layout the entry hydrates shares small icon modules with lazy pages, and one module it
     // imports awaits at the top level, which switches off the bundler's merging of shared chunks
@@ -178,10 +219,13 @@ export default () => [${read.map((icon) => `Icon${icon}()`).join(", ")}];`;
         experimentalInlineCommonChunks: { maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES },
       },
     });
-    const { exclude } = (webOutput()!.codeSplitting as any).experimentalInlineCommonChunks;
-    expect(exclude.test("/app/src/app/globals.css")).toBe(true);
-    expect(exclude.test("/app/src/card.module.scss?used")).toBe(true);
-    expect(exclude.test("/app/src/card.tsx")).toBe(false);
+    expect(
+      (webOutput()!.codeSplitting as any).experimentalInlineCommonChunks.maxDuplicatedSize,
+    ).toBeUndefined();
+    const [styles] = (webOutput()!.codeSplitting as any).experimentalInlineCommonChunks.exclude;
+    expect(styles.test("/app/src/app/globals.css")).toBe(true);
+    expect(styles.test("/app/src/card.module.scss?used")).toBe(true);
+    expect(styles.test("/app/src/card.tsx")).toBe(false);
   });
 
   it("leaves chunks to an app whose output options split them", () => {

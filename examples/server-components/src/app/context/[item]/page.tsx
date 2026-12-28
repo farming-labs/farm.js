@@ -17,6 +17,9 @@ export default async function ContextItemPage({
       <Link href={item === "a" ? "/context/b" : "/context/a"} data-next>
         Next item
       </Link>
+      <Link href="/context/twin" data-twin>
+        Another page
+      </Link>
     </section>
   );
 }

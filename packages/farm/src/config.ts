@@ -58,6 +58,7 @@ import {
 } from "./server-http";
 import {
   evaluateFarmConfigFile,
+  FARM_CONFIG_FILENAMES,
   resolveFarmLayers,
   setFarmConfigFileDependencies,
   type FarmLayerEntry,
@@ -411,6 +412,14 @@ export interface FarmDeployConfig {
     buildCommand?: string;
     installCommand?: string;
     framework?: string | null;
+    /**
+     * Vercel Skew Protection: a page's later requests go to the deployment that rendered it
+     * (https://vercel.com/docs/skew-protection). Unset, a build on Vercel follows the project
+     * setting. Set `true` for `farm deploy` and other prebuilt uploads, which build before Vercel
+     * assigns a deployment ID: each build then writes a new custom deployment ID. `false` turns
+     * it off.
+     */
+    skewProtection?: boolean;
   };
   cloudflare?: {
     outputDir?: string;
@@ -721,6 +730,28 @@ function assertFarmDeployNameSupported(kind: "preset" | "target", name: string |
   );
 }
 
+/** Names people try that Nitro has no preset for, and the presets that build for the platform. */
+const FARM_PRESETS_TO_USE_INSTEAD = new Map([
+  ["azure", '"azure-swa"'],
+  ["cloudflare", '"cloudflare-pages" or "cloudflare-module"'],
+  ["farm", '"node-server"'],
+  ["firebase", '"firebase-app-hosting"'],
+  ["self-host", '"node-server"'],
+]);
+
+/**
+ * Other unknown names go to Nitro, which also resolves presets from the app's folder and packages.
+ */
+function assertFarmDeployPresetSupported(preset: string | undefined): void {
+  assertFarmDeployNameSupported("preset", preset);
+  const instead = preset && FARM_PRESETS_TO_USE_INSTEAD.get(preset);
+  if (!instead) return;
+  throw new Error(
+    `Deploy preset "${preset}" is not supported: Nitro has no preset with that name. ` +
+      `Use ${instead} instead.`,
+  );
+}
+
 /**
  * `deploy.target` is a closed set: an unknown name used to fall back to the `node-server`
  * preset and build a Node server instead of the platform that was asked for.
@@ -763,6 +794,13 @@ export function resolveDeployConfig(
       ? getDeployTargetForPreset(overrides.preset)
       : normalizeDeployTarget(deploy.target);
 
+  // `FARM_DEPLOY_TARGET=vercel farm build` names the target for a config that names none.
+  if (!target && !overrides.preset && !deploy.preset && !config.preset) {
+    const named = (overrides.env ?? process.env).FARM_DEPLOY_TARGET?.trim();
+    assertFarmDeployTargetSupported(named);
+    target = normalizeDeployTarget(named);
+  }
+
   // A platform build environment (Vercel, Netlify, Cloudflare Pages) can only
   // deploy its own output shape. When nothing selects a preset, the
   // node-server fallback would build an artifact the platform cannot serve,
@@ -799,7 +837,7 @@ export function resolveDeployConfig(
     getPresetForDeployTarget(target) ||
     "node-server";
   const resolvedTarget = target || getDeployTargetForPreset(preset);
-  assertFarmDeployNameSupported("preset", preset);
+  assertFarmDeployPresetSupported(preset);
   if (detectedTarget && resolvedTarget !== detectedTarget) {
     const mismatchKey = `mismatch:${resolvedTarget}:${detectedTarget}`;
     if (!warnedPlatformMismatches.has(mismatchKey)) {
@@ -1297,6 +1335,29 @@ function validateConfigRouteSources<T extends { source: string }>(routes: T[], f
   return routes;
 }
 
+/**
+ * Resolves the `vite` option of farm.config. A function is called with Vite's `ConfigEnv`
+ * and may be async, the same contract as a function-valued `vite.config`.
+ */
+export async function resolveFarmViteOption(
+  value: unknown,
+  env: {
+    command: "build" | "serve";
+    mode: string;
+    isSsrBuild: boolean;
+    isPreview: boolean;
+  },
+): Promise<Record<string, any>> {
+  if (typeof value !== "function") return (value as Record<string, any>) || {};
+  const result = (await value(env)) ?? {};
+  if (typeof result !== "object" || Array.isArray(result)) {
+    throw new TypeError(
+      `[Farm.js] \`vite\` in farm.config is a function that returned ${Array.isArray(result) ? "an array" : typeof result}. Return a Vite config object, for example \`vite: ({ command }) => ({ define: {} })\`.`,
+    );
+  }
+  return result;
+}
+
 export async function resolveConfig(
   userConfig: FarmUserConfig,
   mode: "development" | "production",
@@ -1533,7 +1594,12 @@ export async function resolveConfig(
     serverRuntimeConfig: userConfig.serverRuntimeConfig || {},
     publicRuntimeConfig: userConfig.publicRuntimeConfig || {},
     env,
-    vite: typeof userConfig.vite === "function" ? userConfig.vite({}) : userConfig.vite || {},
+    vite: await resolveFarmViteOption(userConfig.vite, {
+      command: mode === "production" ? "build" : "serve",
+      mode,
+      isSsrBuild: false,
+      isPreview: false,
+    }),
   };
 
   // Every plugin is known now, including those integrations contribute.
@@ -1546,12 +1612,18 @@ export async function resolveConfig(
 }
 
 function formatConfigLoadError(error: unknown, diagnostic?: ConfigLoadDiagnostic): string {
+  const location = diagnostic?.location ? ` (${diagnostic.location})` : "";
   if (error && (typeof error === "object" || typeof error === "function")) {
     for (const property of ["message", "stack", "name"] as const) {
       try {
         const value =
           property === "stack" && diagnostic ? diagnostic.stack : Reflect.get(error, property);
-        if (typeof value === "string" && value) return value;
+        if (typeof value !== "string" || !value) continue;
+        if (property !== "stack") return value + location;
+        // A stack stands in for an empty message: the location follows its first line, as it
+        // follows a message, rather than its last frame.
+        const [first, ...frames] = value.split("\n");
+        return [first + location, ...frames].join("\n");
       } catch {
         // Continue to the next diagnostic when an exotic getter throws.
       }
@@ -1609,17 +1681,7 @@ export async function loadConfig(
     }
   }
 
-  const searchPaths = [
-    configPath,
-    "farm.config.ts",
-    "farm.config.mts",
-    "farm.config.js",
-    "farm.config.mjs",
-    "config.ts",
-    "config.mts",
-    "config.js",
-    "config.mjs",
-  ].filter(Boolean) as string[];
+  const searchPaths = [configPath, ...FARM_CONFIG_FILENAMES].filter(Boolean) as string[];
 
   for (const relativePath of searchPaths) {
     let diagnostic: ConfigLoadDiagnostic | undefined;
@@ -1648,9 +1710,8 @@ export async function loadConfig(
         },
       );
     } catch (error) {
-      const location = diagnostic?.location;
       const configError = new Error(
-        `Failed to load config from ${relativePath}: ${formatConfigLoadError(error, diagnostic)}${location ? ` (${location})` : ""}`,
+        `Failed to load config from ${relativePath}: ${formatConfigLoadError(error, diagnostic)}`,
       );
       (configError as Error & { cause?: unknown }).cause = error;
       throw configError;

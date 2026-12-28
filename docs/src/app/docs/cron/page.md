@@ -6,15 +6,19 @@ section: "Runtime"
 
 # Cron
 
-Farm.js Cron maps a schedule to an ordinary GET API route. The route owns the application logic; Farm.js owns validation, local tooling, deployment metadata, and scheduler adapters.
+Farm.js Cron maps a schedule to an ordinary GET API route. The route owns the application logic;
+Farm.js owns validation, local tooling, deployment metadata, and scheduler adapters.
 
 ```txt
 UTC schedule -> named cron entry -> GET API route -> application code
 ```
 
-Use Cron for periodic work such as deleting expired sessions, refreshing cached data, reconciling billing state, or sending a daily digest.
+Use Cron for periodic work such as deleting expired sessions, refreshing cached data, reconciling
+billing state, or sending a daily digest.
 
-Cron is intentionally not a workflow engine. It does not add durable steps, persistence, retries, execution history, queues, or distributed locks. Use the [Jobs Integration](/docs/integrations/jobs) when the work needs those guarantees.
+Cron is intentionally not a workflow engine. It does not add durable steps, persistence, retries,
+execution history, queues, or distributed locks. Use the [Jobs Integration](/docs/integrations/jobs)
+when the work needs those guarantees.
 
 ## Configure a Schedule
 
@@ -60,7 +64,8 @@ cron: {
 
 ## Implement the Route
 
-The target is a normal route under `src/app/api`. It can use KV storage, application databases, integrations, cache invalidation, and other server APIs just like any other GET handler.
+The target is a normal route under `src/app/api`. It can use KV storage, application databases,
+integrations, cache invalidation, and other server APIs just like any other GET handler.
 
 ```ts title="src/app/api/maintenance/cleanup/route.ts"
 import { cronRoute } from "@farm.js/core/cron";
@@ -170,12 +175,18 @@ A plain `(request) => ...` handler gets no `context.cron`; it reads the same hea
 in-flight set, so it is not a distributed lock; the [reliability model](#reliability-model) still
 applies.
 
+### Require the cron secret
+
 `cronRoute()` verifies `Authorization: Bearer <CRON_SECRET>` whenever `CRON_SECRET` exists.
 The standard authentication scheme is case-insensitive, so schedulers may send either `Bearer` or
-`bearer`. Outside development and test it fails closed when the secret is missing, so a forgotten
-environment variable does not silently expose a mutating route. Development without a secret stays
-open only on your own machine: a request through a [`farm preview`](/docs/preview) URL still needs
-the secret or Farm.js Infra's signature.
+`bearer`.
+
+When the secret is missing:
+
+- **Outside development and test,** `cronRoute()` fails closed, so a forgotten environment
+  variable does not silently expose a mutating route.
+- **In development,** the route stays open only on your own machine. A request through a
+  [`farm preview`](/docs/preview) URL still needs the secret or Farm.js Infra's signature.
 
 Set the same value in the application and scheduler environment:
 
@@ -183,7 +194,9 @@ Set the same value in the application and scheduler environment:
 CRON_SECRET="use-a-long-random-value"
 ```
 
-Vercel automatically sends its project `CRON_SECRET` as a bearer token. Farm.js's Cloudflare and in-process adapters read the same variable and forward it to the API route. External schedulers should add the header themselves.
+Vercel automatically sends its project `CRON_SECRET` as a bearer token. Farm.js's Cloudflare and
+in-process adapters read the same variable and forward it to the API route. External schedulers
+should add the header themselves.
 
 ## Run It Locally
 
@@ -205,7 +218,8 @@ farm dev
 farm cron run dailyCleanup
 ```
 
-`farm cron run` defaults to `http://localhost:3000`, reads `CRON_SECRET`, and returns the route response. Point it at another running app when needed:
+`farm cron run` defaults to `http://localhost:3000`, reads `CRON_SECRET`, and returns the route
+response. Point it at another running app when needed:
 
 ```bash
 farm cron run dailyCleanup --url http://localhost:4319
@@ -218,13 +232,19 @@ Use the opt-in development scheduler to run every configured expression in memor
 farm dev --cron
 ```
 
-The development scheduler uses UTC, prints each next run, and skips a run when any previous local invocation of the same named job is still active, including one started by another expression in its schedule array. It stops its timers and aborts active requests with the dev server, and it does not persist state across restarts.
+The development scheduler uses UTC, prints each next run, and skips a run when any previous local
+invocation of the same named job is still active, including one started by another expression in its
+schedule array. It stops its timers and aborts active requests with the dev server, and it does not
+persist state across restarts.
 
-Saving a route that adds, changes, or removes a `cronRoute()` schedule updates the running schedule, and a run already in progress finishes. Editing `farm.config.ts` restarts the dev server, and the schedule restarts with it.
+Saving a route that adds, changes, or removes a `cronRoute()` schedule updates the running schedule,
+and a run already in progress finishes. Editing `farm.config.ts` restarts the dev server, and the
+schedule restarts with it.
 
 ## Schedule Syntax
 
-Farm.js accepts the portable numeric five-field subset shared by its first-class deployment adapters.
+Farm.js accepts the portable numeric five-field subset shared by its first-class deployment
+adapters.
 
 ```txt
 ┌──────── minute (0-59)
@@ -246,7 +266,10 @@ Examples:
 | `30 8 * * 1-5` | Weekdays at 08:30 UTC.                          |
 | `0 0 1 * *`    | At midnight UTC on the first day of each month. |
 
-Month and weekday names, six-field expressions, and provider-only extensions are rejected. For portability, an expression cannot constrain both day-of-month and day-of-week, and a step can't be larger than its field has values: 60 for minutes, 24 for hours, 31 for days of the month, 12 for months, and 7 for days of the week. All schedules run in UTC.
+Month and weekday names, six-field expressions, and provider-only extensions are rejected. For
+portability, an expression cannot constrain both day-of-month and day-of-week, and a step can't be
+larger than its field has values: 60 for minutes, 24 for hours, 31 for days of the month, 12 for
+months, and 7 for days of the week. All schedules run in UTC.
 
 ## Production Output
 
@@ -288,7 +311,9 @@ farm build
 npx wrangler deploy --config .farm/.output/server/wrangler.json
 ```
 
-For a self-hosted app with more than one replica, do not run an in-process scheduler in every replica. Run one dedicated scheduler instance, or configure system cron, a Kubernetes CronJob, or another external scheduler to call the HTTP route.
+For a self-hosted app with more than one replica, do not run an in-process scheduler in every
+replica. Run one dedicated scheduler instance, or configure system cron, a Kubernetes CronJob, or
+another external scheduler to call the HTTP route.
 
 ## Choose the provider
 
@@ -349,8 +374,8 @@ farm cron sync --url https://app.example.com --apply
 
 `--url` is the app's public HTTPS origin. It is explicit so preview builds cannot accidentally
 select the production hostname. Set `FARMJS_ENVIRONMENT` explicitly to the corresponding Infra
-environment (`production`, `staging`, or `development`). Use a separate endpoint with `staging`
-for preview deployments. Project-scoped keys supply their project; otherwise set `FARMJS_PROJECT_ID`.
+environment (`production`, `staging`, or `development`). Use a separate endpoint with `staging` for
+preview deployments. Project-scoped keys supply their project; otherwise set `FARMJS_PROJECT_ID`.
 `FARMJS_API_URL` overrides the Infra service origin (default `https://app.farmjs.dev`).
 
 Use `--manifest path/to/cron-manifest.json` for custom build directories or downloaded artifacts,
@@ -400,8 +425,10 @@ farm cron sync --url https://app.example.com --apply --allow-delete
 Keep the old endpoint, environment, project, and credential available until cleanup completes.
 If the hostname changes, clear the old endpoint separately. Switching providers is not atomic:
 disable the previous host schedule before enabling Infra, or clear Infra before enabling the new
-host schedule. Already running requests may finish. `farm dev --cron`, `farm cron list`, and
-`farm cron run` remain local tooling and never register schedules with Infra.
+host schedule. Already running requests may finish.
+
+`farm dev --cron`, `farm cron list`, and `farm cron run` remain local tooling and never register
+schedules with Infra.
 
 ## Build Manifest
 
@@ -431,7 +458,8 @@ Authorization: Bearer <CRON_SECRET>
 
 ## Reliability Model
 
-Treat cron delivery as at least once. A platform can deliver the same schedule more than once, and a new invocation can overlap a slow previous invocation.
+Treat cron delivery as at least once. A platform can deliver the same schedule more than once, and a
+new invocation can overlap a slow previous invocation.
 
 Make handlers safe to repeat:
 
@@ -441,7 +469,8 @@ Make handlers safe to repeat:
 - return a non-2xx response when the work fails so platform logs are useful
 - keep work within the deployment provider's request duration limit
 
-Farm.js's local `--cron` runner prevents overlap inside one development process. That protection is not a distributed production lock.
+Farm.js's local `--cron` runner prevents overlap inside one development process. That protection is
+not a distributed production lock.
 
 ## Cron, Jobs, and Post-response Work
 
@@ -452,17 +481,27 @@ Farm.js's local `--cron` runner prevents overlap inside one development process.
 | Durable retries, long-running steps, queues, status, cancellation, or dashboards    | [Jobs Integration](/docs/integrations/jobs)               |
 | Multi-step work that sleeps, waits for an event or a webhook, and survives restarts | [Durable Workflows](/docs/integrations/durable-workflows) |
 
-The older `defineCron()` workflow-module API remains available for compatibility. Its HTTP trigger
-parses `application/json` and `application/*+json` bodies as JSON, wraps other non-empty bodies as
-`{ text }`, and rejects malformed JSON consistently in development and production. `farm dev` lists
-a workflow module added, edited, or removed while it runs without a restart. New applications
+### The older `defineCron()` API
+
+The older `defineCron()` workflow-module API remains available for compatibility. New applications
 should use `cron` config plus an ordinary API route so local, deployment, security, and testing
-behavior share one model. Its generated production route also fails closed when no workflow secret
-is configured or available; legacy applications that intentionally expose the route may set
-`workflows.allowUnsecured: true`. On Vercel, scheduled workflow modules run only through that
-route: Farm.js writes one Build Output API cron per schedule pointing at it and does not mount Nitro's
-`/_vercel/cron` handler. Existing workflow-module applications may configure
-`workflows.dir` or `workflows.dirs` with project-relative or absolute directories; absolute
-directories remain rooted outside the project instead of being remounted below it. Production
-preparation replaces the generated workflow wrappers on each run, so removed modules or disabling
-`workflows` cannot leave an executable stale task behind.
+behavior share one model.
+
+For existing workflow-module applications:
+
+- **HTTP trigger.** It parses `application/json` and `application/*+json` bodies as JSON, wraps
+  other non-empty bodies as `{ text }`, and rejects malformed JSON consistently in development and
+  production.
+- **Development.** `farm dev` lists a workflow module added, edited, or removed while it runs
+  without a restart.
+- **Secret.** The generated production route also fails closed when no workflow secret is
+  configured or available. Legacy applications that intentionally expose the route may set
+  `workflows.allowUnsecured: true`.
+- **Vercel.** Scheduled workflow modules run only through that generated route: Farm.js writes one
+  Build Output API cron per schedule pointing at it and does not mount Nitro's `/_vercel/cron`
+  handler.
+- **Directories.** You may configure `workflows.dir` or `workflows.dirs` with project-relative or
+  absolute directories. Absolute directories remain rooted outside the project instead of being
+  remounted below it.
+- **Production preparation** replaces the generated workflow wrappers on each run, so removed
+  modules or disabling `workflows` cannot leave an executable stale task behind.

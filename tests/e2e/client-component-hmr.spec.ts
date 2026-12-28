@@ -75,3 +75,36 @@ test("editing the page module still updates the page", async ({ page }) => {
   }
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
 });
+
+for (const { when, crash } of [
+  { when: "in its first render", crash: 'if (typeof window !== "undefined")' },
+  { when: "after a click", crash: "if (count > 0)" },
+]) {
+  test(`a page that crashes ${when} comes back once it is fixed`, async ({ page }) => {
+    const line = "  return (";
+    const restore = await editSource(
+      path.join(fixture, "named-export-counter.tsx"),
+      line,
+      `  ${crash} throw new Error("browser only");\n${line}`,
+    );
+    const counter = page.getByTestId("named-export");
+    const overlay = page.getByRole("alertdialog", { name: "Application failed in the browser" });
+    try {
+      await expect(async () => {
+        await page.goto("/hmr-e2e");
+        if (when === "after a click") await counter.click({ timeout: 1_000 });
+        await expect(overlay).toBeVisible({ timeout: 2_000 });
+      }).toPass();
+      // The overlay reads the source from the server, so the fix waits for it.
+      const source = overlay.locator(".farm-default-error__source-line--active");
+      await expect(source).toContainText("browser only");
+      await expect(counter).toHaveCount(0);
+    } finally {
+      await restore();
+    }
+    await expect(counter).toHaveText("named export 0");
+    await expect(overlay).toHaveCount(0);
+    await counter.click();
+    await expect(counter).toHaveText("named export 1");
+  });
+}

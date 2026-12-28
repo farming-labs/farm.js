@@ -57,6 +57,29 @@ test("keeps distinct helper filenames when Node applies the config source map", 
   );
 });
 
+test("keeps the stack frames of a layer installed in node_modules", async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "farm-config-layer-stack-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const layer = path.join(root, "node_modules", "acme-layer");
+  await mkdir(path.join(layer, "lib"), { recursive: true });
+  await writeFile(path.join(layer, "package.json"), '{"name":"acme-layer","type":"module"}');
+  await writeFile(
+    path.join(layer, "lib", "theme.ts"),
+    'export function readTheme(): string {\n  throw new Error("theme missing");\n}',
+  );
+  await writeFile(
+    path.join(layer, "farm.config.ts"),
+    'import { readTheme } from "./lib/theme";\nexport default { title: readTheme() };',
+  );
+  await writeFile(path.join(root, "farm.config.ts"), 'export default { extends: ["acme-layer"] };');
+
+  // Without --enable-source-maps, Farm.js maps the frames of the deleted config bundle itself.
+  await assert.rejects(execFileAsync(process.execPath, [cliBin, "build", "--root", root]), {
+    code: 1,
+    stderr: /theme missing[\s\S]*at readTheme \(.+acme-layer[\\/]lib[\\/]theme\.ts:2:9\)/,
+  });
+});
+
 function deferred() {
   let resolve;
   const promise = new Promise((next) => {
@@ -267,22 +290,26 @@ test("builds islands mode on Farm's own pipeline, without the RSC packages", asy
     await writeFile(
       path.join(root, "farm.config.mjs"),
       [
+        'import { createRequire } from "node:module";',
         "export default {",
         '  experimental: { serverComponents: { mode: "islands" } },',
         "  generateBuildId() {",
-        '    throw new Error("normal-pipeline-reached");',
+        "    const files = Object.keys(createRequire(import.meta.url).cache);",
+        "    const copies = files.filter((file) => /[\\\\/]internal[\\\\/]cli-runtime\\.cjs$/.test(file));",
+        "    throw new Error(`normal-pipeline-reached with ${copies.length} CommonJS cores`);",
         "  },",
         "};",
         "",
       ].join("\n"),
       "utf8",
     );
-    // Islands mode never installs or loads the RSC packages; the probe stops the normal pipeline.
+    // Islands mode never installs or loads the RSC packages, nor the installer, which would load a
+    // CommonJS copy of core beside the build's own; the probe stops the normal pipeline.
     await assert.rejects(
       execFileAsync(process.execPath, [cliBin, "build", "--root", root]),
       (error) => {
         const output = `${error.stdout || ""}\n${error.stderr || ""}`;
-        assert.match(output, /normal-pipeline-reached/);
+        assert.match(output, /normal-pipeline-reached with 0 CommonJS cores/);
         assert.doesNotMatch(output, /Installing React Server Components packages/);
         return true;
       },

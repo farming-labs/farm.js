@@ -1,0 +1,4 @@
+# Written by the build and by dev-loop.mjs.
+/app/src/farm.d.ts
+/app/src/lib/api.generated.ts
+/.dev-app-*

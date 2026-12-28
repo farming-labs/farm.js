@@ -1,5 +1,10 @@
 export interface FarmAuthEmailAndPasswordConfig {
-  /** Require a verified email before creating a session. @default false */
+  /**
+   * @deprecated Farm.js Auth sends no email, so it cannot verify addresses and `true` is a
+   * configuration error. Use `integrations.auth` with `betterAuth()` and Better Auth's
+   * `emailVerification.sendVerificationEmail` to require verified emails.
+   * @default false
+   */
   requireEmailVerification?: boolean;
   /** Smallest accepted password length. @default 8 */
   minPasswordLength?: number;
@@ -16,8 +21,8 @@ export interface FarmAuthSessionConfig {
 
 export interface FarmAuthDatabaseConfig {
   /**
-   * Postgres connection string. Defaults to DATABASE_URL.
-   * Local development falls back to SQLite when no URL is present.
+   * Postgres connection string. Defaults to DATABASE_URL when that is a postgres:// or
+   * postgresql:// URL. Local development falls back to SQLite without one.
    */
   url?: string;
   /** Local SQLite path. @default ".farm/auth.sqlite" */

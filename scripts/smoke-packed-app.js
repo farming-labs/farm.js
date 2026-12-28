@@ -345,6 +345,15 @@ async function runSmoke(args = process.argv.slice(2)) {
       console.log("Building with the template's configured target...");
       execFileSync(pnpm, ["run", "build"], { cwd: appDirectory, stdio: "inherit" });
 
+      if (renderer === "react") {
+        // A packed app gets stock Nitro. Make loading its server outlast the worker's
+        // three-second connection window, as in production-prerender-workers.test.ts.
+        fs.writeFileSync(
+          path.join(appDirectory, "src", "instrumentation.ts"),
+          'if (process.env.FARM_PRERENDER === "1") await new Promise((resolve) => setTimeout(resolve, 4_000));\nexport function register() {}\n',
+          { flag: "wx" },
+        );
+      }
       console.log("Building and serving a Node production server...");
       execFileSync(pnpm, ["exec", "farm", "build", "--preset", "node-server"], {
         cwd: appDirectory,

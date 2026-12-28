@@ -34,6 +34,17 @@ export function getFarmPresetRuntime(preset: string): FarmPresetRuntime {
   return "unknown";
 }
 
+/**
+ * Presets whose function returns text responses as a string. Their adapters look at the content type
+ * alone and read a compressed page as UTF-8, which destroys it.
+ */
+const STRING_BODY_PRESETS = new Set(["aws-lambda", "stormkit"]);
+
+/** Whether a response the server compresses reaches the browser intact on this preset. */
+export function canSendCompressedResponses(preset: string): boolean {
+  return !STRING_BODY_PRESETS.has(preset);
+}
+
 export interface FarmDeploymentMismatch {
   clientDeploymentId: string;
   serverDeploymentId: string;
@@ -276,4 +287,59 @@ export function resolveCloudflareProcessEnvFlags(wrangler: {
     return undefined;
   }
   return [...flags, CLOUDFLARE_POPULATE_PROCESS_ENV_FLAG];
+}
+
+const nodeModules = (names: string): Array<[string, string]> =>
+  names.split(" ").map((name) => [`enable_nodejs_${name}`, `disable_nodejs_${name}`]);
+
+/**
+ * What packages written for Node.js need of Workers: the flag that turns each on, and the one that
+ * turns it off. Workers do it by default from the compatibility date in front.
+ */
+const CLOUDFLARE_NODE_FLAGS: ReadonlyArray<[date: string, flags: Array<[string, string]>]> = [
+  ["2025-05-05", [["enable_weak_ref", "disable_weak_ref"]]],
+  ["2025-08-15", [["expose_global_message_channel", "no_expose_global_message_channel"]]],
+  ["2025-08-15", nodeModules("http_modules")],
+  ["2025-09-01", nodeModules("http_server_modules http2_module")],
+  // `node:process` exists before, but without most of its members, such as `cwd()`.
+  ["2025-09-15", nodeModules("fs_module os_module process_v2")],
+  ["2025-09-21", nodeModules("console_module")],
+  ["2025-10-01", nodeModules("vm_module")],
+  [
+    "2025-12-04",
+    nodeModules("cluster_module domain_module punycode_module trace_events_module wasi_module"),
+  ],
+  // Without it, `require("node:events")` is a module object with the class in its `default`.
+  ["2026-01-22", [["require_returns_default_export", "require_returns_namespace"]]],
+  ["2026-01-29", nodeModules("dgram_module inspector_module")],
+  [
+    "2026-03-17",
+    nodeModules(
+      "child_process_module perf_hooks_module readline_module repl_module tty_module v8_module worker_threads_module",
+    ),
+  ],
+];
+
+/**
+ * The compatibility flags a generated Wrangler config needs so that packages written for Node.js
+ * run on Workers, or undefined when it needs no change.
+ *
+ * Farm builds Workers at a compatibility date before Workers had most Node.js modules, and an
+ * import of a missing one stops the whole worker, even where the package never uses it. A package
+ * that extends the class it gets from `require("events")` stopped it too. What the app turns off
+ * stays off, since workerd refuses to start with both flags.
+ */
+export function resolveCloudflareNodeModuleFlags(wrangler: {
+  compatibility_date?: unknown;
+  compatibility_flags?: unknown;
+}): string[] | undefined {
+  const date = wrangler.compatibility_date;
+  const flags = wrangler.compatibility_flags;
+  if (typeof date !== "string") return undefined;
+  if (!Array.isArray(flags) || !flags.includes("nodejs_compat")) return undefined;
+  const added = CLOUDFLARE_NODE_FLAGS.filter(([since]) => date < since)
+    .flatMap(([, pairs]) => pairs)
+    .filter(([on, off]) => !flags.includes(on) && !flags.includes(off))
+    .map(([on]) => on);
+  return added.length > 0 ? [...flags, ...added] : undefined;
 }

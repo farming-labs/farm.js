@@ -14,6 +14,43 @@ function submit(form: HTMLFormElement): Event {
   return event;
 }
 
+it("only holds interactions an island can replay on an islands-only page", () => {
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = `
+    <form id="native"><button type="button">Native</button></form>
+    <f-island src="/counter.js">
+      <button type="button"><span>Count</span></button>
+      <a href="#target"><span role="button">Link</span></a>
+      <form id="owned"><button>Save</button><input type="reset" /></form>
+    </f-island>`;
+  const state = {} as HoldWindow;
+  const script = createPreHydrationClickQueueScript("islands");
+  new Function("window", "document", script.replace(/^<script>/, "").replace(/<\/script>$/, ""))(
+    state,
+    doc,
+  );
+  const click = (selector: string, ctrlKey = false) =>
+    doc
+      .querySelector(selector)!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey }));
+  expect(click("#native button")).toBe(true);
+  expect(submit(doc.querySelector("#native")!).defaultPrevented).toBe(false);
+  expect(click("a span")).toBe(true);
+  expect(click("button span", true)).toBe(true);
+  expect(click("button span")).toBe(false);
+  const form = doc.querySelector<HTMLFormElement>("#owned")!;
+  // HTML forms must still post when the client entry fails to load.
+  expect(submit(form).defaultPrevented).toBe(false);
+  form.addEventListener("submit", (event) => event.preventDefault());
+  expect(click("#owned button")).toBe(true);
+  expect(click("#owned input")).toBe(true);
+  doc.querySelector("f-island")!.setAttribute("data-farm-island-hydrated", "true");
+  expect(click("button span")).toBe(true);
+  expect(state.__FARM_PREHYDRATION_CLICK_QUEUE__).toEqual([
+    expect.objectContaining({ target: doc.querySelector("f-island button"), kind: "click" }),
+  ]);
+});
+
 describe("inline pre-hydration hold script", () => {
   beforeAll(() => {
     const script = createPreHydrationClickQueueScript();

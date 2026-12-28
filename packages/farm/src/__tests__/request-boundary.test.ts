@@ -2,8 +2,9 @@
 
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { withFarmRequestTracing } from "../vite";
+import { onFarmEvent } from "../observability";
 import { resolveFarmRequestURL } from "../server/request";
 import type { FarmRequest } from "../types";
 
@@ -139,6 +140,9 @@ describe("dev request boundary", () => {
 
   it("uses the configured proxy-aware URL resolver for request tracing", async () => {
     let tracedUrl: URL | undefined;
+    // A request is traced only while something listens for Farm.js events.
+    const stopListening = onFarmEvent(() => {});
+    onTestFinished(stopListening);
     const middleware = withFarmRequestTracing(
       async (_req, res) => {
         res.statusCode = 204;

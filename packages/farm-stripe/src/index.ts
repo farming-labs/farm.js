@@ -2257,6 +2257,32 @@ function getInvoiceSubscriptionId(invoice: Record<string, unknown>): string | nu
 }
 
 /**
+ * Whether a `customer.subscription.updated` event may move the owner's billing state. Stripe does
+ * not deliver events in order, and a late or retried delivery carries the subscription as it was
+ * when the event was created. An update for another subscription than the owner's is ignored, as
+ * its deletion and invoices are. With none on file (never subscribed, or the last one ended), the
+ * event may be an update sent before the deletion, so the subscription is adopted only while Stripe
+ * still reports it live; without the Stripe SDK to ask, the event is not trusted.
+ */
+async function isOwnerSubscriptionUpdate(
+  existing: StripeBillingSnapshot,
+  subscription: Record<string, unknown>,
+  stripeSdk: Stripe | null,
+): Promise<boolean> {
+  if (typeof subscription.id !== "string") {
+    return false;
+  }
+  if (existing.stripeSubscriptionId) {
+    return subscription.id === existing.stripeSubscriptionId;
+  }
+  if (!stripeSdk) {
+    return false;
+  }
+  const { status } = await stripeSdk.subscriptions.retrieve(subscription.id);
+  return status !== "canceled" && status !== "incomplete_expired";
+}
+
+/**
  * The snapshot features and limits are read from. A subscription that is canceled, unpaid, or
  * never completed its first payment grants the free plan, whatever plan it was for; `past_due`
  * keeps the plan while Stripe retries the payment.
@@ -3550,11 +3576,15 @@ async function resolveBillingSnapshotForSession(
     return null;
   }
 
-  // A one-time product without a plan (credits, add-ons) sells no access: the purchase reaches
-  // the app through onCheckoutCompleted, and the plan, status and subscription stay as they were.
-  // Writing the session over them let a past_due owner buy anything to become active again.
+  // Only a subscription, or a payment for a configured product with a plan, sells access. Anything
+  // else (credits, add-ons, a product missing from billing.products, a setup-mode session saving a
+  // card) reaches the app through onCheckoutCompleted, and the plan, status and subscription stay as
+  // they were. Writing the session over them let a past_due owner become active again and dropped
+  // the subscription id, so its later deletion no longer ended the plan.
   const purchased = findConfiguredProduct(products, resolveProductIdFromSession(session));
-  if (session.mode === "payment" && purchased && !purchased.planId) {
+  const sellsAccess =
+    session.mode === "subscription" || (session.mode === "payment" && Boolean(purchased?.planId));
+  if (!sellsAccess) {
     const base: StripeBillingSnapshot = existingSnapshot ?? {
       owner,
       planId: "free",
@@ -3945,7 +3975,16 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
                     ...existing,
                     status: "past_due",
                   };
-                } else if (event.type === "invoice.paid" && invoiceForSubscription) {
+                } else if (
+                  event.type === "invoice.paid" &&
+                  invoiceForSubscription &&
+                  // A trialing subscription's first invoice ($0, or only a setup fee) is paid
+                  // at signup; the trial ends with a later invoice.
+                  !(
+                    existing.status === "trialing" &&
+                    (event.data as Record<string, unknown>).billing_reason === "subscription_create"
+                  )
+                ) {
                   nextSnapshot = {
                     ...existing,
                     status: "active",
@@ -3984,7 +4023,12 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
                 } else if (
                   event.type === "customer.subscription.updated" &&
                   "status" in event.data &&
-                  typeof event.data.status === "string"
+                  typeof event.data.status === "string" &&
+                  (await isOwnerSubscriptionUpdate(
+                    existing,
+                    event.data as Record<string, unknown>,
+                    stripeSdk,
+                  ))
                 ) {
                   const nextStatus = normalizeBillingStatus(event.data.status, existing.status);
                   const subscriptionProduct = resolveSubscriptionEventProduct(

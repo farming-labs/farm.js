@@ -1,4 +1,8 @@
 export { loadFarmDevModule, FarmDevEnvironmentError, type FarmDevModuleServer } from "./dev-module";
+/** @internal For `@farm.js/plugin`'s RSC dev server. */
+export { invalidateFailedFarmDevModules as _invalidateFailedFarmDevModules } from "./dev-module";
+/** @internal For `@farm.js/plugin`'s RSC dev server. */
+export { createFarmDevViteCorsMiddleware as _createFarmDevViteCorsMiddleware } from "./server/dev-cors";
 import type { PluginRoutes, PluginRoutesFactory } from "./api/route";
 // Plugin factories must emit declarations through public exports, never bundled
 // declaration chunk paths, even when they only import @farm.js/core/plugin.
@@ -659,11 +663,18 @@ export interface FarmPlugin<
     config: FarmConfig,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
-  /** @deprecated Use `build.before` instead. */
+  /**
+   * @deprecated Only `farm dev` calls `buildStart`, once when the dev server starts, while
+   * `build.before` runs only in `farm build`. Use `setup` for startup work both commands need,
+   * or `dev.server` for dev-only work.
+   */
   buildStart?: (
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
-  /** @deprecated Use `build.after` instead. */
+  /**
+   * @deprecated Use `build.after` instead. Only `farm build` calls `buildEnd`, after the bundle
+   * is written.
+   */
   buildEnd?: (
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
@@ -786,7 +797,11 @@ export interface FarmPlugin<
     html: string,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => string | Promise<string>;
-  /** @deprecated Use `render.before` or `render.html` instead. */
+  /**
+   * @deprecated Farm.js never calls this hook, and a plugin in the top-level `plugins` config that
+   * declares it logs a warning. Use `render.before` to read request metadata before a page renders,
+   * or `render.html` to transform the rendered HTML. Neither replaces the page component.
+   */
   transformPage?: (
     component: any,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
@@ -1299,6 +1314,11 @@ export class PluginManager {
 
   getPlugins(): FarmPlugin[] {
     return [...this.plugins];
+  }
+
+  /** @internal The value `plugin.setup` returned, for `createPluginTestHarness`. */
+  getPluginState(plugin: FarmPlugin): unknown {
+    return this.pluginStates.get(plugin);
   }
 
   getSortedPlugins(): FarmPlugin[] {

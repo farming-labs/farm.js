@@ -5,6 +5,7 @@ import {
   FARM_MARKDOWN_PAGE_CHECK_HEADER,
   _getFarmMarkdownPageCheckToken,
   _getFarmMarkdownPath,
+  _isFarmMarkdownPageCheck,
   _resolveFarmMarkdownIndexAlias,
   requestAcceptsMarkdown,
   type FarmMarkdownRoutePathname,
@@ -41,7 +42,17 @@ export interface FarmMarkdownPageModuleInput extends FarmMarkdownPageSource {
    * primitives, so the renderer only gets elements it created.
    */
   renderer?: FarmMarkdownPageRenderer;
+  /**
+   * Loads the page's compiled code, which the build bundles for a page the server renders. Without
+   * it, the page is compiled when it first renders.
+   */
+  compiled?: () => Promise<{ default: FarmMarkdownPageCode }>;
 }
+
+/** A page's compiled code: a function that returns the page's exports. */
+type FarmMarkdownPageCode = (
+  options: Record<string, unknown>,
+) => Promise<{ default: ComponentType<any> }>;
 
 export type FarmMarkdownPageRenderer = Pick<
   FarmRendererServerModule,
@@ -147,7 +158,7 @@ export async function compileFarmMarkdownPage(body: string): Promise<string> {
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   code: string,
-) => (options: Record<string, unknown>) => Promise<{ default: ComponentType<any> }>;
+) => FarmMarkdownPageCode;
 
 let reactJsxRuntimePromise: Promise<typeof import("react/jsx-runtime")> | undefined;
 let reactModulePromise: Promise<Pick<FarmMarkdownPageRenderer, "createElement">> | undefined;
@@ -166,14 +177,14 @@ function getReactModule() {
 
 /** Runs compiled page code as `run` from @mdx-js/mdx does, without loading the compiler. */
 async function runFarmMarkdownPage(
-  code: string,
+  run: FarmMarkdownPageCode,
   filePath: string,
   renderer: FarmMarkdownPageRenderer | undefined,
 ) {
   const { Fragment, jsx, jsxs } = renderer
     ? createFarmMarkdownJsxRuntime(renderer)
     : await getReactJsxRuntime();
-  const evaluated = await new AsyncFunction(code)({
+  const evaluated = await run({
     Fragment,
     jsx,
     jsxs,
@@ -205,7 +216,7 @@ function createFarmMarkdownJsxRuntime(renderer: FarmMarkdownPageRenderer) {
 
 /**
  * Internal: where the build's prerender server puts the code of the pages it prerenders, keyed by
- * page body. Only that temporary server sets it; a deployed server compiles on first render.
+ * page body. Only that temporary server sets it.
  */
 export const FARM_MARKDOWN_PRECOMPILED_PAGES = Symbol.for("farm.markdown.precompiledPages");
 
@@ -220,9 +231,12 @@ async function evaluateMdxSource(
   body: string,
   filePath: string,
   renderer: FarmMarkdownPageRenderer | undefined,
+  compiled: FarmMarkdownPageModuleInput["compiled"],
 ) {
-  const code = precompiledFarmMarkdownPage(body) ?? (await compileFarmMarkdownPage(body));
-  return runFarmMarkdownPage(code, filePath, renderer);
+  const run = compiled
+    ? (await compiled()).default
+    : new AsyncFunction(precompiledFarmMarkdownPage(body) ?? (await compileFarmMarkdownPage(body)));
+  return runFarmMarkdownPage(run, filePath, renderer);
 }
 
 type FarmMarkdownRouteConfig = Pick<RouteModule, "dynamic" | "revalidate" | "ssg">;
@@ -297,7 +311,12 @@ export function createFarmMarkdownRouteModule(
   let componentsPromise: Promise<FarmMdxComponents> | undefined;
 
   const loadContent = async () => {
-    evaluatedPromise ??= evaluateMdxSource(body, input.filePath, input.renderer) as Promise<{
+    evaluatedPromise ??= evaluateMdxSource(
+      body,
+      input.filePath,
+      input.renderer,
+      input.compiled,
+    ) as Promise<{
       default: ComponentType<any>;
     }>;
     return evaluatedPromise;
@@ -352,9 +371,10 @@ export function isFarmMarkdownPublicSourceResponse(response: Response): boolean 
 
 /**
  * Request headers that carry no caller identity: what browsers send on their own, conditional
- * request validators, and the proxy's description of the transport. `Cookie`, `Authorization`,
- * the client address a proxy reports (`Forwarded`, `Via`, `X-Forwarded-For`, `X-Real-IP` and
- * the like), and every custom header are left out: an IP allowlist is a guard too.
+ * request validators, trace context, and the proxy's description of the transport. `Cookie`,
+ * `Authorization`, the client address a proxy reports (`Forwarded`, `Via`, `X-Forwarded-For`,
+ * `X-Real-IP` and the like), and every custom header are left out: an IP allowlist is a guard
+ * too. So is `Baggage`, which carries whatever the app propagates, a user or session ID included.
  */
 const ANONYMOUS_REQUEST_HEADERS = new Set([
   "accept",
@@ -379,6 +399,7 @@ const ANONYMOUS_REQUEST_HEADERS = new Set([
   "save-data",
   "sec-gpc",
   "sec-purpose",
+  "sentry-trace",
   "te",
   "traceparent",
   "tracestate",
@@ -433,7 +454,9 @@ async function anonymousVisitorOpensPage(
   pageUrl.pathname = targetPathname;
   const headers = new Headers();
   for (const [name, value] of options.request.headers) {
-    if (!PAGE_CHECK_DROPPED_HEADERS.has(name.toLowerCase())) headers.append(name, value);
+    if (isAnonymousRequestHeader(name) && !PAGE_CHECK_DROPPED_HEADERS.has(name.toLowerCase())) {
+      headers.append(name, value);
+    }
   }
   headers.set("accept", "text/html");
   headers.set(FARM_MARKDOWN_PAGE_CHECK_HEADER, _getFarmMarkdownPageCheckToken());
@@ -522,8 +545,14 @@ export async function createFarmMarkdownSourceResponse(options: {
   // Any header a browser does not send on its own (an API key, a custom session
   // header, a client certificate from the proxy) may be what a guard trusts, so
   // only the standard request headers come along.
+  //
+  // That request carries this process's page-check token. `farm dev` sends it over HTTP,
+  // where tracing instrumentation adds headers of its own (`baggage`, a vendor's trace IDs);
+  // checked as a caller with credentials, it would ask again, without end. The token vouches
+  // for the headers only, not the client address, and only anonymous headers reach the page.
   const anonymous =
-    hasOnlyAnonymousHeaders(options.request.headers) &&
+    (hasOnlyAnonymousHeaders(options.request.headers) ||
+      _isFarmMarkdownPageCheck(options.request.headers.get(FARM_MARKDOWN_PAGE_CHECK_HEADER))) &&
     (!options.clientAddress || options.clientAddress === FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS);
   if (options.renderPage && (hasMarkdownExtension || !anonymous)) {
     const publicUrl = new URL(url);
@@ -533,6 +562,7 @@ export async function createFarmMarkdownSourceResponse(options: {
       if (isAnonymousRequestHeader(name)) publicHeaders.append(name, value);
     }
     publicHeaders.set("accept", "text/markdown");
+    publicHeaders.set(FARM_MARKDOWN_PAGE_CHECK_HEADER, _getFarmMarkdownPageCheckToken());
     const publicResponse = await options.renderPage(
       new Request(publicUrl, {
         method: options.request.method,

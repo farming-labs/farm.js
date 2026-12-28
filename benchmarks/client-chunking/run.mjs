@@ -26,6 +26,8 @@ const { values: args } = parseArgs({
     warmups: { type: "string", default: "2" },
     profiles: { type: "string", default: "desktop,mobile" },
     "app-groups": { type: "boolean", default: false },
+    islands: { type: "boolean", default: false },
+    channel: { type: "string" },
     "skip-load": { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
     out: { type: "string" },
@@ -92,16 +94,29 @@ function collect(child) {
 const exitOf = (child) =>
   new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
 
+// Islands mode: pages and layouts stay on the server, and each client component hydrates as an island.
+const ISLANDS = `serverComponents: { mode: "islands" }`;
+
 async function buildVariant(name, packages, config) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `farm-chunking-${name}-`)));
-  const routes = createApp(root, { corePath: packages.core, cliPath: packages.cli, config });
+  const routes = createApp(root, {
+    corePath: packages.core,
+    cliPath: packages.cli,
+    config: [args.islands ? ISLANDS : "", config ?? ""].filter(Boolean).join(", "),
+  });
   const child = spawnCli(packages, root, "build", ["--preset", "node-server"]);
   const output = collect(child);
   const { code, signal } = await exitOf(child);
   if (code !== 0)
     throw new Error(`${name}: farm build failed (${code ?? signal}):\n${output.join("")}`);
   process.stderr.write(`built ${name}\n`);
-  return { name, packages, root, routes, build: analyzeBuild(root, routes) };
+  return {
+    name,
+    packages,
+    root,
+    routes,
+    build: analyzeBuild(root, routes, { islands: args.islands }),
+  };
 }
 
 async function freePort() {
@@ -289,6 +304,7 @@ const report = {
   loadAverage: os.loadavg().map((value) => Number(value.toFixed(2))),
   runs,
   warmups,
+  islands: args.islands,
 };
 let browser;
 try {
@@ -348,7 +364,7 @@ try {
   for (const variant of variants) servers[variant.name] = await startServer(variant);
   // A second server of the baseline build: the A/A control for the page-load numbers.
   servers["before-aa"] = await startServer(variants[0]);
-  browser = await chromium.launch();
+  browser = await chromium.launch(args.channel ? { channel: args.channel } : {});
 
   // Home, the timed routes, a route with the chart package and one with the lazy highlighter.
   const source = (file) => fs.readFileSync(path.join(variants[0].root, file), "utf8");

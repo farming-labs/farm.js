@@ -11,8 +11,12 @@ import { formatFarmDiagnostic } from "../diagnostics";
 
 const NO_PUBLIC = new Set<string>();
 
-function analyze(code: string, publicKeys: ReadonlySet<string> = NO_PUBLIC) {
-  const findings = analyzeClientBoundary(parseAst(code), publicKeys);
+function analyze(
+  code: string,
+  publicKeys: ReadonlySet<string> = NO_PUBLIC,
+  definedKeys?: ReadonlySet<string>,
+) {
+  const findings = analyzeClientBoundary(parseAst(code), publicKeys, definedKeys);
   const names = (kind: ClientBoundaryFindingKind) =>
     findings.filter((finding) => finding.kind === kind).map((finding) => finding.name);
   return {
@@ -71,8 +75,12 @@ describe("shouldInspectClientBoundary: mentions inside literals", () => {
       '  _jsx("code", { children: "import { readFile } from \\"fs\\";\\nrequire(\\"path/posix\\");" });',
       `  _jsx("code", { children: "const os = require('os');" });`,
       "}",
+      // A highlighted sample is one string for each token.
+      `  _jsxs("span", { children: ["import ", "fs", " from ", _jsx("span", { children: "node:fs" })] });`,
+      'const token = highlight(/* module name */ "node:fs");',
       // A builtin's name as a plain value is not a specifier.
       'const kind = "url";',
+      'const runtimes = { from: "node:fs", names: ["node:path", "node:20"] };',
       "const sample = `process.env.TOKEN and node:path`;",
       'const snippet = `import { readFile } from "fs";`;',
       "const pattern = /process.env|node:/;",
@@ -104,6 +112,21 @@ describe("shouldInspectClientBoundary: mentions inside literals", () => {
       'const p = import("node:fs/promises");',
       'import { readFile } from "fs";',
       'const posix = require("path/posix");',
+      'import fs from"node:fs";export{fs};',
+      'import {\n  readFile,\n} from\n  "node:fs";',
+      'const p = import(\n    "node:fs"\n);',
+      'const p = import(/* @vite-ignore */ "node:fs");',
+      'const p = import /* lazy */ ("node:fs");',
+      'const p = import(\n  // Loaded on demand.\n  "node:fs"\n);',
+      `const p = import(// ${"a long comment ".repeat(20)}\r\n  "node:fs");`,
+      `import fs from${" ".repeat(256)}"node:fs";`,
+      'const p = import(("node:fs"));',
+      'const os = (require)?.("node:os");',
+      'const os = requir\\u0065("node:os");',
+      'import fs from\u00a0"node:fs";',
+      'import fs from /* server */ "node:fs";',
+      'const os = require (  "node:os"  );',
+      "export { join } from 'node:path';",
     ]) {
       const findings = analyze(code);
       expect(findings.envKeys.length + findings.builtinImports.length).toBeGreaterThan(0);
@@ -177,6 +200,25 @@ export function later() {
       { kind: "server-env", name: "SECRET", start: code.indexOf("process.env.SECRET") },
       { kind: "builtin", name: "node:fs", start: code.indexOf("import fs") },
     ]);
+  });
+
+  it("skips reads that a Vite define replaces, but not keys destructured from process.env", () => {
+    const code = `
+const url = process.env.PUBLIC_API_URL;
+const region = process.env["REGION"];
+const zone = process.env?.ZONE;
+const { TOKEN } = process.env;
+const secret = process.env.SECRET;
+`;
+    const defined = new Set([
+      "process.env.PUBLIC_API_URL",
+      "process.env.REGION",
+      "process.env.ZONE",
+      "process.env.TOKEN",
+    ]);
+    const findings = analyze(code, new Set(["PUBLIC_API_URL"]), defined);
+    expect(findings.envKeys).toEqual(["TOKEN", "SECRET"]);
+    expect(findings.publicEnvKeys).toEqual([]);
   });
 
   it("ignores other member chains and destructuring of unrelated objects", () => {

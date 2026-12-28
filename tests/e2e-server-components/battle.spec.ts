@@ -41,16 +41,28 @@ test("useId gives each field its own id, matching the server's, in every island"
 test("an island that throws while hydrating keeps its server HTML and the others still work", async ({
   page,
 }) => {
-  test.skip(mode !== "islands", "rsc hydrates the page as one root, so the error unmounts it");
+  test.skip(mode !== "islands", "rsc hydrates the page as one root, so the error replaces it");
   const errors = collectErrors(page);
   await page.goto("/battle/crash");
   await page.waitForLoadState("networkidle");
+  if (process.env.FARM_SERVER_COMPONENTS_SERVER === "dev") {
+    await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss" }).click();
+  }
   await page.getByTestId("clicker-before").click();
   await expect(page.getByTestId("clicker-before")).toHaveText("before: 1");
   await page.getByTestId("clicker-after").click();
   await expect(page.getByTestId("clicker-after")).toHaveText("after: 1");
   await expect(page.getByTestId("crash")).toHaveText("crash server html");
   expect(errors.filter((error) => !error.includes("battle: island crashed"))).toEqual([]);
+});
+
+test("a page without error.tsx that fails while hydrating shows Farm.js's error message", async ({
+  page,
+}) => {
+  test.skip(mode === "islands", "an island that fails keeps its server HTML");
+  await page.goto("/battle/crash");
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
 test("a portal opens into the body and closes again", async ({ page }) => {

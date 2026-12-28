@@ -1677,4 +1677,103 @@ describe("stripe trial hooks", () => {
       warn.mockRestore();
     }
   });
+
+  it("keeps the trial when the subscription's first invoice is paid", async () => {
+    const owner: StripeBillingOwner = { kind: "user", id: "user_trial" };
+    let storedSnapshot: StripeBillingSnapshot = {
+      owner,
+      planId: "pro",
+      productId: "pro",
+      status: "trialing",
+      stripeCustomerId: "cus_trial",
+      stripeSubscriptionId: "sub_trial",
+      currentPeriodEnd: new Date("2026-04-07T00:00:00.000Z"),
+      cancelAtPeriodEnd: false,
+      trialEndsAt: new Date("2026-04-07T00:00:00.000Z"),
+      trialUsedAt: new Date("2026-03-31T00:00:00.000Z"),
+      seatQuantity: null,
+      seatAllowanceOverride: null,
+      metadata: {},
+    };
+    const trialEnded: string[] = [];
+    const integration = stripe({
+      instance: {
+        async createCheckoutSession() {
+          throw new Error("not needed");
+        },
+        async createPortalSession() {
+          throw new Error("not needed");
+        },
+        async retrieveCheckoutSession() {
+          throw new Error("not needed");
+        },
+        async constructWebhookEvent(input: { payload: string }) {
+          return JSON.parse(input.payload) as {
+            id: string;
+            type: string;
+            data: Record<string, unknown>;
+          };
+        },
+      },
+      billing: {
+        resolveOwner: () => owner,
+        plans: { free: {}, pro: { trial: { days: 7 } } },
+        products: { pro: { kind: "subscription", planId: "pro", priceId: "price_pro" } },
+        hooks: {
+          getBillingAccount: async () => storedSnapshot,
+          getBillingAccountByStripeCustomerId: async () => storedSnapshot,
+          async saveBillingSnapshot(snapshot) {
+            storedSnapshot = snapshot;
+          },
+          onTrialEnded(snapshot) {
+            trialEnded.push(snapshot.status);
+          },
+        },
+      },
+    });
+    const webhookRoute = integration.routes.find((entry) => entry.path === "/billing/webhook")!;
+    async function invoicePaid(invoice: Record<string, unknown>) {
+      const request = new Request("http://example.com/billing/webhook", {
+        method: "POST",
+        headers: { "stripe-signature": "test" },
+        body: JSON.stringify({
+          id: `evt_${String(invoice.id)}`,
+          type: "invoice.paid",
+          data: { object: "invoice", customer: "cus_trial", status: "paid", ...invoice },
+        }),
+      });
+      const response = await webhookRoute.handler(
+        request,
+        createContext(request, "POST", "/billing/webhook", integration.instance),
+      );
+      expect(response.status).toBe(200);
+    }
+
+    // Stripe creates and pays a trialing subscription's first invoice at signup: $0 for a free
+    // trial, or just a setup fee charged with it.
+    await invoicePaid({
+      id: "in_trial_start",
+      billing_reason: "subscription_create",
+      amount_paid: 0,
+      parent: { subscription_details: { subscription: "sub_trial" } },
+    });
+    await invoicePaid({
+      id: "in_setup_fee",
+      billing_reason: "subscription_create",
+      amount_paid: 500,
+      subscription: "sub_trial",
+    });
+    expect(storedSnapshot.status).toBe("trialing");
+    expect(trialEnded).toEqual([]);
+
+    // The invoice for the first paid period ends it.
+    await invoicePaid({
+      id: "in_first_period",
+      billing_reason: "subscription_cycle",
+      amount_paid: 1200,
+      subscription: "sub_trial",
+    });
+    expect(storedSnapshot.status).toBe("active");
+    expect(trialEnded).toEqual(["active"]);
+  });
 });

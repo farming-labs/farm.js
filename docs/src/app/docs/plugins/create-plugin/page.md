@@ -135,43 +135,56 @@ Register `projectRoutes` in `defineConfig({ plugins: [projectRoutes] })`. Farm.j
 they do not register a route until you return a method definition. Nested scopes work too.
 Paths must be literal, canonical `/api` paths without query strings or trailing slashes.
 
+Use `definePlugin()` and retain its inferred return type: annotating the value as the broad
+`FarmPlugin` type erases its route literals. The factory and handlers stay server-only. See
+[scoped API callers](/docs/api-client#scoped-dynamic-routes) for the generated browser/server caller.
+Existing provider integration route factories are unchanged; `routes` here adds handlers to the
+plugin interface, not a second integration registry.
+
+### Input and output schemas
+
 All `input` fields and `output` are optional. Zod and Standard Schema validators are supported,
 including asynchronous refinements and transformations. Handlers receive parsed values and
 defaults; callers use the schema's input type for bodies, query strings, and headers. URL
 parameters remain strings (or arrays of strings for catch-alls) on the caller side. A params
 schema must describe the named parameters in the complete composed path.
 
-Invalid input produces a JSON `400` response before endpoint middleware or the handler runs.
-Malformed JSON and the configured request body size limit retain the normal API behavior.
-The optional `output` schema validates and transforms plain JSON handler results; an output
-validation failure is a server error, not a client `400`. Raw `Response` results bypass output
-validation so cookies, files, and streams are not consumed or rewritten. Do not use `output`
-to claim a type for arbitrary raw response bodies.
+How validation behaves on each side of the handler:
 
-Use the existing endpoint `middleware` array for authentication and authorization. A scoped
-project ID is routing data, not proof that the caller owns the project. Runtime plugin hooks,
-app middleware, HEAD/405 handling, and response headers still apply in development and Nitro
-production output. File and plugin routes may contribute different methods to the same path;
-duplicate methods and equivalent dynamic shapes fail registration.
-Plugin routes require the default universal production build; the legacy `universal: false`
-build fails with an actionable error instead of silently omitting these handlers.
+- **Invalid input** produces a JSON `400` response before endpoint middleware or the handler
+  runs. Malformed JSON and the configured request body size limit retain the normal API
+  behavior.
+- **Plain JSON handler results** are validated and transformed by the optional `output` schema.
+  An output validation failure is a server error, not a client `400`.
+- **Raw `Response` results** bypass output validation so cookies, files, and streams are not
+  consumed or rewritten. Do not use `output` to claim a type for arbitrary raw response bodies.
 
 When [`openapi`](/docs/openapi) is enabled, plugin routes appear in the generated document with
 their input schemas. A route definition accepts the same `openapi` metadata as `createEndpoint`,
 for example `openapi: { hidden: true }` for a route that should stay out of it.
 
+### Authorization and request handling
+
+Use the existing endpoint `middleware` array for authentication and authorization. A scoped
+project ID is routing data, not proof that the caller owns the project. Runtime plugin hooks,
+app middleware, HEAD/405 handling, and response headers still apply in development and Nitro
+production output.
+
+### When routes are registered
+
 Route factories run synchronously during discovery/build and again at production startup.
 Keep paths and methods stable across environments; put per-request decisions in handlers or
-middleware. Production checks the runtime table against the build manifest. Restart the dev
-server after changing a config-owned plugin factory, and run `farm generate` to refresh checked-in
-artifacts. Request-driven registration and hot replacement of config-owned plugin state are not
-part of this initial API.
+middleware. Production checks the runtime table against the build manifest.
 
-Use `definePlugin()` and retain its inferred return type: annotating the value as the broad
-`FarmPlugin` type erases its route literals. The factory and handlers stay server-only. See
-[scoped API callers](/docs/api-client#scoped-dynamic-routes) for the generated browser/server caller.
-Existing provider integration route factories are unchanged; `routes` here adds handlers to the
-plugin interface, not a second integration registry.
+- **Shared paths.** File and plugin routes may contribute different methods to the same path;
+  duplicate methods and equivalent dynamic shapes fail registration.
+- **Universal builds only.** Plugin routes require the default universal production build; the
+  legacy `universal: false` build fails with an actionable error instead of silently omitting
+  these handlers.
+- **After changing a config-owned plugin factory,** restart the dev server and run
+  `farm generate` to refresh checked-in artifacts.
+- **Not in this initial API:** request-driven registration and hot replacement of config-owned
+  plugin state.
 
 ## A complete runtime plugin
 
@@ -680,7 +693,8 @@ Request-driven serverless and edge hosts may initialize lazily and may not expos
 
 ## Legacy compatibility
 
-Flat hooks continue to work for existing plugins, with the request-hook exception below:
+Flat hooks continue to work for existing plugins, with the request-hook and `transformPage`
+exceptions below:
 
 | Legacy hook                                                       | Structured hook                   |
 | ----------------------------------------------------------------- | --------------------------------- |
@@ -694,20 +708,60 @@ Flat hooks continue to work for existing plugins, with the request-hook exceptio
 | `beforeRouteMatch` / `afterRouteMatch`                            | `router.before` / `router.after`  |
 | `beforeRender`                                                    | `render.before`                   |
 | `afterRender` / `transformHTML`                                   | `render.html`                     |
-| `transformPage`                                                   | `render.before` or `render.html`  |
+| `transformPage` (never runs)                                      | `render.before` or `render.html`  |
 | `buildStart` / `beforeBundle`                                     | `build.before`                    |
 | `buildEnd` / `afterBundle`                                        | `build.after`                     |
 | `beforeNitroBuild`                                                | `build.configure`                 |
 | `devServerCreated` / `hmrUpdate`                                  | `dev.server` / `dev.update`       |
+
+`buildStart` runs only when `farm dev` starts and `build.before` runs only in `farm build`, so
+moving one to the other changes which command runs it. Move startup work that both commands need
+to `setup`, or to `dev.server` when only `farm dev` needs it. `farm build` skips `setup` and
+`build.before` when it reuses a cached build.
 
 `beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`;
 the production server never calls them, so move them before you deploy. `runtime.before` and
 `runtime.after` run in development and production, for pages and every other response as well as
 API handlers.
 
+`transformPage` never runs: Farm.js does not call it when rendering pages, and a plugin that declares
+it logs a warning. Move the work to `render.before`, which receives request metadata before a page
+renders, or `render.html`, which transforms the rendered HTML. Neither replaces the page component.
+
 Do not define both the legacy and structured form of the same phase in one plugin. Farm.js intentionally executes both for compatibility.
 
 ## Testing checklist
+
+`createPluginTestHarness` from `@farm.js/core/testing` runs plugins through the same plugin
+runtime the server uses, so hook order, `setup` state, `runtime.context` merging, short circuits,
+and error hooks behave as they do in an app. It needs no test runner or server.
+
+```ts
+import { createPluginTestHarness } from "@farm.js/core/testing";
+import { expect, it } from "vitest";
+import { securityPlugin } from "./index";
+
+it("adds security headers to every response", async () => {
+  const plugin = securityPlugin({ frameAncestors: "'self'" });
+  const harness = createPluginTestHarness({ plugins: [plugin] });
+
+  const response = await harness.fetch("/admin");
+  expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+  expect(await harness.state(plugin)).toEqual({ frameAncestors: "'self'" });
+
+  // Runs runtime.close, then lifecycle.onShutdown cleanups in reverse order.
+  await harness.close();
+});
+```
+
+`harness.html(html, render?)` runs `render.before`, the legacy `transformHTML`, and `render.html`
+on a page, with `setup` state, and returns the transformed HTML.
+
+`harness.fetch(path, requestOptions?, { handler, kind, route, waitUntil })` takes the same
+request options as `createTestRequest`, or a `Request`. Without a `handler`, requests that no
+endpoint or `runtime.before` answers get an empty `200`. A hook or handler error is rethrown after
+`runtime.error` runs. `harness.state(plugin)` returns what `setup` returned. Pass `dev: true` to
+run with `isDev`, and `config` to set `context.config`.
 
 - Verify `setup` state and `runtime.context` inference with a type test.
 - Test `pre`, normal, and `post` hook order.

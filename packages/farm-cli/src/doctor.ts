@@ -1,4 +1,5 @@
 import {
+  FARM_CONFIG_FILENAMES,
   FARM_RSC_INSTALL_HINT,
   formatFarmRscBlockingMessage,
   formatFarmRscFallbackMessage,
@@ -7,6 +8,7 @@ import {
   generateFarmTypeArtifacts,
   getFarmSourceRoots,
   getFarmDocsRouteTypeEntries,
+  getFarmEnvValidationIssues,
   hasPolyroutePluginOption,
   inspectFarmServerComponents,
   loadConfig,
@@ -135,16 +137,6 @@ type WorkspaceContext = {
 
 const REGISTRY_TIMEOUT_MS = 10_000;
 const ROUTE_EXTENSIONS = ["ts", "tsx", "js", "jsx", "vue", "md", "mdx"];
-const CONFIG_FILES = [
-  "farm.config.ts",
-  "farm.config.mts",
-  "farm.config.js",
-  "farm.config.mjs",
-  "config.ts",
-  "config.mts",
-  "config.js",
-  "config.mjs",
-];
 const PACKAGE_MANAGER_LOCKFILES: ReadonlyArray<readonly [FarmPackageManager, readonly string[]]> = [
   ["pnpm", ["pnpm-lock.yaml"]],
   ["yarn", ["yarn.lock"]],
@@ -968,7 +960,6 @@ function collectEntrypointChecks(
     });
   }
 
-  const packageRequire = createRequire(path.join(root, "package.json"));
   const dependencies = getProjectDependencies(readProjectManifestSafe(root) || {});
   const missingFarmPackages = Object.entries(dependencies)
     .filter(
@@ -982,14 +973,7 @@ function collectEntrypointChecks(
         !specifier.startsWith("portal:"),
     )
     .map(([name]) => name)
-    .filter((name) => {
-      try {
-        packageRequire.resolve(name);
-        return false;
-      } catch {
-        return true;
-      }
-    });
+    .filter((name) => !isPackageInstalled(root, name));
   if (missingFarmPackages.length > 0) {
     checks.push({
       status: "warn",
@@ -1338,7 +1322,7 @@ async function collectRegistryChecks(
             `${name} declares ${String(dependencies[name])}; registry ${newest === beta ? "beta" : "latest"} is ${newest}`,
         )
         .join(", "),
-      action: `Run ${stale.some(({ beta, newest }) => newest !== beta) ? "farm upgrade" : "farm upgrade --beta"}, or refresh the scaffold command with PNPM_CONFIG_DLX_CACHE_MAX_AGE=0.`,
+      action: `Run ${stale.some(({ beta, newest }) => newest !== beta) ? "farm upgrade --latest" : "farm upgrade --beta"}, or refresh the scaffold command with PNPM_CONFIG_DLX_CACHE_MAX_AGE=0.`,
     });
   }
 }
@@ -1650,7 +1634,7 @@ function describeRootStorageDriver(storage: unknown): string {
 }
 
 function findConfigFile(root: string, configPath?: string): string | undefined {
-  const candidates = configPath ? [configPath, ...CONFIG_FILES] : CONFIG_FILES;
+  const candidates = configPath ? [configPath, ...FARM_CONFIG_FILENAMES] : FARM_CONFIG_FILENAMES;
   return candidates
     .map((candidate) => (path.isAbsolute(candidate) ? candidate : path.join(root, candidate)))
     .find(existsSync);
@@ -1698,8 +1682,16 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+// Validator messages can quote the rejected value, so env failures report keys only.
 function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const issues = getFarmEnvValidationIssues(error);
+  if (!issues?.length) return error instanceof Error ? error.message : String(error);
+  if (issues.length === 1) {
+    const [{ scope, key }] = issues as [(typeof issues)[number]];
+    return `Invalid ${scope} env "${key}". Check its value against the validator in farm.config.`;
+  }
+  const keys = issues.map(({ scope, key }) => `${scope} ${key}`).join(", ");
+  return `Invalid env: ${keys}. Check each value against its validator in farm.config.`;
 }
 
 function formatCount(value: number, noun: string): string {

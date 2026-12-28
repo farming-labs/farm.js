@@ -142,27 +142,34 @@ Use `farm doctor --offline --json` when CI should store or process the report. K
 
 Common diagnostic codes include:
 
-| Code                           | Meaning                                                         |
-| ------------------------------ | --------------------------------------------------------------- |
-| `NO_PAGE_ROUTES`               | Farm.js found no page modules or programmatic page router.      |
-| `ROOT_LAYOUT_MISSING`          | The app has no shared root layout.                              |
-| `IGNORED_ROUTE_FILES`          | Farm.js ignores a Next.js route file in `src/app`.              |
-| `RSC_UNSERVED_ROUTE_FILES`     | RSC does not serve an app's named slot or Markdown page.        |
-| `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm.js cannot find. |
-| `CRON_SECRET_NOT_SET`          | Scheduled production requests do not yet have `CRON_SECRET`.    |
-| `EPHEMERAL_PRODUCTION_STORAGE` | A serverless deployment uses in-memory root KV storage.         |
-| `ROUTE_RUNTIME_UNRESOLVED`     | Farm.js could not resolve a page's inherited runtime controls.  |
-| `LIVE_RUNTIME_UNREACHABLE`     | An explicitly selected running app did not answer the probe.    |
-| `PACKAGE_MANAGER_CONFLICT`     | The package-manager field and workspace lockfiles disagree.     |
-| `LOCAL_PACKAGES_MISSING`       | A local or workspace dependency cannot be resolved.             |
-| `GENERATED_ARTIFACTS_STALE`    | Committed generated declarations need `farm generate`.          |
-| `RENDERER_ENTRYPOINTS_MISSING` | A configured renderer export cannot be resolved.                |
-| `OPTIONAL_PACKAGE_MISSING`     | The app uses a feature whose package it has not installed.      |
-| `REGISTRY_BETA_MISSING`        | A required Farm.js package has no usable npm beta tag.          |
-| `FARM_BETA_STALE`              | An exact Farm.js dependency is behind the npm beta tag.         |
+| Code                           | Meaning                                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `NO_PAGE_ROUTES`               | Farm.js found no page modules or programmatic page router.                   |
+| `ROOT_LAYOUT_MISSING`          | The app has no shared root layout.                                           |
+| `IGNORED_ROUTE_FILES`          | Farm.js ignores a Next.js route file in `src/app`.                           |
+| `RSC_UNSERVED_ROUTE_FILES`     | RSC does not serve an app's named slot or Markdown page.                     |
+| `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm.js cannot find.              |
+| `CRON_SECRET_NOT_SET`          | Scheduled production requests do not yet have `CRON_SECRET`.                 |
+| `EPHEMERAL_PRODUCTION_STORAGE` | A serverless deployment uses in-memory root KV storage.                      |
+| `ROUTE_RUNTIME_UNRESOLVED`     | Farm.js could not resolve a page's inherited runtime controls.               |
+| `LIVE_RUNTIME_UNREACHABLE`     | An explicitly selected running app did not answer the probe.                 |
+| `PACKAGE_MANAGER_CONFLICT`     | The package-manager field and workspace lockfiles disagree.                  |
+| `LOCAL_PACKAGES_MISSING`       | A local or workspace dependency cannot be resolved.                          |
+| `GENERATED_ARTIFACTS_STALE`    | Committed generated declarations need `farm generate`.                       |
+| `RENDERER_ENTRYPOINTS_MISSING` | A configured renderer export cannot be resolved.                             |
+| `OPTIONAL_PACKAGE_MISSING`     | The app uses a feature whose package it has not installed.                   |
+| `REGISTRY_BETA_MISSING`        | A required Farm.js package has no usable npm beta tag.                       |
+| `FARM_BETA_STALE`              | An exact Farm.js dependency is behind the newest npm beta or latest release. |
 
 Warnings identify behavior that can be valid locally but needs attention before production. Failures mean the project cannot satisfy a basic framework contract.
 
 ## Security
 
-Doctor reads the development snapshot described in [Runtime JSON](/docs/devtools#runtime-json). A report contains project paths, route structure, integration names, package versions, and environment key names, but never environment values, provider credentials, storage connection details, request data, cookies, or application records. `farm doctor --json` follows the same rule. `--registry` contacts only the public npm registry; provider services are never probed.
+Doctor reads the development snapshot described in [Runtime JSON](/docs/devtools#runtime-json). Every report, including the one `farm doctor --json` prints:
+
+- **Contains** project paths, route structure, integration names, package versions, and environment key names.
+- **Never contains** environment values, provider credentials, storage connection details, request data, cookies, or application records.
+
+When `env` validation fails, the `CONFIG_INVALID` message names only the scope and key of each invalid variable, such as `Invalid env: server API_KEY, public PUBLIC_TOKEN.`, because a validator's own message can quote the rejected value. Run `farm dev` or `farm build` to see the validator's full message.
+
+`--registry` contacts only the public npm registry; provider services are never probed.

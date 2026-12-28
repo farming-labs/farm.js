@@ -2,8 +2,11 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
+import { get, type IncomingMessage } from "node:http";
 import path from "node:path";
+import { buffer } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
@@ -77,7 +80,11 @@ export default function Counter() {
   );
   await fs.writeFile(
     path.join(root, "src", "app", "page.tsx"),
-    `import Counter from "./counter";\nexport default function Page() { return <main>immutable-assets<Counter /></main>; }\n`,
+    // The server renders the image's URL, and the stylesheet names the file from the client build.
+    `import Counter from "./counter";
+import pixel from "./pixel.png";
+export default function Page() { return <main>immutable-assets<img src={pixel.src} alt="" /><Counter /></main>; }
+`,
   );
   await fs.writeFile(path.join(root, "public", "favicon.ico"), PNG);
   await fs.writeFile(path.join(root, "public", "robots.txt"), "User-agent: *\n");
@@ -113,7 +120,7 @@ async function buildAndStart(
 ) {
   const root = await buildFixture(name, options, preset);
   const publicDir = path.join(root, ".farm", ".output", "public");
-  const files = (await listFiles(publicDir)).filter((file) => !/\.(?:gz|br)$/.test(file));
+  const files = (await listFiles(publicDir)).filter((file) => !/\.(?:gz|br|zst)$/.test(file));
   const production = await startProductionServer(path.join(root, ".farm", ".output", "server"), {
     command: preset === "bun" ? "bun" : process.execPath,
   });
@@ -172,6 +179,10 @@ describe("production caching of content-hashed client assets (node-server)", () 
         const html = await (await fetch(`${production.origin}/`)).text();
         const entry = pick(files, /^farm-client-h[0-9a-f]+\.js$/);
         expect(html).toContain(`/${entry}`);
+        // Both builds name the image alike, so it is published and downloaded once.
+        const images = files.filter((file) => /^assets\/pixel.*\.png$/.test(file));
+        expect(images).toHaveLength(1);
+        expect(html).toContain(`<img src="/${images[0]}"`);
         // The chunk holding the entry's code: the entry itself is a stub under the compression
         // threshold, as copying small chunks turns on strict execution order.
         const entryCode = pick(files, /^chunks\/farm-client-entry-h[0-9a-f]+\.js$/);
@@ -202,19 +213,43 @@ describe("production caching of content-hashed client assets (node-server)", () 
           expect(result.cacheControl ?? "", file).not.toContain("immutable");
         }
 
-        // The server sends a client file's brotli copy to a browser that accepts brotli,
-        // and its gzip copy to one that accepts only gzip.
+        // The server sends a client file's zstd/brotli/gzip precompressed copy by Accept-Encoding.
         const source = await fs.readFile(
           path.join(root, ".farm", ".output", "public", entryCode),
           "utf8",
         );
-        for (const encoding of ["br", "gzip"]) {
-          const compressed = await fetch(`${production.origin}/${entryCode}`, {
-            headers: { "accept-encoding": encoding === "br" ? "gzip, br" : "gzip" },
+        // Some Node releases can compress zstd before fetch can decode it.
+        const zstd = zlib.zstdDecompressSync;
+        const url = `${production.origin}/${entryCode}`;
+        const variants = [
+          ...(zstd ? [["zstd", "zstd", zstd] as const] : []),
+          ["gzip", "gzip", zlib.gunzipSync],
+          ["gzip, br", "br", zlib.brotliDecompressSync],
+          ["br;q=0.2, gzip;q=0.9, zstd;q=0", "gzip", zlib.gunzipSync],
+          ["zstd;q=0, *;q=0.5", "br", zlib.brotliDecompressSync],
+          ["gzip, br, zstd", zstd ? "zstd" : "br", zstd ?? zlib.brotliDecompressSync],
+          ["zstd;q=1, br;q=0.1", zstd ? "zstd" : "br", zstd ?? zlib.brotliDecompressSync],
+        ] as const;
+        for (const [accept, encoding, decode] of variants) {
+          const response = await new Promise<IncomingMessage>((resolve, reject) => {
+            get(url, { headers: { "accept-encoding": accept } }, resolve).on("error", reject);
           });
-          expect(compressed.headers.get("content-encoding"), encoding).toBe(encoding);
-          expect(await compressed.text(), encoding).toBe(source);
+          const bytes = await buffer(response);
+          expect(response.headers["content-encoding"], accept).toBe(encoding);
+          expect(response.headers.vary, accept).toContain("Accept-Encoding");
+          expect(decode(bytes).toString(), accept).toBe(source);
         }
+
+        const headers = { "accept-encoding": "identity" };
+        const identity = await fetch(url, { headers });
+        expect(identity.headers.get("content-encoding")).toBeNull();
+        expect(identity.headers.get("vary")).toContain("Accept-Encoding");
+        expect(await identity.text()).toBe(source);
+        const cached = await fetch(url, {
+          headers: { ...headers, "if-none-match": identity.headers.get("etag")! },
+        });
+        expect(cached.status).toBe(304);
+        expect(cached.headers.get("vary")).toContain("Accept-Encoding");
 
         // A chunk an older deployment referenced is a 404 that no cache keeps.
         const missing = await cacheControl(production.origin, "/chunks/gone-h0123abcd.js");
@@ -236,6 +271,8 @@ describe("production caching of content-hashed client assets (node-server)", () 
     });
     try {
       const html = await (await fetch(`${production.origin}/console`)).text();
+      // The page names no icon, so it links the app's public/favicon.ico.
+      expect(html).toContain('<link rel="icon" href="/favicon.ico">');
       // Hashed client files are referenced at the origin root, below no basePath.
       const scriptSrc = html.match(
         /<script[^>]+src="([^"]*farm-client(?:-boot)?-h[0-9a-f]+\.js)"/,

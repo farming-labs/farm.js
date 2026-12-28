@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import postcss from "postcss";
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BlogVideo } from "./video";
+import { BlogAutoPlayVideo } from "./video-player";
 
 const requiredProps = {
   src: "/videos/launch.mp4",
@@ -59,6 +61,42 @@ describe("BlogVideo", () => {
     expect(html).toContain('label="English"');
     expect(html).toContain('src="/videos/launch.en.vtt"');
     expect(html).toContain('srcLang="en"');
+  });
+
+  it("keeps the browser's controls unless the film plays itself", () => {
+    const html = renderToStaticMarkup(<BlogVideo {...requiredProps} />);
+    expect(html).toContain('<video aria-label="Launch video" class="bv-video" controls=""');
+  });
+
+  it("renders an autoPlay film without controls, with sound, loaded only on demand", () => {
+    const html = renderToStaticMarkup(<BlogVideo {...requiredProps} autoPlay />);
+    const video = html.match(/<video[^>]*>/)?.[0] ?? "";
+
+    expect(video).not.toContain("controls");
+    // It starts from the browser when scrolled into view, not on load, and plays through once.
+    expect(video).not.toContain("autoplay");
+    expect(video).not.toContain("loop");
+    expect(video).not.toContain("muted");
+    expect(video).toContain('playsInline=""');
+    expect(video).toContain('preload="none"');
+    expect(video).toContain('poster="/videos/launch.jpg"');
+    // The click target appears only once hydrated, so the server sends none.
+    expect(html).not.toContain("<button");
+  });
+
+  it("hands the autoPlay film only JSON props, so Farm.js can hydrate it", () => {
+    const figure = BlogVideo({ ...requiredProps, autoPlay: true });
+    const frame = Children.toArray(figure.props.children)[0] as ReactElement<{
+      children: ReactNode;
+    }>;
+    const player = Children.toArray(frame.props.children).find(
+      (child) => isValidElement(child) && child.type === BlogAutoPlayVideo,
+    ) as ReactElement<Record<string, unknown>> | undefined;
+
+    expect(player).toBeDefined();
+    // Farm.js drops hydration for an island with an undefined prop.
+    expect(Object.values(player?.props ?? {})).not.toContain(undefined);
+    expect(JSON.parse(JSON.stringify(player?.props))).toEqual(player?.props);
   });
 
   it("keeps videos without captions backward compatible", () => {

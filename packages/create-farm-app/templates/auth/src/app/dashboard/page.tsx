@@ -62,7 +62,7 @@ export default function DashboardPage() {
           <div>
             <span className="section-index">PROTECTED / MIDDLEWARE VERIFIED</span>
             <h1>Welcome back, {user.name}.</h1>
-            <p>Farm route middleware verified your session before this dashboard loaded.</p>
+            <p>Farm.js route middleware verified your session before this dashboard loaded.</p>
           </div>
           <SignOutButton />
         </div>
@@ -122,11 +122,11 @@ export default function DashboardPage() {
           <div className="next-step-list">
             <div>
               <span>01</span>
-              <p>Set the production FARMJS Auth URL, secret, and database URL in your host.</p>
+              <p>Set the production Farm.js Auth URL, secret, and database URL in your host.</p>
             </div>
             <div>
               <span>02</span>
-              <p>Run the FARMJS Auth migration command before serving production traffic.</p>
+              <p>Run the Farm.js Auth migration command before serving production traffic.</p>
             </div>
             <div>
               <span>03</span>

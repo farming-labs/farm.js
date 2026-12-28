@@ -1,0 +1,1 @@
+Infra, from your agent. Deploy, debug and preview from any MCP client. Beside the title, the Farm.js logo drawn in gray pixels is wired down to a live production deployment at https://example.com, under five steps: connect, approve, ask, preview, ship.

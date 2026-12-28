@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import * as zlib from "node:zlib";
 import {
   brotliCompressSync,
   brotliDecompressSync,
@@ -6,9 +8,14 @@ import {
   gunzipSync,
 } from "node:zlib";
 import { Readable } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PluginManager } from "../plugin";
-import { compressFarmResponse, createCompressionPlugin } from "../plugins/compression";
+import {
+  _setZstdCompressionSupportedForTests,
+  compressFarmResponse,
+  createCompressionPlugin,
+  isZstdCompressionSupported,
+} from "../plugins/compression";
 
 function createManager() {
   const manager = new PluginManager({
@@ -21,6 +28,10 @@ function createManager() {
 }
 
 describe("compression plugin", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("compresses response bytes and removes the identity content length", async () => {
     const body = "farm-response-".repeat(128);
     const manager = createManager();
@@ -77,7 +88,7 @@ describe("compression plugin", () => {
     const reference = Readable.from([body]).pipe(
       createBrotliCompress({
         flush: constants.BROTLI_OPERATION_FLUSH,
-        params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
+        params: { [constants.BROTLI_PARAM_QUALITY]: 5, [constants.BROTLI_PARAM_LGWIN]: 20 },
       }),
     );
     const expected: Buffer[] = [];
@@ -87,6 +98,76 @@ describe("compression plugin", () => {
     // Compare against the same Node version's real streaming encoder, avoiding
     // a timing assertion or a compressed-byte snapshot tied to a zlib release.
     expect(actual).toEqual(Buffer.concat(expected));
+  });
+
+  it("compresses a page in one call when all of it comes a few turns later", async () => {
+    // As a React Server Components page does. Only `setTimeout` is held back, so the wait for the
+    // first chunk cannot run out on a slow machine.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const parts = ["<html>", "server-component-".repeat(128), "</html>"];
+    const response = await createManager().runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              for (let turn = 0; turn < 3; turn++) await new Promise((r) => setImmediate(r));
+              for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+              controller.close();
+            },
+          }),
+          { headers: { "content-type": "text/html" } },
+        ),
+    );
+
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(
+      brotliCompressSync(parts.join(""), { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }),
+    );
+    // The wait ended with the first chunk.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("answers before a slow stream sends its first chunk", async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const response = await createManager().runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response(new ReadableStream<Uint8Array>({ start: (c) => void (source = c) }), {
+          headers: { "content-type": "application/x-ndjson" },
+        }),
+    );
+    expect(response.headers.get("content-encoding")).toBe("br");
+
+    // The first chunk reaches the client while the stream is open.
+    const reader = response.body!.getReader();
+    source.enqueue(new TextEncoder().encode('{"row":1}\n'));
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    source.close();
+    const rest: Uint8Array[] = [first.value!];
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      rest.push(part.value);
+    }
+    expect(brotliDecompressSync(Buffer.concat(rest)).toString()).toBe('{"row":1}\n');
+  });
+
+  it("streams Brotli with a 1 MB window, enough for text a large page repeats", async () => {
+    // Text that shrinks only where the window reaches its first copy, as hydration data does.
+    const text = randomBytes(450_000).toString("base64");
+    const response = await createManager().runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response(Readable.toWeb(Readable.from([text, text])) as ReadableStream, {
+          headers: { "content-type": "text/html" },
+        }),
+    );
+    const actual = Buffer.from(await response.arrayBuffer());
+
+    // The stream starts with its window size (RFC 7932, section 9.1): 0111 is 20 bits. Node holds
+    // twice the window for each response, and collects its heap when streams hold too much.
+    expect(actual[0]! & 0b1111).toBe(0b0111);
+    expect(actual.byteLength).toBeLessThan(500_000);
+    expect(brotliDecompressSync(actual).toString() === text + text).toBe(true);
   });
 
   it("honors encoding quality values and never selects a disabled encoding", async () => {
@@ -606,5 +687,145 @@ describe("compression plugin", () => {
         pad: text,
       });
     });
+  });
+
+  describe("zstd runtime negotiation", () => {
+    afterEach(() => {
+      _setZstdCompressionSupportedForTests(undefined);
+    });
+
+    it("falls back to br/gzip when zstd is feature-detected off", async () => {
+      _setZstdCompressionSupportedForTests(false);
+      expect(isZstdCompressionSupported()).toBe(false);
+
+      const body = "zstd-fallback-".repeat(128);
+      const manager = createManager();
+
+      const withBr = await manager.runRuntimeRequest(
+        new Request("https://farm.test/", {
+          headers: { "accept-encoding": "gzip, deflate, br, zstd" },
+        }),
+        () => new Response(body, { headers: { "content-type": "text/html" } }),
+      );
+      expect(withBr.headers.get("content-encoding")).toBe("br");
+      expect(brotliDecompressSync(Buffer.from(await withBr.arrayBuffer())).toString()).toBe(body);
+
+      const zstdOnly = await manager.runRuntimeRequest(
+        new Request("https://farm.test/", { headers: { "accept-encoding": "zstd" } }),
+        () => new Response(body, { headers: { "content-type": "text/html" } }),
+      );
+      expect(zstdOnly.headers.get("content-encoding")).toBeNull();
+      expect(zstdOnly.headers.get("vary")).toBe("Accept-Encoding");
+      expect(await zstdOnly.text()).toBe(body);
+    });
+
+    it.runIf(isZstdCompressionSupported())(
+      "tells zstd the size of a complete body, text or bytes",
+      async () => {
+        const manager = createManager();
+        const text = "<p>préchauffé</p>".repeat(128);
+        for (const body of [text, new TextEncoder().encode(text)]) {
+          const response = await manager.runRuntimeRequest(
+            new Request("https://farm.test/", { headers: { "accept-encoding": "zstd" } }),
+            () => new Response(body, { headers: { "content-type": "text/html" } }),
+          );
+          const compressed = Buffer.from(await response.arrayBuffer());
+          expect(response.headers.get("content-encoding")).toBe("zstd");
+          // The frame header stores the content size only when the compressor knew it.
+          expect(compressed[4]! & 0b1110_0000).not.toBe(0);
+          expect(
+            (zlib as unknown as { zstdDecompressSync: (buf: Buffer) => Buffer })
+              .zstdDecompressSync(compressed)
+              .toString(),
+          ).toBe(text);
+        }
+      },
+    );
+
+    it.runIf(isZstdCompressionSupported())(
+      "negotiates zstd for buffered and streaming responses when supported by Node",
+      async () => {
+        const zstdDecompressSync = (
+          zlib as unknown as {
+            zstdDecompressSync: (buf: Buffer) => Buffer;
+          }
+        ).zstdDecompressSync;
+
+        const body = "zstd-runtime-response-".repeat(128);
+        const manager = createManager();
+
+        // 1. Complete buffered body uses zstd when advertised alongside br/gzip.
+        const buffered = await manager.runRuntimeRequest(
+          new Request("https://farm.test/", {
+            headers: { "accept-encoding": "gzip, deflate, br, zstd" },
+          }),
+          () => new Response(body, { headers: { "content-type": "text/html", etag: '"z1"' } }),
+        );
+        expect(buffered.headers.get("content-encoding")).toBe("zstd");
+        expect(buffered.headers.get("content-length")).toBeNull();
+        expect(buffered.headers.get("vary")).toBe("Accept-Encoding");
+        expect(buffered.headers.get("etag")).toBe('W/"z1"');
+        expect(zstdDecompressSync(Buffer.from(await buffered.arrayBuffer())).toString()).toBe(body);
+
+        // 2. Quality preference: br;q=0.9 beats zstd;q=0.5, and zstd;q=0 falls back to br.
+        const preferBr = await manager.runRuntimeRequest(
+          new Request("https://farm.test/", {
+            headers: { "accept-encoding": "zstd;q=0.5, br;q=0.9" },
+          }),
+          () => new Response(body, { headers: { "content-type": "text/plain" } }),
+        );
+        expect(preferBr.headers.get("content-encoding")).toBe("br");
+
+        const disableZstd = await manager.runRuntimeRequest(
+          new Request("https://farm.test/", {
+            headers: { "accept-encoding": "zstd;q=0, br;q=0.8" },
+          }),
+          () => new Response(body, { headers: { "content-type": "text/plain" } }),
+        );
+        expect(disableZstd.headers.get("content-encoding")).toBe("br");
+
+        // 3. Streaming response flushes each chunk with ZSTD_e_flush before stream closes.
+        let closeStream!: () => void;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("first-zstd-chunk\n"));
+            closeStream = () => {
+              controller.enqueue(new TextEncoder().encode("second-zstd-chunk\n"));
+              controller.close();
+            };
+          },
+        });
+        const streamed = await manager.runRuntimeRequest(
+          new Request("https://farm.test/", { headers: { "accept-encoding": "zstd" } }),
+          () => new Response(stream, { headers: { "content-type": "text/html" } }),
+        );
+        expect(streamed.headers.get("content-encoding")).toBe("zstd");
+        const reader = streamed.body!.getReader();
+        const firstChunk = await reader.read();
+        expect(firstChunk.done).toBe(false);
+        expect(firstChunk.value!.byteLength).toBeGreaterThan(0);
+
+        closeStream();
+        const chunks: Buffer[] = [Buffer.from(firstChunk.value!)];
+        for (;;) {
+          const next = await reader.read();
+          if (next.done) break;
+          chunks.push(Buffer.from(next.value));
+        }
+        expect(zstdDecompressSync(Buffer.concat(chunks)).toString()).toBe(
+          "first-zstd-chunk\nsecond-zstd-chunk\n",
+        );
+
+        // 4. Threshold: under 1024 bytes stays identity even with Accept-Encoding: zstd.
+        const tiny = "a".repeat(1023);
+        const tinyRes = await manager.runRuntimeRequest(
+          new Request("https://farm.test/", { headers: { "accept-encoding": "zstd" } }),
+          () => new Response(tiny, { headers: { "content-type": "text/plain" } }),
+        );
+        expect(tinyRes.headers.get("content-encoding")).toBeNull();
+        expect(tinyRes.headers.get("vary")).toBe("Accept-Encoding");
+        expect(await tinyRes.text()).toBe(tiny);
+      },
+    );
   });
 });

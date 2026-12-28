@@ -39,22 +39,25 @@ export function getImageProps(input: ImageProps): ImagePropsResult {
   return { props: attributes as ImgHTMLAttributes<HTMLImageElement> };
 }
 
-export const Image = forwardRef<HTMLImageElement, ImageProps>(function Image(input, ref) {
-  const { props } = getImageProps(input);
+export const Image = /* @__PURE__ */ (() => {
+  const ImageWithRef = forwardRef<HTMLImageElement, ImageProps>(function Image(input, ref) {
+    const { props } = getImageProps(input);
 
-  if (input.preload && typeof (ReactDOM as any).preload === "function") {
-    (ReactDOM as any).preload(props.src as string, {
-      as: "image",
-      imageSrcSet: props.srcSet,
-      imageSizes: props.sizes,
-      fetchPriority: "high",
-    });
-  }
+    if (input.preload && typeof (ReactDOM as any).preload === "function") {
+      (ReactDOM as any).preload(props.src as string, {
+        as: "image",
+        imageSrcSet: props.srcSet,
+        imageSizes: props.sizes,
+        fetchPriority: "high",
+      });
+    }
 
-  return <img {...props} ref={ref} />;
-});
+    return <img {...props} ref={ref} />;
+  });
 
-Image.displayName = "Image";
+  ImageWithRef.displayName = "Image";
+  return ImageWithRef;
+})();
 
 export default Image;
 

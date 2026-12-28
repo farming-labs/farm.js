@@ -51,6 +51,7 @@
 
 import { readFileSync } from "fs";
 import { readFile } from "fs/promises";
+import { matchFarmRoute } from "./router";
 import { isFarmMarkdownPageFile } from "./app-markdown-runtime";
 import { hasActiveFarmSourceSnapshot, readFarmSnapshotSource } from "./utils/source-snapshot";
 import {
@@ -104,6 +105,16 @@ const ROUTE_PROP_LABELS = new Map<string, string>([
   ["context", "request context"],
 ]);
 
+const REQUEST_API_CANDIDATE_PATTERN = new RegExp(
+  `\\b(?:${[...REQUEST_API_LABELS.keys()].join("|")})\\b`,
+);
+const ROUTE_PROP_CANDIDATE_PATTERN = new RegExp(
+  `\\b(?:${[...ROUTE_PROP_LABELS.keys()].join("|")})\\b`,
+);
+const REQUEST_BOUND_CANDIDATE_PATTERN = new RegExp(
+  `\\b(?:${[...REQUEST_API_LABELS.keys(), ...ROUTE_PROP_LABELS.keys()].join("|")})\\b`,
+);
+
 /**
  * Resolve route rendering from Farm exports, Next-compatible exports, and
  * top-of-file directives such as `"use ssg";` or `"use ssg; 60";`.
@@ -153,6 +164,31 @@ export async function resolveRouteRenderingConfigFromFile(
       ? preloadedSource
       : await readFile(filePath, "utf8").catch(() => undefined);
   return resolveRouteRenderingConfig(mod, source, options);
+}
+
+/**
+ * `resolveRouteRenderingConfigFromFile` for a long-lived dev renderer, remembered per loaded
+ * route module. An edit to the page or anything it imports makes Vite evaluate a new module
+ * object, which misses the cache and reads the file again.
+ */
+export function createRouteRenderingConfigResolver() {
+  const cache = new WeakMap<object, Map<string, RouteRenderingConfig>>();
+  return async (
+    mod: RouteModule | null | undefined,
+    filePath: string,
+    options?: RouteRenderingOptions,
+  ): Promise<RouteRenderingConfig> => {
+    const key = `${filePath}\0${options?.experimentalPPR === true ? "1" : "0"}`;
+    const byModule = mod && typeof mod === "object" ? cache.get(mod) : undefined;
+    const cached = byModule?.get(key);
+    if (cached) return cached;
+    const resolved = await resolveRouteRenderingConfigFromFile(mod, filePath, options);
+    if (mod && typeof mod === "object") {
+      if (byModule) byModule.set(key, resolved);
+      else cache.set(mod, new Map([[key, resolved]]));
+    }
+    return resolved;
+  };
 }
 
 /**
@@ -206,48 +242,56 @@ export function analyzeStaticRouteCandidate(
 }
 
 export function findRequestBoundSourceBlockers(source: string): string[] {
+  if (!REQUEST_BOUND_CANDIDATE_PATTERN.test(source)) {
+    return [];
+  }
+
   const blockers = new Set<string>();
   const code = stripCommentsAndLiteralContents(source);
 
-  const sourceWithoutComments = stripComments(source);
-  for (const binding of readRequestApiImportBindings(sourceWithoutComments)) {
-    if (new RegExp(`\\b${escapeRegExp(binding.local)}\\s*(?:\\?\\.\\s*)?\\(`).test(code)) {
-      blockers.add(`the route reads ${binding.label}`);
-    }
-  }
-
-  for (const namespace of readNamespaceImportBindings(sourceWithoutComments)) {
-    for (const [name, label] of REQUEST_API_LABELS) {
-      if (
-        new RegExp(
-          `\\b${escapeRegExp(namespace)}\\s*(?:\\?\\.\\s*|\\.\\s*)${name}\\s*(?:\\?\\.\\s*)?\\(`,
-        ).test(code)
-      ) {
-        blockers.add(`the route reads ${label}`);
-      }
-    }
-  }
-
-  const params = readDefaultRouteParameters(code);
-  if (params) {
-    for (const [name, label] of ROUTE_PROP_LABELS) {
-      if (new RegExp(`\\b${name}\\b`).test(params)) {
-        blockers.add(`the route reads ${label}`);
+  if (REQUEST_API_CANDIDATE_PATTERN.test(code) && /\bimport\b/.test(source)) {
+    const importClauses = readStaticImportClauses(stripComments(source));
+    for (const binding of readRequestApiImportBindings(importClauses)) {
+      if (new RegExp(`\\b${escapeRegExp(binding.local)}\\s*(?:\\?\\.\\s*)?\\(`).test(code)) {
+        blockers.add(`the route reads ${binding.label}`);
       }
     }
 
-    const propsName = params.match(/^\s*([A-Za-z_$][\w$]*)\s*(?::|,|$)/)?.[1];
-    if (propsName) {
-      for (const [name, label] of ROUTE_PROP_LABELS) {
-        if (new RegExp(`\\b${escapeRegExp(propsName)}\\s*\\.\\s*${name}\\b`).test(code)) {
-          blockers.add(`the route reads ${label}`);
-        }
+    for (const namespace of readNamespaceImportBindings(importClauses)) {
+      for (const [name, label] of REQUEST_API_LABELS) {
         if (
-          new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=\\s*${escapeRegExp(propsName)}\\b`).test(
-            code,
-          )
+          new RegExp(
+            `\\b${escapeRegExp(namespace)}\\s*(?:\\?\\.\\s*|\\.\\s*)${name}\\s*(?:\\?\\.\\s*)?\\(`,
+          ).test(code)
         ) {
           blockers.add(`the route reads ${label}`);
+        }
+      }
+    }
+  }
+
+  if (ROUTE_PROP_CANDIDATE_PATTERN.test(code)) {
+    const params = readDefaultRouteParameters(code);
+    if (params) {
+      for (const [name, label] of ROUTE_PROP_LABELS) {
+        if (new RegExp(`\\b${name}\\b`).test(params)) {
+          blockers.add(`the route reads ${label}`);
+        }
+      }
+
+      const propsName = params.match(/^\s*([A-Za-z_$][\w$]*)\s*(?::|,|$)/)?.[1];
+      if (propsName) {
+        for (const [name, label] of ROUTE_PROP_LABELS) {
+          if (new RegExp(`\\b${escapeRegExp(propsName)}\\s*\\.\\s*${name}\\b`).test(code)) {
+            blockers.add(`the route reads ${label}`);
+          }
+          if (
+            new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=\\s*${escapeRegExp(propsName)}\\b`).test(
+              code,
+            )
+          ) {
+            blockers.add(`the route reads ${label}`);
+          }
         }
       }
     }
@@ -256,9 +300,11 @@ export function findRequestBoundSourceBlockers(source: string): string[] {
   return [...blockers];
 }
 
-function readRequestApiImportBindings(source: string): Array<{ local: string; label: string }> {
+function readRequestApiImportBindings(
+  importClauses: readonly string[],
+): Array<{ local: string; label: string }> {
   const bindings: Array<{ local: string; label: string }> = [];
-  for (const clause of readStaticImportClauses(source)) {
+  for (const clause of importClauses) {
     const namedGroup = clause.match(/\{([\s\S]*?)\}/)?.[1];
     for (const rawSpecifier of (namedGroup ?? "").split(",")) {
       const specifier = rawSpecifier.trim().replace(/^type\s+/, "");
@@ -278,8 +324,8 @@ function readRequestApiImportBindings(source: string): Array<{ local: string; la
   return bindings;
 }
 
-function readNamespaceImportBindings(source: string): string[] {
-  return readStaticImportClauses(source)
+function readNamespaceImportBindings(importClauses: readonly string[]): string[] {
+  return importClauses
     .map((clause) => clause.match(/\*\s*as\s*([A-Za-z_$][\w$]*)/)?.[1])
     .filter((binding): binding is string => Boolean(binding));
 }
@@ -638,11 +684,12 @@ export async function collectSSGPages(
      */
     docsAdapterRoutes?: { owns: (routePath: string) => boolean; prerender: boolean };
     /**
-     * experimental.staticPages: also list the pages that set no rendering mode and pass
-     * {@link analyzeStaticRouteCandidate}, one entry per URL. The build renders each once and
-     * writes only those whose render read no request state. They take the hint's place.
+     * Also list the pages that set no rendering mode and pass {@link analyzeStaticRouteCandidate},
+     * one entry per URL: all of them (experimental.staticPages), or those a route rule prerenders.
+     * The build renders each once and writes only those whose render read no request state. They
+     * take the hint's place.
      */
-    staticCandidates?: boolean;
+    staticCandidates?: boolean | PrerenderRuleSelection;
     /** Optional cached source reader to avoid re-reading route files from disk. */
     readSource?: (filePath: string) => Promise<string | undefined>;
   } = {},
@@ -678,15 +725,21 @@ export async function collectSSGPages(
         continue;
       }
       const configuredRendering = resolveConfiguredRouteRenderingConfig(mod, source);
-      const rendering = resolveRouteRenderingConfig(mod, source);
-
-      if (configuredRendering.ssg && !rendering.ssg && source) {
+      let rendering = configuredRendering;
+      if (configuredRendering.ssg && source) {
         const blockers = findRequestBoundSourceBlockers(source);
-        console.warn(
-          `[Farm.js] Static rendering disabled for "${route.path}" because ${blockers.join(
-            " and ",
-          )}. Farm will render this route on each request instead.`,
-        );
+        if (blockers.length > 0) {
+          rendering = {
+            ...configuredRendering,
+            ssg: false,
+            revalidate: undefined,
+          };
+          console.warn(
+            `[Farm.js] Static rendering disabled for "${route.path}" because ${blockers.join(
+              " and ",
+            )}. Farm will render this route on each request instead.`,
+          );
+        }
       }
 
       // Check if page is marked for SSG
@@ -733,12 +786,19 @@ export async function collectSSGPages(
         if (
           options.staticCandidates &&
           !options.docsAdapterRoutes?.owns(route.path) &&
+          ruleMayPrerenderRoute(options.staticCandidates, route.path) &&
           analyzeStaticRouteCandidate(mod, source, {
             isDynamic: route.isDynamic,
             dynamicAutoIsUnset: true,
           }).candidate
         ) {
-          staticCandidates.push(...(await listStaticCandidatePages(route, mod)));
+          const pages = await listStaticCandidatePages(route, mod);
+          const { staticCandidates: selection } = options;
+          staticCandidates.push(
+            ...(selection === true
+              ? pages
+              : pages.filter((page) => selection.includes(page.urlPath))),
+          );
         } else if (
           options.suggestStaticRendering !== false &&
           analyzeStaticRouteCandidate(mod, source, { isDynamic: route.isDynamic }).candidate
@@ -789,6 +849,22 @@ export async function collectSSGPages(
  * list that fails keeps the route server-handled with a warning instead of failing the build: the
  * page asked for nothing.
  */
+/** The pages route rules prerender, for a build that doesn't try every page. */
+export interface PrerenderRuleSelection {
+  /** Whether the rules for this page path prerender it. */
+  includes: (urlPath: string) => boolean;
+  /** The rules' own paths that name a single page. */
+  paths: readonly string[];
+}
+
+function ruleMayPrerenderRoute(
+  selection: true | PrerenderRuleSelection,
+  routePath: string,
+): boolean {
+  if (selection === true || selection.includes(routePath)) return true;
+  return selection.paths.some((pathname) => matchFarmRoute(routePath, pathname) !== null);
+}
+
 async function listStaticCandidatePages(
   route: { path: string; filePath: string; isDynamic?: boolean },
   mod: RouteModule,
@@ -805,7 +881,7 @@ async function listStaticCandidatePages(
     }));
   } catch (error) {
     console.warn(
-      `[Farm.js] experimental.staticPages: keeping "${route.path}" server-handled because ` +
+      `[Farm.js] Keeping "${route.path}" server-handled because ` +
         `listing its params failed: ${error instanceof Error ? error.message : String(error)}`,
     );
     return [];

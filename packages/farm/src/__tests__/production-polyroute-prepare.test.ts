@@ -96,6 +96,7 @@ describe("Polyroute routes in a production server", () => {
         "api/rust/route.rs": polyrouteModule(""),
         "api/go/route.go": polyrouteModule('throw new Error("no memory left");'),
         "api/python/route.py": polyrouteModule(""),
+        "api/blood/route.blood": polyrouteModule(""),
         // A Polyroute release from before prepare().
         "api/older/route.rs": polyrouteModule(null),
       },
@@ -113,6 +114,7 @@ describe("Polyroute routes in a production server", () => {
       };
       await expect(read("/api/rust")).resolves.toEqual({ prepared: 1 });
       await expect(read("/api/python")).resolves.toEqual({ prepared: 1 });
+      await expect(read("/api/blood")).resolves.toEqual({ prepared: 1 });
       // A failed prepare() doesn't stop the server. The route starts on its first request.
       await expect(read("/api/go")).resolves.toEqual({ prepared: 1 });
       expect(server.output()).toContain(

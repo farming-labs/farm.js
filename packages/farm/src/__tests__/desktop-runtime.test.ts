@@ -493,7 +493,11 @@ async function outputManifest(dir: string): Promise<Record<string, string>> {
     // Nitro stamps the build time into nitro.json, and file mtimes into the built server's
     // public asset table, whose order also follows the file system. Neither is app code. The
     // built server sits beside the compile-cache launcher that `node-server` makes `index.mjs`.
-    if (relative === "nitro.json") {
+    // V8 writes different bytes for the same code from run to run, so the code cache the build
+    // writes beside it counts by name: the same modules, cached.
+    if (relative.startsWith(path.join("server", ".compile-cache") + path.sep)) {
+      contents = Buffer.alloc(0);
+    } else if (relative === "nitro.json") {
       contents = Buffer.from(contents.toString("utf8").replace(/"date": "[^"]+"/, '"date": ""'));
     } else if (
       relative === path.join("server", "farm-server.mjs") ||
@@ -607,7 +611,9 @@ export function GET() { return Response.json({ platform: platform() }); }`,
       );
       expect(added.length).toBeGreaterThan(0);
       for (const file of added) {
-        expect(mobileFiles.has(file.replace(/\.(?:gz|br)$/, "")), file).toBe(true);
+        const source = file.replace(/\.(?:gz|br|zst)$/, "");
+        expect(mobileFiles.has(source), file).toBe(true);
+        expect(withMobile[source], file).toBeDefined();
       }
       expect(await serverFilesContaining(serverDir, manifest.entry)).not.toEqual([]);
       expect(await serverFilesContaining(serverDir, "createFarmMobileSessionPlugin")).not.toEqual(

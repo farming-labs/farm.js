@@ -45,6 +45,10 @@ With no other options, Farm:
 - uses `.farm/auth.sqlite` in development and updates its schema on first use;
 - uses Postgres through `DATABASE_URL` in production.
 
+`DATABASE_URL` counts only as a `postgres://` or `postgresql://` URL. Another scheme, such as
+Prisma's `file:./dev.db`, is ignored in development with a log line, keeping the local SQLite file,
+and is an error in production. `database.url` gives auth its own Postgres connection string.
+
 ## Server helpers
 
 Read the current session or user in a Server Component, server function, middleware, or route
@@ -63,6 +67,10 @@ response with the code `FARM_AUTH_REQUIRED`:
 ```ts
 const user = await auth.user({ required: true });
 ```
+
+The helpers read the session without extending it, because extending it sends a new cookie and a
+helper has no response to put it on. The auth route extends sessions: once per `session.updateAge`,
+the client's next `useAuth` or `getSession` read moves the expiry forward and refreshes the cookie.
 
 Both helpers also accept an explicit `request`, as in this route middleware:
 
@@ -116,22 +124,25 @@ do not run in the browser.
 
 ## Options
 
-| Option                                      | Default             | Notes                                       |
-| ------------------------------------------- | ------------------- | ------------------------------------------- |
-| `enabled`                                   | `true`              | Set `false` to disable without removing it. |
-| `appName`                                   | `"Farm app"`        | Name used in auth metadata and emails.      |
-| `basePath`                                  | `"/api/auth"`       | Route prefix. Must be a plain pathname.     |
-| `emailAndPassword`                          | enabled             | Set `false` to disable.                     |
-| `emailAndPassword.requireEmailVerification` | `false`             |                                             |
-| `emailAndPassword.minPasswordLength`        | `8`                 |                                             |
-| `emailAndPassword.maxPasswordLength`        | `128`               |                                             |
-| `session.expiresIn`                         | `604800`            | Session lifetime in seconds.                |
-| `session.updateAge`                         | `86400`             | Refresh interval in seconds.                |
-| `database.url`                              | `DATABASE_URL`      | Postgres connection string.                 |
-| `database.path`                             | `.farm/auth.sqlite` | Local SQLite file.                          |
-| `database.migrateInDevelopment`             | `true`              | Update the local schema on first use.       |
+| Option                               | Default             | Notes                                       |
+| ------------------------------------ | ------------------- | ------------------------------------------- |
+| `enabled`                            | `true`              | Set `false` to disable without removing it. |
+| `appName`                            | `"Farm app"`        | Name used in auth metadata and emails.      |
+| `basePath`                           | `"/api/auth"`       | Route prefix. Must be a plain pathname.     |
+| `emailAndPassword`                   | enabled             | Set `false` to disable.                     |
+| `emailAndPassword.minPasswordLength` | `8`                 |                                             |
+| `emailAndPassword.maxPasswordLength` | `128`               |                                             |
+| `session.expiresIn`                  | `604800`            | Session lifetime in seconds.                |
+| `session.updateAge`                  | `86400`             | Refresh interval in seconds.                |
+| `database.url`                       | `DATABASE_URL`      | Postgres connection string.                 |
+| `database.path`                      | `.farm/auth.sqlite` | Local SQLite file.                          |
+| `database.migrateInDevelopment`      | `true`              | Update the local schema on first use.       |
 
 `auth: { enabled: true }` is equivalent to `auth: true`.
+
+Farm.js Auth sends no email, so it cannot require verified email addresses:
+`emailAndPassword.requireEmailVerification: true` is a configuration error. Use
+`@farm.js/better-auth` with Better Auth's `emailVerification.sendVerificationEmail` to verify them.
 
 ## Environment and deployment
 

@@ -70,6 +70,18 @@ const FARM_ONLY_KEYS = [
   "transformPage",
 ];
 
+/**
+ * Whether `plugin` declares `key`, read from its property descriptors so getters never run. A data
+ * property set to `undefined` (such as `transformPage: options.transformPage`) is not a declaration.
+ */
+function declaresHook(plugin: object, key: string): boolean {
+  for (let target: object | null = plugin; target; target = Object.getPrototypeOf(target)) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    if (descriptor) return "get" in descriptor || descriptor.value !== undefined;
+  }
+  return false;
+}
+
 function isVitePlugin(plugin: object): boolean {
   return (
     VITE_ONLY_KEYS.some((key) => key in plugin) && !FARM_ONLY_KEYS.some((key) => key in plugin)
@@ -115,6 +127,11 @@ export function normalizeFarmUserPlugins(
             : inspect(enforce, { customInspect: false });
         logger.warn(
           `[Farm.js] ${path} (${JSON.stringify(plugin.name)}) enforce ${value} is not "pre" or "post"; it runs in normal order.`,
+        );
+      }
+      if (declaresHook(plugin, "transformPage")) {
+        logger.warn(
+          `[Farm.js] ${path} (${JSON.stringify(plugin.name)}) declares the deprecated \`transformPage\` hook, which Farm.js does not call when rendering pages. Use \`render.before\` to read request metadata before a page renders, or \`render.html\` to transform the rendered HTML; neither replaces the page component.`,
         );
       }
       result.push(plugin);

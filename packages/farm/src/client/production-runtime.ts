@@ -6,24 +6,34 @@ export {
   scheduleFarmIslandHydration,
   watchFarmIslandTriggers,
 } from "./island-runtime";
+export { loadFarmTraversedPage } from "./early-traversal";
 export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
 export { createFarmSearchParams, searchParamsToObject } from "../search-params";
-export { setFarmTrailingSlashPreference } from "../trailing-slash";
+export { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
 export { getHashTargetElement } from "./hash-target";
-export { installFarmLinkPrefetch } from "./link-prefetch";
-export { readFarmLinkNavigateOptions, targetsCurrentContext } from "./link-navigation";
-export { rememberFarmLinkLocale } from "../i18n/client-state";
+export { getFarmPrefetchHref } from "./link-prefetch-href";
+export { installFarmLinkPrefetch, prefetchFarmLink } from "./link-prefetch";
+export {
+  getFarmRoutedHref,
+  readFarmLinkNavigateOptions,
+  targetsCurrentContext,
+} from "./link-navigation";
+export { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
+export { _hydrateFarmTheme, readFarmDocumentTheme } from "../theme/navigation";
 export { createFarmMetadataHeadReconciler, reconcileFarmDocumentHead } from "./document-head";
 export {
   isFarmBlockedNavigationURL,
+  isFarmCurrentPage,
   isFarmExternalNavigationURL,
-  isFarmSameDocumentFragment,
 } from "./navigation-url";
 export { getFarmIslandValueHeaders, keepFarmIslandValues } from "./island-value-protocol";
 export { createClientCancellation } from "../client-cancellation";
 export { applyFarmCacheInvalidations } from "../cache-invalidation";
-export { runFarmNavigationDelegates } from "./navigation-delegate";
+export { notifyRouterHistoryChange } from "./history-sync";
+export { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 export { createFarmRouteAnnouncer } from "./route-announcer";
+export { installFarmRscRouter } from "./rsc-router";
+export { createFarmScrollMemory, scrollToFarmPageStart } from "./scroll-memory";
 export { farmMobileShellClient } from "../mobile/client";

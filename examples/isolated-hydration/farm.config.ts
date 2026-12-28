@@ -4,6 +4,7 @@ export default defineConfig({
   experimental: {
     isolatedClientHydration: "enabled",
   },
+  theme: { default: "light" },
   vite: {
     server: {
       port: 3010,

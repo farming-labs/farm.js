@@ -10,12 +10,12 @@ interface SiteHeaderProps {
 export function SiteHeader({ user }: SiteHeaderProps) {
   return (
     <header className="site-header">
-      <a className="brand" href="/" aria-label="FARMJS Auth Starter home">
+      <a className="brand" href="/" aria-label="Farm.js Auth Starter home">
         <span className="brand-mark" aria-hidden="true">
           F
         </span>
         <span>
-          <strong>FARMJS</strong>
+          <strong>Farm.js</strong>
           <small>Auth Starter</small>
         </span>
       </a>

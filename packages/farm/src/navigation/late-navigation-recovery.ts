@@ -1,6 +1,6 @@
 /**
- * Document tails for a redirect() or notFound() thrown after a streamed
- * response already sent its 200 shell. The status can no longer change, so
+ * Document tails for a redirect() or notFound(), or in development an error,
+ * thrown after a streamed response already sent its 200 shell. The status can no longer change, so
  * the document recovers in the browser, as Next.js does: a redirect replaces
  * the location, and notFound() swaps the page for the not-found UI, marks
  * the document noindex so crawlers do not index the missing page, and tells
@@ -44,6 +44,23 @@ export function createLateRedirectRecovery(url: string, nonce?: string): string 
 
 /** `content` is the rendered not-found markup (the app's not-found page or the built-in one). */
 export function createLateNotFoundRecovery(content: string, nonce?: string): string {
+  return replaceLatePage(
+    content,
+    `var m=document.createElement("meta");m.name="robots";m.content="noindex";` +
+      `document.head.appendChild(m);`,
+    nonce,
+  );
+}
+
+/**
+ * `farm dev` streams a page below its `loading.tsx`, which production doesn't: `content` is the
+ * rendered error page of one that failed after the loading state was sent.
+ */
+export function createLateErrorRecovery(content: string, nonce?: string): string {
+  return replaceLatePage(content, "", nonce);
+}
+
+function replaceLatePage(content: string, script: string, nonce?: string): string {
   // Only the recovery script is Farm's: `content` keeps whatever nonces the
   // response filter allows, so an injected script in it never gets one.
   return (
@@ -54,8 +71,7 @@ export function createLateNotFoundRecovery(content: string, nonce?: string): str
         `if(t&&p){p.replaceChildren(t.content.cloneNode(true));}if(t)t.remove();` +
         // Client startup reads this and never hydrates the page that threw.
         `document.documentElement.dataset.farmLateNotFound="true";` +
-        `var m=document.createElement("meta");m.name="robots";m.content="noindex";` +
-        `document.head.appendChild(m);})();</script>`,
+        `${script}})();</script>`,
       nonce,
     )
   );

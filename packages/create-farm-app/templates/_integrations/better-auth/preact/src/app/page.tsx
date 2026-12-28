@@ -7,7 +7,7 @@ export default function HomePage() {
         <div className="hero-copy">
           <div className="eyebrow-row">
             <span>00</span>
-            <span>FARMJS / Preact + Better Auth</span>
+            <span>Farm.js / Preact + Better Auth</span>
           </div>
 
           <h1>

@@ -42,6 +42,13 @@ export default function RootLayout({ children }: LayoutProps) {
 A React page can use `useId()` under a server-only layout. For example, a label's
 `htmlFor` and its input's `id` keep the same value when the page becomes interactive.
 
+## Sizing a page
+
+Farm.js uses `display: contents` on the page boundary. A page with `height: 100%` can
+fill the space its layout gives it. In a flex or grid layout, each top-level element
+returned by the page participates in that layout. To keep several elements in one
+grid cell or scroll them together, wrap them in a container in your page.
+
 ## Nested layouts
 
 A layout file wraps every page below its folder. Use this for dashboards, docs, account settings, or any area with shared navigation and chrome.
@@ -91,9 +98,18 @@ Client navigation keeps every layout the two pages share. Moving from `/sign-in`
 the `(auth)` layout mounted, so state in a `"use client"` group layout survives the navigation.
 Moving from `/sign-in` to a page in another group swaps the group layout and keeps the root layout.
 
+A layout under a dynamic folder belongs to its params. With `teams/[id]/layout.tsx`, moving from
+`/teams/1` to `/teams/1/members` keeps the layout, and moving to `/teams/2` renders it for the new
+team. A page beside a dynamic folder is not in it: `teams/[id]/[tab]/layout.tsx` does not wrap
+`teams/[id]/members/page.tsx`. The same goes for that folder's `loading.tsx` and `error.tsx`.
+
 A URL that matches no page belongs to no group, so the not-found page renders with the ungrouped
 layouts only (the root layout, when there is one). An app can skip the top-level `layout.tsx` and
 give each group its own layout instead.
+
+When a layout below the root renders the `<html>` document, such as a group's layout or
+`[lang]/layout.tsx`, a link to a page with another document loads that page instead of swapping it
+in. Links between pages of the same document stay client navigations.
 
 ## Route boundaries
 
@@ -129,7 +145,7 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
   return (
     <section>
       <h2>Dashboard failed to load</h2>
-      <p>{error.message}</p>
+      {process.env.NODE_ENV !== "production" && <p>{error.message}</p>}
       <button onClick={reset}>Try again</button>
     </section>
   );

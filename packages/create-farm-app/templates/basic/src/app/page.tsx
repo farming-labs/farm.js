@@ -10,7 +10,7 @@ export default function HomePage() {
         <div className="hero-copy">
           <div className="eyebrow-row">
             <span>00</span>
-            <span>FARMJS / Basic starter</span>
+            <span>Farm.js / Basic starter</span>
           </div>
 
           <h1>

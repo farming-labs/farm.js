@@ -1,9 +1,9 @@
-# FARMJS Auth Starter
+# Farm.js Auth Starter
 
-A standalone email/password authentication starter using FARMJS built-in authentication and
+A standalone email/password authentication starter using Farm.js built-in authentication and
 React.
 
-This project was generated from the FARMJS Auth template included with `@farm.js/create-app`.
+This project was generated from the Farm.js Auth template included with `@farm.js/create-app`.
 
 ## Included
 
@@ -26,7 +26,7 @@ pnpm dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000), create an account, and continue to the
-protected dashboard. Local development needs no database or auth environment variables; FARMJS Auth
+protected dashboard. Local development needs no database or auth environment variables; Farm.js Auth
 creates and migrates `.farm/auth.sqlite` and generates a random secret in `.farm/auth-secret` when auth
 is first used.
 
@@ -42,7 +42,7 @@ is first used.
 - [`src/app/dashboard/page.tsx`](./src/app/dashboard/page.tsx) uses the built-in `useAuth` React
   hook to render the current account and session.
 
-FARMJS owns the auth action routes, so the starter does not need an app-local Better Auth instance,
+Farm.js owns the auth action routes, so the starter does not need an app-local Better Auth instance,
 client factory, database pool, or catch-all API route:
 
 ```text

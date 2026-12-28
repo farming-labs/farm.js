@@ -99,7 +99,7 @@ describe("RSC client navigation and same-document fragment links", () => {
     handleClick(event);
 
     expect(event.preventDefault).toHaveBeenCalled();
-    expect(nav).toHaveBeenCalledWith("https://app.test/guide#intro", "push");
+    expect(nav).toHaveBeenCalledWith("https://app.test/guide#intro", "push", { scroll: true });
   });
 
   it.each(["_self", ""])(

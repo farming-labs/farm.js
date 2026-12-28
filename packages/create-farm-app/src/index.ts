@@ -59,7 +59,7 @@ const templateDetails: Record<string, TemplateDetails> = {
     title: "Auth starter",
     description: "Farm.js-native auth with local SQLite, secure sessions, and protected routes",
     instructions: [
-      "FARMJS Auth uses local SQLite automatically and generates a random .farm/auth-secret; no auth environment variables are needed locally.",
+      "Farm.js Auth uses local SQLite automatically and generates a random .farm/auth-secret; no auth environment variables are needed locally.",
       "For production, set FARM_AUTH_URL, FARM_AUTH_SECRET, and DATABASE_URL, then run the auth:migrate script.",
     ],
   },
@@ -89,7 +89,7 @@ const templateDetails: Record<string, TemplateDetails> = {
   }),
   authjs: integrationTemplate({
     title: "Auth.js starter",
-    description: "Auth.js with GitHub OAuth and Farm-owned route mounting",
+    description: "Auth.js with GitHub OAuth and Farm.js-owned route mounting",
     provider: "authjs",
     label: "Auth.js",
     route: "/integrations/authjs",
@@ -307,7 +307,7 @@ export async function createApp(projectName?: string, options: CreateAppOptions 
         {
           title: "React",
           value: "react",
-          description: "The default FARMJS renderer",
+          description: "The default Farm.js renderer",
         },
         {
           title: "Preact",
@@ -368,7 +368,7 @@ export async function createApp(projectName?: string, options: CreateAppOptions 
     }
   }
 
-  logger.info(`Creating FARMJS app in ${projectPath}`);
+  logger.info(`Creating Farm.js app in ${projectPath}`);
 
   await fs.mkdir(projectPath, { recursive: true });
 
@@ -660,7 +660,7 @@ export default function HomePage() {
         <div className="hero-copy">
           <div className="eyebrow-row">
             <span>00</span>
-            <span>FARMJS / ${integration.label} starter</span>
+            <span>Farm.js / ${integration.label} starter</span>
           </div>
 
           <h1>
@@ -697,7 +697,7 @@ async function writeIntegrationReadme(
     integration.provider === "ai"
       ? "The AI route lives in `src/app/api/chat/route.ts` and its local UI lives under `src/components/farm`. Every request spends your AI credits, so the route answers only in development until its `authorize` checks a signed-in user."
       : "The provider wiring lives in `src/lib/integrations` and is registered from `farm.config.ts`.";
-  const source = `# FARMJS ${integration.label} Starter
+  const source = `# Farm.js ${integration.label} Starter
 
 ## Getting started
 

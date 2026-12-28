@@ -30,11 +30,10 @@ const READY_TIMEOUT_MS = 30_000;
 /**
  * Start a built `node-server`, `bun`, or `deno-server` output and resolve once it listens.
  *
- * The production entry cannot bind port 0 (it treats `PORT=0` as unset and falls back to
- * 3000), so the port has to be picked first and is free for a moment before the child
- * binds it. Another test file running in parallel can take it in that moment, for example
- * a mock upstream that calls `listen(0)`. Polling the port with `fetch` then reaches that
- * other server and the test reads its responses as the app's.
+ * The helper picks the port before the child starts, so the port is free for a moment
+ * before the child binds it. Another test file running in parallel can take it in that
+ * moment, for example a mock upstream that calls `listen(0)`. Polling the port with `fetch`
+ * then reaches that other server and the test reads its responses as the app's.
  *
  * Readiness is therefore the server's own line for the exact port, which it prints only
  * after its own listen succeeded: the production entry's `Listening on`, the `Listening on:`

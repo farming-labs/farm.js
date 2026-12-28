@@ -1,10 +1,34 @@
 import type { FarmViewTransitionMode } from "./spa-router";
 
-/** An absent or empty anchor target inherits the document's first base target. */
-export function targetsCurrentContext(anchor: HTMLAnchorElement): boolean {
-  const target =
-    anchor.target || anchor.ownerDocument.querySelector<HTMLBaseElement>("base[target]")?.target;
+export function hasAbsoluteNavigationHref(href: string): boolean {
+  return href.startsWith("//") || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
+}
+
+/** A fragment alone never needs page data, even before the router has loaded. */
+export function getFarmLinkHref(anchor: HTMLAnchorElement, baseTarget?: string): string | null {
+  const href = anchor.getAttribute("href");
+  if (!href || href.startsWith("#") || hasAbsoluteNavigationHref(href)) return null;
+  return targetsCurrentContext(anchor, baseTarget) ? href : null;
+}
+
+/** Warm the route table and router only for anchors the production click handler takes. */
+export function getFarmRoutedHref(anchor: HTMLAnchorElement | null): string | null {
+  const href = anchor && getFarmLinkHref(anchor);
+  return href && document.documentElement.dataset.farmDocsRuntime !== "true" ? href : null;
+}
+
+/** Downloads stay in the browser. An absent or empty target inherits the first base target. */
+export function targetsCurrentContext(anchor: HTMLAnchorElement, baseTarget?: string): boolean {
+  if (anchor.hasAttribute("download")) return false;
+  const target = anchor.target || (baseTarget ?? readBaseTarget(anchor.ownerDocument));
   return !target || target === "_self";
+}
+
+export function readBaseTarget(doc: Document): string {
+  for (const base of doc.getElementsByTagName("base")) {
+    if (base.hasAttribute("target")) return base.target;
+  }
+  return "";
 }
 
 /** The navigation options `Link` writes into its anchor. */

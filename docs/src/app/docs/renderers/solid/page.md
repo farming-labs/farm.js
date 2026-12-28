@@ -1,13 +1,13 @@
 ---
 title: "Solid Renderer"
-description: "Use Solid components, signals, SSR, and hydration with FARMJS routing and renderer-neutral server primitives."
+description: "Use Solid components, signals, SSR, and hydration with Farm.js routing and renderer-neutral server primitives."
 section: "Core"
 ---
 
 # Solid Renderer
 
 `@farm.js/solid` connects Solid component compilation, server rendering, and browser hydration to
-the FARMJS renderer contract. React remains the default unless the application selects Solid.
+the Farm.js renderer contract. React remains the default unless the application selects Solid.
 
 ## Create an app
 
@@ -39,7 +39,7 @@ import type { LayoutProps, Metadata } from "@farm.js/core";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FARMJS with Solid",
+  title: "Farm.js with Solid",
 };
 
 export default function RootLayout(props: LayoutProps) {
@@ -60,10 +60,10 @@ export function Counter() {
 }
 ```
 
-FARMJS streams the route through Solid's native SSR runtime and hydrates the Solid boundary in the
+Farm.js streams the route through Solid's native SSR runtime and hydrates the Solid boundary in the
 browser. The adapter exposes both Node and WHATWG Web stream modes.
 
-## Call FARMJS server code
+## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
 renderer-neutral. Call them from Solid UI with `apiClient`, created once in `src/lib/api.ts` as shown in [API Client](/docs/api-client#create-both-callers-once), and keep the privileged handler in a server
@@ -109,15 +109,23 @@ theme.toggleTheme();
 module, which needs `experimental.serverActions`; see
 [callable actions](/docs/renderers#native-client-bindings).
 
-The binding properties are backed by Solid signals. `useStore(store)` binds your own state, a
-store from `createStore` in `@farm.js/core/renderer-client`, to an accessor; see
-[Shared client state](/docs/renderers#shared-client-state). `Link` from `@farm.js/solid/bindings`
-navigates and prefetches like the React one; see [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
-`useAction(fn).Form` renders a form that submits through the action; see
-[action forms](/docs/renderers#action-forms). Fetchers and integration providers remain
-React-oriented today. `withDocs()` from `@farming-labs/farmjs` builds docs pages with Solid;
-see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer). Markdown and MDX pages and [programmatic UI routes](/docs/routing#programmatic-routes) render with Solid, and so
-do [generated metadata images](/docs/routing#generated-metadata-images) written in Solid JSX.
+The binding properties are backed by Solid signals. These also work with Solid:
+
+- **Your own state.** `useStore(store)` binds your own state, a store from `createStore` in
+  `@farm.js/core/renderer-client`, to an accessor; see
+  [Shared client state](/docs/renderers#shared-client-state).
+- **Links.** `Link` from `@farm.js/solid/bindings` navigates and prefetches like the React one; see
+  [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
+- **Action forms.** `useAction(fn).Form` renders a form that submits through the action; see
+  [action forms](/docs/renderers#action-forms).
+- **Docs pages.** `withDocs()` from `@farming-labs/farmjs` builds docs pages with Solid; see
+  [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer).
+- **Content and programmatic routes.** Markdown and MDX pages and
+  [programmatic UI routes](/docs/routing#programmatic-routes) render with Solid.
+- **Metadata images.** [Generated metadata images](/docs/routing#generated-metadata-images) written
+  in Solid JSX render with Solid too.
+
+Fetchers and integration providers remain React-oriented today.
 
 The Better Auth starter includes native Solid routes, signals, and forms:
 

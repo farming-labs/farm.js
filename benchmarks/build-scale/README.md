@@ -45,12 +45,13 @@ deployable output (`.farm/.output`) after each build and reports a mismatch, exi
 
 Output that legitimately differs between builds is normalized first: the build id
 (`build-<Date.now()>` unless the app sets `generateBuildId`), the islands action key (random per
-build unless `ISLX_ACTIONS_KEY` is set), the date in `nitro.json`, the order of Nitro's public
-asset table and the mtime, etag and compressed size it records per file, and the client entry's
-temporary directory name. Between checkouts it also ignores the checkout's own path and the content
-hash in server chunk names, since a chunk of an installed package is named after paths into that
-checkout's `node_modules`. The output also depends on source mtimes (a page's sitemap `lastmod`),
-so the script gives each version of an edited file the same mtime.
+build unless `ISLX_ACTIONS_KEY` is set), the date in `nitro.json`, the order of Nitro's public asset
+table and the mtime, etag and compressed size it records per file, and the client entry's temporary
+directory name. V8's code cache of the server modules (`server/.compile-cache`) is left out. Between
+checkouts it also ignores the checkout's own path and the content hash in server chunk names, since
+a chunk of an installed package is named after paths into that checkout's `node_modules`. The output
+also depends on source mtimes (a page's sitemap `lastmod`), so the script gives each version of an
+edited file the same mtime.
 
 ## Run
 

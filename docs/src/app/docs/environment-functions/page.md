@@ -132,6 +132,17 @@ build and the development request for the module.
 | `CLIENT_ROUTE_SERVER_IMPORT` | error    | A programmatic route module that ships to the browser reaches a Node builtin through its static imports. The diagnostic lists the import chain.                                                                                                               | Keep server-only imports in the routes file, or in modules only its guard, data, and API handlers use.                                                                 |
 | `SERVER_CLIENT_ONLY_IMPORT`  | error    | In islands mode, server code imports a package whose imports reach `client-only`, so it can only run in the browser. The diagnostic names the import and the chain.                                                                                           | Add `"use client"` to the module, or import the package from a `"use client"` module.                                                                                  |
 
+`CLIENT_SERVER_FUNCTION` also covers a `"use server"` module that client code imports, and a
+`"use server"` function inside client code, in an app without server actions, where that code would
+be public. `farm dev` prints it, and `farm build` fails if any of it ships. In a React app,
+`serverComponents: true` turns server actions on. The function then belongs in a `"use server"`
+module.
+
 Reads and dynamic imports inside function bodies are not reported, because they may run only on
 the server: a lazy `await import("node:fs")` behind a server check is the supported way to keep a
 builtin out of the browser's module scope.
+
+A `process.env` read that Vite replaces is not reported either. When `vite.define` in
+`farm.config.ts` has a `process.env.NAME` key, a read of `process.env.NAME` or
+`process.env["NAME"]` becomes the defined value in the browser. Destructuring `process.env` is
+not replaced, so `const { NAME } = process.env` is still reported.

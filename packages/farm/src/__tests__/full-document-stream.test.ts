@@ -29,6 +29,7 @@ function loadFullDocumentStream() {
     open: (opening: string) => string,
     close: (rootOpened: boolean) => Promise<string> | string,
     onComplete?: () => void,
+    transformBody?: (text: string, done: boolean) => string,
   ) => ReadableStream<Uint8Array>;
 }
 
@@ -85,6 +86,38 @@ describe("streamed full documents", () => {
     );
     expect(html.match(/<\/body>/g)).toHaveLength(1);
     expect(html.match(/<\/html>/g)).toHaveLength(1);
+  });
+
+  it("passes the body after the opening through transformBody, late Suspense content too", async () => {
+    const seen: [string, boolean][] = [];
+    const html = (
+      await streamed(
+        createFarmFullDocumentStream(
+          chunks(
+            "<html><head></head><body><main>",
+            "<p>shell</p></main></body></html>",
+            '<div hidden id="S:0"><p>late</p></div>',
+          ),
+          (opening) => opening,
+          () => "<script>client</script>",
+          undefined,
+          (text, done) => {
+            seen.push([text, done]);
+            // Holds the last chunk back until the end, as an unfinished tag would.
+            return done ? "<!--held-->" + text : text.replace("<p>", "<p data-seen>");
+          },
+        ),
+      )
+    ).join("");
+    // The opening goes to the head's composition instead; the rest goes through in order.
+    expect(seen).toEqual([
+      ["<p>shell</p></main></body></html>", false],
+      ['<div hidden id="S:0"><p>late</p></div>', false],
+      ["", true],
+    ]);
+    expect(html).toBe(
+      '<html><head></head><body><main><p data-seen>shell</p></main><div hidden id="S:0"><p data-seen>late</p></div><!--held--><script>client</script></body>\n</html>',
+    );
   });
 
   it("does not open #root twice when the layout's body already does", async () => {

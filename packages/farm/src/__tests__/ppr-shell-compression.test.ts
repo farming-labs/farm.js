@@ -5,7 +5,14 @@ import { compressFarmResponse } from "../plugins/compression";
 
 vi.mock("node:zlib", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:zlib")>();
-  return { ...actual, brotliCompress: vi.fn(actual.brotliCompress), gzip: vi.fn(actual.gzip) };
+  return {
+    ...actual,
+    // Vitest throws on missing mock exports even when probing for optional Node APIs.
+    zstdCompress: actual.zstdCompress,
+    createZstdCompress: actual.createZstdCompress,
+    brotliCompress: vi.fn(actual.brotliCompress),
+    gzip: vi.fn(actual.gzip),
+  };
 });
 
 const text = "<p>cached shell</p>".repeat(256);

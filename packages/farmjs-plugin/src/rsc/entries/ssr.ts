@@ -1,4 +1,5 @@
 import type { EntryContext } from "../types.js";
+import { generateThemeDocumentStream } from "./theme.js";
 
 /**
  * Generates the SSR environment entry file.
@@ -14,6 +15,12 @@ export function generateSsrEntry(ctx: EntryContext): string {
   const debugLog = `// Debug disabled`;
   // Only a global stylesheet the build found: a guessed path 404s in apps that import their CSS.
   const globalsCssPath = ctx.globalCssPath ?? "";
+  // `<` is escaped because the ID is an app's own string and this goes into an inline script.
+  const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
+  const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
+
+  const theme = ctx.theme?.enabled === true;
+  const loggedServerError = ctx.development ? " || isLoggedServerError(error)" : "";
 
   return `
 import React from 'react';
@@ -31,7 +38,17 @@ function isFarmNavigationError(error) {
   const digest = error && typeof error.digest === 'string' ? error.digest : '';
   return digest === 'FARM_NOT_FOUND' || digest.startsWith('FARM_REDIRECT;');
 }
-
+${
+  ctx.development
+    ? `
+// In development, React names the environment a server component's error comes from. The RSC render
+// logged that error already; this copy's stack has the wrong lines.
+function isLoggedServerError(error) {
+  return Boolean(error) && typeof error.environmentName === 'string';
+}
+`
+    : ""
+}
 const DEV_GLOBAL_CSS_HREF = ${JSON.stringify(globalsCssPath)};
 const CLIENT_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
 const PLACEHOLDER_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
@@ -48,6 +65,10 @@ function escapeHtmlAttribute(value) {
 const cssLinkTag = resolvedCssHref
   ? '<link rel="stylesheet" href="' + escapeHtmlAttribute(resolvedCssHref) + '" as="style" data-precedence="default">'
   : '';
+
+// The client reads its deployment ID from the page, as Farm.js's other clients do. Written into the
+// client bundle, it would rename the entry, and every file that imports it, on each deploy.
+const deploymentIdTag = ${JSON.stringify(deploymentIdTag)};
 
 // Work on bytes: chunk boundaries need not align with UTF-8 code points.
 function injectBeforeStream(markerText, tagOrResolve) {
@@ -80,6 +101,26 @@ function injectBeforeStream(markerText, tagOrResolve) {
           return -1;
         };
 
+  const concatBytes = (...parts) => {
+    const joined = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      joined.set(part, offset);
+      offset += part.length;
+    }
+    return joined;
+  };
+  // How many bytes at the end begin the marker without completing it.
+  const markerPrefixLength = (bytes) => {
+    for (let length = Math.min(marker.length - 1, bytes.length); length > 0; length--) {
+      const start = bytes.length - length;
+      let i = 0;
+      while (i < length && bytes[start + i] === marker[i]) i++;
+      if (i === length) return length;
+    }
+    return 0;
+  };
+
   return new TransformStream({
     transform(chunk, controller) {
       const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
@@ -88,23 +129,26 @@ function injectBeforeStream(markerText, tagOrResolve) {
         return;
       }
 
-      const pending = new Uint8Array(buffer.length + bytes.length);
-      pending.set(buffer);
-      pending.set(bytes, buffer.length);
+      const pending = buffer.length ? concatBytes(buffer, bytes) : bytes;
       const index = findMarker(pending);
       if (index >= 0) {
-        if (index) controller.enqueue(pending.subarray(0, index));
-        if (resolveTag()) controller.enqueue(insertion);
-        controller.enqueue(pending.subarray(index));
+        // One chunk: each one the response enqueues is a write of its own on the socket.
+        controller.enqueue(
+          resolveTag()
+            ? concatBytes(pending.subarray(0, index), insertion, pending.subarray(index))
+            : pending,
+        );
         buffer = new Uint8Array(0);
         injected = true;
         return;
       }
 
-      // Retain only a possible marker prefix, never the whole response.
-      const emitLength = Math.max(0, pending.length - marker.length + 1);
-      if (emitLength) controller.enqueue(pending.subarray(0, emitLength));
-      buffer = pending.slice(emitLength);
+      // Hold back only bytes that may begin the marker, and send the rest as it came.
+      const held = markerPrefixLength(pending);
+      if (held < pending.length) {
+        controller.enqueue(held ? pending.subarray(0, pending.length - held) : pending);
+      }
+      buffer = pending.slice(pending.length - held);
     },
     flush(controller) {
       if (buffer.length) controller.enqueue(buffer);
@@ -116,7 +160,7 @@ function injectIntoHeadStream(tag) {
   return injectBeforeStream('</head>', tag);
 }
 
-/** Collect Node stream (from renderToPipeableStream) into a single string. Supports Suspense. */
+${theme ? `${generateThemeDocumentStream()}\n` : ""}/** Collect Node stream (from renderToPipeableStream) into a single string. Supports Suspense. */
 function pipeableStreamToString(stream) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -142,8 +186,10 @@ export async function renderHTML(firstArg, options = {}) {
   // calls client references on the server (for example, a "use client" Counter).
   const payload = await createFromReadableStream(s1);
   const rootElement = payload.root;
-  // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet.
-  const headTags = (typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag;
+  // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet and
+  // the deployment ID, which is set there before any script that loads the client.
+  const headTags =
+    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag + deploymentIdTag;
   
   function Root() {
     return rootElement;
@@ -174,14 +220,22 @@ ${
     ...(bootstrap && { bootstrapScriptContent: bootstrap }),
     formState: options.formState,
     onError(error) {
-      if (isFarmNavigationError(error)) return;
+      if (isFarmNavigationError(error)${loggedServerError}) return;
       console.error('[RSC] SSR render error:', error);
     },
   });
 `
     : `  // Use renderToPipeableStream so Suspense streams: fallback (loading.tsx) first, then resolved content.
   const { PassThrough, Readable } = await import('stream');
-  const passThrough = new PassThrough();
+  // A client that leaves right after the response asked for more destroys this stream with data in
+  // it. Node 22 still emits that data, and Readable.toWeb throws where nothing can catch it, which
+  // ends the process. A paused stream emits nothing more.
+  const passThrough = new PassThrough({
+    destroy(error, callback) {
+      this.pause();
+      callback(error);
+    },
+  });
   // Do not commit an empty response when the shell cannot render. Reject back
   // to the request handler so it can render error.tsx through RSC and SSR.
   await new Promise((resolve, reject) => {
@@ -193,7 +247,7 @@ ${
       onError(error) {
         // React aborts the render when the client disconnects and the response
         // destroys this stream. That abort is not a render error.
-        if (passThrough.destroyed || isFarmNavigationError(error)) return;
+        if (passThrough.destroyed || isFarmNavigationError(error)${loggedServerError}) return;
         console.error('[RSC] SSR render error:', error);
       },
     });
@@ -228,7 +282,7 @@ ${
     let out = webStream.pipeThrough(
       injectIntoHeadStream(typeof devStyles === 'function' ? () => headTags + devStyles() : headTags),
     );
-    out = out.pipeThrough(injectRSCPayload(s2));
+${theme ? "    if (options.theme) out = out.pipeThrough(setHtmlAttributesStream(options.theme.attributes));\n" : ""}    out = out.pipeThrough(injectRSCPayload(s2));
     out = out.pipeThrough(streamingClientScriptInjector);
     return out;
   }

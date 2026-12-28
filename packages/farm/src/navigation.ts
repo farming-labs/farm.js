@@ -1,6 +1,11 @@
-import { useRouter as useFarmRouter } from "./client/router";
-import { getRouter as getFarmSPARouter } from "./client/spa-router";
-import { applyFarmBasePath } from "./base-path";
+import {
+  navigateViaRouter,
+  usePathname,
+  useSearchParams,
+  type FarmRouterNavigateOptions,
+} from "./client/router";
+import { getActiveFarmSPARouter, loadFarmSPARouter } from "./client/router-runtime";
+import { applyFarmBasePath, getFarmBasePath } from "./base-path";
 
 export {
   getFarmRedirectError,
@@ -13,27 +18,38 @@ export {
 export type { FarmRedirectSignal, FarmRedirectStatus } from "./navigation-errors";
 
 export function useRouter() {
-  const router = useFarmRouter();
+  const basePath = getFarmBasePath();
   return {
-    push: router.push,
-    replace: router.replace,
-    back: router.back,
-    forward: router.forward,
+    push(href: string, navigateOptions?: FarmRouterNavigateOptions) {
+      navigateViaRouter(href, basePath, false, navigateOptions);
+    },
+    replace(href: string, navigateOptions?: FarmRouterNavigateOptions) {
+      navigateViaRouter(href, basePath, true, navigateOptions);
+    },
+    back() {
+      if (typeof window !== "undefined") {
+        window.history.back();
+      }
+    },
+    forward() {
+      if (typeof window !== "undefined") {
+        window.history.forward();
+      }
+    },
     refresh() {
       if (typeof window === "undefined") return Promise.resolve();
-      return getFarmSPARouter().refresh();
+      const router = getActiveFarmSPARouter();
+      return router ? router.refresh() : loadFarmSPARouter().then((loaded) => loaded.refresh());
     },
     prefetch(href: string) {
       if (typeof window === "undefined") return Promise.resolve();
-      return getFarmSPARouter().prefetch(applyFarmBasePath(href));
+      const target = applyFarmBasePath(href, basePath);
+      const router = getActiveFarmSPARouter();
+      return router
+        ? router.prefetch(target)
+        : loadFarmSPARouter().then((loaded) => loaded.prefetch(target));
     },
   };
 }
 
-export function usePathname(): string {
-  return useFarmRouter().pathname;
-}
-
-export function useSearchParams(): URLSearchParams {
-  return useFarmRouter().searchParams;
-}
+export { usePathname, useSearchParams };

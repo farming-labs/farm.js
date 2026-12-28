@@ -55,10 +55,17 @@ export function trackFarmClientCacheInvalidations(cache: FarmClientDataCache) {
   };
 }
 
-const cacheFinalizer =
-  typeof FinalizationRegistry === "function"
-    ? new FinalizationRegistry<() => void>((unsubscribe) => unsubscribe())
-    : undefined;
+let cacheFinalizer: FinalizationRegistry<() => void> | null | undefined;
+
+function getCacheFinalizer(): FinalizationRegistry<() => void> | undefined {
+  if (cacheFinalizer === undefined) {
+    cacheFinalizer =
+      typeof FinalizationRegistry === "function"
+        ? new FinalizationRegistry<() => void>((unsubscribe) => unsubscribe())
+        : null;
+  }
+  return cacheFinalizer ?? undefined;
+}
 
 const DEFAULT_GC_SWEEP_INTERVAL_MS = 30_000;
 
@@ -83,7 +90,7 @@ export class FarmClientDataCache {
       if (typeof WeakRef === "function") {
         const reference = new WeakRef(this);
         const unsubscribe = FarmClientDataCache.subscribeWeakCache(reference);
-        cacheFinalizer?.register(this, unsubscribe, reference);
+        getCacheFinalizer()?.register(this, unsubscribe, reference);
         this.unsubscribeInvalidation = unsubscribe;
       } else {
         // Keep invalidation working on older runtimes without weak references.
@@ -103,7 +110,7 @@ export class FarmClientDataCache {
     });
     function dispose() {
       unsubscribe();
-      cacheFinalizer?.unregister(reference);
+      getCacheFinalizer()?.unregister(reference);
     }
     return dispose;
   }

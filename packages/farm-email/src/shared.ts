@@ -51,7 +51,9 @@ export async function guardEmailRoute<TRoute extends string>(
   }
 
   if (input.authorize) {
-    const decision = await input.authorize(request, { route });
+    // A copy, so `authorize` can read the body (to check `to`, say) and the
+    // route still has its own to send from.
+    const decision = await input.authorize(request.clone(), { route });
     if (decision instanceof Response) return decision;
     if (decision !== true) {
       return Response.json({ error: "Unauthorized email request." }, { status: 401 });

@@ -1,5 +1,8 @@
 // @vitest-environment node
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
+import { hasAbsoluteNavigationHref } from "../client/link-navigation";
+import { createFarmViewportPrefetch } from "../client/viewport-prefetch";
+import { prefetchFarmLink } from "../client/link-prefetch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FARM_HISTORY_CHANGE_EVENT } from "../client/history-sync";
 import {
@@ -392,76 +395,155 @@ describe("generateUniversalRouterStateProperties", () => {
     expect(router.currentPath).toBe("/start?q=replaced");
   });
 
-  it("shares viewport observation and limits generated prefetch work", async () => {
-    let notifyVisibility: IntersectionObserverCallback | undefined;
-    let observerCount = 0;
-    class MockIntersectionObserver {
-      constructor(callback: IntersectionObserverCallback) {
-        observerCount += 1;
-        notifyVisibility = callback;
+  function createViewportRouter() {
+    let notify!: IntersectionObserverCallback;
+    const unobserve = vi.fn();
+    const created = vi.fn();
+    class Observer {
+      constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+        created(options);
+        notify = callback;
       }
-      observe() {}
-      unobserve() {}
+      observe = vi.fn();
+      unobserve = unobserve;
     }
-    const createRouter = new Function(
+    vi.stubGlobal("IntersectionObserver", Observer);
+    vi.stubGlobal("window", {
+      location: new URL("https://app.test/"),
+      IntersectionObserver: Observer,
+    });
+    const router = new Function(
       "window",
       "IDLE_NAVIGATION_STATE",
-      "IntersectionObserver",
+      "createFarmViewportPrefetch",
+      "prefetchFarmLink",
       `return ({${runtime}});`,
-    );
-    const router = createRouter(
-      { location: { pathname: "/", search: "" } },
-      { state: "idle" },
-      MockIntersectionObserver,
-    );
+    )(window, { state: "idle" }, createFarmViewportPrefetch, prefetchFarmLink);
     const releases: Array<() => void> = [];
-    router.prefetch = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          releases.push(resolve);
-        }),
-    );
-    const links = Array.from({ length: 6 }, (_, index) => ({ index }));
-    const duplicateQueuedLink = { index: 6 };
-    const observer = router.getPrefetchObserver("50px");
-    for (const [index, link] of links.entries()) {
-      router.observedPrefetchLinks.set(link, `/route/${index}`);
-      observer.observe(link);
+    router.prefetch = vi.fn(() => new Promise<void>((resolve) => releases.push(resolve)));
+    function watch(href: string) {
+      const link = {
+        href,
+        target: "_self",
+        hasAttribute: () => false,
+        getAttribute(name: string) {
+          return name === "href" ? this.href : null;
+        },
+      };
+      router.observeForPrefetch(link);
+      return link;
     }
-    router.observedPrefetchLinks.set(duplicateQueuedLink, "/route/5");
-    observer.observe(duplicateQueuedLink);
+    function visibility(links: ReturnType<typeof watch>[], isIntersecting = true) {
+      notify(
+        links.map((target) => ({ isIntersecting, target }) as unknown as IntersectionObserverEntry),
+        {} as IntersectionObserver,
+      );
+    }
+    async function release(index: number) {
+      releases[index]();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    return { router, created, unobserve, watch, visibility, release };
+  }
 
-    notifyVisibility?.(
-      [...links, duplicateQueuedLink].map(
-        (target) => ({ isIntersecting: true, target }) as IntersectionObserverEntry,
-      ),
-      observer as IntersectionObserver,
-    );
+  it("rechecks the href on intersection and the last owner when a slot opens", async () => {
+    const { router, watch, visibility, release } = createViewportRouter();
+    const links = ["/a", "/b", "/c", "/report", "/d", "/old", "/old", "/later"].map(watch);
+    links[3].href = "/pair";
+    visibility(links);
+    expect(router.prefetch.mock.calls.flat()).toEqual(["/a", "/b", "/c", "/d"]);
+    links[5].href = "#section";
+    links[6].href = "/next";
+    await release(0);
+    expect(router.prefetch.mock.calls.flat()).toEqual(["/a", "/b", "/c", "/d", "/later"]);
+    visibility([links[3]], false);
+    visibility([links[3]]);
+    await release(1);
+    expect(router.prefetch).toHaveBeenLastCalledWith("/pair");
+  });
 
-    expect(observerCount).toBe(1);
+  it("rechecks the current page when a queued viewport link gets a slot", async () => {
+    const { router, watch, visibility } = createViewportRouter();
+    const pending = Promise.withResolvers<void>();
+    router.prefetch = vi.fn(() => pending.promise);
+    visibility(["/a", "/b", "/c", "/d", "/next", "/", "/next?q=1"].map(watch));
     expect(router.prefetch).toHaveBeenCalledTimes(4);
-    router.cancelViewportPrefetch(links[4]);
-    releases[0]();
+    window.location.href = "https://app.test/next#title";
+    pending.resolve();
+    await pending.promise;
     await Promise.resolve();
-    await Promise.resolve();
+    expect(router.prefetch.mock.calls.flat()).toEqual(["/a", "/b", "/c", "/d", "/", "/next?q=1"]);
+  });
+
+  it("shares viewport observation and limits generated prefetch work", async () => {
+    const { router, watch, visibility, release, created } = createViewportRouter();
+    const links = [0, 1, 2, 3, 4, 5, 5].map((id) => watch(`/route/${id}`));
+    visibility(links);
+    expect(created).toHaveBeenCalledExactlyOnceWith({ rootMargin: "50px" });
+    expect(router.prefetch).toHaveBeenCalledTimes(4);
+    router.unobserveForPrefetch(links[4]);
+    links[5].target = "_blank";
+    await release(0);
     expect(router.prefetch).toHaveBeenCalledTimes(5);
     expect(router.prefetch).not.toHaveBeenCalledWith("/route/4");
     expect(router.prefetch).toHaveBeenLastCalledWith("/route/5");
     expect(router.prefetch.mock.calls.filter(([href]) => href === "/route/5")).toHaveLength(1);
   });
 
+  it("keeps observing queued links until a slot opens and drops offscreen work", async () => {
+    const { router, watch, visibility, release, unobserve } = createViewportRouter();
+    const links = [0, 1, 2, 3, 4, 5, 5, 1].map((id) => watch(`/route/${id}`));
+    visibility(links);
+    expect(router.prefetch).toHaveBeenCalledTimes(4);
+    visibility([links[4], links[5]], false);
+    await release(0);
+    expect(router.prefetch).toHaveBeenCalledTimes(5);
+    expect(router.prefetch).toHaveBeenLastCalledWith("/route/5");
+    expect(unobserve).toHaveBeenCalledWith(links[6]);
+    expect(unobserve).toHaveBeenCalledWith(links[7]);
+
+    visibility([links[4]]);
+    await release(1);
+    expect(router.prefetch).toHaveBeenCalledTimes(6);
+    expect(router.prefetch).toHaveBeenLastCalledWith("/route/4");
+  });
+
+  it("drops an entire queued request when its last same-tab link changes target", async () => {
+    const { router, watch, visibility, release } = createViewportRouter();
+    const link = watch("/report");
+    visibility([...["/a", "/b", "/c", "/d"].map(watch), link]);
+    link.target = "report";
+    await release(0);
+    expect(router.prefetch.mock.calls.flat()).toEqual(["/a", "/b", "/c", "/d"]);
+    link.target = "_self";
+    await release(1);
+    expect(router.prefetch).toHaveBeenCalledTimes(4);
+    visibility([link]);
+    expect(router.prefetch).toHaveBeenLastCalledWith("/report");
+  });
+
+  it("keeps a replacement request for the same URL when a cancelled task drains", async () => {
+    const { router, watch, visibility, release, unobserve } = createViewportRouter();
+    const link = watch("/report");
+    visibility([...["/a", "/b", "/c", "/d"].map(watch), link]);
+    visibility([link], false);
+    visibility([link]);
+    await release(0);
+    const duplicate = watch("/report");
+    visibility([duplicate]);
+    expect(unobserve).toHaveBeenCalledWith(duplicate);
+    await release(4);
+    expect(router.prefetch.mock.calls.flat()).toEqual(["/a", "/b", "/c", "/d", "/report"]);
+  });
+
   it("continues generated viewport prefetch work after a synchronous failure", async () => {
-    const createRouter = new Function("window", "IDLE_NAVIGATION_STATE", `return ({${runtime}});`);
-    const router = createRouter({ location: { pathname: "/", search: "" } }, { state: "idle" });
+    const { router, watch, visibility } = createViewportRouter();
     router.prefetch = vi.fn((href: string) => {
       if (href === "/route/0") throw new Error("prefetch failed");
       return new Promise<void>(() => undefined);
     });
-
-    for (let index = 0; index < 5; index += 1) {
-      router.enqueueViewportPrefetch({ index }, `/route/${index}`);
-    }
-
+    visibility([0, 1, 2, 3, 4].map((id) => watch(`/route/${id}`)));
     expect(router.prefetch).toHaveBeenCalledTimes(4);
     await Promise.resolve();
     await Promise.resolve();
@@ -791,13 +873,8 @@ describe("generated deployment navigation guard", () => {
   });
 });
 
-describe("generateUniversalRouterStateRuntime", () => {
-  it("recognizes digit-bearing schemes in the generated click runtime", () => {
-    const getGuard = new Function(
-      `${generateUniversalRouterStateRuntime()}; return hasAbsoluteNavigationHref;`,
-    ) as () => (href: string) => boolean;
-    const hasAbsoluteNavigationHref = getGuard();
-
+describe("hasAbsoluteNavigationHref", () => {
+  it("recognizes digit-bearing schemes and network paths", () => {
     expect(hasAbsoluteNavigationHref("custom2app:open")).toBe(true);
     expect(hasAbsoluteNavigationHref("custom-app:open")).toBe(true);
     expect(hasAbsoluteNavigationHref("//cdn.example.test/file")).toBe(true);

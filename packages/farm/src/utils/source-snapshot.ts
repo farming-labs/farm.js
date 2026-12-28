@@ -18,7 +18,7 @@ type SnapshotEntries = Map<string, Map<string, SnapshotEntry>>;
  * tokenized, parsed and resolved each shared module once per route that reaches it.
  */
 let snapshot: SnapshotEntries | undefined;
-// What an earlier analysis learned, which the active snapshot reads but does not add to.
+// Entries an overlay can read from an earlier analysis.
 let base: SnapshotEntries | undefined;
 // Entries of the active snapshot that only hold for the current plan (a file that was missing).
 let volatile: Array<[scope: string, key: string]> | undefined;
@@ -191,6 +191,29 @@ export class FarmSourceSnapshotStore {
 }
 
 /**
+ * What an immutable build's transforms share once one of them learns it: answers keyed by a
+ * package, a path or an export rather than by the importer, each a short string or a small
+ * object. Every module that imports a package asks them again with the same key: the package's
+ * manifest, directory and real path, which file an extensionless path names, and whether the
+ * package's entry exports a name from a `"use client"` module. The app's import aliases, each
+ * route module's root inference, the file each relative import names and each package client
+ * reference the build wrote are asked again by every plan, and hold for the whole build
+ * (`isFarmBuildSourceSnapshot`).
+ */
+const BUILD_TRANSFORM_SHARED_SCOPES = [
+  "package-manifest",
+  "package-directory",
+  "package-lookup",
+  "realpath",
+  "source-candidate",
+  "export-kind",
+  "project-aliases",
+  "route-owner-inference",
+  "resolve-relative",
+  "client-reference-file",
+] as const;
+
+/**
  * @internal Runs `operation`, which must be synchronous, with the analysis helpers memoizing what
  * they read and resolve until it returns. Nothing can change a file while a synchronous plan
  * runs, so it sees what it would have seen without the snapshot. With `store`, what it learned is
@@ -198,7 +221,20 @@ export class FarmSourceSnapshotStore {
  */
 export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSourceSnapshotStore): T {
   if (snapshot) return operation();
-  const entries = store?.entries ?? new Map();
+  const entries: SnapshotEntries = store && !base ? store.entries : new Map();
+  if (base && store && !store.tracked) {
+    // A package may first appear in a transform. Share what every later transform asks again,
+    // without retaining each importer's resolution, source or parse tree. Volatile misses leave
+    // these maps on return.
+    for (const scope of BUILD_TRANSFORM_SHARED_SCOPES) {
+      let shared = base.get(scope);
+      if (!shared) {
+        shared = new Map();
+        base.set(scope, shared);
+      }
+      entries.set(scope, shared);
+    }
+  }
   snapshot = entries;
   volatile = [];
   snapshotTracked = store ? store.tracked : true;
@@ -209,7 +245,7 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
     snapshot = undefined;
     volatile = undefined;
     snapshotTracked = true;
-    store?.stamp();
+    if (!base) store?.stamp();
   }
 }
 
@@ -219,15 +255,23 @@ export function hasActiveFarmSourceSnapshot(): boolean {
 }
 
 /**
+ * @internal Whether the active snapshot is an immutable build's: no source changes until the build
+ * ends, so an answer the dev server checks again in each plan (its files' stamps) lasts for the
+ * build. A `lasting` predicate for such answers.
+ */
+export function isFarmBuildSourceSnapshot(): boolean {
+  return snapshot !== undefined && !snapshotTracked;
+}
+
+/**
  * @internal `withFarmSourceSnapshot` on top of what `store` holds: `operation` reuses its entries,
- * and what it learns besides lasts only until it returns, so the store does not grow with each
- * module a build transforms. For a process that edits no source after `store` was filled.
+ * and keeps only successful package manifests across transforms in an immutable build.
  */
 export function withFarmSourceSnapshotOf<T>(store: FarmSourceSnapshotStore, operation: () => T): T {
   if (snapshot) return operation();
   base = store.entries;
   try {
-    return withFarmSourceSnapshot(operation);
+    return withFarmSourceSnapshot(operation, store);
   } finally {
     base = undefined;
   }
@@ -253,11 +297,12 @@ export function withFarmSourceSnapshotAside<T>(
     traceGrouped,
     traceGroups,
   };
-  snapshot = base = volatile = trace = traceGroups = undefined;
+  snapshot = volatile = trace = traceGroups = undefined;
+  base = store?.entries;
   snapshotTracked = true;
   traceActive = traceGrouped = false;
   try {
-    return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
+    return withFarmSourceSnapshot(operation);
   } finally {
     ({ snapshot, base, volatile, snapshotTracked, traceActive, trace, traceGrouped, traceGroups } =
       saved);
@@ -329,42 +374,105 @@ export function hasFarmNodeModulesDirectory(directory: string): boolean {
   );
 }
 
+function isBuildPackageManifest(value: unknown): boolean {
+  return !snapshotTracked && value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** @internal Only a successful read in the current immutable build establishes presence. */
+export function hasFarmPackageManifest(file: string): boolean {
+  const manifests = !snapshotTracked && snapshot && snapshot.get("package-manifest");
+  const entry = manifests && manifests.get(farmSourceSnapshotPathKey(file));
+  return (entry && isBuildPackageManifest(entry.value)) || fs.existsSync(file);
+}
+
 /**
- * @internal A `package.json`, read and parsed once per plan however many importers resolve the
- * package; null when it is missing or not JSON. Callers share the object and must not change it.
+ * @internal Read and parse a package.json once per immutable build or dev plan. Callers share
+ * the object and must not change it. Returns null when the file is missing or not JSON.
  */
 export function readFarmPackageManifest(file: string): Record<string, any> | null {
-  return memoizeInFarmSourceSnapshot(
+  const key = farmSourceSnapshotPathKey(file);
+  return memoizeInFarmSourceSnapshot<Record<string, any> | null>(
     "package-manifest",
-    farmSourceSnapshotPathKey(file),
+    key,
     () => {
       try {
-        return JSON.parse(fs.readFileSync(file, "utf8"));
+        const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (!snapshotTracked) noteFarmSourceRead(key);
+        return manifest;
       } catch {
         return null;
       }
     },
-    () => false,
+    isBuildPackageManifest,
   );
+}
+
+/**
+ * A directory's listing as this process last read it, kept with the directory's stamp. Adding,
+ * removing or renaming an entry changes the directory's mtime, so while the stamp holds a stat
+ * answers in place of a new listing: the dev server's scans (routes, route types, middleware,
+ * server packages) each walk the whole app at startup and again after edits, and a build walks
+ * its inputs as it starts, plans and ends.
+ */
+const stampedDirectoryListings = new Map<string, { stamp: string; entries: fs.Dirent[] }>();
+
+/**
+ * How long after its last change a directory's stamp is trusted: a filesystem that keeps coarse
+ * mtimes (a second, or two on FAT) gives an entry added within the same tick the stamp the listing
+ * had. Git calls such an entry racily clean, and reads it again the same way.
+ */
+const RACY_DIRECTORY_MS = 2000;
+
+/**
+ * @internal `fs.readdirSync(dir, { withFileTypes: true })`, or null when it fails, reused while the
+ * directory's stamp holds (`stat`, when the caller has it). Callers share the array and must not
+ * mutate it.
+ */
+export function readFarmStampedDirectoryEntries(dir: string, known?: fs.Stats): fs.Dirent[] | null {
+  const key = farmSourceSnapshotPathKey(dir);
+  let stat = known;
+  if (!stat) {
+    try {
+      stat = fs.statSync(dir, { throwIfNoEntry: false });
+    } catch {
+      stat = undefined;
+    }
+  }
+  const stamp = stat?.isDirectory()
+    ? `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`
+    : undefined;
+  const cached = stampedDirectoryListings.get(key);
+  if (cached && cached.stamp === stamp) return cached.entries;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    stampedDirectoryListings.delete(key);
+    return null;
+  }
+  // The stamp is taken before the listing, so a change while it is read changes the stamp too.
+  if (stamp && Date.now() - stat!.mtimeMs > RACY_DIRECTORY_MS) {
+    stampedDirectoryListings.set(key, { stamp, entries });
+  } else {
+    stampedDirectoryListings.delete(key);
+  }
+  return entries;
 }
 
 /**
  * @internal A directory's entries (`fs.readdirSync(dir, { withFileTypes: true })`), memoized
  * while a snapshot is active. Production build snapshots (`tracked: false`) keep non-null
- * listings across discovery, type generation, and bundle scans; dev snapshots (`tracked: true`)
- * drop them when the synchronous plan returns. Callers share the array and must not mutate it.
+ * listings across discovery, type generation, and bundle scans. A listing is also reused while
+ * its directory's stamp holds (`readFarmStampedDirectoryEntries`): across a dev server's plans
+ * and scans, and from the walk a build makes of its inputs as it starts. Callers share the array
+ * and must not mutate it.
  */
 export function readFarmDirectoryEntries(dir: string): readonly fs.Dirent[] | null {
+  if (!snapshot) return readFarmStampedDirectoryEntries(dir);
   return memoizeInFarmSourceSnapshot(
     "directory-entries",
     farmSourceSnapshotPathKey(dir),
-    () => {
-      try {
-        return fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return null;
-      }
-    },
+    () => readFarmStampedDirectoryEntries(dir),
     (entries) => entries !== null && !snapshotTracked,
   );
 }

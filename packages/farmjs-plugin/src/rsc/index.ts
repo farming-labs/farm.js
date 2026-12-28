@@ -1,4 +1,9 @@
-import { loadFarmDevModule, FarmDevEnvironmentError } from "@farm.js/core/plugin";
+import {
+  loadFarmDevModule,
+  FarmDevEnvironmentError,
+  _createFarmDevViteCorsMiddleware,
+  _invalidateFailedFarmDevModules,
+} from "@farm.js/core/plugin";
 /**
  * Farm.js RSC Plugin
  *
@@ -48,19 +53,23 @@ import type {
   FarmRscMobileClient,
 } from "./types.js";
 import { isRscWorkersPreset } from "./presets.js";
-import { createReactProductionModePlugin } from "@farm.js/core/internal/production-node-env";
+import { createWorkerModulesPlugin } from "./worker-modules.js";
+import * as productionNodeEnv from "@farm.js/core/internal/production-node-env";
 import type { FarmServerActionsConfig } from "@farm.js/core/server-action-security";
 import type { FarmAPIConfig } from "@farm.js/core/api";
 import type { FarmMiddlewareConfig } from "@farm.js/core/middleware";
 import type { FarmServerConfig } from "@farm.js/core/internal/production-runtime";
 import type { FarmLayerEntry, ResolvedFarmLayer } from "@farm.js/core/server";
+import { FARM_CONFIG_FILENAMES } from "./config-filenames.js";
 import { farmEnvironmentFunctionsPlugin } from "@farm.js/core/environment/vite";
 import type { FarmCacheUserConfig } from "@farm.js/core/cache";
+import type { FarmThemeConfig } from "@farm.js/core/theme";
 import type { FarmI18nUserConfig } from "@farm.js/core/i18n";
 import {
   collectDevStylesheetUrls,
   farmFontImportsPlugin,
   farmImageImportsPlugin,
+  findFarmPublicFavicon,
   generateClientCachePersistenceCode,
   getPublicFarmImageConfig,
   resolveFarmClientCacheAdapterEntry,
@@ -74,11 +83,12 @@ import { FARM_METADATA_IMAGE_QUERY, generateRscEntry } from "./entries/rsc.js";
 import { resolveMarkdownConfig, type FarmMarkdownUserConfig } from "@farm.js/core/markdown";
 import type {
   FarmAgentCrawlers,
+  FarmAgentJsonLd,
   FarmAgentSitemapUserConfig,
   FarmLlmsTxtUserConfig,
 } from "@farm.js/core/internal/production-runtime";
 import { generateSsrEntry } from "./entries/ssr.js";
-import { generateErrorFallbackEntry } from "./entries/error-fallback.js";
+import { ERROR_PAGE_BACK_SCRIPT, generateErrorFallbackEntry } from "./entries/error-fallback.js";
 import {
   CLIENT_ENTRY_CORE_IMPORTS,
   CLIENT_ENTRY_I18N_IMPORTS,
@@ -92,6 +102,7 @@ import {
   transformFarmServerFns,
 } from "./server-fn-transform.js";
 import { transformAutomaticOptimizedBoundaries } from "./automatic-optimized-boundary.js";
+import { createFarmRscActionCallersPlugin } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import {
   FARM_RSC_MOBILE_CLIENT_ENTRY_NAME,
@@ -103,6 +114,8 @@ import { rscPrivateClientSourcemaps } from "./client-sourcemaps.js";
 import { findDocumentLayouts, findRouteFiles } from "./document-layouts.js";
 import { assertRscPackageCompatibility } from "./compatibility.js";
 import { sendRscDevelopmentResponse } from "./dev-response.js";
+import { reuseCompiledDependencies } from "./dev-dependency-cache.js";
+import { getRscDevEnvironmentOptions, warmUpRscDevEntries } from "./dev-warmup.js";
 import {
   loadRscConfigPropertyModule,
   loadRscMiddlewareConfigModule,
@@ -110,19 +123,18 @@ import {
 import type { FarmMCPUserConfig } from "@farm.js/core/server";
 import fs from "fs/promises";
 import path from "path";
-import { devServableFileExists } from "../dev-static.js";
-import { createDevRequestHeaders, resolveDevRequestURL } from "../dev-request.js";
+import { isViteDevPathname } from "../dev-static.js";
+import { createDevRequestHeaders, resolveDevRequestURL, stripViteBase } from "../dev-request.js";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-// Use API and middleware plugins from @farm.js/core (require so CJS build resolves when ESM .mjs is missing)
+// Require core so the CJS build resolves when its ESM .mjs is missing.
 const require_ = createRequire(import.meta.url);
-const { farmApiPlugin } = require_("@farm.js/core") as typeof import("@farm.js/core");
+const { resolveFarmThemeConfig } = require_(
+  "@farm.js/core/theme",
+) as typeof import("@farm.js/core/theme");
 const { FARM_VERSION } = require_(
   "@farm.js/core/version",
 ) as typeof import("@farm.js/core/version");
-const { farmMiddlewarePlugin } = require_(
-  "@farm.js/core/middleware",
-) as typeof import("@farm.js/core/middleware");
 const {
   resolveServerActionsConfig,
   validateServerActionRequest,
@@ -134,13 +146,16 @@ const { normalizeFarmDeploymentId } = require_(
   "@farm.js/core/deployment",
 ) as typeof import("@farm.js/core/deployment");
 const {
+  createDefaultErrorDiagnostics,
+  createFarmClientRootModule,
+  FARM_CLIENT_ROOT_ID,
+  FARM_CLIENT_ROOT_MODULES,
   getFarmLayerAliases,
   getFarmSourceRoots,
   inspectStaticMetadataImage,
   isOptionalPeerInstalled,
   resolveFarmLayers,
   resolveFarmMCPConfig,
-  resolveFarmMCPPlugin,
   VERCEL_OG_INSTALL_HINT,
 } = require_("@farm.js/core/server") as typeof import("@farm.js/core/server");
 const {
@@ -153,10 +168,11 @@ const {
   resolveFarmAgentSitemap,
   resolveFarmAgentCrawlers,
   resolveFarmInstrumentationRuntime,
+  _setDefaultFarmThemeConfig,
 } = require_(
   "@farm.js/core/internal/production-runtime",
 ) as typeof import("@farm.js/core/internal/production-runtime");
-const { isFarmAPIPathname } = require_(
+const { FARM_INTERNAL_SERVER_ERROR_BODY, isFarmAPIPathname } = require_(
   "@farm.js/core/api/runtime",
 ) as typeof import("@farm.js/core/api/runtime");
 const { resolveFarmAPIConfig, resolveFarmAPIServerBasePath } = require_(
@@ -166,7 +182,7 @@ const { getResolvedEnv } = require_("@farm.js/core/env") as typeof import("@farm
 
 export type { FarmRscPluginOptions, EntryContext };
 export { buildRscNitro, waitForRscManifest, waitForRscOutputs } from "./nitro-build.js";
-import { registerRscNitroRuntimePackage } from "./nitro-build.js";
+import { registerRscNitroRuntimePackage, RSC_ASSETS_DIR } from "./nitro-build.js";
 export type { BuildRscNitroOptions } from "./nitro-build.js";
 export { default as nitro } from "./vite-plugin-nitro.js";
 export type { NitroPluginOptions } from "./vite-plugin-nitro.js";
@@ -261,10 +277,12 @@ export interface FarmRscConfig {
    * of the same pages. Same options as core's `agent.llmsTxt` and
    * `agent.sitemap`; `false` turns each off. `crawlers` serves a generated
    * `/robots.txt` for AI search and training crawlers, off by default, with the
-   * same options as core's `agent.crawlers`.
-   * @default { llmsTxt: { full: false }, sitemap: true }
+   * same options as core's `agent.crawlers`. `jsonLd` describes the site to search
+   * engines in each page's head, as core's `agent.jsonLd` does.
+   * @default { llmsTxt: { full: false }, sitemap: true, jsonLd: { type: "WebSite" } }
    */
   agent?: {
+    jsonLd?: boolean | FarmAgentJsonLd;
     llmsTxt?: boolean | FarmLlmsTxtUserConfig;
     sitemap?: boolean | FarmAgentSitemapUserConfig;
     crawlers?: boolean | FarmAgentCrawlers;
@@ -330,26 +348,6 @@ export function defineConfig(config: FarmRscConfig = {}): UserConfig {
     customLogger: createFarmLogger(port, debug),
 
     plugins: [
-      farmMiddlewarePlugin({
-        srcDir: config.srcDir ?? "src",
-        basePath: config.basePath ?? "/",
-        // API routes in development run through this plugin's middleware, not the RSC entry's.
-        middleware: config.middleware,
-        debug,
-      }),
-      farmApiPlugin({
-        srcDir: config.srcDir ?? "src",
-        // The production entry serves API routes from the routes directory; so does development.
-        apiDir: path.join(
-          config.srcDir ?? "src",
-          config.routesDir === undefined ? "app" : config.routesDir.trim(),
-          "api",
-        ),
-        debug,
-        bodySizeLimit: config.server?.bodySizeLimit,
-        // The dev API server mounts the MCP endpoint, as core's does.
-        ...(config.mcp ? { plugins: ({ root }) => resolveRscMCPPlugins(config.mcp, root) } : {}),
-      }),
       // localFont() from @farm.js/core/font, with its CSS carried by the bundler: this pipeline
       // has no step that merges font CSS into a global stylesheet.
       farmFontImportsPlugin({ basePath: config.basePath ?? "/", importCss: true }),
@@ -444,30 +442,14 @@ const RSC_CLIENT_ENTRY = "./.farm/rsc-entries/entry.browser.tsx";
 /** The mobile client entry a build of an app with a `mobile` block adds. */
 const RSC_MOBILE_CLIENT_ENTRY = "./.farm/rsc-entries/entry.mobile.tsx";
 const VIRTUAL_HYDRATE_ENTRY = "virtual:@farm.js/rsc/hydrate";
+/** Sent to the browser after an edit to a module the server runs. */
+const RSC_EDIT_EVENT = "farm:rsc-edit";
 const OPTIMIZED_BOUNDARY_ADAPTER = "@farm.js/plugin/rsc/optimized-boundary";
 const STRATA_PACKAGE = "@farming-labs/strata";
 const RSC_MIDDLEWARE_CONFIG_QUERY = "?farm-rsc-middleware";
 const RSC_MCP_CONFIG_QUERY = "?farm-rsc-mcp";
 const RSC_PLUGINS_CONFIG_QUERY = "?farm-rsc-plugins";
 const FARM_CORE_PACKAGE_ROOT = path.resolve(path.dirname(require_.resolve("@farm.js/core")), "..");
-const FARM_CONFIG_FILENAMES = [
-  "farm.config.ts",
-  "farm.config.tsx",
-  "farm.config.mts",
-  "farm.config.cts",
-  "farm.config.js",
-  "farm.config.jsx",
-  "farm.config.mjs",
-  "farm.config.cjs",
-  "config.ts",
-  "config.tsx",
-  "config.mts",
-  "config.cts",
-  "config.js",
-  "config.jsx",
-  "config.mjs",
-  "config.cjs",
-] as const;
 
 function hasFarmMiddlewareConfig(config: FarmMiddlewareConfig | undefined): boolean {
   if (!config) return false;
@@ -505,11 +487,6 @@ function resolveRscMCPConfig(input: FarmMCPUserConfig | undefined) {
     );
   }
   return config;
-}
-
-async function resolveRscMCPPlugins(input: FarmMCPUserConfig | undefined, root: string) {
-  const plugin = await resolveFarmMCPPlugin(resolveRscMCPConfig(input), { root });
-  return plugin ? [plugin] : [];
 }
 
 async function resolveMiddlewareConfigPaths(
@@ -554,22 +531,32 @@ function isOptimizedBoundaryModule(id: string): boolean {
   );
 }
 
-/** The development error page for a failed RSC render: core's error page, with the real error. */
-function createRscDevErrorDocument(error: unknown, method: string, pathname: string): string {
-  const failure = error instanceof Error ? error : new Error(String(error));
+/**
+ * The development error page for a failed RSC render: core's error page, with the real error and
+ * the line of the app it comes from. It loads the page again after an edit, which may fix it.
+ */
+function createRscDevErrorDocument(
+  error: unknown,
+  method: string,
+  pathname: string,
+  root: string,
+): string {
+  const diagnostics = createDefaultErrorDiagnostics(error, root);
   const markup = createDefaultErrorMarkup({
     statusCode: 500,
     requestPath: pathname,
     method,
-    message: failure.message,
-    errorName: failure.name,
-    stack: failure.stack,
+    message: diagnostics.message,
+    errorName: diagnostics.name,
+    stack: diagnostics.stack,
+    sourceFrame: diagnostics.sourceFrame,
     development: true,
     mode: "development",
     farmVersion: FARM_VERSION,
     nodeVersion: process.version,
   });
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 · Farm.js</title></head><body>${markup}</body></html>`;
+  const reloadAfterEdit = `<script type="module">import { createHotContext } from "/@vite/client";createHotContext("/@farm.js/rsc-error-page").on("${RSC_EDIT_EVENT}", () => location.reload());</script>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 · Farm.js</title>${reloadAfterEdit}${ERROR_PAGE_BACK_SCRIPT}</head><body>${markup}</body></html>`;
 }
 
 function resolveOptimizedBoundaryRuntimeRoot(): string {
@@ -589,6 +576,8 @@ function resolveOptimizedBoundaryRuntimeRoot(): string {
 // Keeping this list to published runtime entries prevents Vite, Nitro builders,
 // Rolldown, and native build integrations from entering the production graph.
 const CORE_RUNTIME_SUBPATHS = [
+  // For `definePlugin`: the server loads the app's plugins that have server hooks.
+  "plugin",
   "integrations",
   "api",
   "query/parsers",
@@ -646,6 +635,23 @@ const CORE_RUNTIME_EXPORT_OVERRIDES: Record<string, string> = {
   usePathname: "navigation",
   useRouter: "client",
   useSearchParams: "navigation",
+};
+
+/**
+ * Resolves `@farm.js/core` to its browser exports, in the browser's modules and in the packages
+ * pre-bundled for it. The root entry itself loads the server and the build.
+ */
+const clientCoreRoot = {
+  name: "@farm.js/plugin/rsc:client-core-root",
+  resolveId(id: string) {
+    // The dev server's alias for the root entry applies first.
+    return id === "@farm.js/core" || id === path.join(FARM_CORE_PACKAGE_ROOT, "dist/index.mjs")
+      ? FARM_CLIENT_ROOT_ID
+      : null;
+  },
+  load(id: string) {
+    return id === FARM_CLIENT_ROOT_ID ? createFarmClientRootModule() : null;
+  },
 };
 
 interface CoreRuntimeExportSources {
@@ -731,26 +737,86 @@ function unsupportedStandaloneSubpathError(subpath: string, id: string): Error {
   );
 }
 
-const CORE_ROOT_NAMED_IMPORT_RE = /^import\s*\{([\s\S]*?)\}\s*from\s*(["'])@farm.js\/core\2\s*$/;
+const CORE_NAMED_IMPORT_RE =
+  /^import\s*\{([\s\S]*?)\}\s*from\s*(["'])@farm.js\/core(?:\/client)?\2\s*$/;
 
-async function rewriteCoreRuntimeImports(code: string, id: string): Promise<string | null> {
+/** The subpath a root export is bundled from in a standalone server. */
+function findStandaloneSubpath(
+  { supported, unsupported }: CoreRuntimeExportSources,
+  imported: string,
+  id: string,
+): string {
+  const unsupportedSubpath = unsupported.get(imported);
+  if (unsupportedSubpath) throw unsupportedStandaloneSubpathError(unsupportedSubpath, id);
+  const subpath = supported.get(imported);
+  if (!subpath) {
+    throw new Error(
+      `[Farm.js] The @farm.js/core root export "${imported}" is not available in the standalone RSC runtime. ` +
+        "Config, plugin, Vite, build, code-generation, and framework-bootstrap APIs must stay outside application request modules.",
+    );
+  }
+  return subpath;
+}
+
+/**
+ * Root exports a server component renders but only the browser can run: `@farm.js/core/client`
+ * gives the server a reference to them, and the root entry has no such build.
+ */
+const CORE_ROOT_CLIENT_COMPONENTS = new Set(["Link"]);
+
+const CORE_CLIENT_CALLERS_SUBPATH = "internal/client-callers";
+let coreClientCallersPromise: Promise<Set<string>> | undefined;
+
+/**
+ * The exports of `@farm.js/core/client` that server code calls, such as `createApiClients` in a
+ * module it shares with the browser. The server gets references from that entry, which throw when
+ * called, so these come from an entry without React. Empty for a core that does not have it yet.
+ */
+function getCoreClientCallers(): Promise<Set<string>> {
+  return (coreClientCallersPromise ??= (async () => {
+    const { exports } = require_(path.join(FARM_CORE_PACKAGE_ROOT, "package.json"));
+    const entry = exports[`./${CORE_CLIENT_CALLERS_SUBPATH}`]?.import;
+    if (!entry) return new Set<string>();
+    return collectEsmExportNames(
+      await fs.readFile(path.resolve(FARM_CORE_PACKAGE_ROOT, entry), "utf8"),
+    );
+  })());
+}
+
+/**
+ * Rewrites named imports from the root entry to the public subpath each name comes from. The dev
+ * server can load the root entry, so in development only client components move. With
+ * `clientReferences`, where `@farm.js/core/client` holds references, its callers move too.
+ */
+async function rewriteCoreRuntimeImports(
+  code: string,
+  id: string,
+  { development = false, clientReferences = false } = {},
+): Promise<string | null> {
   if (!code.includes("@farm.js/core")) return null;
   await initModuleLexer;
   const [moduleImports] = parseModuleImports(code, id);
-  const rootImports = moduleImports.filter(
-    (moduleImport) => moduleImport.n === "@farm.js/core" && moduleImport.d === -1,
+  const coreImports = moduleImports.filter(
+    (moduleImport) =>
+      moduleImport.d === -1 &&
+      (moduleImport.n === "@farm.js/core" ||
+        (clientReferences && moduleImport.n === "@farm.js/core/client")),
   );
-  if (rootImports.length === 0) return null;
+  if (coreImports.length === 0) return null;
 
-  const { supported: exportSources, unsupported: unsupportedSources } =
-    await getCoreRuntimeExportSources();
+  const callers = clientReferences ? await getCoreClientCallers() : undefined;
+  const sources = development ? undefined : await getCoreRuntimeExportSources();
   const replacements: Array<{ start: number; end: number; code: string }> = [];
 
-  for (const rootImport of rootImports) {
-    const statement = code.slice(rootImport.ss, rootImport.se);
+  for (const coreImport of coreImports) {
+    // Only the root entry has to be left out of a standalone server.
+    const fromRoot = coreImport.n === "@farm.js/core";
+    const mayStay = development || !fromRoot;
+    const statement = code.slice(coreImport.ss, coreImport.se);
     if (/^import\s+type\b/.test(statement)) continue;
 
-    const namedImport = CORE_ROOT_NAMED_IMPORT_RE.exec(statement);
+    const namedImport = CORE_NAMED_IMPORT_RE.exec(statement);
+    if (!namedImport && mayStay) continue;
     if (!namedImport) {
       throw new Error(
         `[Farm.js] Unsupported @farm.js/core import syntax in ${id}. ` +
@@ -774,28 +840,29 @@ async function rewriteCoreRuntimeImports(code: string, id: string): Promise<stri
         throw new Error(`[Farm.js] Unsupported @farm.js/core import syntax in ${id}: ${specifier}`);
       }
       const [, imported, local = imported] = match;
-      const unsupportedSubpath = unsupportedSources.get(imported);
-      if (unsupportedSubpath) {
-        throw unsupportedStandaloneSubpathError(unsupportedSubpath, id);
+      let subpath = "";
+      if (!fromRoot || (development && CORE_ROOT_CLIENT_COMPONENTS.has(imported))) {
+        subpath = "client";
+      } else if (sources) {
+        subpath = findStandaloneSubpath(sources, imported, id);
       }
-      const subpath = exportSources.get(imported);
-      if (!subpath) {
-        throw new Error(
-          `[Farm.js] The @farm.js/core root export "${imported}" is not available in the standalone RSC runtime. ` +
-            "Config, plugin, Vite, build, code-generation, and framework-bootstrap APIs must stay outside application request modules.",
-        );
-      }
+      if (subpath === "client" && callers?.has(imported)) subpath = CORE_CLIENT_CALLERS_SUBPATH;
       const imports = grouped.get(subpath) || [];
       imports.push(imported === local ? imported : `${imported} as ${local}`);
       grouped.set(subpath, imports);
     }
 
+    const entry = fromRoot ? "" : "client";
+    if (mayStay && Array.from(grouped.keys()).every((subpath) => subpath === entry)) continue;
+
+    // On one line: the module's source map still applies.
     const replacement = Array.from(
       grouped,
-      ([subpath, imports]) => `import { ${imports.join(", ")} } from "@farm.js/core/${subpath}";`,
-    ).join("\n");
-    const end = code[rootImport.se] === ";" ? rootImport.se + 1 : rootImport.se;
-    replacements.push({ start: rootImport.ss, end, code: replacement });
+      ([subpath, imports]) =>
+        `import { ${imports.join(", ")} } from "@farm.js/core${subpath && `/${subpath}`}";`,
+    ).join(" ");
+    const end = code[coreImport.se] === ";" ? coreImport.se + 1 : coreImport.se;
+    replacements.push({ start: coreImport.ss, end, code: replacement });
   }
 
   if (replacements.length === 0) return null;
@@ -821,6 +888,17 @@ async function rewriteCoreRuntimeImports(code: string, id: string): Promise<stri
  * module cache.
  */
 async function loadRscDevEntry(server: ViteDevServer): Promise<any> {
+  try {
+    return await loadFarmDevModule(server, await resolveRscDevEntry(server), "rsc");
+  } catch (error) {
+    // The module runner keeps the failure. Drop it, so the next request loads the file as it is by
+    // then: a request that arrives while a fix is being saved would otherwise leave the app broken.
+    _invalidateFailedFarmDevModules(server);
+    throw error;
+  }
+}
+
+async function resolveRscDevEntry(server: ViteDevServer): Promise<string> {
   const rscEnv = server.environments.rsc;
   if (!rscEnv) {
     throw new FarmDevEnvironmentError(
@@ -837,13 +915,25 @@ async function loadRscDevEntry(server: ViteDevServer): Promise<any> {
     (await rscEnv.pluginContainer.resolveId(rscSource, importer)) ??
     (await rscEnv.pluginContainer.resolveId(rscSource)) ??
     (await rscEnv.pluginContainer.resolveId(absoluteRscEntry));
-  const id = resolved?.id ?? pathToFileURL(absoluteRscEntry).href;
-  return loadFarmDevModule(server, id, "rsc");
+  return resolved?.id ?? pathToFileURL(absoluteRscEntry).href;
+}
+
+/** The SSR environment's entry, or undefined when Vite cannot resolve it. */
+async function resolveSsrDevEntry(server: ViteDevServer): Promise<string | undefined> {
+  const ssrEnv = server.environments.ssr;
+  const ssrSource =
+    (ssrEnv?.config?.build as any)?.rollupOptions?.input?.index ??
+    path.join(server.config.root, ".farm/rsc-entries/entry.ssr.tsx");
+  return (await ssrEnv?.pluginContainer.resolveId(ssrSource))?.id;
 }
 
 export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
   let rscEnabled = false;
+  // Whether this dev server turned Vite's `server.cors` off (see the `config` hook).
+  let farmOwnsDevCors = false;
   let actionsEnabled = false;
+  /** Files whose server actions nothing can call, each named in one warning. */
+  const filesWithActionsOff = new Set<string>();
   let optimizedBoundaryEnabled = false;
   let bodySizeLimit = resolveFarmServerConfig(undefined).bodySizeLimit;
 
@@ -969,12 +1059,41 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
     farmEnvironmentFunctionsPlugin() as unknown as Plugin,
     rscPrivateClientSourcemaps(),
     createFarmRscMobileClientManifestPlugin(() => mobileClientRoot) as unknown as Plugin,
+    createFarmRscActionCallersPlugin(() => rscBuildRoot) as unknown as Plugin,
     {
       // A Worker bundles React and has no NODE_ENV of its own, and `wrangler pages dev` defines it
       // as "development": keep only React's production builds, as core's Workers builds do.
-      ...createReactProductionModePlugin(),
+      ...productionNodeEnv.createReactProductionModePlugin(),
       enforce: "pre",
       apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+    },
+    {
+      // Older versions of @farm.js/core have no such plugin.
+      ...productionNodeEnv.createWorkerProcessRequirePlugin?.(),
+      name: "farm-worker-process-require",
+      enforce: "pre",
+      apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+    },
+    {
+      ...createWorkerModulesPlugin(),
+      apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+    },
+    {
+      // A CommonJS package's `require` of a Node.js module becomes a call of `createRequire`, which
+      // needs a URL, and a Worker's modules have none. Nitro adds this fallback to its own chunks,
+      // which load these bundles as they are.
+      name: "@farm.js/plugin/rsc:workers-require",
+      apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+      renderChunk: {
+        order: "post",
+        handler(code) {
+          const guarded = code.replace(
+            /\b(createRequire[\w$]*)\(import\.meta\.url\)/g,
+            '$1(import.meta.url || "file:///")',
+          );
+          return guarded === code ? null : { code: guarded, map: null };
+        },
+      },
     },
     {
       name: "@farm.js/plugin/rsc:middleware-config",
@@ -1063,6 +1182,26 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
       },
     },
     {
+      ...clientCoreRoot,
+      enforce: "pre",
+      applyToEnvironment: (environment) => environment.name === "client",
+    },
+    {
+      name: "@farm.js/plugin/rsc:core-runtime-dev",
+      // After Vite compiled TS and JSX, as in a build below.
+      enforce: "post",
+      apply: "serve",
+      applyToEnvironment: (environment) => environment.name === "rsc",
+
+      async transform(code, id) {
+        const rewritten = await rewriteCoreRuntimeImports(code, id, {
+          development: true,
+          clientReferences: true,
+        });
+        return rewritten ? { code: rewritten, map: null } : null;
+      },
+    },
+    {
       name: "@farm.js/plugin/rsc:core-runtime",
       // Run after Vite/esbuild has lowered TS/JSX. es-module-lexer deliberately
       // parses JavaScript module syntax and rejects raw JSX expression text.
@@ -1075,7 +1214,9 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           options?.ssr || environmentName === "rsc" || environmentName === "ssr";
         if (!isServerEnvironment) return null;
 
-        const rewritten = await rewriteCoreRuntimeImports(code, id);
+        const rewritten = await rewriteCoreRuntimeImports(code, id, {
+          clientReferences: environmentName === "rsc",
+        });
         return rewritten ? { code: rewritten, map: null } : null;
       },
 
@@ -1107,6 +1248,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
             optimizedBoundary?: boolean;
           };
           srcDir?: string;
+          distDir?: string;
           outDir?: string;
           basePath?: string;
           trailingSlash?: boolean;
@@ -1120,9 +1262,11 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           generateBuildId?: () => string | Promise<string>;
           cache?: FarmCacheUserConfig;
           i18n?: FarmI18nUserConfig | false;
+          theme?: FarmThemeConfig | false;
           middleware?: FarmMiddlewareConfig;
           md?: FarmMarkdownUserConfig | boolean;
           agent?: {
+            jsonLd?: boolean | FarmAgentJsonLd;
             llmsTxt?: boolean | FarmLlmsTxtUserConfig;
             sitemap?: boolean | FarmAgentSitemapUserConfig;
             crawlers?: boolean | FarmAgentCrawlers;
@@ -1259,7 +1403,15 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           env: getResolvedEnv(),
         });
         const srcDir = c.srcDir ?? "src";
-        const clientOptimizeDeps = resolveFarmClientOptimizeDeps(path.resolve(root, srcDir), root);
+        // Only the dev server pre-bundles, and finding what to pre-bundle reads the app's packages.
+        const clientOptimizeDeps =
+          env.command === "serve"
+            ? resolveFarmClientOptimizeDeps(
+                path.resolve(root, srcDir),
+                root,
+                path.resolve(root, c.distDir ?? ".farm", "cache"),
+              )
+            : { include: [], exclude: [] };
         const outDir = c.outDir ?? "dist";
         const deploymentId = normalizeFarmDeploymentId(
           options.deploymentId ||
@@ -1304,6 +1456,8 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         const sitemap = resolveFarmAgentSitemap(c.agent?.sitemap ?? true);
         // Off by default, as in core: a generated robots.txt from agent.crawlers.
         const crawlers = resolveFarmAgentCrawlers(c.agent?.crawlers);
+        // Core's default for an app with pages: a WebSite built from the page's metadata.
+        const jsonLd = c.agent?.jsonLd ?? { type: "WebSite" };
         // Each page file's last change, for the sitemap's lastmod, as core's build reads it.
         const pageLastModified: Record<string, string> = {};
         for (const source of getFarmSourceRoots(c)) {
@@ -1438,6 +1592,10 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           ? createRscConfigRouteMatchers(configRoutes, { i18n, basePath: c.basePath ?? "/" })
           : undefined;
         devConfigRoutes = env.command === "serve" ? configRouteMatchers : undefined;
+        // Vite's CORS middleware runs ahead of every plugin's: it ends each OPTIONS request, so a
+        // route's own OPTIONS export never ran, and it adds headers production does not send. As in
+        // core's dev server, it applies only to what Vite serves. An app's server.cors wins.
+        farmOwnsDevCors = env.command === "serve" && c.server?.cors === undefined;
         // A build inlines the catalogs, read and validated as core's build reads them (a strict
         // mismatch fails the build), so the server needs no catalog files.
         let i18nCatalogs: EntryContext["i18nCatalogs"];
@@ -1456,6 +1614,9 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
               ? "none"
               : "node"
             : resolveFarmImageServerRuntime(imageConfig, nitroPreset);
+        const theme = resolveFarmThemeConfig(c.theme, c.basePath ?? "/");
+        // A dev server that restarts for a config edit keeps the process, and with it the last theme.
+        if (env.command === "serve") _setDefaultFarmThemeConfig(theme);
         // Build context for entry generators
         entryContext = {
           documentLayouts,
@@ -1472,6 +1633,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           basePath: c.basePath ?? "/",
           trailingSlash: c.trailingSlash === true,
           apiBasePath: resolveFarmAPIServerBasePath(api),
+          publicFavicon: findFarmPublicFavicon(root, { publicDir: c.publicDir || undefined }),
           routesDir: options.routesDir,
           globalCssPath,
           routeRoots,
@@ -1489,9 +1651,11 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           sitemap,
           ...(sitemap.enabled ? { pageLastModified } : {}),
           ...(crawlers.enabled ? { crawlers } : {}),
+          jsonLd,
           ...(appMetadataRoutes ? { appMetadataRoutes } : {}),
           ...(metadataImages.static || metadataImages.generated ? { metadataImages } : {}),
           i18n,
+          theme,
           ...(i18nCatalogs ? { i18nCatalogs } : {}),
           ...(configRoutes ? { configRoutes } : {}),
           server: { trustProxy: resolveFarmServerConfig(c.server).trustProxy },
@@ -1656,26 +1820,27 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           ...(this?.meta?.rolldownVersion
             ? {}
             : { esbuild: { jsx: "automatic" as const, jsxImportSource: "react" } }),
-          ...(c.layers?.length
-            ? {
-                server: {
-                  fs: {
-                    allow: [root, ...c.layers.map((layer) => layer.root)],
-                  },
-                },
-              }
-            : {}),
+          build: { assetsDir: c.build?.assetsDir ?? RSC_ASSETS_DIR },
+          server: {
+            ...(farmOwnsDevCors ? { cors: false } : {}),
+            ...(c.layers?.length
+              ? { fs: { allow: [root, ...c.layers.map((layer) => layer.root)] } }
+              : {}),
+          },
           environments: {
             rsc: {
+              ...(env.command === "serve" ? getRscDevEnvironmentOptions(c, "rsc") : {}),
               build: {
                 outDir: `${outDir}/rsc`,
                 copyPublicDir: false,
                 rollupOptions: { input: { index: entryRsc } },
               },
               resolve: {
+                // Vite adds "import" or "require" for each import itself. With "import" listed here, a
+                // package's `require` would get the ES module build of the package it requires.
                 conditions: workersBuild
-                  ? ["react-server", "workerd", "worker", "import", "module"]
-                  : ["react-server", "node", "import"],
+                  ? ["react-server", "workerd", "worker", "module"]
+                  : ["react-server", "node"],
                 ...(workersBuild ? { noExternal: true } : {}),
                 // Strata is a native CommonJS loader: Node must load it, not Vite's
                 // module runner. ssr.external does not reach this environment.
@@ -1685,14 +1850,15 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
               },
             },
             ssr: {
+              ...(env.command === "serve" ? getRscDevEnvironmentOptions(c, "ssr") : {}),
               build: {
                 outDir: `${outDir}/ssr`,
                 copyPublicDir: false,
                 rollupOptions: { input: { index: entrySsr } },
               },
               resolve: workersBuild
-                ? { conditions: ["workerd", "worker", "import", "module"], noExternal: true }
-                : { conditions: ["node", "import"] },
+                ? { conditions: ["workerd", "worker", "module"], noExternal: true }
+                : { conditions: ["node"] },
             },
             client: {
               build: {
@@ -1706,7 +1872,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                   },
                 },
               },
-              resolve: { conditions: ["browser", "import"] },
+              resolve: { conditions: ["browser"] },
               // Optimize what the browser entry needs up front. A dependency first
               // found on page load makes Vite re-optimize and reload, and until the
               // reload client components can see two React copies ("Invalid hook call").
@@ -1722,8 +1888,11 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                   ...(i18n.enabled ? CLIENT_ENTRY_I18N_IMPORTS : []),
                   // Client components and the packages they use load only once a page renders
                   // (client references), so they would be found late too.
-                  ...clientOptimizeDeps.include,
+                  ...clientOptimizeDeps.include.flatMap((specifier) =>
+                    specifier === "@farm.js/core" ? FARM_CLIENT_ROOT_MODULES : [specifier],
+                  ),
                 ],
+                rolldownOptions: { plugins: [clientCoreRoot] },
                 // Packages whose react-server build re-exports a "use client" module: the plugin
                 // loads that module from the package, so pre-bundling them would add a copy.
                 exclude: clientOptimizeDeps.exclude,
@@ -1832,6 +2001,54 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           code: result.code,
           map: null,
         };
+      },
+    },
+
+    {
+      name: "@farm.js/plugin/rsc:server-actions-off",
+      enforce: "post",
+
+      // @vitejs/plugin-rsc registers the functions of a "use server" module with actions off too, so
+      // its forms render. Nothing answers them: a click throws in the browser, and a form posted
+      // without JavaScript renders the page again.
+      transform(code, id) {
+        if (!rscEnabled || actionsEnabled || this.environment.name !== "rsc") return null;
+        if (!code.includes("$$ReactServer.registerServerReference(")) return null;
+        const { root } = this.environment.config;
+        const file = path.relative(root, id.split("?", 1)[0]!).replaceAll("\\", "/");
+        if (filesWithActionsOff.has(file)) return null;
+        filesWithActionsOff.add(file);
+        console.warn(
+          `[FARM] ${file} has "use server" functions, which forms and client components can't call: ` +
+            "server actions are off in this app. Set experimental.serverActions: true in " +
+            "farm.config.ts to turn them on.",
+        );
+        return null;
+      },
+    },
+
+    {
+      name: "@farm.js/plugin/rsc:route-components",
+      apply: "build",
+      applyToEnvironment: (environment) => environment.name === "rsc",
+
+      async generateBundle() {
+        // @vitejs/plugin-rsc builds once to scan for references, without the files' exports.
+        if (this.environment.config.build.write === false) return;
+        const core = await import("@farm.js/core/internal/production-node-env");
+        // An older @farm.js/core has no such check.
+        if (typeof core.findRouteFilesWithoutComponent !== "function") return;
+        // The entry imports every page and layout of the app and its layers.
+        const routeFiles = [...this.getModuleIds()]
+          .map((id) => this.getModuleInfo(id))
+          .flatMap((info) => (info?.isEntry ? info.importedIds : []))
+          .filter((id) => /\/(?:page|layout)\.[jt]sx?$/.test(id));
+        const missing = core.findRouteFilesWithoutComponent(routeFiles, (id) =>
+          this.getModuleInfo(id),
+        );
+        if (missing.length === 0) return;
+        const { root } = this.environment.config;
+        this.environment.logger.warn(core.describeRouteFilesWithoutComponent(missing, root));
       },
     },
 
@@ -2033,8 +2250,8 @@ if (document.readyState === 'loading') {
 
     // ────────────────────────────────────────────────────────
     // DEV SERVER PLUGIN
-    // Handles page rendering during development
-    // Middleware and API routes are handled by standalone plugins
+    // Hands every request Vite does not serve to the RSC entry, which runs middleware and answers
+    // API routes and pages in one module graph, as in production
     // ────────────────────────────────────────────────────────
     {
       name: "@farm.js/plugin/rsc:config-routes",
@@ -2043,7 +2260,21 @@ if (document.readyState === 'loading') {
       configureServer: {
         order: "pre",
         handler(server) {
-          if (!rscEnabled || !devConfigRoutes) return;
+          if (!rscEnabled) return;
+          // Vite's modules and files get the CORS policy Vite would give them, unless a later
+          // plugin turned Vite's own back on.
+          if (farmOwnsDevCors && server.config.server.cors === false) {
+            const viteCors = _createFarmDevViteCorsMiddleware();
+            server.middlewares.use((req, res, next) => {
+              const pathname = stripViteBase(req.url || "/", server.config.base).split("?")[0];
+              if (isViteDevPathname(pathname, [server.config.publicDir, server.config.root])) {
+                viteCors(req, res, next);
+              } else {
+                next();
+              }
+            });
+          }
+          if (!devConfigRoutes) return;
           server.middlewares.use(
             createRscConfigRoutesMiddleware({
               routes: () => devConfigRoutes,
@@ -2095,6 +2326,14 @@ if (document.readyState === 'loading') {
           if (scope.__FARM_RSC_DEV_CLIENT_STYLES__ === devStyles)
             delete scope.__FARM_RSC_DEV_CLIENT_STYLES__;
         });
+        for (const name of ["rsc", "ssr"]) {
+          const environment = server.environments?.[name];
+          if (environment?.depsOptimizer) reuseCompiledDependencies(environment);
+        }
+        warmUpRscDevEntries(server, {
+          rsc: () => resolveRscDevEntry(server),
+          ssr: () => resolveSsrDevEntry(server),
+        });
         const serverStartTime = Date.now();
         let bannerPrinted = false;
 
@@ -2126,36 +2365,21 @@ if (document.readyState === 'loading') {
             const pathname = url.split("?")[0];
             const method = req.method || "GET";
 
-            // Dotted paths only skip RSC rendering when they map to a real
-            // file on disk — route segments may legitimately contain dots.
-            if (
-              pathname.startsWith("/@") ||
-              pathname.startsWith("/__") ||
-              pathname.startsWith("/node_modules") ||
-              pathname.startsWith("/src/") ||
-              pathname.startsWith("/api/") ||
-              (pathname.includes(".") &&
-                !pathname.endsWith("/") &&
-                devServableFileExists(pathname, [server.config.publicDir, server.config.root]))
-            ) {
+            if (isViteDevPathname(pathname, [server.config.publicDir, server.config.root])) {
               return next();
             }
 
             const startTime = Date.now();
+            let isApiRequest =
+              isFarmAPIPathname(pathname, entryContext.apiBasePath) || isFarmAPIPathname(pathname);
 
             try {
               const clientEntryUrl = "/.farm/rsc-entries/entry.browser.tsx";
-              const ssrEnv = server.environments.ssr;
-              (globalThis as any).__VITE_RSC_LOAD_SSR__ = async () => {
-                if (ssrEnv) {
-                  const ssrSource =
-                    (ssrEnv.config?.build as any)?.rollupOptions?.input?.index ??
-                    path.join(server.config.root, ".farm/rsc-entries/entry.ssr.tsx");
-                  const resolved = await ssrEnv.pluginContainer.resolveId(ssrSource);
-                  if (resolved?.id) return loadFarmDevModule(server, resolved.id);
-                }
-                return loadFarmDevModule(server, "./.farm/rsc-entries/entry.ssr.tsx");
-              };
+              (globalThis as any).__VITE_RSC_LOAD_SSR__ = async () =>
+                loadFarmDevModule(
+                  server,
+                  (await resolveSsrDevEntry(server)) ?? "./.farm/rsc-entries/entry.ssr.tsx",
+                );
               // When server actions are enabled, prepend an inline assignment so __viteRscCallServer
               // is always a function before any chunk runs (avoids "globalThis.__viteRscCallServer is not a function").
               const bootstrapPrefix = actionsEnabled
@@ -2165,12 +2389,13 @@ if (document.readyState === 'loading') {
                 bootstrapPrefix +
                 `import("/@react-refresh").then(m=>{m.default.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;return import("/@vite/client");}).then(()=>import(${JSON.stringify(clientEntryUrl)}));`;
 
+              const rscEntry = await loadRscDevEntry(server);
+              if (!rscEntry?.default?.fetch)
+                throw new Error("[Farm.js] Could not load RSC entry in rsc environment");
+
               const requestUrl = resolveDevRequestURL(req);
-              const isAction =
-                actionsEnabled &&
-                method === "POST" &&
-                !isFarmAPIPathname(requestUrl.pathname, entryContext.apiBasePath) &&
-                !isFarmAPIPathname(requestUrl.pathname);
+              isApiRequest ||= rscEntry.__farmHasAPIRoute?.(requestUrl.pathname) === true;
+              const isAction = actionsEnabled && method === "POST" && !isApiRequest;
               if (isAction) {
                 validateServerActionRequest(
                   new Request(requestUrl, {
@@ -2200,9 +2425,6 @@ if (document.readyState === 'loading') {
                     : undefined,
               });
 
-              const rscEntry = await loadRscDevEntry(server);
-              if (!rscEntry?.default?.fetch)
-                throw new Error("[Farm.js] Could not load RSC entry in rsc environment");
               const response = await rscEntry.default.fetch(request, {
                 // The rebuilt Request has no socket; the default rate-limit key
                 // needs the peer address, as the Nitro handler passes it.
@@ -2233,9 +2455,15 @@ if (document.readyState === 'loading') {
               logResponse(method, pathname, 500, duration);
               console.error(`[Farm.js] RSC render failed for ${method} ${pathname}:`, rscError);
               res.statusCode = 500;
+              if (isApiRequest) {
+                res.setHeader("Content-Type", "application/json");
+                res.setHeader("Cache-Control", "private, no-store");
+                res.end(FARM_INTERNAL_SERVER_ERROR_BODY);
+                return;
+              }
               res.setHeader("Content-Type", "text/html; charset=utf-8");
               res.setHeader("Cache-Control", "no-store");
-              res.end(createRscDevErrorDocument(rscError, method, pathname));
+              res.end(createRscDevErrorDocument(rscError, method, pathname, server.config.root));
             }
           });
         };
@@ -2286,32 +2514,35 @@ if (document.readyState === 'loading') {
           return [];
         }
 
-        // Handle page/layout changes
+        // The browser follows on its own. `@vitejs/plugin-rsc` sends `rsc:update` once a changed
+        // server module compiled, and the client entry then renders the page again in place, state
+        // kept. A client component's module goes through Fast Refresh alone: rendering the page
+        // again would give it a new reference, which React mounts as another component.
         if (file.includes(srcDir) && (file.endsWith(".tsx") || file.endsWith(".jsx"))) {
-          if (fileName.startsWith("page.") || fileName.startsWith("layout.")) {
-            const shortPath = file.split(`/${srcDir}/`)[1] || file;
-            logInfo(`Updated: ${shortPath}`);
-
-            // Invalidate modules
-            for (const mod of modules) {
-              server.moduleGraph.invalidateModule(mod);
-            }
-
-            // Full reload for page/layout changes
-            server.ws.send({ type: "full-reload", path: "*" });
-            return [];
-          }
-
-          // Component changes - send HMR update
-          logInfo(`HMR update: ${fileName}`);
-          server.ws.send({
-            type: "custom",
-            event: "rsc:update",
-            data: { file },
-          });
+          const isRouteFile = fileName.startsWith("page.") || fileName.startsWith("layout.");
+          const shortPath = file.split(`/${srcDir}/`)[1] || file;
+          logInfo(isRouteFile ? `Updated: ${shortPath}` : `HMR update: ${fileName}`);
         }
 
         return modules;
+      },
+    },
+    {
+      // Vite tells the browser only about modules it loaded, and `@vitejs/plugin-rsc` only about
+      // server modules. A client component that failed on the server is neither, so the client
+      // entry and the error page also hear of every edit to a module the server runs, once it
+      // compiled.
+      name: "@farm.js/plugin/rsc:hmr-edits",
+
+      hotUpdate: {
+        order: "post",
+        handler({ file, modules, server }) {
+          if (!rscEnabled || this.environment.name !== "rsc") return;
+          const { client, ssr } = server.environments;
+          if (modules.length > 0 || ssr?.moduleGraph.getModulesByFile(file)?.size) {
+            client.hot.send(RSC_EDIT_EVENT);
+          }
+        },
       },
     },
   ];

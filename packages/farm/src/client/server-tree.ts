@@ -1,4 +1,5 @@
 import type React from "react";
+import { getHostElement } from "@farm.js/islx/react";
 import { getFarmActionId } from "./action-reference";
 import {
   FARM_REFERENCE_TAG,
@@ -26,6 +27,8 @@ import {
  * Anything the resolver cannot represent (a server component that calls hooks, a class component,
  * a client component with props that do not serialize, an unknown element type) renders as server
  * HTML in a `<farm-server-html>` wrapper whose own client components keep hydrating as islands.
+ * A component declared with islx's `defineHostElement`, such as `Link`, resolves to the element it
+ * renders instead, so a parent's child selectors (`divide-x`, `first:`) still reach it.
  */
 
 const MEMO_TYPE = Symbol.for("react.memo");
@@ -300,7 +303,11 @@ async function resolveElement(
   const withKey = <T extends { [key: string]: TreeValue }>(node: T): T =>
     key === null ? node : { ...node, k: key };
   let type: unknown = element.type;
-  const props = element.props ?? {};
+  let props = element.props ?? {};
+  // A component that renders one host element resolves as that element; if the element cannot be
+  // represented, the component itself still renders as server HTML.
+  const hostElement = getHostElement(type);
+  if (hostElement) ({ type, props } = hostElement(props) as React.ReactElement<typeof props>);
 
   try {
     if (typeof type === "string") {

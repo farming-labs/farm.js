@@ -3,9 +3,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFarmVercelRoutes,
+  createFarmVercelActionRoutes,
   createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
   FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN,
+  FARM_VERCEL_ROUTE_LIMIT,
   createFarmVercelImmutableAssetRoute,
   FARM_IMMUTABLE_ASSET_CACHE_CONTROL,
   type FarmVercelImmutableAssetRoute,
@@ -97,6 +99,27 @@ describe("Vercel immutable Farm assets", () => {
 });
 
 describe("buildFarmVercelRoutes", () => {
+  it("keeps Nitro's Skew Protection cookie route ahead of routes that end routing", () => {
+    const skewCookie = {
+      src: "/.*",
+      has: [{ type: "header" as const, key: "Sec-Fetch-Dest", value: "document" }],
+      headers: { "Set-Cookie": "__vdpl=dpl_A; Path=/; SameSite=Lax; Secure; HttpOnly" },
+      continue: true,
+    };
+    // Nitro emits routeRules routes (here, a prerendered page's cache route) before the cookie.
+    const pageCache = { src: "/about", headers: { "cache-control": "public, max-age=60" } };
+    const markdown = { src: "^/about$", dest: "/__nitro" };
+    const custom = { src: "/some-path", headers: { "x-extra": "1" }, continue: true };
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: [pageCache, custom, skewCookie, ...nitroPresetRoutes()],
+      runtimeRoutes: [],
+      markdownRoutes: [markdown],
+    });
+    expect(routes.slice(0, 4)).toEqual([skewCookie, markdown, pageCache, custom]);
+    expect(routes.filter((route) => route.headers?.["Set-Cookie"])).toHaveLength(1);
+    expect(routes).not.toContainEqual(nitroPresetRoutes()[2]);
+  });
+
   it("preserves the preset redirect and header routes", () => {
     const routes = buildFarmVercelRoutes({
       presetRoutes: nitroPresetRoutes(),
@@ -227,6 +250,19 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(createFarmVercelMarkdownRoutes([])).toEqual([]);
   });
 
+  it("sends requests for a page's native views to the server in an app with a mobile block", () => {
+    const native = "application/vnd.farm.native+json";
+    const [web] = createFarmVercelMarkdownRoutes(["/about"]);
+    const [mobile] = createFarmVercelMarkdownRoutes(["/about"], { nativeScreens: true });
+    expect(acceptMatches(web!, native)).toBe(false);
+    for (const accept of [native, "text/markdown", "text/plain, */*"]) {
+      expect(acceptMatches(mobile!, accept), accept).toBe(true);
+    }
+    for (const accept of ["text/html,*/*;q=0.8", "application/json", "*/*"]) {
+      expect(acceptMatches(mobile!, accept), accept).toBe(false);
+    }
+  });
+
   it("splits many pages into routes Vercel accepts", () => {
     const pages = Array.from({ length: 400 }, (_, i) => `/docs/a-long-prerendered-page-${i}`);
     const routes = createFarmVercelMarkdownRoutes(pages);
@@ -251,6 +287,92 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(routes.indexOf(markdown!)).toBeLessThan(
       routes.findIndex((route) => route.src === "/secure/(.*)"),
     );
+  });
+});
+
+describe("Vercel routes for the server actions of prerendered pages", () => {
+  it("send a POST to a page's URL to the server, ahead of the routes that end at its file", () => {
+    const [action] = createFarmVercelActionRoutes(["/", "/secure/page", "/secure/page"]);
+    expect(action).toEqual({
+      src: "^(?:/|/secure/page)$",
+      methods: ["POST"],
+      dest: "/__nitro",
+    });
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: nitroPresetRoutes(),
+      runtimeRoutes: [],
+      markdownRoutes: [action!],
+    });
+    expect(routes.indexOf(action!)).toBeLessThan(
+      routes.findIndex((route) => route.src === "/secure/(.*)"),
+    );
+    expect(createFarmVercelActionRoutes([])).toEqual([]);
+  });
+});
+
+describe("Vercel header routes of prerendered pages", () => {
+  const pageRoute = (src: string, headers: Record<string, string> = {}): FarmVercelRoute => ({
+    src,
+    headers: {
+      "cache-control": "public, max-age=0, must-revalidate",
+      Link: `<${src === "/" ? "/index" : src.replace(/\/$/, "")}.md>; rel="alternate"`,
+      ...headers,
+    },
+  });
+  const build = (routes: FarmVercelRoute[], prerenderedPages: string[]) =>
+    buildFarmVercelRoutes({
+      presetRoutes: [...routes, { handle: "filesystem" }],
+      prerenderedPages,
+      runtimeRoutes: [],
+    });
+  /** The headers Vercel sends for a page: those of the first route that matches and ends routing. */
+  const headersOf = (routes: FarmVercelRoute[], pathname: string) => {
+    for (const { src, headers = {}, continue: goesOn } of routes) {
+      const match = src && new RegExp(src.replace(/^\^?/, "^").replace(/\$?$/, "$")).exec(pathname);
+      if (!match || goesOn) continue;
+      return Object.fromEntries(
+        Object.entries(headers).map(([name, value]) => [
+          name,
+          value.replace(/\$([1-9a-zA-Z]+)/g, (_, index) => match[index] ?? ""),
+        ]),
+      );
+    }
+  };
+
+  it("fit Vercel's limit on routes, with the headers each page had", () => {
+    const pages = ["/", ...Array.from({ length: 3000 }, (_, i) => `/docs/v1.${i % 7}/page-${i}`)];
+    const routes = build(
+      pages.map((page) => pageRoute(page)),
+      pages,
+    );
+    expect(routes.length).toBeLessThan(FARM_VERCEL_ROUTE_LIMIT / 10);
+    for (const { src } of routes) expect(src?.length ?? 0).toBeLessThanOrEqual(4096);
+    for (const page of pages) expect(headersOf(routes, page)).toEqual(pageRoute(page).headers);
+    expect(headersOf(routes, "/docs/v1x0/page-0")).not.toHaveProperty("Link");
+  });
+
+  it("keep the trailing slash out of a page's Markdown URL", () => {
+    const pages = ["/about/", "/blog/", "/docs/a/"];
+    const routes = build(
+      pages.map((page) => pageRoute(page)),
+      pages,
+    );
+    for (const page of pages) expect(headersOf(routes, page)).toEqual(pageRoute(page).headers);
+  });
+
+  it("stay apart when they differ, or when another rule stands between them", () => {
+    const between = { src: "/blog/(.*)", headers: { "x-section": "blog" } };
+    const source = [
+      pageRoute("/blog/a"),
+      pageRoute("/blog/b", { "content-security-policy": "script-src 'sha256-b'" }),
+      between,
+      pageRoute("/blog/c"),
+      pageRoute("/price", { "x-price": "$1" }),
+      pageRoute("/about"),
+      { ...pageRoute("/kept"), continue: true },
+    ];
+    const pages = ["/blog/a", "/blog/b", "/blog/c", "/price", "/about", "/kept"];
+    expect(build(source, pages).slice(0, source.length)).toEqual(source);
   });
 });
 

@@ -1,18 +1,24 @@
 import {
+  PLAIN_STATIC_ROUTE_PATTERN,
   matchDecodedParts,
   normalizePathname,
   parseRoutePattern,
   splitDecodedPathname,
 } from "./matcher";
-import { getRouteGroupScope, isInRouteGroupScope } from "./route-groups";
+import {
+  getRouteFolderScope,
+  getRouteGroupScope,
+  isInRouteFolderScope,
+  isInRouteGroupScope,
+} from "./route-groups";
 
 /**
  * Internal: the production builder owns these immutable, depth-ordered descriptors.
  *
  * A layout's pattern is its directory, so a route group stays in it (`/(auth)`).
- * The URL decides whether a layout covers a pathname; a layout inside a group also
- * needs the selected page to sit in that group. `resolveRouteDirectory` finds that
- * page's directory, and runs only when such a layout's URL matches.
+ * The URL decides whether a layout covers a pathname; a layout inside a group or a
+ * dynamic folder also needs the selected page to sit in it. `resolveRouteDirectory`
+ * finds that page's directory, and runs only when such a layout's URL matches.
  */
 export function createFarmLayoutSelector<T extends { pattern: string }>(
   layouts: readonly T[],
@@ -24,7 +30,7 @@ export function createFarmLayoutSelector<T extends { pattern: string }>(
     return {
       layout,
       segments: segments.length === 0 ? null : segments,
-      groupScope: getRouteGroupScope(layout.pattern),
+      scope: getRouteFolderScope(layout.pattern),
     };
   });
 
@@ -36,16 +42,16 @@ export function createFarmLayoutSelector<T extends { pattern: string }>(
     const applicable: T[] = [];
     let parts: string[] | undefined;
     let directory = routeDirectory;
-    for (const { layout, segments, groupScope } of prepared) {
+    for (const { layout, segments, scope } of prepared) {
       // Root-only apps retain their no-URL-parsing path. No request paths are cached.
       if (segments !== null) {
         parts ??= splitDecodedPathname(normalizePathname(pathname.replace(/\/$/, "") || "/"));
         // Prefix matching includes exact matches.
         if (matchDecodedParts(segments, parts, true) === null) continue;
       }
-      if (groupScope !== null) {
+      if (scope !== null) {
         if (directory === undefined) directory = resolveRouteDirectory?.(pathname) ?? null;
-        if (!isInRouteGroupScope(directory, groupScope)) continue;
+        if (!isInRouteFolderScope(directory, scope)) continue;
       }
       applicable.push(layout);
     }
@@ -83,6 +89,13 @@ export function layoutsCanCoverSamePage(a: string, b: string): boolean {
   return true;
 }
 
+function staticLayoutsCanCoverSamePage(a: string, b: string): boolean {
+  if (a === "/" || b === "/" || a === b) return true;
+  return a.length < b.length
+    ? b[a.length] === "/" && b.startsWith(a)
+    : a[b.length] === "/" && a.startsWith(b);
+}
+
 /**
  * Internal, islands mode: the layouts the browser rebuilds from their server trees instead of
  * importing their modules. A server layout that hydrates as one root renders as a tree, and so
@@ -95,12 +108,18 @@ export function getFarmServerTreeLayoutPatterns(
   const hydrating = layouts
     .filter((layout) => layout.shouldHydrate)
     .map((layout) => layout.pattern);
+  // Check eligibility once per list. Mixed lists keep the parser's lazy validation order.
+  const overlaps =
+    hydrating.length > 0 &&
+    hydrating.length < layouts.length &&
+    layouts.every(({ pattern }) => pattern === "/" || PLAIN_STATIC_ROUTE_PATTERN.test(pattern))
+      ? staticLayoutsCanCoverSamePage
+      : layoutsCanCoverSamePage;
   const patterns = new Set<string>();
   for (const layout of layouts) {
     if (
       layout.serverTreeLayout ||
-      (!layout.shouldHydrate &&
-        hydrating.some((pattern) => layoutsCanCoverSamePage(layout.pattern, pattern)))
+      (!layout.shouldHydrate && hydrating.some((pattern) => overlaps(layout.pattern, pattern)))
     ) {
       patterns.add(layout.pattern);
     }

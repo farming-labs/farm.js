@@ -6,6 +6,7 @@ import React from "react";
 import * as ReactDOMServer from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isFarmNotFoundError, isFarmRedirectError, notFound, redirect } from "../navigation-errors";
+import { pendingFarmDocumentPrefix, opensFarmFullDocument } from "../server/full-document";
 
 type RenderedElement = {
   html?: string;
@@ -58,6 +59,7 @@ function instantiateStreamRenderer(
     "_resolveCurrentCspNonce",
     "getFarmRendererRenderOptions",
     "farmFormState",
+    "pendingFarmDocumentPrefix",
     `${source.slice(start, end)}\nreturn { renderFarmElement, renderFarmCompleteDocument };`,
   );
   return factory(
@@ -71,6 +73,7 @@ function instantiateStreamRenderer(
     () => undefined,
     () => undefined,
     () => undefined,
+    pendingFarmDocumentPrefix,
   ) as StreamRenderer;
 }
 
@@ -123,6 +126,97 @@ function controlledNodeServer(chunks: unknown[], complete: boolean) {
     },
   };
 }
+
+describe("streamed document detection", () => {
+  it.each(["node", "web"])(
+    "finds the layout after %s preloads before Suspense resolves",
+    async (runtime) => {
+      const encoder = new TextEncoder();
+      const head = '<link rel="preload" as="script" href="/demo.js"/>'.repeat(100);
+      const opening =
+        head + '<title>Café</title><div style="display:contents"><html lang="fr"><body>';
+      const bytes = encoder.encode(opening);
+      const cut = bytes.indexOf(0xc3) + 1;
+      const parts = [
+        bytes.slice(0, 4096),
+        bytes.slice(4096, cut),
+        bytes.slice(cut, -18),
+        bytes.slice(-18),
+      ];
+      const node = controlledNodeServer(parts, false);
+      let web!: ReadableStreamDefaultController<Uint8Array>;
+      const server =
+        runtime === "node"
+          ? node
+          : {
+              renderToReadableStream: () =>
+                new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    web = controller;
+                    for (const part of parts) controller.enqueue(part);
+                  },
+                }),
+            };
+      const rendered = await instantiateStreamRenderer({
+        node: runtime === "node",
+        web: runtime === "web",
+      }).renderFarmElement(server, null);
+      expect(opensFarmFullDocument(rendered.shellHtml)).toBe(true);
+      const late = "<p>Ready</p></body></html></div>";
+      if (runtime === "node") {
+        node.destination.write(late);
+        node.destination.end();
+      } else {
+        web.enqueue(encoder.encode(late));
+        web.close();
+      }
+      expect(await new Response(rendered.stream).text()).toBe(opening + late);
+    },
+  );
+
+  it("hands a fragment back as soon as its first body tag arrives and forwards cancellation", async () => {
+    const head = '<link rel="preload" href="/demo.js"/>';
+    const server = controlledNodeServer([head, "<ma", "in>"], false);
+    const rendered = await instantiateStreamRenderer().renderFarmElement(server, null);
+    expect(rendered.shellHtml).toBe(head + "<main>");
+    const reader = rendered.stream!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(head);
+    await reader.cancel("navigation");
+    expect(server.abort).toHaveBeenCalledExactlyOnceWith("navigation");
+  });
+
+  it("propagates a failed read while the document prefix is incomplete", async () => {
+    const error = new Error("head failed");
+    const server = {
+      renderToReadableStream: () =>
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("<title>Heading"));
+          },
+          pull(controller) {
+            controller.error(error);
+          },
+        }),
+    };
+    await expect(instantiateStreamRenderer().renderFarmElement(server, null)).rejects.toBe(error);
+  });
+
+  it("replays a stream that ends with only head elements", async () => {
+    const head = "<title>Heading</title>";
+    const server = {
+      renderToReadableStream: () =>
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(head));
+            controller.close();
+          },
+        }),
+    };
+    const rendered = await instantiateStreamRenderer().renderFarmElement(server, null);
+    expect(rendered.shellHtml).toBe(head);
+    expect(await new Response(rendered.stream).text()).toBe(head);
+  });
+});
 
 describe("generated renderer allocation eligibility", () => {
   it.each(["node", "web"])(

@@ -158,6 +158,8 @@ if (result.data) {
 
 `defaultProvider` can start one provider when `/auth/login` is opened without a `provider` query.
 
+When the provider or Supabase Auth reports an error, for example because the visitor cancelled consent or the code or email link expired, `/auth/callback` redirects to the sign-in page with the reason in `error` and the original `returnTo`. The built-in page shows the message. With the built-in page and `defaultProvider`, the callback answers `400` with the reason instead, because opening that page would start the provider again.
+
 ## Session and logout
 
 ```ts
@@ -176,6 +178,8 @@ const logout = await apiClient.auth.logout.post({
 
 Every auth request forwards Supabase's updated `Set-Cookie` headers, allowing token refreshes from the server client to reach the browser.
 
+Logout always clears the browser's Supabase session cookies and redirects to `returnTo`. If Supabase Auth cannot revoke the session, for example because it is unreachable or the session's refresh token was already revoked, the response still signs this browser out. A refresh token Supabase did not revoke stays valid there until it expires.
+
 ## Protect app routes
 
 ```ts
@@ -189,6 +193,8 @@ supabase({
 ```
 
 The middleware checks the current Supabase cookie session. Signed-out requests redirect to the configured sign-in page with a root-relative `returnTo`.
+
+A session cookie Supabase cannot decode, such as a truncated or edited `sb-<ref>-auth-token`, counts as signed out on every route, including sign-out, and the response expires it.
 
 ## Options
 

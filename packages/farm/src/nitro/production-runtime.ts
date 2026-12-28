@@ -9,6 +9,7 @@ export {
 } from "../middleware/may-handle";
 export { farmSecretsMatch } from "../secret-compare";
 export { createFarmLayoutSelector } from "../routing/layout-selector";
+export { getFarmDynamicLayoutKey } from "../navigation/segment-navigation";
 export {
   createFarmDocsLayoutTree,
   createFarmLayoutBoundary,
@@ -16,7 +17,7 @@ export {
   placeFarmDocsLayoutRoot,
 } from "../server/docs-layout-tree";
 export {
-  isInRouteGroupScope as isInFarmRouteGroupScope,
+  isInRouteFolderScope as isInFarmRouteFolderScope,
   routeBoundaryCoversDirectory,
 } from "../routing/route-groups";
 export {
@@ -82,10 +83,15 @@ export {
 // Server-only, unlike `@farm.js/core/i18n`: `../i18n/config` imports `node:path`
 // and the generated client hydration entry imports that public entry.
 export { resolveFarmI18nConfig } from "../i18n/config";
-export { createFarmLocaleCookie, getFarmLocaleVaryHeaders } from "../i18n/resolver";
+export {
+  _farmPathDetectsLocale,
+  createFarmLocaleCookie,
+  getFarmLocaleVaryHeaders,
+} from "../i18n/resolver";
 export {
   localizeFarmHref,
   localizeFarmPathname,
+  localizeFarmRedirectUrl,
   stripFarmLocaleFromPathname,
 } from "../i18n/routing";
 export { renderFarmLocaleAlternateLinks } from "../i18n/alternates";
@@ -99,7 +105,7 @@ export {
   resolveFarmNotFoundMetadata,
   resolveMetadataTitle,
 } from "../metadata";
-export { ensureFarmDocumentMeta } from "../server/full-document";
+export { pendingFarmDocumentPrefix, ensureFarmDocumentMeta } from "../server/full-document";
 export { createFarmMetadataRouteResponse } from "../metadata-route";
 export { generateNativeMCPPluginSource } from "./native-mcp-source";
 export {
@@ -107,6 +113,7 @@ export {
   _markFarmOwnedResponse,
   _withFarmResponseHeaders,
 } from "../owned-response";
+export type { FarmAgentJsonLd } from "../agent-config";
 export {
   createFarmAgentRobots,
   resolveFarmAgentCrawlers,
@@ -181,6 +188,7 @@ export {
   getDefaultErrorStatusText,
   resolveDefaultErrorStatus,
 } from "../components/error-page";
+export { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
 export {
   hasFarmHtmlPreloadToken,
   manageFarmDocumentPreloads,

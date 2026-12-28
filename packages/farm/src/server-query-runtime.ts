@@ -39,20 +39,24 @@ type ServerQueryClientState = {
   owners: Set<ServerQueryOwner>;
 };
 
-const serverQueryClientGlobal = globalThis as typeof globalThis & {
-  [FARM_SERVER_QUERY_CLIENT_STATE]?: ServerQueryClientState;
-};
-const serverQueryClientState: ServerQueryClientState = (serverQueryClientGlobal[
-  FARM_SERVER_QUERY_CLIENT_STATE
-] ??= {
-  functionIds: new WeakMap(),
-  nextFunctionId: 0,
-  active: [],
-  latestOwners: new Map(),
-  owners: new Set(),
-});
-serverQueryClientState.latestOwners ??= new Map();
-serverQueryClientState.owners ??= new Set();
+function getServerQueryClientState(): ServerQueryClientState {
+  const serverQueryClientGlobal = globalThis as typeof globalThis & {
+    [FARM_SERVER_QUERY_CLIENT_STATE]?: ServerQueryClientState;
+  };
+  const state = (serverQueryClientGlobal[FARM_SERVER_QUERY_CLIENT_STATE] ??= {
+    functionIds: new WeakMap(),
+    nextFunctionId: 0,
+    active: [],
+    latestOwners: new Map(),
+    owners: new Set(),
+  });
+  state.functionIds ??= new WeakMap();
+  state.nextFunctionId ??= 0;
+  state.active ??= [];
+  state.latestOwners ??= new Map();
+  state.owners ??= new Set();
+  return state;
+}
 
 function isServerQueryOwnerSuperseded(owner: ServerQueryOwner, key: string): boolean {
   const cache = getFarmClientDataCache();
@@ -69,7 +73,7 @@ function claimServerQueryKey(owner: ServerQueryOwner, key: string): boolean {
   // Set iteration follows request start order, not response timestamps. Record
   // the claim on older live requests so it survives this owner's completion,
   // even when an older reference only learns its canonical key afterward.
-  for (const older of serverQueryClientState.owners) {
+  for (const older of getServerQueryClientState().owners) {
     if (older === owner) break;
     older.supersededKeys.add(resolved);
   }
@@ -127,7 +131,7 @@ export function completeFarmServerQueryAction<TData>(
   const owner = invocation.owner as ServerQueryOwner | undefined;
   if (
     owner &&
-    serverQueryClientState.owners.has(owner) &&
+    getServerQueryClientState().owners.has(owner) &&
     !claimServerQueryKey(owner, metadata.key)
   ) {
     return value.data as TData;
@@ -162,7 +166,7 @@ export function shouldApplyFarmServerQueryActionResult(
 
 function isCurrentServerQueryOwner(provisionalKey: string, owner: object): boolean {
   return (
-    serverQueryClientState.latestOwners.get(provisionalKey) === owner &&
+    getServerQueryClientState().latestOwners.get(provisionalKey) === owner &&
     !isServerQueryOwnerSuperseded(owner as ServerQueryOwner, provisionalKey)
   );
 }
@@ -171,10 +175,11 @@ export function createServerQueryCallKey<TInput, TData>(
   query: ServerQuery<TInput, TData>,
   input: TInput,
 ): string {
-  let id = serverQueryClientState.functionIds.get(query);
+  const state = getServerQueryClientState();
+  let id = state.functionIds.get(query);
   if (!id) {
-    id = ++serverQueryClientState.nextFunctionId;
-    serverQueryClientState.functionIds.set(query, id);
+    id = ++state.nextFunctionId;
+    state.functionIds.set(query, id);
   }
   return createFarmCacheKey(["server-query-call", id, input]);
 }
@@ -236,8 +241,9 @@ async function executeServerQuery<TInput, TData>(
     invalidations: trackFarmClientCacheInvalidations(cache),
     supersededKeys: new Set(),
   };
-  serverQueryClientState.latestOwners.set(provisionalKey, owner);
-  serverQueryClientState.owners.add(owner);
+  const clientState = getServerQueryClientState();
+  clientState.latestOwners.set(provisionalKey, owner);
+  clientState.owners.add(owner);
   claimServerQueryKey(owner, provisionalKey);
 
   const previous = cache.get<TData>(provisionalKey);
@@ -258,12 +264,12 @@ async function executeServerQuery<TInput, TData>(
     // can throw synchronously and enter the cleanup path.
     await Promise.resolve();
     try {
-      serverQueryClientState.active.push({ provisionalKey, owner });
+      clientState.active.push({ provisionalKey, owner });
       let pending: Promise<TData>;
       try {
         pending = query(input);
       } finally {
-        serverQueryClientState.active.pop();
+        clientState.active.pop();
       }
 
       const data = await pending;
@@ -307,13 +313,13 @@ async function executeServerQuery<TInput, TData>(
       const invalidated =
         isCurrentServerQueryOwner(provisionalKey, owner) && owner.invalidations.has(provisionalKey);
       owner.invalidations.dispose();
-      serverQueryClientState.owners.delete(owner);
+      clientState.owners.delete(owner);
       owner.supersededKeys.clear();
       if (cache.getInflight(provisionalKey) === promise) {
         cache.deleteInflight(provisionalKey);
       }
-      if (serverQueryClientState.latestOwners.get(provisionalKey) === owner) {
-        serverQueryClientState.latestOwners.delete(provisionalKey);
+      if (clientState.latestOwners.get(provisionalKey) === owner) {
+        clientState.latestOwners.delete(provisionalKey);
       }
       // Notify only after retiring old work: mounted consumers must start a new
       // read, not rejoin the promise whose result has just been invalidated.

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import { color, type ColorToken } from "./tokens";
+import { color, type ColorToken } from "./tokens.js";
 
 export type TextSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl" | "3xl" | (string & {}) | number;
 export type TextWeight = "regular" | "medium" | "semibold" | "bold" | (string & {}) | number;

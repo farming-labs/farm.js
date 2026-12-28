@@ -1,19 +1,62 @@
 # Production page-route input preparation
 
-The production page manifest is immutable. Its pattern routes now retain split pattern segments,
-and a request pathname is split/decoded once after the existing exact-route lookup misses. Fixed-length
-patterns additionally retain parsed literal/parameter descriptors. They use a length check and a direct
-segment walk; wildcard/catch-all patterns retain the complete existing backtracking matcher.
-Both paths preserve original route order and fresh per-attempt params/captures.
+**This diagnostic measures production page selection from an immutable manifest.**
+
+An exact hit returns immediately. If the request is escaped or the table contains patterns,
+the selector splits and decodes the remaining request path once. Escaped requests check
+decoded static routes before dynamic patterns. Only a prepared first
+segment with `param === null` enters the index. Its literal stays as written, so `/a%2Fb/[id]`
+matches `/a%252Fb/value`. The request `/a%2Fb/value` has a different first segment, `a/b`.
+
+The selector walks the matching bucket and the fallback list in manifest order with two cursors.
+Dynamic-first and all unprepared patterns stay in the fallback list, including literal-first
+catch-alls. Fixed-length patterns retain their prepared descriptors. Only unprepared patterns
+need the original split array for backtracking. Each attempt gets fresh params and captures.
 The generic string matcher remains available for redirects, rewrites, metadata, errors and slots.
 No request paths/results are cached, and client/development routing is unchanged.
 
 ## Reproduce
 
-From the repository root, with dependencies installed:
+Run the correctness checks from the repository root after installing dependencies and building core.
 
 ```sh
 pnpm --filter @farm.js/core exec vitest run src/__tests__/production-page-route-inputs.test.ts src/__tests__/universal-build-router-runtime.test.ts src/__tests__/route-matcher-parity.test.ts src/__tests__/guard-pathname-canonicalization.test.ts
+pnpm --filter @farm.js/core exec vitest run src/__tests__/production-prebuilt-ssr.test.ts -t 'preserves root-to-leaf layout order in a built nested dynamic route'
+```
+
+Run the index comparison and its noise control sequentially, with no builds or tests running.
+
+```sh
+(
+  export FARM_PAGE_ROUTE_BASELINE=indexed FARM_PAGE_ROUTE_WARMUPS=10000 FARM_PAGE_ROUTE_ITERATIONS=50000
+  node benchmarks/page-route-inputs/run.mjs > /tmp/page-route-indexed.json
+  FARM_PAGE_ROUTE_AA=1 node benchmarks/page-route-inputs/run.mjs > /tmp/page-route-aa.json
+)
+```
+
+`indexed` compares the emitted selector with the previous prepared flat scan. Both arms use
+the same exact and decoded-static lookups, request preparation and matchers. The 100-prefix
+table alternates routes 99 and 98 for late hits and routes 0 and 1 for early hits. The
+`shared100` control alternates a late hit and a miss in one bucket of 100 routes.
+`interleaved` mixes dynamic-first, fixed, catch-all, escaped and malformed inputs.
+`FARM_PAGE_ROUTE_AA=1` runs the same baseline in both arms to measure noise. Compare like
+scenarios and counts. Compare the median paired percentage change with the median absolute
+percentage change across A/A pairs. Inspect the controls and calling-thread CPU as well as wall time.
+
+Each indexed arm also runs a separate fresh Node process with `--expose-gc`. For each
+scenario it warms up 20 creations, runs GC, retains 256 selectors over the same route
+descriptors and runs GC again. `retainedBytesPerTable` estimates the change in V8
+`heapUsed` divided by 256. It includes selector closures and table state before the first
+lookup. It excludes request allocations, lazy decoded-static entries and the input manifest.
+
+To isolate early hits, run both commands with `FARM_PAGE_ROUTE_SCENARIO=early100`,
+`FARM_PAGE_ROUTE_WARMUPS=50000` and `FARM_PAGE_ROUTE_ITERATIONS=200000`.
+
+### Historical comparisons
+
+Both modes below restore the flat scan in both arms. Run the original split/decode comparison with
+
+```sh
 node benchmarks/page-route-inputs/run.mjs > /tmp/page-route-inputs-first.json
 node benchmarks/page-route-inputs/run.mjs > /tmp/page-route-inputs-second.json
 ```
@@ -31,18 +74,25 @@ FARM_PAGE_ROUTE_BASELINE=segments node benchmarks/page-route-inputs/run.mjs > /t
 FARM_PAGE_ROUTE_BASELINE=segments node benchmarks/page-route-inputs/run.mjs > /tmp/page-route-segments-second.json
 ```
 
-This mode uses the actual emitted matcher/table/selector as candidate. The baseline removes only
+This mode uses the prepared flat selector as candidate. The baseline removes only
 the fixed-length helpers and their registration/selection calls. It retains request decoding once
 and pre-split pattern segments, so gains from earlier changes are not attributed to this follow-up.
 Catch-all and generic matching algorithms are identical in both arms. The mode adds a valid-only
 single-dynamic scenario (the original `singleDynamic` alternates valid and malformed inputs), early-hit and
-wrong-length-miss scenarios over 100 patterns. `FARM_PAGE_ROUTE_BASELINE` accepts only `inputs`
-(default) or `segments`; JSON records the mode. The controls below work with either mode.
+wrong-length-miss scenarios over 100 patterns. `FARM_PAGE_ROUTE_BASELINE` accepts `inputs`
+(default), `segments` or `indexed`. JSON records the mode.
 
-Seven fresh-process pairs alternate baseline/candidate order, with 1,000 warmups and 10,000 measured
-lookups per arm/scenario. Assertions outside timing compare route identity, params and the descriptors
+### Samples
+
+Seven fresh-process pairs alternate baseline/candidate order. The defaults are 1,000 warmups and
+10,000 measured lookups per arm/scenario. The index commands above use 10,000 and 50,000.
+Assertions outside timing compare route identity, params and the descriptors
 of hidden catch-all segment captures. A checksum guards the measured loop. Setup work is measured
 separately (20 warmups, 100 table creations), not included in lookup timings.
+Each lookup sample is one process's elapsed time for the measured loop divided by its lookup count.
+`summary` and `p95` report the fourth and seventh sorted process means per arm and scenario
+(nearest rank, seven samples). The p95 describes variation between runs. Individual requests
+are not timed. Setup and heap summaries use the same ranks for their separate samples.
 
 Scenarios cover static hits, static-only misses, one dynamic route, late hits and valid misses in a
 100-pattern table, malformed misses, non-terminal catch-alls and a generic string-matcher control.
@@ -51,11 +101,9 @@ workload and must not be presented as normal valid-URL performance.
 
 JSON retains every pair, wall/CPU times, environment/load, generated runtime and runner hashes,
 and isolated minified/gzip selector sizes. Sizes include the complete matcher/table/selector, not
-an application bundle. Retained state is O(total pattern segments) per server-module instance;
-startup does the split work once, plus descriptor preparation in `segments` mode. Preparation adds
-server-side code, retained descriptors and startup work; inspect these costs alongside lookup gains.
-Exact static hits and empty/static-only misses still do no
-request splitting or decoding.
+an application bundle. Retained state is O(total pattern segments) per server-module instance.
+Inspect startup work, heap and code size alongside lookup gains. Exact static hits and
+unescaped misses in empty or static-only tables do no request splitting or decoding.
 
 Optional diagnostic controls retain the default measurements and allow a separate investigation:
 
@@ -122,6 +170,10 @@ The 100-pattern late-hit table's median setup cost rose from 5.114 → 14.251 mi
 and individual pairs, including malformed-input and unfavorable controls.
 
 ## Correctness controls
+
+The prepared flat scan attempts 100 patterns for both `/route99/a%252Fb` and `/missing/value`.
+The index attempts one and zero respectively. The tests count calls to both matchers, including
+fallbacks on empty paths and interleaved winners within a shared prefix.
 
 The input-preparation tests fail without the optimization: a two-segment late hit/miss over 100 dynamic
 routes performs 200 splits and 200 decodes instead of one split and two decodes. They also verify

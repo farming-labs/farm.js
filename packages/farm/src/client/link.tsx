@@ -2,8 +2,10 @@
 
 import type React from "react";
 import { forwardRef, useEffect, useRef, useCallback, type AnchorHTMLAttributes } from "react";
+import { defineHostElement } from "@farm.js/islx/react";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { targetsCurrentContext } from "./link-navigation";
+import { getFarmPrefetchHref, hasPendingFarmLinkIntent, prefetchFarmLink } from "./link-prefetch";
 import type { FarmViewTransitionMode } from "./spa-router";
 import { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
 import { useOptionalFarm } from "../provider";
@@ -103,6 +105,8 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
 
   const doPrefetch = useCallback(() => {
     if (isExternal || activePrefetch.current) return;
+    const element = elementRef.current;
+    if (!element || !targetsCurrentContext(element)) return;
     const router = getRouter();
     if (!router) return;
     const token = Symbol(resolvedHref);
@@ -110,11 +114,7 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
     const reset = () => {
       if (activePrefetch.current === token) activePrefetch.current = null;
     };
-    try {
-      void router.prefetch(resolvedHref).then(reset, reset);
-    } catch {
-      reset();
-    }
+    void prefetchFarmLink(router, resolvedHref).then(reset);
   }, [resolvedHref, isExternal]);
 
   useEffect(() => {
@@ -123,19 +123,18 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
 
   useEffect(() => {
     const element = elementRef.current;
-    if (!element || isExternal) return;
+    if (!element || isExternal || !viewport || !targetsCurrentContext(element)) return;
 
     const router = getRouter();
     if (!router) return;
 
-    if (viewport) {
-      router.observeForPrefetch(element);
-      return () => router.unobserveForPrefetch(element);
-    }
-  }, [resolvedHref, viewport, isExternal]);
+    router.observeForPrefetch(element);
+    return () => router.unobserveForPrefetch(element);
+  }, [resolvedHref, viewport, isExternal, target, props.download]);
 
   useEffect(() => {
-    if (!render || isExternal) return;
+    const element = elementRef.current;
+    if (!render || isExternal || !element || !targetsCurrentContext(element)) return;
 
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -160,32 +159,32 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
         clearTimeout(timeoutId);
       }
     };
-  }, [render, isExternal, resolvedHref, doPrefetch]);
-
-  useEffect(() => {
-    return () => {
-      if (intentTimeoutRef.current) {
-        clearTimeout(intentTimeoutRef.current);
-        intentTimeoutRef.current = null;
-      }
-    };
-  }, []);
+  }, [render, isExternal, resolvedHref, doPrefetch, target, props.download]);
 
   const cancelIntent = useCallback(() => {
-    if (intentTimeoutRef.current) {
+    if (intentTimeoutRef.current !== null) {
       clearTimeout(intentTimeoutRef.current);
       intentTimeoutRef.current = null;
     }
   }, []);
 
+  useEffect(() => cancelIntent, [cancelIntent, resolvedHref, intent]);
+
   const scheduleIntentPrefetch = useCallback(() => {
     if (isExternal || !intent || activePrefetch.current) return;
+    const element = elementRef.current;
+    if (!element || hasPendingFarmLinkIntent(element) || !targetsCurrentContext(element)) return;
     cancelIntent();
     intentTimeoutRef.current = setTimeout(() => {
       intentTimeoutRef.current = null;
-      doPrefetch();
+      if (
+        elementRef.current === element &&
+        getFarmPrefetchHref(element, "intent") === resolvedHref
+      ) {
+        doPrefetch();
+      }
     }, prefetchDelay);
-  }, [intent, isExternal, prefetchDelay, doPrefetch, cancelIntent]);
+  }, [intent, isExternal, resolvedHref, prefetchDelay, doPrefetch, cancelIntent]);
 
   const handleMouseEnter = useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -237,7 +236,6 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
       }
       if (event.defaultPrevented) return;
       if (isExternal) return;
-      if (event.currentTarget.hasAttribute("download")) return;
       if (!targetsCurrentContext(event.currentTarget)) return;
       if (isModifierEvent(event)) return;
       if (event.button !== 0) return;
@@ -297,11 +295,46 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
   );
 }
 
-const LinkWithRef = forwardRef(LinkInner);
-LinkWithRef.displayName = "Link";
-
 type LinkComponentType = <TRoute extends string = DefaultRouteHref, THref extends string = string>(
   props: LinkProps<TRoute, THref> & { ref?: React.ForwardedRef<HTMLAnchorElement> },
 ) => React.ReactElement;
 
-export const Link = LinkWithRef as unknown as LinkComponentType;
+// The anchor `LinkInner` renders on the server: its props with the link's attributes, which the
+// app's router reads to navigate and prefetch. A server tree holds it in place of the Link; an
+// event handler among the props keeps it as server HTML there, where the handler would not run
+// either.
+function renderLinkAnchor({
+  href,
+  params,
+  query,
+  hash,
+  trailingSlash,
+  prefetch,
+  prefetchDelay,
+  replace,
+  scroll,
+  viewTransition,
+  locale,
+  ...props
+}: Record<string, unknown>): React.ReactElement {
+  const link = resolveFarmLink({
+    href,
+    params,
+    query,
+    hash,
+    trailingSlash,
+    prefetch,
+    prefetchDelay,
+    replace,
+    scroll,
+    viewTransition,
+    locale,
+  } as FarmLinkOptions<string>);
+  return <a {...props} {...link.attributes} />;
+}
+
+export const Link: LinkComponentType = /* @__PURE__ */ (() => {
+  const LinkWithRef = forwardRef(LinkInner);
+  LinkWithRef.displayName = "Link";
+  return defineHostElement(LinkWithRef, renderLinkAnchor) as unknown as LinkComponentType;
+})();

@@ -52,7 +52,7 @@ import {
 } from "../middleware/server";
 import { farmPathGuardCoversPage } from "../middleware/may-handle";
 import { getRequestContextSnapshot } from "../request-context";
-import { matchSSGPage, resolveRouteRenderingConfigFromFile } from "../ssg";
+import { createRouteRenderingConfigResolver, matchSSGPage } from "../ssg";
 import {
   FARM_MARKDOWN_CONTENT_TYPE,
   createFarmMarkdownErrorBody,
@@ -124,12 +124,13 @@ import {
   type FarmI18nRuntime,
 } from "../i18n/server";
 import { createFarmLocaleCookie, getFarmLocaleVaryHeaders } from "../i18n/resolver";
-import { localizeFarmHref } from "../i18n/routing";
+import { localizeFarmHref, localizeFarmRedirectUrl } from "../i18n/routing";
 import {
   renderFarmLocaleAlternateLinks,
   type FarmLocaleAlternateLinkOptions,
 } from "../i18n/alternates";
 import {
+  createLateErrorRecovery,
   createLateNotFoundRecovery,
   createLateRedirectRecovery,
 } from "../navigation/late-navigation-recovery";
@@ -137,6 +138,7 @@ import {
   countFarmKeptLayouts,
   createFarmFlushToken,
   farmFlushMarker,
+  getFarmDynamicLayoutKey,
   getFarmLayoutKey,
 } from "../navigation/segment-navigation";
 import { sendWebResponse } from "./response";
@@ -144,6 +146,7 @@ import { createFarmNodeRequestAbortSignal, matchesFarmIfNoneMatch } from "../ser
 import { renderFarmFontDevHead } from "../font-vite";
 import { createFarmMetadataImageResponse, resolveFarmMetadataImageValue } from "../metadata-image";
 import { createFarmMetadataRouteResponse } from "../metadata-route";
+import { renderFarmFallbackIconLink } from "../public-favicon";
 import {
   collectFarmLlmsTxtPages,
   createFarmDefaultLlmsTxt,
@@ -221,6 +224,7 @@ import { resolveFarmRouteRootStrategy } from "../island-inference";
 import { canBootFarmIslandsClient } from "../islands-client-boot";
 import { canFarmSkipKeptLayoutRender } from "../islands-kept-layouts";
 import { resolveFarmPlatform } from "../desktop/config";
+import { pauseOnDestroy } from "../pause-on-destroy";
 import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
@@ -469,10 +473,8 @@ function warnSuppressedAsyncHydrationOnce(modulePath: string, reason?: string): 
   logger.warn(describeSuppressedAsyncHydration(modulePath, reason));
 }
 
-// Routes whose layout was observed to render a full `<html>` document. The
-// streaming path can't rewrite a document after its shell is flushed, so once a
-// route is seen to be full-document it is served through the buffered path
-// (which composes the document correctly) on every subsequent request.
+// Routes whose layout was observed to render a full `<html>` document, for layouts that
+// `rootLayoutRendersDocument` cannot check before the render.
 const fullDocumentRoutes = new Set<string>();
 /** Whether a root layout function returns its own `<html>` document. */
 const documentLayouts = new WeakMap<object, boolean>();
@@ -682,10 +684,13 @@ function requestOwnHttpsServer(
         const hasBody = ![204, 205, 304].includes(status);
         if (!hasBody) incoming.resume();
         resolve(
-          new Response(hasBody ? (Readable.toWeb(incoming) as ReadableStream) : null, {
-            status,
-            headers,
-          }),
+          new Response(
+            hasBody ? (Readable.toWeb(pauseOnDestroy(incoming)) as ReadableStream) : null,
+            {
+              status,
+              headers,
+            },
+          ),
         );
       },
     );
@@ -768,6 +773,23 @@ function parseRouteModuleSchema(
   }
 }
 
+/** The route's page inside its loading.tsx boundary, which marks its place in a component stack. */
+function FarmRoutePage({ children }: { children?: unknown }): any {
+  return children;
+}
+
+/**
+ * Whether what threw left nothing between it and the route's loading.tsx: no `<Suspense>` of the
+ * page's own keeps the rest of the page. React names the components from the failing one upwards;
+ * without a stack (React 18) the answer is no.
+ */
+function failedWholeRoutePage(errorInfo: unknown): boolean {
+  const stack = (errorInfo as { componentStack?: unknown } | undefined)?.componentStack;
+  if (typeof stack !== "string") return false;
+  const page = stack.indexOf(FarmRoutePage.name);
+  return page !== -1 && !/^\s*(?:at |in )?Suspense\b/m.test(stack.slice(0, page));
+}
+
 function createRouteStateProps(input: {
   params: Record<string, string>;
   searchParamsObject: Record<string, string | string[] | undefined>;
@@ -808,6 +830,7 @@ export class ServerRenderer {
   private viteServer?: ViteDevServer;
   private rendererRuntime!: FarmRendererServerModule;
   private rendererServerModuleCurrent: () => boolean = () => true;
+  private resolveRouteRenderingConfig = createRouteRenderingConfigResolver();
   private reactRenderer?: typeof import("../renderer/react/server");
   private appliedAppSetupModule: unknown;
   private security: ResolvedFarmSecurityConfig;
@@ -816,6 +839,15 @@ export class ServerRenderer {
   private defaultMCPServer?: ReturnType<typeof createFarmDefaultMCPServer>;
   private cachedGlobalStylesheetHref?: string | null;
   private globalStylesheetWatcherAttached = false;
+  private devStyleHrefsVersion = 0;
+  private devStyleHrefsWatcherAttached = false;
+  private cachedDevStyleHrefs?: {
+    graph: ViteDevServer["moduleGraph"];
+    moduleCount: number;
+    version: number;
+    globalHref: string | null;
+    hrefs: readonly string[];
+  };
 
   constructor(
     config: FarmRendererResolvedConfig,
@@ -933,6 +965,8 @@ export class ServerRenderer {
         ...(options.layoutShouldHydrate ? { "data-farm-layout-client": "true" } : {}),
         "data-farm-island": "page",
         "data-farm-island-strategy": options.islandStrategy || "load",
+        // Keep the hydration target without inserting a box between the layout and the page.
+        style: { display: "contents" },
       },
       pageElement,
     );
@@ -992,9 +1026,46 @@ export class ServerRenderer {
 
   /// Stylesheets the app imported through JS (fontsource packages, component
   /// CSS) that the document must link alongside globals.css — see #658.
-  private collectDevStyleHrefs(globalHref = this.devGlobalStylesheetHref()): string[] {
+  private collectDevStyleHrefs(globalHref = this.devGlobalStylesheetHref()): readonly string[] {
     const graph = this.viteServer?.moduleGraph;
     if (!graph) return [];
+    const moduleCount = graph.idToModuleMap.size;
+    if (typeof this.viteServer?.watcher?.on === "function") {
+      if (!this.devStyleHrefsWatcherAttached) {
+        this.devStyleHrefsWatcherAttached = true;
+        const invalidate = () => {
+          this.devStyleHrefsVersion++;
+        };
+        this.viteServer.watcher.on("add", invalidate);
+        this.viteServer.watcher.on("unlink", invalidate);
+        this.viteServer.watcher.on("change", invalidate);
+      }
+      const cached = this.cachedDevStyleHrefs;
+      if (
+        cached &&
+        cached.graph === graph &&
+        cached.moduleCount === moduleCount &&
+        cached.version === this.devStyleHrefsVersion &&
+        cached.globalHref === globalHref
+      ) {
+        return cached.hrefs;
+      }
+      const hrefs = collectDevStylesheetUrls(
+        graph.idToModuleMap.values(),
+        globalHref ?? undefined,
+        {
+          cssModules: true,
+        },
+      );
+      this.cachedDevStyleHrefs = {
+        graph,
+        moduleCount,
+        version: this.devStyleHrefsVersion,
+        globalHref,
+        hrefs,
+      };
+      return hrefs;
+    }
     return collectDevStylesheetUrls(graph.idToModuleMap.values(), globalHref ?? undefined, {
       cssModules: true,
     });
@@ -1018,7 +1089,7 @@ export class ServerRenderer {
     },
     styles?: {
       globalHref: string | null;
-      styleHrefs: string[];
+      styleHrefs: readonly string[];
     },
   ): FarmDevClientManifest {
     const layouts: Array<{ pattern?: unknown }> = (req as any).__FARM_LAYOUTS__ || [];
@@ -1045,21 +1116,21 @@ export class ServerRenderer {
   }
 
   /**
-   * A layout's boundary. Islands mode keys it (the pattern with its params, as the production
-   * server does), so a navigation can name the layouts the browser shows; a layout the browser
-   * keeps is sent as its boundary alone (`kept`).
+   * A layout's boundary. Its key is the pattern with its params, as on the production server, so
+   * a navigation renders the layout again when they change; islands mode keys every boundary. A
+   * layout the browser keeps is sent as its boundary alone (`kept`).
    */
   private createLayoutBoundary(
     pattern: string,
     layoutElement: unknown,
-    segment?: { key: string; kept?: boolean },
+    segment?: { key: string | undefined; kept?: boolean },
   ): unknown {
     return this.rendererRuntime.createElement(
       "div",
       {
         "data-farm-layout-boundary": "true",
         "data-farm-layout-pattern": pattern,
-        ...(segment ? { "data-farm-layout-key": segment.key } : {}),
+        ...(segment?.key !== undefined ? { "data-farm-layout-key": segment.key } : {}),
         ...(segment?.kept ? { "data-farm-layout-kept": "true" } : {}),
         style: { display: "contents" },
       },
@@ -1288,7 +1359,8 @@ export class ServerRenderer {
     });
 
     const sharedCount = Math.max(0, Math.min(input.layoutStartIndex ?? 0, input.layouts.length));
-    // Page data names patterns, not parameter values. A dynamic layout tree may have a new key.
+    // Page data names a layout chain that hydrates by its patterns, without parameter values. A
+    // dynamic layout tree may have a new key.
     const dynamicTreeIndex = input.layouts.findIndex(
       (layout, index) => index < sharedCount && layout.serverTree && layout.pattern.includes("["),
     );
@@ -1343,7 +1415,13 @@ export class ServerRenderer {
               params: input.params,
               ...outlets,
             });
-      element = this.createLayoutBoundary(layout.pattern, element);
+      element = this.createLayoutBoundary(
+        layout.pattern,
+        element,
+        input.layoutShouldHydrate
+          ? undefined
+          : { key: getFarmDynamicLayoutKey(layout.pattern, input.params) },
+      );
     }
 
     if (input.pageShouldHydrate && !input.layoutShouldHydrate && this.reactRenderer) {
@@ -1433,7 +1511,8 @@ export class ServerRenderer {
               pattern,
             )
         : undefined,
-      layoutKey: islandsMode ? (pattern) => getFarmLayoutKey(pattern, matched.params) : undefined,
+      layoutKey: (pattern) =>
+        (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, matched.params),
     });
     // Only a layout that hydrates renders as one client root; otherwise its client components
     // render as islands, as on an app page.
@@ -1492,7 +1571,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
 </script>`;
     // Renderer-emitted head markup (<svelte:head>) goes last: the docs page's <title> comes first.
     const head = [
-      ...this.collectDevStyleLinks(),
+      ...this.collectDevStyleLinks(styleHrefs),
       `<script type="module" src="/@vite/client"></script>`,
       source.includes("window._$HY") ? "" : this.rendererRuntime.generateHydrationScript?.(),
       bootstrapScript,
@@ -1781,7 +1860,13 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               children: pageElement,
               params: page.params,
             });
-            pageElement = this.createLayoutBoundary(layouts[i]!.pattern, pageElement);
+            pageElement = this.createLayoutBoundary(
+              layouts[i]!.pattern,
+              pageElement,
+              layoutShouldHydrate
+                ? undefined
+                : { key: getFarmDynamicLayoutKey(layouts[i]!.pattern, page.params) },
+            );
           }
 
           if (pageMetadata.shouldHydrate && !layoutShouldHydrate && this.reactRenderer) {
@@ -1808,7 +1893,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           const titleTag =
             !hasExplicitTitle && /<title[\s>]/i.test(rendererHead) ? "" : `<title>${title}</title>`;
           const metadataHead = `${
-            hasFavicon ? "" : '<link rel="icon" href="data:,">\n  '
+            hasFavicon ? "" : `${renderFarmFallbackIconLink(this.config)}\n  `
           }${titleTag}${tags}${rendererHead}`;
           // No request drives a background regeneration, so the cached document's
           // hreflang alternates resolve against metadataBase only.
@@ -1983,7 +2068,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
     let middlewareMap: Map<string, any> = EMPTY_DEV_MAP;
     let middlewareContext: Map<string, any> = EMPTY_DEV_MAP;
     let pluginExposedContext: Map<string, any> = EMPTY_DEV_MAP;
-    let errorBoundaryEntry: { modulePath: string; pattern: string } | null = null;
+    let errorBoundaries: Array<{ modulePath: string; pattern: string }> = [];
     let pprRefreshRoute: string | null = null;
 
     const completeRender = (status = res.statusCode || 200, route = pathname) => {
@@ -2142,6 +2227,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                     (req as { originalUrl?: string }).originalUrl ?? req.url ?? "/",
                     formActionRequest.url,
                   ).href,
+                  { localizeRedirect: (url) => this.localizeRedirectUrl(url) },
                 ),
             ),
         );
@@ -2153,7 +2239,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       }
 
       const loadingBoundaryEntry = this.routeManager.getMatchingLoading(pathname, route);
-      errorBoundaryEntry = this.routeManager.getMatchingError(pathname, route);
+      errorBoundaries = this.routeManager.getMatchingErrors(pathname, route);
 
       middlewareMap = toMiddlewareMap((req as any).__FARM_MIDDLEWARE_DATA__);
       middlewareContext = toMiddlewareMap((req as any).__FARM_MIDDLEWARE_CONTEXT__);
@@ -2237,7 +2323,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         }
       }
 
-      const renderingConfig = await resolveRouteRenderingConfigFromFile(
+      const renderingConfig = await this.resolveRouteRenderingConfig(
         routeModule,
         route.modulePath,
         { experimentalPPR: this.config.experimental?.ppr === true },
@@ -2551,6 +2637,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           path: pathname,
         },
       }));
+      (req as any).__FARM_LAYOUT_PARAMS__ = params;
       // Store pageProps for client-side hydration (serializable version - no Promises)
       (req as any).__FARM_PROPS__ = {
         params: pageProps.params,
@@ -2616,7 +2703,9 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               pageElement = this.rendererRuntime.createElement(
                 this.rendererRuntime.Suspense,
                 { fallback: loadingFallback },
-                pageElement,
+                isReactRenderer(this.config.renderer)
+                  ? this.rendererRuntime.createElement(FarmRoutePage, null, pageElement)
+                  : pageElement,
               );
             }
 
@@ -2701,10 +2790,14 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               // A layout chain that hydrates is rendered by React in the browser
               // (document-layout-client.ts), which draws its boundaries without a key, as
               // the production server leaves them.
-              const segment =
-                islandsSegments && !shouldHydrateLayout
-                  ? { key: getFarmLayoutKey(layoutEntry.pattern, params) }
-                  : undefined;
+              const segment = shouldHydrateLayout
+                ? undefined
+                : {
+                    key: (islandsSegments ? getFarmLayoutKey : getFarmDynamicLayoutKey)(
+                      layoutEntry.pattern,
+                      params,
+                    ),
+                  };
               if (LayoutComponent && i > 0 && i < keptLayouts) {
                 wrappedElement = this.createLayoutBoundary(layoutEntry.pattern, wrappedElement, {
                   key: segment!.key,
@@ -2789,6 +2882,18 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                 _clearCurrentMiddlewareContext();
               },
               {
+                renderLateError: (error) =>
+                  _runWithMiddlewareData(middlewareDataForContext, () =>
+                    _runWithMiddlewareContext(middlewareContext, () =>
+                      this.renderLateErrorPage(req, error, errorBoundaries, {
+                        params,
+                        searchParamsObject,
+                        path: pathname,
+                        middlewareMap,
+                        pluginExposedContext,
+                      }),
+                    ),
+                  ),
                 responseHeaders: pprHeaders,
                 routeManifest,
                 clientRoutePattern: route.pattern,
@@ -2877,11 +2982,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
 
       if (isFarmRedirectError(error)) {
         const redirect = getFarmRedirectError(error)!;
-        const snapshot = getFarmI18nClientSnapshot();
-        const redirectUrl =
-          snapshot && redirect.url.startsWith("/") && !redirect.url.startsWith("//")
-            ? localizeFarmHref(redirect.url, snapshot.locale, snapshot)
-            : redirect.url;
+        const redirectUrl = this.localizeRedirectUrl(redirect.url);
         if (hasActiveFarmEvents()) {
           emitFarmEvent({
             type: "route.redirect",
@@ -2938,7 +3039,9 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         return;
       }
 
-      if (errorBoundaryEntry) {
+      // A boundary fails when one of its layouts is what threw, or by itself: the next one above
+      // renders then.
+      for (const boundary of errorBoundaries) {
         const rendered = await this.renderRouteErrorBoundary(req, res, {
           pathname,
           params,
@@ -2949,8 +3052,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           pluginExposedContext,
           error,
           statusCode: errorStatus,
-          errorModulePath: errorBoundaryEntry.modulePath,
-          errorPattern: errorBoundaryEntry.pattern,
+          errorModulePath: boundary.modulePath,
+          errorPattern: boundary.pattern,
         });
 
         if (rendered) {
@@ -3876,9 +3979,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       (req as any).__FARM_IS_CLIENT_COMPONENT__ === true ||
       (req as any).__FARM_SHOULD_HYDRATE__ === true ||
       (req as any).__FARM_HAS_HYDRATABLE_ROUTE_SLOTS__ === true;
-    return hydrates && !bootClient && !this.isIslandsOnlyPage(req)
-      ? createPreHydrationClickQueueScript()
-      : "";
+    if (!hydrates || bootClient) return "";
+    return createPreHydrationClickQueueScript(this.isIslandsOnlyPage(req) ? "islands" : "document");
   }
 
   private async renderBufferedSSR(
@@ -3984,6 +4086,7 @@ window.__FARM_I18N__ = ${serializedI18n};
         pathname: getFarmMetadataPathname(req),
         jsonLd: this.config.agent?.jsonLd,
       });
+      const fallbackIcon = hasFavicon ? "" : renderFarmFallbackIconLink(this.config);
       // A renderer-emitted <title> (e.g. <svelte:head>) must take effect: the
       // first <title> in a document wins, so the fallback framework title is
       // suppressed when the renderer supplies one. Explicit metadata titles
@@ -4008,7 +4111,9 @@ window.__FARM_I18N__ = ${serializedI18n};
       // A layout that returns its own full `<html>` document is composed as the
       // document (Farm assets merged in) rather than nested inside the shell,
       // matching the production build and avoiding invalid nested documents.
-      const fullDocument = extractFarmFullDocument(markFarmDocumentLayouts(content));
+      const fullDocument = extractFarmFullDocument(
+        markFarmDocumentLayouts(content, (req as any).__FARM_LAYOUT_PARAMS__),
+      );
       let html: string;
       const globalStylesheetLink = this.devGlobalStylesheetLink(false, globalHref);
       const devStyleLinks = this.collectDevStyleLinks(styleHrefs);
@@ -4021,7 +4126,7 @@ window.__FARM_I18N__ = ${serializedI18n};
           ? removeFarmDocumentTitles(rendererHead)
           : rendererHead;
         html = composeFarmFullDocument(documentHtml, {
-          fallbackIcon: !hasFavicon,
+          fallbackIcon,
           viewport: viewportTags,
           htmlAttributes: `${
             i18nSnapshot
@@ -4061,7 +4166,7 @@ window.__FARM_I18N__ = ${serializedI18n};
   <meta charset="utf-8">
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">
-  ${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
+  ${fallbackIcon}
   ${documentTitleTag}${metaTags}${alternateTags}${rendererHead ? `\n  ${rendererHead}` : ""}
   ${renderFarmFontDevHead(this.config.root || process.cwd())}
   ${globalStylesheetLink}${
@@ -4101,7 +4206,11 @@ window.__FARM_I18N__ = ${serializedI18n};
         });
       }
     } catch (error) {
-      emitFarmRenderError(req, route, error);
+      // A thrown Response, redirect() or notFound() answers the request (the page's catch sends
+      // it), as on the streaming path and in production: none of them is a render error.
+      if (!isWebResponse(error) && !isFarmRedirectError(error) && !isFarmNotFoundError(error)) {
+        emitFarmRenderError(req, route, error);
+      }
       throw error;
     } finally {
       clearMiddlewareData?.();
@@ -4111,8 +4220,9 @@ window.__FARM_I18N__ = ${serializedI18n};
   /**
    * Whether the root layout returns its own `<html>` document, checked as the client's layout
    * boundary checks it: call a plain synchronous layout and look at what it returns. Knowing
-   * this up front keeps a route's first request on the buffered path too; a layout this cannot
-   * call (async, a class, or one using hooks) falls back to detection from the stream.
+   * this up front keeps a static-shell capture on the buffered path from the first request; a
+   * layout this cannot call (async, a class, or one using hooks) is recognized from the first
+   * chunk of its render.
    */
   private async rootLayoutRendersDocument(req: FarmRequest): Promise<boolean> {
     const modulePath =
@@ -4165,6 +4275,8 @@ window.__FARM_I18N__ = ${serializedI18n};
       captureStaticShell?: boolean;
       observabilityRoute?: string;
       onSuspenseHoleDetected?: () => void;
+      /** The error page's markup, for a page that failed below its loading.tsx after the shell. */
+      renderLateError?: (error: unknown) => Promise<string>;
     } = {},
   ): Promise<void> {
     const runtime = this.rendererRuntime;
@@ -4226,7 +4338,7 @@ window.__FARM_I18N__ = ${serializedI18n};
       // per-request response would be cached as a shared shell, so skip the
       // shell entirely rather than guess.
       const findStaticShellBoundary = this.rendererRuntime.findStaticShellBoundary;
-      const staticShellParts: string[] | undefined =
+      let staticShellParts: string[] | undefined =
         options.captureStaticShell && findStaticShellBoundary ? [] : undefined;
       let staticShellClosed = false;
       let suspenseHoleEmitted = false;
@@ -4238,6 +4350,10 @@ window.__FARM_I18N__ = ${serializedI18n};
       let shellFlushed = false;
       let pendingNavigationError: unknown = null;
       let lateNavigationError: unknown = null;
+      // An error that takes the whole page with it, not only its loading.tsx: without that file it
+      // fails the shell. Production renders none, so there it always answers with the error page.
+      let pendingPageError: { error: unknown } | null = null;
+      let latePageError: { error: unknown } | null = null;
 
       // Get the page path for client-side hydration
       const pagePath = (req as any).__FARM_PAGE_PATH__;
@@ -4336,6 +4452,7 @@ window.__FARM_I18N__ = ${serializedI18n};
         pathname: getFarmMetadataPathname(req),
         jsonLd: this.config.agent?.jsonLd,
       });
+      const fallbackIcon = hasFavicon ? "" : renderFarmFallbackIconLink(this.config);
       const i18nAlternateTags = i18nSnapshot
         ? renderI18nAlternateLinks(
             (req as any).__FARM_ROUTE__ || req.url || "/",
@@ -4366,8 +4483,13 @@ window.__FARM_I18N__ = ${serializedI18n};
       const stampDocumentHTML = (html: string) => stampFarmCspNonce(html, cspNonce || "");
       const filterDocumentHTML = (html: string) =>
         cspNonce ? filterFarmCspNonces(html, cspNonce) : html;
-      const createLateNavigationRecovery = (navigationError: unknown) =>
-        this.createLateNavigationRecoveryHTML(req, navigationError);
+      const createLateRecovery = async () =>
+        latePageError
+          ? createLateErrorRecovery(
+              await options.renderLateError!(latePageError.error),
+              cspNonce || "",
+            )
+          : this.createLateNavigationRecoveryHTML(req, lateNavigationError);
       const earlyClient = this.islandValues();
       const earlyClientScript = bootClient
         ? createFarmDevBootScript(waitingRoot, rootStrategy)
@@ -4376,12 +4498,13 @@ window.__FARM_I18N__ = ${serializedI18n};
         nonce: cspNonce,
         formState: getFarmFormState(),
         onShellReady() {
-          if (pendingNavigationError) {
-            abort?.(pendingNavigationError);
+          const pendingError = pendingNavigationError ?? pendingPageError?.error;
+          if (pendingNavigationError || pendingPageError) {
+            abort?.(pendingError);
             if (clearMiddlewareData) {
               clearMiddlewareData();
             }
-            reject(pendingNavigationError);
+            reject(pendingError);
             return;
           }
           shellFlushed = true;
@@ -4405,7 +4528,7 @@ window.__FARM_I18N__ = ${serializedI18n};
   <meta charset="utf-8">
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">
-  ${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
+  ${fallbackIcon}
   <title>${title}</title>${metaTags}${i18nAlternateTags}
   ${fontHead}
   ${globalStylesheetLink}${
@@ -4453,52 +4576,53 @@ window.__FARM_I18N__ = ${serializedI18n};
                   ),
                 }
               : document;
-          const documentTransform = streamDocument
-            ? createFarmStreamedDocumentTransform(
-                (opening) =>
-                  withEarlyClient(
-                    openFarmStreamedDocument(
-                      markFarmDocumentLayouts(
-                        hasExplicitTitle ? removeFarmDocumentTitles(opening) : opening,
-                      ),
-                      {
-                        fallbackIcon: !hasFavicon,
-                        viewport: viewportTags,
-                        htmlAttributes: `${
-                          i18nSnapshot
-                            ? ` lang="${escapeHtmlAttribute(i18nSnapshot.locale)}" dir="${escapeHtmlAttribute(i18nSnapshot.direction)}"`
-                            : ""
-                        }${themeDocument.attributes}`,
-                        replaceHtmlAttributes: [
-                          ...(i18nSnapshot ? ["lang", "dir"] : []),
-                          ...(themeDocument.attributes ? ["data-theme"] : []),
-                        ],
-                        headAssets: stampDocumentHTML(
-                          [
-                            themeDocument.head,
-                            `<meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">`,
-                            hasExplicitTitle ? `<title>${title}</title>` : "",
-                            metaTags,
-                            i18nAlternateTags,
-                            fontHead,
-                            globalStylesheetLink,
-                            ...devStyleLinks,
-                            `<script type="module" src="/@vite/client"></script>`,
-                            rendererHydrationScript,
-                            propsScript,
-                            hydrationClickQueueScript,
-                          ]
-                            .filter(Boolean)
-                            .join("\n  "),
-                        ),
-                        // The footer follows the streamed body.
-                        bodyFooter: "",
-                      },
+          const createDocumentTransform = () =>
+            createFarmStreamedDocumentTransform(
+              (opening) =>
+                withEarlyClient(
+                  openFarmStreamedDocument(
+                    markFarmDocumentLayouts(
+                      hasExplicitTitle ? removeFarmDocumentTitles(opening) : opening,
+                      (req as any).__FARM_LAYOUT_PARAMS__,
                     ),
+                    {
+                      fallbackIcon,
+                      viewport: viewportTags,
+                      htmlAttributes: `${
+                        i18nSnapshot
+                          ? ` lang="${escapeHtmlAttribute(i18nSnapshot.locale)}" dir="${escapeHtmlAttribute(i18nSnapshot.direction)}"`
+                          : ""
+                      }${themeDocument.attributes}`,
+                      replaceHtmlAttributes: [
+                        ...(i18nSnapshot ? ["lang", "dir"] : []),
+                        ...(themeDocument.attributes ? ["data-theme"] : []),
+                      ],
+                      headAssets: stampDocumentHTML(
+                        [
+                          themeDocument.head,
+                          `<meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">`,
+                          hasExplicitTitle ? `<title>${title}</title>` : "",
+                          metaTags,
+                          i18nAlternateTags,
+                          fontHead,
+                          globalStylesheetLink,
+                          ...devStyleLinks,
+                          `<script type="module" src="/@vite/client"></script>`,
+                          rendererHydrationScript,
+                          propsScript,
+                          hydrationClickQueueScript,
+                        ]
+                          .filter(Boolean)
+                          .join("\n  "),
+                      ),
+                      // The footer follows the streamed body.
+                      bodyFooter: "",
+                    },
                   ),
-                stampDocumentHTML(shell),
-              )
-            : undefined;
+                ),
+              stampDocumentHTML(shell),
+            );
+          let documentTransform = streamDocument ? createDocumentTransform() : undefined;
 
           let firstChunk = true;
           let checkedFullDocument = false;
@@ -4568,19 +4692,29 @@ window.__FARM_I18N__ = ${serializedI18n};
               let held = false;
               if (pendingShell) {
                 heldHead += securedChunkText;
-                const body = releaseShell(false);
-                if (body === null) {
-                  callback();
-                  return;
+                if (classifyFarmDocumentPrefix(heldHead) === "document") {
+                  // A document that rootLayoutRendersDocument() could not foresee, on its route's
+                  // first request. Farm's shell has not gone out, so the document replaces it.
+                  // A document has no static shell to capture.
+                  documentTransform = createDocumentTransform();
+                  staticShellParts = undefined;
+                  securedChunkText = heldHead;
+                  pendingShell = "";
+                  heldHead = "";
+                } else {
+                  const body = releaseShell(false);
+                  if (body === null) {
+                    callback();
+                    return;
+                  }
+                  securedChunkText = body;
+                  held = true;
                 }
-                securedChunkText = body;
-                held = true;
               }
               const outputText = documentTransform
                 ? documentTransform.write(securedChunkText)
                 : securedChunkText;
-              // A shell already flushed nests a document this request found; record the route
-              // so later requests stream it as a document.
+              // Record a route that renders a document, so later requests know it from the start.
               recordRenderedChunk(outputText, securedChunkText);
 
               const onWrite = () => {
@@ -4603,10 +4737,11 @@ window.__FARM_I18N__ = ${serializedI18n};
                   res.write(body);
                 }
               }
-              if (lateNavigationError) {
-                const navigationError = lateNavigationError;
+              if (lateNavigationError || latePageError) {
+                const recovering = createLateRecovery();
                 lateNavigationError = null;
-                createLateNavigationRecovery(navigationError).then(
+                latePageError = null;
+                recovering.then(
                   (recovery: string) => {
                     const filtered = filterDocumentHTML(recovery);
                     const secured = documentTransform
@@ -4617,7 +4752,7 @@ window.__FARM_I18N__ = ${serializedI18n};
                     finishStream(callback);
                   },
                   (error: unknown) => {
-                    logger.error(`Could not recover from a late navigation error: ${error}`);
+                    logger.error(`Could not recover from a late error: ${error}`);
                     finishStream(callback);
                   },
                 );
@@ -4711,12 +4846,20 @@ window.__FARM_I18N__ = ${serializedI18n};
 
           reject(error);
         },
-        onError(error) {
+        onError(error, errorInfo) {
           didError = true;
           if (isFarmRedirectError(error) || isFarmNotFoundError(error)) {
             if (!shellFlushed) pendingNavigationError ??= error;
             else lateNavigationError ??= error;
             return;
+          }
+          if (options.renderLateError && failedWholeRoutePage(errorInfo)) {
+            // The page's own catch reports the error it answers with.
+            if (!shellFlushed) {
+              pendingPageError ??= { error };
+              return;
+            }
+            latePageError ??= { error };
           }
           if (!isWebResponse(error)) {
             logger.error(`SSR streaming error: ${error}`);
@@ -4773,9 +4916,7 @@ window.__FARM_I18N__ = ${serializedI18n};
 
   private localizeRedirectUrl(url: string): string {
     const snapshot = getFarmI18nClientSnapshot();
-    return snapshot && url.startsWith("/") && !url.startsWith("//")
-      ? localizeFarmHref(url, snapshot.locale, snapshot)
-      : url;
+    return snapshot ? localizeFarmRedirectUrl(url, snapshot.locale, snapshot) : url;
   }
 
   /**
@@ -4809,7 +4950,7 @@ window.__FARM_I18N__ = ${serializedI18n};
     const metadata = await resolveFarmNotFoundMetadata([layoutModule], notFoundModule);
     const { title, tags, hasFavicon } = renderMetadataHead(metadata);
     return {
-      head: `${hasFavicon ? "" : '<link rel="icon" href="data:,">\n  '}<title>${title}</title>${tags}`,
+      head: `${hasFavicon ? "" : `${renderFarmFallbackIconLink(this.config)}\n  `}<title>${title}</title>${tags}`,
       metadata,
     };
   }
@@ -4855,6 +4996,36 @@ window.__FARM_I18N__ = ${serializedI18n};
       }
     }
     return createLateNotFoundRecovery(content, this.getCspNonce(req) || "");
+  }
+
+  /**
+   * The error page for a page that failed after its loading state was sent: the nearest error.tsx
+   * that renders without its layouts, which are in the streamed shell, or the default error page.
+   */
+  private async renderLateErrorPage(
+    req: FarmRequest,
+    error: unknown,
+    boundaries: ReadonlyArray<{ modulePath: string }>,
+    routeState: Parameters<typeof createRouteStateProps>[0],
+  ): Promise<string> {
+    for (const boundary of boundaries) {
+      try {
+        const errorModule = await this.routeManager.loadRouteModule(boundary.modulePath);
+        if (!errorModule.default) continue;
+        return await this.renderElementToCompleteHTML(
+          await this.wrapWithIntegrationProviders(
+            this.rendererRuntime.createElement(errorModule.default, {
+              ...createRouteStateProps(routeState),
+              error,
+              reset: () => {},
+            }),
+          ),
+        );
+      } catch (renderError) {
+        logger.warn(`Failed to render route-level error boundary: ${renderError}`);
+      }
+    }
+    return this.createDefaultErrorContent(req, error, resolveDefaultErrorStatus(error));
   }
 
   private async render404(req: FarmRequest, res: FarmResponse): Promise<void> {
@@ -4969,20 +5140,8 @@ window.__FARM_I18N__ = ${serializedI18n};
     res.end();
   }
 
-  private async renderError(
-    req: FarmRequest,
-    res: FarmResponse,
-    error: unknown,
-    statusCode = 500,
-  ): Promise<void> {
-    if (res.headersSent || (res as any).writableEnded) {
-      if (!(res as any).writableEnded) {
-        res.end();
-      }
-      return;
-    }
-
-    res.statusCode = statusCode;
+  /** Farm's own error page, with the error's details in development. */
+  private createDefaultErrorContent(req: FarmRequest, error: unknown, statusCode: number): string {
     const isDev = process.env.NODE_ENV === "development";
     const requestUrl = resolveFarmRequestURL(req, {
       trustProxy: this.config.server?.trustProxy,
@@ -4991,7 +5150,7 @@ window.__FARM_I18N__ = ${serializedI18n};
       ? createDefaultErrorDiagnostics(error, this.config.root || process.cwd())
       : undefined;
     const statusText = getDefaultErrorStatusText(statusCode);
-    const content = this.stampFarmScripts(
+    return this.stampFarmScripts(
       req,
       createDefaultErrorMarkup({
         statusCode,
@@ -5008,12 +5167,28 @@ window.__FARM_I18N__ = ${serializedI18n};
         mode: isDev ? "development" : "production",
       }),
     );
+  }
 
+  private async renderError(
+    req: FarmRequest,
+    res: FarmResponse,
+    error: unknown,
+    statusCode = 500,
+  ): Promise<void> {
+    if (res.headersSent || (res as any).writableEnded) {
+      if (!(res as any).writableEnded) {
+        res.end();
+      }
+      return;
+    }
+
+    res.statusCode = statusCode;
+    const statusText = getDefaultErrorStatusText(statusCode);
     const html = this.createFullHTML(
-      content,
+      this.createDefaultErrorContent(req, error, statusCode),
       false,
-      requestUrl.pathname,
-      `<link rel="icon" href="data:,">\n  <title>${statusCode} - ${statusText}</title>`,
+      resolveFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy }).pathname,
+      `${renderFarmFallbackIconLink(this.config)}\n  <title>${statusCode} - ${statusText}</title>`,
       { req },
     );
 
@@ -5093,7 +5268,7 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
       return composeFarmFullDocument(
         metadataHead ? removeFarmDocumentTitles(fullDocument) : fullDocument,
         {
-          fallbackIcon: !metadataHead,
+          fallbackIcon: metadataHead ? undefined : renderFarmFallbackIconLink(this.config),
           viewport: viewportTags,
           htmlAttributes: `${
             i18nSnapshot
@@ -5132,7 +5307,7 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
   <meta charset="utf-8">
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(this.getDeploymentId())}">
-  ${metadataHead ?? '<link rel="icon" href="data:,">\n  <title>Farm.js App</title>'}${alternateLinks}
+  ${metadataHead ?? `${renderFarmFallbackIconLink(this.config)}\n  <title>Farm.js App</title>`}${alternateLinks}
   ${fontHead}
   ${globalStylesheetLink}${
     devStyleLinks.length > 0 ? devStyleLinks.map((l) => `\n  ${l}`).join("") : ""

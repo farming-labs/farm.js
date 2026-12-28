@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
+import { getBundledServerEnvKeys } from "../build/bundled-env";
 import { farmPlugin } from "../vite";
 import {
   type EnvParser,
@@ -18,6 +19,7 @@ import {
   serverEnv,
   setEnv,
 } from "../env";
+import { getFarmEnvValidationIssues } from "../env-issues";
 
 const runtimeKeys = ["DATABASE_URL", "PORT", "FEATURE_FLAG", "ALLOWED_HOSTS"];
 
@@ -176,6 +178,64 @@ describe("env", () => {
       );
     });
 
+    it("tags validation errors with scope and key only, keeping the detailed message", () => {
+      const secret = "sk_live_doctor_secret";
+      // Like Valibot's default messages: the issue quotes the received value.
+      const echo = standardSchema<string>((value) => ({
+        issues: [{ message: `Invalid type: Received "${String(value)}"`, path: ["nested"] }],
+      }));
+      const echoParser = (value: string | undefined) => {
+        throw new Error(`bad value ${value}`);
+      };
+      const catchError = (fn: () => unknown) => {
+        try {
+          fn();
+        } catch (error) {
+          return error;
+        }
+        throw new Error("expected resolveEnv to throw");
+      };
+
+      const single = catchError(() =>
+        resolveEnv({ server: { API_KEY: echo } }, { API_KEY: secret }),
+      );
+      expect((single as Error).message).toBe(
+        `Invalid server env "API_KEY": nested: Invalid type: Received "${secret}"`,
+      );
+      expect(getFarmEnvValidationIssues(single)).toEqual([{ scope: "server", key: "API_KEY" }]);
+
+      const aggregate = catchError(() =>
+        resolveEnv(
+          {
+            server: { API_KEY: echo, PORT: echoParser, OK: () => "ok" },
+            public: { PUBLIC_TOKEN: echoParser },
+          },
+          { API_KEY: secret, PORT: secret, PUBLIC_TOKEN: secret },
+        ),
+      );
+      expect((aggregate as Error).message).toBe(
+        [
+          "Invalid env:",
+          `  - server API_KEY: nested: Invalid type: Received "${secret}"`,
+          `  - server PORT: bad value ${secret}`,
+          `  - public PUBLIC_TOKEN: bad value ${secret}`,
+        ].join("\n"),
+      );
+      const issues = getFarmEnvValidationIssues(aggregate);
+      expect(issues).toEqual([
+        { scope: "server", key: "API_KEY" },
+        { scope: "server", key: "PORT" },
+        { scope: "public", key: "PUBLIC_TOKEN" },
+      ]);
+      const serialized = JSON.stringify(issues);
+      expect(serialized).not.toContain(secret);
+      expect(serialized).not.toContain("nested");
+      expect(Object.keys(aggregate as Error)).toEqual([]);
+
+      expect(getFarmEnvValidationIssues(new Error("Invalid server env"))).toBeUndefined();
+      expect(getFarmEnvValidationIssues("nope")).toBeUndefined();
+    });
+
     it("rejects a schema that validates asynchronously", () => {
       const parser = standardSchema<string>(async (value) => ({ value }));
 
@@ -298,6 +358,15 @@ describe("env", () => {
       });
     });
 
+    it("excludes defaults, public keys and runtime-readable values from the build warning", () => {
+      expect(
+        getBundledServerEnvKeys(resolved, {
+          ...buildEnvironment,
+          PUBLIC_APP_URL: "https://other.test",
+        }),
+      ).toEqual([]);
+    });
+
     it("reads those values from the server environment with their build-time types", () => {
       setEnv(createBundledEnv(resolved, buildEnvironment));
       process.env.DATABASE_URL = "postgres://rotated";
@@ -365,8 +434,15 @@ describe("env", () => {
         API_ORIGIN: "https://api.farm.test/v1",
         PORT: "3000",
       };
-      const bundled = createBundledEnv(resolveEnv(config, source), source);
+      const parsed = resolveEnv(config, source);
+      const bundled = createBundledEnv(parsed, source);
 
+      expect(getBundledServerEnvKeys(parsed, source)).toEqual([
+        "FEATURE_FLAG",
+        "TIMEOUT_MS",
+        "ALLOWED_HOSTS",
+        "API_ORIGIN",
+      ]);
       expect(bundled.server).toEqual({
         FEATURE_FLAG: false,
         TIMEOUT_MS: 60000,

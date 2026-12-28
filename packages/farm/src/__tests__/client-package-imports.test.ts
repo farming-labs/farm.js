@@ -67,6 +67,72 @@ describe("packages that re-export another package", () => {
 });
 
 describe("modules client code reaches", () => {
+  it("reads each entry once even when another entry reaches it first", async () => {
+    const { getFarmClientReachableModules, noteFarmClientReachableModuleChange } =
+      await import("../utils/client-component");
+    const root = project({
+      "src/a.ts": '"use client";\nimport "./b";\nimport "../shared";\n',
+      "src/b.ts": 'export const hydrate = true;\nexport const load = () => import("./a");\n',
+      "src/empty.ts": '"use client";\n',
+      "shared.ts": "export const shared = 1;\n",
+      "other.ts": '"use client";\n',
+    });
+    const src = path.join(root, "src");
+    const entries = ["a.ts", "b.ts", "empty.ts"].map((name) => path.join(src, name));
+    const shared = path.join(root, "shared.ts");
+    const read = vi.spyOn(fs, "readFileSync");
+    try {
+      const modules = getFarmClientReachableModules(src, root);
+      expect(modules).toEqual(new Set([...entries, shared]));
+      expect(getFarmClientReachableModules(src, root)).toBe(modules);
+      for (const file of entries) {
+        expect(read.mock.calls.filter(([name]) => name === file)).toHaveLength(1);
+      }
+      expect(getFarmClientReachableModules(root, root)).toEqual(
+        new Set([...modules, path.join(root, "other.ts")]),
+      );
+
+      const a = path.join(src, "a.ts");
+      fs.writeFileSync(a, '"use client";\nimport "./b";\n');
+      noteFarmClientReachableModuleChange(a, "update", { appSource: true });
+      expect(getFarmClientReachableModules(src, root)).toEqual(new Set(entries));
+      expect(getFarmClientReachableModules(root, root)).not.toContain(shared);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("follows the imports of the same compiled module that declared the entry", async () => {
+    const { getFarmClientReachableModules, noteFarmClientReachableModuleChange } =
+      await import("../utils/client-component");
+    const { setFarmRendererHydrationScope } = await import("../utils/renderer-hydration");
+    const root = project({
+      "src/card.tsx": "interactive",
+      "src/label.ts": "export const label = 'Label';\n",
+    });
+    const src = path.join(root, "src");
+    const card = path.join(src, "card.tsx");
+    const compile = vi.fn((source: string) =>
+      source === "interactive" ? '"use client";\nimport "./label";\n' : "export {};\n",
+    );
+    const dispose = setFarmRendererHydrationScope(
+      [src],
+      { name: "cards", componentExtensions: [".tsx"], compile },
+      [],
+    );
+    try {
+      expect(getFarmClientReachableModules(src, root)).toEqual(
+        new Set([card, path.join(src, "label.ts")]),
+      );
+      expect(compile).toHaveBeenCalledTimes(1);
+      fs.writeFileSync(card, "static");
+      noteFarmClientReachableModuleChange(card, "update", { appSource: true });
+      expect(getFarmClientReachableModules(src, root).size).toBe(0);
+    } finally {
+      dispose();
+    }
+  });
+
   it("are the use client modules and what they import, not modules only server code imports", async () => {
     const { getFarmClientReachableModules } = await import("../utils/client-component");
     const root = project({
@@ -334,6 +400,7 @@ describe("client pre-bundling under React Server Components", () => {
       include: ["rq > rq-core"],
       exclude: ["rq", "ui"],
     });
+    expect(fs.existsSync(path.join(root, ".farm"))).toBe(false);
   });
 
   it("leaves out a package that defines fonts, which only Farm's font compiler can build", () => {
@@ -352,6 +419,48 @@ describe("client pre-bundling under React Server Components", () => {
       include: ["plain-kit"],
       exclude: ["font-kit"],
     });
+  });
+
+  it("keeps what it learned about packages for the next start, until one of them changes", async () => {
+    const root = project({
+      "node_modules/ui/package.json": '{"name":"ui","type":"module","main":"index.js"}',
+      "node_modules/ui/index.js": 'export { Button } from "./button.js";\n',
+      "node_modules/ui/button.js": '"use client";\nexport function Button() {}\n',
+      "node_modules/plain/package.json": '{"name":"plain","type":"module","main":"index.js"}',
+      "node_modules/plain/index.js": "export const plain = 1;\n",
+      "src/app/page.tsx":
+        'import { Button } from "ui";\nimport { plain } from "plain";\nexport default () => null;\n',
+      "src/app/other/page.tsx": 'import { Button } from "ui";\nexport default () => null;\n',
+    });
+    const cacheDir = path.join(root, ".output", "cache");
+    // Each start loads the module again, so nothing it remembers in memory is left.
+    const start = async () => {
+      vi.resetModules();
+      const { resolveFarmClientOptimizeDeps: resolve } = await import("../utils/client-component");
+      const read = vi.spyOn(fs, "readFileSync");
+      const result = resolve(path.join(root, "src"), root, cacheDir);
+      const files = read.mock.calls.map(([file]) => String(file));
+      read.mockRestore();
+      return { result, files: files.filter((file) => /node_modules.+\.js$/.test(file)) };
+    };
+    const first = await start();
+    expect(first.files.length).toBeGreaterThan(0);
+    expect(first.result).toEqual({ include: [], exclude: ["ui"] });
+    expect(fs.existsSync(path.join(cacheDir, "package-scans.json"))).toBe(true);
+    expect(fs.existsSync(path.join(cacheDir, "client-boundaries.json"))).toBe(true);
+    expect(fs.existsSync(path.join(root, ".farm"))).toBe(false);
+
+    const second = await start();
+    expect(second.result).toEqual(first.result);
+    // Whether a package's `react-server` build reaches a client module is still read each time.
+    expect(second.files.length).toBeLessThan(first.files.length);
+
+    // `plain` becomes a client package, as after an upgrade.
+    fs.writeFileSync(
+      path.join(root, "node_modules/plain/index.js"),
+      '"use client";\nexport const plain = 12;\n',
+    );
+    expect((await start()).result).toEqual({ include: ["plain"], exclude: ["ui"] });
   });
 });
 

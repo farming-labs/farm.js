@@ -1,0 +1,68 @@
+import { expect, test, type Page } from "./fixtures";
+
+// Where the window scrolls on a client navigation, the same on both engines.
+
+/**
+ * Follows a link as a click on one in the page does, without scrolling to it first. The link stays:
+ * islands mode clicks it again once its router has loaded.
+ */
+async function follow(page: Page, href: string, heading: string, attributes: string[] = []) {
+  await page.evaluate(
+    ([href, attributes]) => {
+      const anchor = document.createElement("a");
+      anchor.href = href;
+      for (const name of attributes) anchor.setAttribute(name, "");
+      document.body.append(anchor);
+      anchor.click();
+    },
+    [href, attributes] as const,
+  );
+  await expect(page.locator("h1")).toHaveText(heading);
+}
+
+async function open(page: Page, url: string) {
+  await page.goto(url);
+  await page.waitForLoadState("networkidle");
+  // Every page is tall enough to scroll; the body stays across client navigations.
+  await page.evaluate(() => {
+    document.body.style.minHeight = "4000px";
+    Object.assign(window, { sameDocument: true });
+  });
+}
+
+const scrollTo = (page: Page, y: number) => page.evaluate((y) => window.scrollTo(0, y), y);
+const expectScroll = (page: Page, y: number) =>
+  expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(y);
+
+test("a link opens the next page at its top, and Back returns to where the last one was", async ({
+  page,
+}) => {
+  await open(page, "/");
+  await scrollTo(page, 900);
+  await follow(page, "/async", "Async");
+  await expectScroll(page, 0);
+
+  await scrollTo(page, 1500);
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("Home");
+  await expectScroll(page, 900);
+  await page.goForward();
+  await expect(page.locator("h1")).toHaveText("Async");
+  await expectScroll(page, 1500);
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+});
+
+test("a link can name an element on the next page, or keep the scroll position", async ({
+  page,
+}) => {
+  await open(page, "/");
+  await follow(page, "/next/hash#bottom", "Hash");
+  await expect(page.getByTestId("bottom")).toBeInViewport();
+
+  await scrollTo(page, 600);
+  await follow(page, "/async", "Async", ["data-farm-link", "data-no-scroll"]);
+  // A scroll would come with the page or just after it.
+  await page.waitForTimeout(200);
+  await expectScroll(page, 600);
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+});

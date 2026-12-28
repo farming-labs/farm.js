@@ -480,6 +480,7 @@ export default { plugins: [
         for (const [pathname, order, text] of [
           ["/reports/one/activity", ["root", "reports", "item", "page"], "one"],
           ["/docs", ["root", "docs", "page"], ""],
+          ["/%72eports/three/activity", ["root", "reports", "item", "page"], "three"],
           [
             "/reports/two%20items/activity?source=docs",
             ["root", "reports", "item", "page"],
@@ -1693,8 +1694,14 @@ export default function Page() {
       // The page's CSS module is in the page's own stylesheet, which its document links.
       const pageStylesheets: string[] = [];
       for (const file of await fs.readdir(path.join(root, ".farm", "client", "assets"))) {
-        // The client's split stylesheets are content-hashed; farm-client-h* is the entry's.
-        if (!/-h[0-9a-f]+\.css$/.test(file) || file.startsWith("farm-client-h")) continue;
+        // The client's split stylesheets. farm-client-h* is the entry's, and the server build adds
+        // one with all of its CSS, which no page links.
+        if (
+          !/-h[0-9a-f]+\.css$/.test(file) ||
+          /^(?:farm-client|_virtual_farm-ssr-entry)-h/.test(file)
+        ) {
+          continue;
+        }
         const css = await fs.readFile(path.join(root, ".farm", "client", "assets", file), "utf8");
         if (css.includes(".user-vite-title")) pageStylesheets.push(`/assets/${file}`);
       }
@@ -1834,7 +1841,7 @@ export default function Page() {
 "use client";
 import "./shared.css";
 export default function RootLayout({ children }) {
-  return <html><body><a id="to-styled" href="/styled">styled</a>{children}</body></html>;
+  return <html><body><a id="to-styled" href="/styled">styled</a><div style={{ height: 360 }}>{children}</div></body></html>;
 }`,
       );
       await fs.writeFile(
@@ -1844,7 +1851,7 @@ export default function RootLayout({ children }) {
       await fs.mkdir(path.join(app, "styled"), { recursive: true });
       await fs.writeFile(
         path.join(app, "styled", "styled.css"),
-        ".styled-rule { color: rgb(3, 3, 3); }\n",
+        ".styled-rule { color: rgb(3, 3, 3); margin: 0; height: 100%; }\n",
       );
       await fs.writeFile(
         path.join(app, "styled", "page.tsx"),
@@ -1891,6 +1898,8 @@ export default function Page() { return <p id="styled" className="styled-rule">s
           expect(
             await noScript.locator("#styled").evaluate((el) => getComputedStyle(el).color),
           ).toBe("rgb(3, 3, 3)");
+          // Percentage height resolves against the layout, both in HTML and after navigation.
+          expect(await noScript.locator("#styled").evaluate((el) => el.clientHeight)).toBe(360);
 
           // A client navigation adds the page's stylesheet once, and the app's not again.
           const page = await browser.newPage();
@@ -1908,6 +1917,7 @@ export default function Page() { return <p id="styled" className="styled-rule">s
                 .catch(() => null),
             )
             .toBe("rgb(3, 3, 3)");
+          expect(await page.locator("#styled").evaluate((el) => el.clientHeight)).toBe(360);
           expect(documents).toEqual([`${production.origin}/`]);
           const linked = await page.evaluate(() =>
             [...document.querySelectorAll('link[rel="stylesheet"]')].map(
@@ -2234,6 +2244,108 @@ export default { basePath: "/workspace", plugins: [${plugin}] };`,
     }
   }, 120_000);
 
+  it("loads the docs adapter UI on the first docs page, not when the server starts", async () => {
+    const root = await createProductionFixture();
+    const adapterDir = path.join(root, "node_modules", "fake-docs-adapter");
+    await fs.mkdir(adapterDir, { recursive: true });
+    await fs.writeFile(
+      path.join(adapterDir, "package.json"),
+      JSON.stringify({
+        name: "fake-docs-adapter",
+        type: "module",
+        exports: { "./server": "./server.js", "./react": "./react.js" },
+      }),
+    );
+    // The UI module counts its evaluations, so the server can say whether boot loaded it.
+    await fs.writeFile(
+      path.join(adapterDir, "react.js"),
+      `globalThis.__fakeDocsUIEvaluations = (globalThis.__fakeDocsUIEvaluations ?? 0) + 1;
+export const uiMarker = "fake-docs-ui";
+export function hydrateFarmDocs() {}`,
+    );
+    await fs.writeFile(
+      path.join(adapterDir, "server.js"),
+      `export function createFarmDocsRuntimeHandler(_config, options) {
+  options.registerMCPServer?.({
+    name: "dev.farmjs/docs",
+    version: "0.2.121",
+    title: "Fixture Docs",
+    path: "/api/docs/mcp",
+  });
+  return async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/docs/ui-evaluations") {
+      return Response.json({ evaluations: globalThis.__fakeDocsUIEvaluations ?? 0 });
+    }
+    if (pathname !== "/docs") return null;
+    const ui = await options.loadUIModule();
+    const react = await options.loadReactModule();
+    return new Response(
+      "<!doctype html><html><body><main>" + ui.uiMarker + " " + (ui === react) + "</main></body></html>",
+      { headers: { "Content-Type": "text/html; charset=utf-8" } },
+    );
+  };
+}`,
+    );
+    await fs.mkdir(path.join(root, "docs"), { recursive: true });
+    await fs.writeFile(path.join(root, "docs", "index.md"), "# Docs\n");
+
+    try {
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          agent: { llmsTxt: { full: false } },
+          docs: {
+            enabled: true,
+            entry: "/docs",
+            contentDir: "docs",
+            adapter: {
+              id: "fake",
+              protocol: 1,
+              server: "fake-docs-adapter/server",
+              react: "fake-docs-adapter/react",
+            },
+          },
+          generateBuildId: () => "production-docs-lazy-ui-test",
+        },
+        "production",
+      );
+
+      await build(config, { root, preset: "node-server" });
+
+      await runProductionRequest(
+        path.join(root, ".farm", ".output", "server"),
+        async (response) => {
+          // The docs MCP server is listed before any docs page loads the UI.
+          expect(response.status).toBe(200);
+          const { entries } = await response.json();
+          expect(entries).toEqual([
+            expect.objectContaining({ identifier: "urn:air:127.0.0.1:mcp:docs" }),
+          ]);
+          const origin = new URL(response.url).origin;
+          const evaluations = async () =>
+            (await (await fetch(`${origin}/api/docs/ui-evaluations`)).json()).evaluations;
+
+          expect((await fetch(`${origin}/`)).status).toBe(200);
+          expect(await evaluations()).toBe(0);
+
+          for (let request = 0; request < 2; request++) {
+            const page = await fetch(`${origin}/docs`);
+            expect(page.status).toBe(200);
+            expect(await page.text()).toContain("fake-docs-ui true");
+            expect(await evaluations()).toBe(1);
+          }
+        },
+        "/.well-known/ai-catalog.json",
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("prerenders the pages a docs adapter lists and leaves its other surfaces dynamic", async () => {
     const root = await createProductionFixture();
     const adapterDir = path.join(root, "node_modules", "fake-docs-adapter");
@@ -2351,8 +2463,9 @@ export function createFarmDocsRuntimeHandler() {
 
   it("reads server env where the server runs instead of storing it in the build output", async () => {
     const root = await createProductionFixture();
-    const previous = process.env.FARM_TEST_DATABASE_URL;
-    process.env.FARM_TEST_DATABASE_URL = "postgres://build-time-secret";
+    const warn = vi.spyOn(logger, "warn");
+    vi.stubEnv("FARM_TEST_DATABASE_URL", "postgres://build-time-secret");
+    vi.stubEnv("FARM_TEST_TRIMMED_TOKEN", "  trimmed-test-value  ");
 
     try {
       await fs.writeFile(
@@ -2371,7 +2484,12 @@ export default function Page() {
           srcDir: "src",
           images: { provider: "none" },
           telemetry: false,
-          env: { server: { FARM_TEST_DATABASE_URL: (value: string | undefined) => value } },
+          env: {
+            server: {
+              FARM_TEST_DATABASE_URL: (value: string | undefined) => value,
+              FARM_TEST_TRIMMED_TOKEN: (value: string | undefined) => value?.trim(),
+            },
+          },
           generateBuildId: () => "production-runtime-env-test",
         },
         "production",
@@ -2379,10 +2497,25 @@ export default function Page() {
 
       await build(config, { root, preset: "node-server" });
       delete process.env.FARM_TEST_DATABASE_URL;
+      delete process.env.FARM_TEST_TRIMMED_TOKEN;
 
-      expect(
-        await readJavaScriptOutput(path.join(root, ".farm"), [".mjs", ".js", ".cjs", ".json"]),
-      ).not.toContain("build-time-secret");
+      const warnings = warn.mock.calls.map(([message]) => message);
+      const envWarnings = warnings.filter((message) => message.includes("FARM_TEST_TRIMMED_TOKEN"));
+      expect(envWarnings).toHaveLength(1);
+      expect(envWarnings[0]).toContain("build output");
+      expect(envWarnings[0]).toContain("rotated");
+      expect(envWarnings[0]).toContain("raw string");
+      expect(envWarnings[0]).not.toContain("FARM_TEST_DATABASE_URL");
+      expect(warnings.join("\n")).not.toMatch(/build-time-secret|trimmed-test-value/);
+
+      const output = await readJavaScriptOutput(path.join(root, ".farm"), [
+        ".mjs",
+        ".js",
+        ".cjs",
+        ".json",
+      ]);
+      expect(output).not.toContain("build-time-secret");
+      expect(output).toContain("trimmed-test-value");
 
       await runProductionRequest(
         path.join(root, ".farm", ".output", "server"),
@@ -2395,8 +2528,8 @@ export default function Page() {
         { FARM_TEST_DATABASE_URL: "postgres://rotated-secret" },
       );
     } finally {
-      if (previous === undefined) delete process.env.FARM_TEST_DATABASE_URL;
-      else process.env.FARM_TEST_DATABASE_URL = previous;
+      vi.unstubAllEnvs();
+      warn.mockRestore();
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
@@ -3021,6 +3154,7 @@ export function CopyButton({ text }) {
         async (response) => {
           expect(response.status).toBe(200);
           expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+          expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
           const spec = await response.json();
           expect(spec.openapi ?? spec.swagger).toBeTruthy();
           expect(spec.paths["/health"].get.operationId).toBe("get_health");
@@ -3040,6 +3174,147 @@ export function CopyButton({ text }) {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  const openAPIDescription = "openapi-payload-marker · café 東京 🌱";
+
+  function embeddedSpec(html: string) {
+    const encoded = html.match(/data-url="data:application\/json;base64,([^"]+)"/)?.[1];
+    expect(encoded).toBeTruthy();
+    return encoded!;
+  }
+
+  async function buildOpenAPI(root: string, specRoute: string | false) {
+    const apiDir = path.join(root, "src", "app", "api", "health");
+    await fs.mkdir(apiDir, { recursive: true });
+    await fs.writeFile(
+      path.join(apiDir, "route.ts"),
+      'export function GET() { return new Response("healthy"); }',
+    );
+    const config = await resolveConfig(
+      {
+        root,
+        basePath: "/workspace",
+        deploy: { target: "vercel" },
+        images: { provider: "none" },
+        telemetry: false,
+        security: { csp: { nonce: true, policy: "script-src 'self'" } },
+        openapi: { enabled: true, title: "Docs <&>", description: openAPIDescription, specRoute },
+      },
+      "production",
+    );
+    await build(config, { root, preset: "vercel" });
+    const dir = path.resolve(root, config.deploy.outputDir, "functions", "__nitro.func");
+    const server = (await import(pathToFileURL(path.join(dir, "index.mjs")).href)).default;
+    const request = async (route: string, id?: string, method = "GET") => {
+      const response: Response = await server.fetch(
+        new Request("https://farm.test" + route, {
+          method,
+          headers: id ? { "x-allowed": id } : {},
+        }),
+      );
+      const bytes = Buffer.from(await response.arrayBuffer());
+      return { status: response.status, headers: response.headers, bytes };
+    };
+    return { dir, request };
+  }
+
+  it("bundles one OpenAPI document and decodes it once across guarded requests", async () => {
+    const root = await createProductionFixture();
+    const decode = vi.spyOn(globalThis, "atob");
+    try {
+      const apiDir = path.join(root, "src", "app", "api", "internal");
+      await fs.mkdir(apiDir, { recursive: true });
+      await fs.writeFile(
+        path.join(apiDir, "route.ts"),
+        `export const openapi = { hidden: true };
+export function GET() { return new Response("internal"); }`,
+      );
+      await fs.writeFile(
+        path.join(root, "src", "app", "middleware.ts"),
+        `export default function middleware(ctx) {
+  const id = ctx.request.headers.get("x-allowed");
+  if (!id) return new Response("denied", { status: 403 });
+  ctx.headers.set("x-guard", id);
+}`,
+      );
+      const { dir, request } = await buildOpenAPI(root, "/spec.json");
+      const manifest = JSON.parse(await fs.readFile(path.join(dir, "package.json"), "utf8"));
+      const entry = await fs.readFile(path.join(dir, manifest.imports["#farm-ssr-entry"]), "utf8");
+      const specPath = "/workspace/spec.json";
+      const reference = async () => {
+        const response = await request("/workspace/docs/reference", "docs");
+        expect(response.status).toBe(200);
+        const nonce = response.headers
+          .get("content-security-policy")
+          ?.match(/'nonce-([^']+)'/)?.[1];
+        expect(nonce).toBeTruthy();
+        const html = response.bytes.toString("utf8");
+        expect(html).toContain("<title>Docs &lt;&amp;&gt;</title>");
+        const scripts = html.match(/<script\b[^>]*>/g) ?? [];
+        expect(scripts).toHaveLength(2);
+        for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
+        return { html, nonce };
+      };
+      const first = await reference();
+      const encoded = embeddedSpec(first.html);
+      const bytes = Buffer.from(encoded, "base64");
+      const spec = JSON.parse(bytes.toString("utf8"));
+      expect(spec.info.description).toBe(openAPIDescription);
+      expect(spec.paths["/health"].get.operationId).toBe("get_health");
+      expect(spec.paths).not.toHaveProperty("/internal");
+      expect(entry.split(encoded)).toHaveLength(2);
+      expect(entry.includes("openapi-payload-marker")).toBe(false);
+
+      const head = await request(specPath, "head", "HEAD");
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(head.bytes).toHaveLength(0);
+      const post = await request(specPath, "post", "POST");
+      expect(post.status).toBe(405);
+      expect(post.headers.get("allow")).toBe("GET, HEAD");
+      expect(post.bytes.toString()).toBe("Method Not Allowed");
+      expect((await request(specPath)).status).toBe(403);
+      expect(decode).not.toHaveBeenCalledWith(encoded);
+
+      for (const id of ["first", "second"]) {
+        const response = await request(specPath, id);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-guard")).toBe(id);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(response.bytes).toEqual(bytes);
+        response.bytes.fill(0);
+        expect(decode.mock.calls.filter(([input]) => input === encoded)).toHaveLength(1);
+      }
+      expect((await request(specPath)).status).toBe(403);
+      expect((await request("/workspace/docs/reference")).status).toBe(403);
+      const second = await reference();
+      expect(second.nonce).not.toBe(first.nonce);
+      expect(second.html).not.toContain(first.nonce!);
+      expect(second.html).toContain(encoded);
+    } finally {
+      decode.mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.each([false, "/api/health"] as const)(
+    "keeps the OpenAPI page when specRoute is %s",
+    async (specRoute) => {
+      const root = await createProductionFixture();
+      try {
+        const { request } = await buildOpenAPI(root, specRoute);
+        expect((await request("/workspace/openapi.json")).status).toBe(404);
+        expect((await request("/api/health")).bytes.toString()).toBe("healthy");
+        const html = (await request("/workspace/docs/reference")).bytes.toString();
+        const spec = JSON.parse(Buffer.from(embeddedSpec(html), "base64").toString("utf8"));
+        expect(spec.paths["/health"].get.operationId).toBe("get_health");
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 
   it("bundles automatic production-site discovery on the server only", async () => {
     const root = await createProductionFixture();

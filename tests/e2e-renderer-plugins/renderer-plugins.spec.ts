@@ -1,3 +1,6 @@
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 // @farm.js/prefetch and @farm.js/scroll-restoration on every renderer, in `farm dev` and the
@@ -339,4 +342,51 @@ test("reduced motion disables the transition", async ({ page }) => {
   expect(await readTransitions(page)).toHaveLength(0);
   expect(await readDocumentMark(page)).toBe("first");
   expect(errors).toEqual([]);
+});
+
+/** The copy of the renderer example this project's server runs (see serve.mjs). */
+async function findServedApp() {
+  const prefix = `farm-renderer-plugins-${test.info().project.name}-`;
+  const directories = await Promise.all(
+    (await readdir(os.tmpdir()))
+      .filter((name) => name.startsWith(prefix))
+      .map(async (name) => {
+        const directory = path.join(os.tmpdir(), name);
+        return { directory, created: (await stat(directory)).birthtimeMs };
+      }),
+  );
+  return directories.sort((a, b) => b.created - a.created)[0].directory;
+}
+
+test("a page that crashes while it hydrates comes back once it is fixed", async ({ page }) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(isProduction() || renderer === "leaf", "Edits while farm dev hydrates the whole page");
+  const extension = renderer === "vue" || renderer === "svelte" ? renderer : "tsx";
+  const file = path.join(
+    await findServedApp(),
+    `src/features/greeting/greeting-panel.${extension}`,
+  );
+  const original = await readFile(file, "utf8");
+  const setup = /^.*\bcallServer\b/m;
+  const crash = 'if (typeof window !== "undefined") throw new Error("browser only");\n';
+  const crashing = original.replace(setup, (line) => crash + line);
+
+  const overlay = page.getByRole("alertdialog", { name: "Application failed in the browser" });
+  try {
+    await expect(async () => {
+      // Again on each try: Vite can read the file while it is being written, and keep that.
+      await writeFile(file, crashing);
+      await page.goto("/");
+      await expect(overlay).toBeVisible({ timeout: 2_000 });
+    }).toPass();
+    // The overlay reads the source from the server, so the fix waits for it.
+    const source = overlay.locator(".farm-default-error__source-line--active");
+    await expect(source).toContainText("browser only");
+  } finally {
+    await writeFile(file, original);
+  }
+
+  await expect(overlay).toHaveCount(0);
+  await page.locator(".server-demo button").click();
+  await expect(page.locator(".server-demo button")).toHaveText(/from the FARMJS server/);
 });

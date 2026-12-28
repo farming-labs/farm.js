@@ -1,6 +1,6 @@
-# FARMJS Better Auth Starter
+# Farm.js Better Auth Starter
 
-A standalone authentication starter built with FARMJS, Better Auth, your selected UI renderer,
+A standalone authentication starter built with Farm.js, Better Auth, your selected UI renderer,
 and Neon Postgres.
 
 This project was generated from the Better Auth template included with `@farm.js/create-app`.
@@ -52,7 +52,7 @@ Open [http://localhost:3000](http://localhost:3000), create an account, and cont
 - `src/app/dashboard/page.*` reads the already-authorized session and renders the account UI in the
   selected renderer.
 
-FARMJS owns the catch-all integration route, so the starter does not need a manual API route:
+Farm.js owns the catch-all integration route, so the starter does not need a manual API route:
 
 ```text
 /api/auth/[...auth]
@@ -102,7 +102,7 @@ pnpm type-check  # run TypeScript checks
 pnpm build       # create the production build
 pnpm start       # run the production build as a Node server
 pnpm check       # type-check and build
-pnpm run deploy -- --prod  # deploy the prebuilt Farm output to Vercel
+pnpm run deploy -- --prod  # deploy the prebuilt Farm.js output to Vercel
 ```
 
 ## License

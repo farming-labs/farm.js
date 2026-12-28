@@ -114,6 +114,52 @@ describe("react-server builds in islands mode", () => {
     expect(isFarmClientExport(path.join(root, "node_modules/star-kit/cjs.js"), "Old")).toBe(true);
   });
 
+  it("trace names through a re-export barrel without building the barrel's program", () => {
+    const icons = Array.from({ length: 40 }, (_, index) => `Icon${index}`);
+    const files: Record<string, string> = {
+      "node_modules/icon-kit/index.mjs": [
+        ...icons.map(
+          (name, index) =>
+            `export { default as ${name}, default as ${name}Icon } from "./icons/icon-${index}.mjs";`,
+        ),
+        'import { Helper as LocalHelper } from "./helper.mjs";',
+        "export { LocalHelper as Helper };",
+        'export * as all from "./icons/icon-0.mjs";',
+        "export const version = 1;",
+        'export * from "./extra.mjs";',
+      ].join("\n"),
+      "node_modules/icon-kit/helper.mjs": "export function Helper() {}\n",
+      "node_modules/icon-kit/extra.mjs": '"use client";\nexport function Extra() {}\n',
+    };
+    icons.forEach((name, index) => {
+      files[`node_modules/icon-kit/icons/icon-${index}.mjs`] =
+        index % 2 === 0
+          ? `"use client";\nexport default function ${name}() {}\n`
+          : `export default function ${name}() {}\n`;
+    });
+    const root = project(files);
+    const barrel = path.join(root, "node_modules/icon-kit/index.mjs");
+    const parse = JSON.parse;
+    const parsedSources: string[] = [];
+    const spy = vi.spyOn(JSON, "parse").mockImplementation(function (text, reviver) {
+      if (typeof text === "string" && text.includes("./icons/icon-1.mjs")) parsedSources.push(text);
+      return parse(text, reviver);
+    });
+    try {
+      expect(isFarmClientExport(barrel, "Icon0")).toBe(true);
+      expect(isFarmClientExport(barrel, "Icon1Icon")).toBe(false);
+      expect(isFarmClientExport(barrel, "Extra")).toBe(true);
+      expect(isFarmClientExport(barrel, "Missing")).toBe(false);
+      expect(parsedSources).toEqual([]);
+      // Names the barrel exports in other ways are read from its program, as before.
+      expect(isFarmClientExport(barrel, "Helper")).toBe(false);
+      expect(isFarmClientExport(barrel, "version")).toBe(false);
+      expect(isFarmClientExport(barrel, "all")).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("find the use client modules a react-server build renders for the names imported", () => {
     const root = project({
       "node_modules/card-kit/package.json": JSON.stringify({

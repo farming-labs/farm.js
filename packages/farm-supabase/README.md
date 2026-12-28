@@ -78,8 +78,19 @@ The URL and key are required unless an `instance` factory is passed. They can al
 Change them with `loginPath`, `signupPath`, `callbackPath`, `logoutPath`, and `sessionPath`. Every
 route forwards Supabase's `Set-Cookie` headers, so token refreshes reach the browser.
 
+Logout clears the browser's Supabase session cookies even when Supabase Auth cannot revoke the
+session, for example when it is unreachable. A refresh token Supabase did not revoke stays valid
+there until it expires.
+
 `protectedRoutes` verifies the session with Supabase Auth (`getUser()`, not just the cookie) and
 redirects a signed-out request to the sign-in page with the original path in `returnTo`.
+
+A session cookie Supabase cannot decode, such as a truncated or edited `sb-<ref>-auth-token`, reads
+as signed out instead of failing the request, and the response expires it.
+
+When OAuth or an email link fails, for example a cancelled consent or an expired code, the callback
+redirects to the sign-in page with the reason in `error`. With the built-in page and
+`defaultProvider`, it answers `400` with the reason instead, so the provider is not started again.
 
 ## Typed calls
 

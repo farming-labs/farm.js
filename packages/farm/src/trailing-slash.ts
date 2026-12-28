@@ -34,6 +34,23 @@ export function toFarmTrailingSlashPageRequest(request: Request, enabled: boolea
   return new Request(url, toNativeWebRequest(request));
 }
 
+/**
+ * @internal The URL a router asks for when it navigates to `url`: a page's canonical spelling
+ * ('/about/' with `trailingSlash`, else '/about'). The server answers the other one with a 308,
+ * and a redirect makes the production router load a whole new document. A URL with a file
+ * extension keeps its spelling, as the files and metadata routes do.
+ */
+export function toFarmPageNavigationURL(url: URL): URL {
+  const pathname = normalizeFarmTrailingSlashPathname(
+    url.pathname,
+    getFarmTrailingSlashPreference(),
+  );
+  if (pathname === url.pathname || /\.[^/]+\/*$/.test(pathname)) return url;
+  const canonical = new URL(url);
+  canonical.pathname = pathname;
+  return canonical;
+}
+
 export function resolveFarmTrailingSlashRedirect(url: URL, enabled: boolean): string | null {
   const pathname = normalizeFarmTrailingSlashPathname(url.pathname, enabled);
   if (pathname === url.pathname) return null;

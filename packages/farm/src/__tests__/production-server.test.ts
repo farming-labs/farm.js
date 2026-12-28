@@ -130,6 +130,7 @@ const OWN_READINESS: Record<string, string> = {
   "development-ssr-prebundle.test.ts": "it spawns a development server script, not a built entry",
   "mobile-client-build.test.ts": "it waits for its child to print the port it listens on",
   "mobile-session-runtime.test.ts": "it waits for its child's own Listening on line",
+  "production-port-zero.test.ts": "it binds port 0 and reads the port from the Listening on line",
 };
 
 describe("production server tests", () => {

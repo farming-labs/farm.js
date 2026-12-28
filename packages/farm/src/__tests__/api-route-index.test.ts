@@ -3,6 +3,26 @@ import { createStaticAPIRouteMatcher, matchAPIRoute } from "../api/route-pattern
 import { createStaticAPIRouteMatcherAtBasePath, matchAPIRouteAtBasePath } from "../api/runtime";
 
 describe("static production API route index", () => {
+  it("decodes only escaped request segments in both live and production matchers", () => {
+    const route = { path: "/api/files/[...parts]" };
+    const table = new Map([[route.path, route]]);
+    const production = createStaticAPIRouteMatcher([route]);
+    const live = (pathname: string) => matchAPIRoute(table, pathname);
+    for (const match of [live, production]) {
+      const decode = vi.spyOn(globalThis, "decodeURIComponent");
+      try {
+        expect(match("/api/files//a+b/café/")?.params).toEqual({ parts: ["a+b", "café"] });
+        expect(decode).not.toHaveBeenCalled();
+        expect(match("/api/files/a%2Fb/plain/%252F/%ZZ")?.params).toEqual({
+          parts: ["a/b", "plain", "%2F", "%ZZ"],
+        });
+        expect(decode.mock.calls).toEqual([["a%2Fb"], ["%252F"], ["%ZZ"]]);
+      } finally {
+        decode.mockRestore();
+      }
+    }
+  });
+
   it("matches the control across overlapping static, dynamic and catch-all prefixes", () => {
     const first = ["shop", "other", "café", "a%2Fb", "[category]"];
     const last = ["settings", "item", "[id]", "[...rest]", "[[...rest]]"];

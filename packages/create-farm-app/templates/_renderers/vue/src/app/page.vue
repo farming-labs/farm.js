@@ -38,7 +38,7 @@ async function callServer() {
       <div class="hero-copy">
         <div class="eyebrow-row">
           <span>00</span>
-          <span>FARMJS / Vue starter</span>
+          <span>Farm.js / Vue starter</span>
         </div>
 
         <h1>Edit <code>page.vue</code> to begin.</h1>

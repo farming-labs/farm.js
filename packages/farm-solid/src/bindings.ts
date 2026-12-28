@@ -5,6 +5,8 @@ import {
   createSignal,
   mergeProps,
   onCleanup,
+  onMount,
+  sharedConfig,
   splitProps,
   type Accessor,
   type JSX,
@@ -38,10 +40,26 @@ import type { FarmI18nClientSnapshot, FarmTranslator } from "@farm.js/core/i18n"
 import type { FarmThemeSnapshot } from "@farm.js/core/theme";
 
 function bindFarmStore<T>(store: FarmClientStore<T>, dispose?: () => void): Accessor<T> {
-  const [snapshot, setSnapshot] = createSignal(store.getSnapshot(), { equals: false });
-  const unsubscribe = store.subscribe(() => setSnapshot(() => store.getSnapshot()));
+  // Solid has a hydration context while it takes over the server's HTML, and on the server. The
+  // component must render what the server did, so it starts from that snapshot and binds the store
+  // once it has mounted, which never happens on the server.
+  const hydrating = Boolean(sharedConfig.context);
+  const [snapshot, setSnapshot] = createSignal(
+    hydrating && store.getServerSnapshot ? store.getServerSnapshot() : store.getSnapshot(),
+    { equals: false },
+  );
+  const update = () => setSnapshot(() => store.getSnapshot());
+  let unsubscribe: (() => void) | undefined;
+  if (hydrating) {
+    onMount(() => {
+      unsubscribe = store.subscribe(update);
+      update();
+    });
+  } else {
+    unsubscribe = store.subscribe(update);
+  }
   onCleanup(() => {
-    unsubscribe();
+    unsubscribe?.();
     dispose?.();
   });
   return snapshot;

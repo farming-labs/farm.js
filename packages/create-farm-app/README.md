@@ -1,6 +1,6 @@
 # @farm.js/create-app
 
-Create a new FARMJS application
+Create a new Farm.js application
 
 See [Stability and Support](https://farmjs.dev/docs/stability) for what this package guarantees.
 
@@ -10,7 +10,7 @@ cd my-app
 pnpm dev
 ```
 
-The scaffolder installs FARMJS, React by default, TypeScript, and the other starter dependencies
+The scaffolder installs Farm.js, React by default, TypeScript, and the other starter dependencies
 automatically. Every starter also registers the official
 [`@farm.js/devtools`](https://farmjs.dev/docs/plugins/devtools) workspace, available at
 `/__farm/devtools` (or `Command/Ctrl + Shift + .`) during `pnpm dev`. The command explicitly selects the minimal Basic starter. Use `pnpm create`, not
@@ -65,4 +65,4 @@ other integration templates currently use React. For example:
 pnpm create @farm.js/app stripe-app --template stripe
 ```
 
-See the [FARMJS repository](https://github.com/farming-labs/farm.js) for documentation, examples, and support.
+See the [Farm.js repository](https://github.com/farming-labs/farm.js) for documentation, examples, and support.

@@ -34,7 +34,7 @@
     <div class="hero-copy">
       <div class="eyebrow-row">
         <span>00</span>
-        <span>FARMJS / Svelte starter</span>
+        <span>Farm.js / Svelte starter</span>
       </div>
 
       <h1>Edit <code>page.svelte</code> to begin.</h1>

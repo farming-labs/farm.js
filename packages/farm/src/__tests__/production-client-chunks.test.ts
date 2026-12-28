@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
@@ -106,7 +107,11 @@ async function buildPages(config?: string) {
     } finally {
       await production.stop();
     }
-    return { pages, sharedFiles, entryCode, preloads };
+    const clientManifest = await fs.readFile(
+      path.join(publicDir, "farm-client-manifest.json"),
+      "utf8",
+    );
+    return { pages, sharedFiles, entryCode, preloads, clientManifest };
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -161,14 +166,13 @@ describe("production client chunks", () => {
       const resolved = await resolveConfig({ ...userConfig, root }, "production");
       await build(resolved, { root, preset: "node-server" });
       const clientDir = path.join(root, ".farm", "client");
-      const readJson = async (file: string) =>
-        JSON.parse(await fs.readFile(path.join(clientDir, file), "utf8")) as Record<
-          string,
-          { file?: string }
-        >;
+      const readManifest = (file: string) => fs.readFile(path.join(clientDir, file), "utf8");
 
       // Every script the client build wrote is in its Vite manifest, which names no server entry.
-      const viteManifest = await readJson(".vite/manifest.json");
+      const viteManifest = JSON.parse(await readManifest(".vite/manifest.json")) as Record<
+        string,
+        { file?: string }
+      >;
       const listed = new Set(Object.values(viteManifest).map((entry) => entry.file));
       const scripts = (await fs.readdir(clientDir, { recursive: true }))
         .map((file) => String(file).replace(/\\/g, "/"))
@@ -176,18 +180,29 @@ describe("production client chunks", () => {
       expect(scripts.length).toBeGreaterThan(0);
       expect(scripts.filter((file) => !listed.has(file))).toEqual([]);
       expect(Object.keys(viteManifest).join("\n")).not.toContain("farm-ssr-entry");
-      expect(Object.keys(await readJson("farm-client-manifest.json")).join("\n")).not.toContain(
-        "farm-ssr-entry",
-      );
+
+      const file = "farm-client-manifest.json";
+      const client = await readManifest(file);
+      const chunks = Object.keys(JSON.parse(client));
+      expect(chunks.join("\n")).not.toContain("farm-ssr-entry");
+      expect(chunks).toEqual(expect.arrayContaining(scripts));
+
+      // Removing indentation here would take the manifest below Nitro's 1 KiB gzip cutoff.
+      const published = path.join(root, ".farm", ".output", "public", file);
+      expect(await fs.readFile(published, "utf8")).toBe(client);
+      expect(gunzipSync(await fs.readFile(published + ".gz")).toString()).toBe(client);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
 
   it("keeps the bundler's chunks for an app that sets codeSplitting", async () => {
-    const { pages } = await buildPages(
+    const { pages, clientManifest } = await buildPages(
       `, vite: { build: { rolldownOptions: { output: { codeSplitting: true } } } }`,
     );
+
+    // With split chunks the manifest stays large enough for compression without indentation.
+    expect(clientManifest).toBe(JSON.stringify(JSON.parse(clientManifest)));
 
     // The page's chunk, a chunk for each of its two shared modules, and the JSX runtime the
     // pages share.

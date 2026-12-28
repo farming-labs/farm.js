@@ -465,6 +465,125 @@ describe("package client-boundary cache", () => {
     expect(modules.length).toBeGreaterThan(0);
   });
 
+  it("saves what transforms inspect after the plan, so the next dev server reads no package again", async () => {
+    const { root, cacheFile } = createProject();
+    // A package only a page's own module imports: no route module reaches it, so no plan does.
+    writeFiles(root, {
+      "node_modules/late-kit/package.json":
+        '{"name":"late-kit","type":"module","exports":{".":"./index.js"}}',
+      "node_modules/late-kit/index.js": '"use client";\nexport function Late() { return null; }\n',
+      "src/components/late.tsx":
+        'import { Late } from "late-kit";\nexport function Wrap() { return <Late />; }\n',
+    });
+    const importer = path.join(root, "src", "components", "late.tsx");
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+    const saved = () => fs.readFileSync(cacheFile, "utf8").includes("late-kit");
+    expect(saved()).toBe(false);
+
+    vi.useFakeTimers();
+    try {
+      const inspect = () =>
+        routeManager.inspectPackages(() => isFarmPackageClientBoundary(importer, "late-kit", root));
+      expect(inspect()).toBe(true);
+      // Written after the renders that learned it, not during one.
+      expect(saved()).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(saved()).toBe(true);
+
+      // The next dev server.
+      dropLatestPackageClientBoundaryCache();
+      const { reads } = countPackageReads();
+      expect(inspect()).toBe(true);
+      expect(reads).toEqual([]);
+      vi.restoreAllMocks();
+
+      // An entry saved before a package changes is not used: the package is read again.
+      dropLatestPackageClientBoundaryCache();
+      fs.writeFileSync(
+        path.join(root, "node_modules", "late-kit", "index.js"),
+        "export function Late() { return null; }\n",
+      );
+      expect(inspect()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the latest dev cache warm across ordinary app edits while invalidating dependency, config, and linked workspace edits", async () => {
+    const { root, cacheFile } = createProject();
+    // Add a symlinked workspace package outside node_modules to verify realpath invalidation.
+    const linkedPkgDir = path.join(root, "packages", "linked-ui");
+    writeFiles(root, {
+      "packages/linked-ui/package.json": JSON.stringify({
+        name: "linked-ui",
+        main: "./dist/index.js",
+      }),
+      "packages/linked-ui/dist/index.js": 'export * from "./badge.js";\n',
+      "packages/linked-ui/dist/badge.js":
+        '"use client";\nexport function Badge() { return null; }\n',
+      "src/components/linked-consumer.tsx":
+        'import { Badge } from "linked-ui";\nexport function LinkedConsumer() { return <Badge />; }\n',
+    });
+    fs.symlinkSync(linkedPkgDir, path.join(root, "node_modules", "linked-ui"), "junction");
+
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+
+    const toolbar = path.join(root, "src", "components", "toolbar.tsx");
+    const linkedConsumer = path.join(root, "src", "components", "linked-consumer.tsx");
+    const inspectUiKit = () =>
+      routeManager.inspectPackages(() => isFarmPackageClientBoundary(toolbar, "ui-kit", root));
+    const inspectLinked = () =>
+      routeManager.inspectPackages(() =>
+        isFarmPackageClientBoundary(linkedConsumer, "linked-ui", root),
+      );
+
+    expect(inspectUiKit()).toBe(true);
+    expect(inspectLinked()).toBe(true);
+
+    // Editing an ordinary app source file outside inspected packages must not drop latestDevCache
+    // or force re-reading the persisted cache / re-statting transitive node_modules files.
+    const readFileSyncSpy = vi.spyOn(fs, "readFileSync");
+    const statSyncSpy = vi.spyOn(fs, "statSync");
+    dropLatestPackageClientBoundaryCache(path.join(root, "src", "app", "page.tsx"));
+    expect(inspectUiKit()).toBe(true);
+    expect(inspectLinked()).toBe(true);
+    expect(readFileSyncSpy).not.toHaveBeenCalledWith(cacheFile, "utf8");
+    const transitiveStats = statSyncSpy.mock.calls.filter(
+      ([target]) =>
+        typeof target === "string" &&
+        (target.endsWith("button.js") || target.includes(`${path.sep}icons${path.sep}`)),
+    );
+    expect(transitiveStats).toEqual([]);
+    vi.restoreAllMocks();
+
+    // Editing a linked workspace package via its real path outside node_modules drops the cache.
+    const linkedBadge = path.join(linkedPkgDir, "dist", "badge.js");
+    fs.writeFileSync(linkedBadge, "export function Badge() { return null; }\n");
+    dropLatestPackageClientBoundaryCache(linkedBadge);
+    expect(inspectLinked()).toBe(false);
+
+    // Editing a dependency inside node_modules drops the cache immediately.
+    const buttonFile = path.join(root, "node_modules", "ui-kit", "dist", "button.js");
+    fs.writeFileSync(buttonFile, "export function Button() { return null; }\n");
+    dropLatestPackageClientBoundaryCache(buttonFile);
+    expect(inspectUiKit()).toBe(false);
+
+    // Editing package.json or tsconfig.json drops the cache so resolution changes take effect.
+    expect(inspectUiKit()).toBe(false);
+    const cacheReadSpy = vi.spyOn(fs, "readFileSync");
+    dropLatestPackageClientBoundaryCache(path.join(root, "package.json"));
+    expect(inspectUiKit()).toBe(false);
+    expect(cacheReadSpy).toHaveBeenCalledWith(cacheFile, "utf8");
+  });
+
   it("gives the island containers transform the latest dev plan's inspections", async () => {
     const { root, cacheFile } = createProject();
     const experimental = { serverComponents: { mode: "islands" as const } };
@@ -1062,12 +1181,16 @@ describe("incremental dev replans", () => {
       );
       const routeManager = new RouteManager(config);
       await routeManager.discoverRoutes();
-      // Parsing a module's client metadata starts by trimming its source.
-      const trimStart = String.prototype.trimStart;
+      // Parsing a module's client metadata checks its source for a `hydrate` export.
+      const includes = String.prototype.includes;
       let parses = 0;
-      vi.spyOn(String.prototype, "trimStart").mockImplementation(function (this: string) {
-        if (String(this) === entry) parses++;
-        return trimStart.call(this);
+      vi.spyOn(String.prototype, "includes").mockImplementation(function (
+        this: string,
+        search: string,
+        position?: number,
+      ) {
+        if (search === "hydrate" && String(this) === entry) parses++;
+        return includes.call(this, search, position);
       });
       routeManager.generateClientManifest(root);
       vi.restoreAllMocks();

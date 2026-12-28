@@ -29,7 +29,7 @@ describe("resolveFarmAuthConfig", () => {
     const config = resolveFarmAuthConfig({
       enabled: true,
       emailAndPassword: {
-        requireEmailVerification: true,
+        requireEmailVerification: false,
         minPasswordLength: 12,
       },
       session: {
@@ -38,9 +38,16 @@ describe("resolveFarmAuthConfig", () => {
     });
 
     expect(config.enabled).toBe(true);
-    expect(config.emailAndPassword.requireEmailVerification).toBe(true);
+    expect(config.emailAndPassword.requireEmailVerification).toBe(false);
     expect(config.emailAndPassword.minPasswordLength).toBe(12);
     expect(config.session.expiresIn).toBe(3600);
+  });
+
+  // Farm.js Auth sends no verification email, so Better Auth would refuse every sign-in.
+  it("rejects requireEmailVerification: true", () => {
+    expect(() =>
+      resolveFarmAuthConfig({ emailAndPassword: { requireEmailVerification: true } }),
+    ).toThrow(/requireEmailVerification cannot be true: Farm\.js Auth sends no email/);
   });
 
   it("rejects invalid password ranges", () => {

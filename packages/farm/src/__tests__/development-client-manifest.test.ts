@@ -9,7 +9,9 @@ import type { HmrContext, ViteDevServer } from "vite";
 import { type FarmClientRouteManifest, RouteManager } from "../routing/route-manager";
 import {
   createFarmDevClientManifest,
+  type FarmDevClientManifest,
   FARM_DEV_CLIENT_MANIFEST_MODULE,
+  generateFarmDevClientManifestModule,
 } from "../server/dev-client-manifest";
 import { createServer } from "../server/create-server";
 import { getAvailablePort } from "./dev-server-port";
@@ -65,7 +67,73 @@ function layout(pattern: string) {
   } as FarmClientRouteManifest["layouts"][number];
 }
 
+async function importManifest(code: string): Promise<FarmDevClientManifest> {
+  const { getManifest, manifest } = await import(
+    /* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
+  );
+  expect(getManifest()).toBe(manifest);
+  return manifest;
+}
+
 describe("development client manifest", () => {
+  it.each([0, 1, 63, 64, 100])("round-trips %i routes in matching order", async (count) => {
+    const literal = { segment: "docs", isDynamic: false, isCatchAll: false, isOptional: false };
+    const routes = [
+      route("/"),
+      route("/docs/new", {
+        directory: "/(marketing)/docs/new",
+        segments: [literal, { ...literal, segment: "new" }],
+        search: { preserve: ["q"], stripDefaults: false, temporary: ["draft"] },
+      }),
+      route("/docs/:slug", {
+        segments: [literal, { segment: "slug", isDynamic: true, isOptional: true }],
+        isClientComponent: true,
+        shouldHydrate: true,
+        islandStrategy: "interaction",
+        renderPlan: {
+          ...plan,
+          hydration: "route-island",
+          islandStrategy: "interaction",
+          cache: { mode: "revalidate", revalidate: 60 },
+        },
+      }),
+      route("/docs/:rest*", {
+        segments: [literal, { segment: "rest", isDynamic: true, isCatchAll: true }],
+      }),
+      route("/__proto__"),
+      route('/quoted-"\\雪'),
+      ...Array.from({ length: count }, (_, index) => route(`/notes/${index}`)),
+    ].slice(0, count);
+    const input: FarmClientRouteManifest = {
+      routes,
+      layouts: [{ ...layout("/(marketing)"), serverTree: true }],
+      slots: [
+        {
+          name: "modal",
+          ownerPattern: "/(marketing)",
+          pattern: "/(marketing)/@modal",
+          modulePath: "/src/app/(marketing)/@modal/page.tsx",
+          containerId: "farm-slot-modal",
+          interception: true,
+          fallback: false,
+          shouldHydrate: false,
+          isClientComponent: false,
+          segments: [],
+        },
+      ],
+    };
+    const options = { sharedAssets: [{ tag: "link", attrs: { href: "/app.css" } }] };
+    const expected = createFarmDevClientManifest(input, options);
+    const code = generateFarmDevClientManifestModule(input, options);
+    const actual = await importManifest(code);
+    // JSON leaves out undefined properties. Compare the exact wire shape, including key order.
+    expect(JSON.stringify(actual)).toBe(JSON.stringify(expected));
+    if (count > 1) {
+      expect(actual.routes["/"]!.assets).not.toBe(actual.routes["/docs/new"]!.assets);
+      expect(actual.routes["/"]!.renderPlan).not.toBe(actual.routes["/docs/new"]!.renderPlan);
+    }
+  });
+
   it("keeps the entries a page boots with, and every route Link reads search options from", () => {
     const routes = Array.from({ length: 1000 }, (_, index) => route(`/docs/page-${index}`));
     routes.push(route("/search", { search: { preserve: ["locale"] } }));
@@ -150,7 +218,8 @@ describe("development client manifest", () => {
       "src/app/docs/layout.tsx",
       `export default function DocsLayout({ children }) { return <section>{children}</section>; }`,
     );
-    const pageCount = 40;
+    // Adding and removing a page crosses the compact module threshold in both directions.
+    const pageCount = 63;
     for (let index = 0; index < pageCount; index++) {
       await writeModule(
         root,
@@ -184,8 +253,8 @@ describe("development client manifest", () => {
       const code = await response.text();
       // Without a source map, which would repeat the manifest several times over.
       expect(code).not.toContain("sourceMappingURL");
-      const json = code.match(/JSON\.parse\((".*")\)/)![1]!;
-      return JSON.parse(JSON.parse(json)) as { routes: Record<string, unknown> };
+      const { routes } = await importManifest(code);
+      return { routes, bytes: Buffer.byteLength(code) };
     };
     const full = await readModule();
     expect(Object.keys(full.routes)).toHaveLength(pageCount);
@@ -231,7 +300,11 @@ describe("development client manifest", () => {
       timeout: 20_000,
       interval: 50,
     });
-    expect(Object.keys((await readModule()).routes)).toContain("/docs/added");
+    const added = await readModule();
+    expect(Object.keys(added.routes)).toContain("/docs/added");
+    expect(Object.keys(added.routes)).toHaveLength(pageCount + 1);
+    expect(added.routes["/docs/page-7"]).toEqual(inlined.routes["/docs/page-7"]);
+    expect(added.bytes).toBeLessThan(full.bytes);
     const addedHtml = await (await fetch(`${origin}/docs/added`)).text();
     expect(addedHtml).toContain("Added");
     expect(
@@ -242,6 +315,8 @@ describe("development client manifest", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "full-reload", path: "*" }), {
       timeout: 20_000,
     });
-    expect(Object.keys((await readModule()).routes)).not.toContain("/docs/added");
+    const removed = await readModule();
+    expect(Object.keys(removed.routes)).not.toContain("/docs/added");
+    expect(removed).toEqual(full);
   }, 60_000);
 });

@@ -1,4 +1,5 @@
-import { getInstalledFarmSPARouter, type SPARouter } from "./spa-router";
+import { getInstalledFarmSPARouter } from "./router-runtime";
+import type { SPARouter } from "./spa-router";
 
 /** Fired after programmatic history writes that must not start a navigation. */
 export const FARM_HISTORY_CHANGE_EVENT = "farm:historychange";
@@ -56,6 +57,7 @@ export function notifyHistoryChange(kind: FarmHistoryChangeKind): void {
   if (typeof window === "undefined") return;
 
   setTimeout(() => {
+    if (typeof window === "undefined") return;
     if (kind === "url-search" && !getInstalledFarmSPARouter()) {
       window.dispatchEvent(new PopStateEvent("popstate"));
       return;
@@ -68,7 +70,10 @@ export function notifyHistoryChange(kind: FarmHistoryChangeKind): void {
 /** Notify observers after a Farm router commit without simulating traversal. */
 export function notifyRouterHistoryChange(): void {
   if (typeof window === "undefined") return;
-  setTimeout(() => dispatchHistoryChange("url-search"), 0);
+  setTimeout(() => {
+    if (typeof window === "undefined") return;
+    dispatchHistoryChange("url-search");
+  }, 0);
 }
 
 export function subscribeHistoryChange(listener: () => void): () => void {

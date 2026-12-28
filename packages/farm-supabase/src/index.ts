@@ -1,4 +1,11 @@
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import {
+  combineChunks,
+  createServerClient,
+  DEFAULT_COOKIE_OPTIONS,
+  isChunkLike,
+  stringFromBase64URL,
+  type CookieOptions,
+} from "@supabase/ssr";
 import type { FarmIntegrationHandlerContext, FarmIntegrationLogger } from "@farm.js/core";
 import {
   api as clientApi,
@@ -120,6 +127,8 @@ interface RenderAuthPageInput {
   providers: string[];
   defaultProvider?: string;
   feedback?: SupabasePageFeedback;
+  /** Cookies the Supabase client wrote while handling this request. */
+  setCookies?: string[];
 }
 
 function createSupabaseApi(input: SupabaseAPIInput = {}) {
@@ -244,13 +253,16 @@ function redirectToPage(
   context: FarmIntegrationHandlerContext,
   configuredBaseUrl: string | undefined,
   params: Record<string, string | null | undefined>,
+  setCookies: string[] = [],
 ) {
   const targetUrl = withSearchParams(
     toAbsoluteUrl(pagePath, context.request, configuredBaseUrl),
     params,
   );
+  const headers = new Headers({ location: targetUrl.toString() });
+  appendSetCookies(headers, setCookies);
 
-  return Response.redirect(targetUrl, 302);
+  return new Response(null, { status: 302, headers });
 }
 
 function readPageFeedback(
@@ -664,12 +676,7 @@ function renderAuthPage(input: RenderAuthPageInput): Response {
   </body>
 </html>`;
 
-  return new Response(html, {
-    status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-    },
-  });
+  return htmlResponse(html, input.setCookies);
 }
 
 function renderCheckEmailPage(
@@ -677,6 +684,7 @@ function renderCheckEmailPage(
   signInViewPath: string,
   email: string,
   returnTo: string,
+  setCookies: string[],
 ): Response {
   const requestUrl = context.url;
   const signInUrl = new URL(signInViewPath, requestUrl.origin);
@@ -755,12 +763,72 @@ function renderCheckEmailPage(
   </body>
 </html>`;
 
-  return new Response(html, {
-    status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-    },
-  });
+  return htmlResponse(html, setCookies);
+}
+
+function htmlResponse(html: string, setCookies: string[] = []): Response {
+  const headers = new Headers({ "content-type": "text/html; charset=utf-8" });
+  appendSetCookies(headers, setCookies);
+  return new Response(html, { status: 200, headers });
+}
+
+const SUPABASE_BASE64_PREFIX = "base64-";
+const SUPABASE_AUTH_COOKIE = /^sb-.+-auth-token/;
+
+/**
+ * Read the request cookies for `@supabase/ssr`, leaving out any cookie group it
+ * could not decode.
+ *
+ * `@supabase/ssr` stores a session as `base64-<base64url>`, split into `.0`,
+ * `.1`, ... chunks when large, and decodes it with a strict decoder that throws
+ * on an invalid character or UTF-8 sequence. supabase-js rethrows that from
+ * getUser() and signOut(), and from the session recovery it starts on its own
+ * where nothing awaits it. One tampered or truncated cookie would then fail
+ * every auth route, including sign-out, and crash a dev server through an
+ * unhandled rejection. Without the group the request reads as signed out.
+ *
+ * Supabase reads only its own keys from this list, so hiding any undecodable
+ * group is safe whatever storage key the client uses. Expiring one changes the
+ * browser's cookies, so only Supabase's `sb-<ref>-auth-token` names are expired.
+ */
+async function readSupabaseRequestCookies(request: Request, setCookies: string[]) {
+  const cookies = parseCookieHeaderList(request.headers.get("cookie"));
+  const checked = new Set<string>();
+  const unreadable: string[] = [];
+
+  for (const { name } of cookies) {
+    const key = name.replace(/\.\d+$/, "");
+    if (checked.has(key)) continue;
+    checked.add(key);
+
+    // Combine the chunks exactly as `@supabase/ssr` does before it decodes them.
+    const value = await combineChunks(
+      key,
+      (chunkName) => cookies.find((cookie) => cookie.name === chunkName)?.value,
+    );
+    if (!value?.startsWith(SUPABASE_BASE64_PREFIX)) continue;
+    try {
+      stringFromBase64URL(value.slice(SUPABASE_BASE64_PREFIX.length));
+    } catch {
+      unreadable.push(key);
+    }
+  }
+
+  if (unreadable.length === 0) {
+    return cookies;
+  }
+
+  const dropped = new Set(
+    cookies
+      .filter((cookie) => unreadable.some((key) => isChunkLike(cookie.name, key)))
+      .map((cookie) => cookie.name),
+  );
+  for (const name of dropped) {
+    if (SUPABASE_AUTH_COOKIE.test(name)) {
+      setCookies.push(serializeCookie(name, "", request, { ...DEFAULT_COOKIE_OPTIONS, maxAge: 0 }));
+    }
+  }
+  return cookies.filter((cookie) => !dropped.has(cookie.name));
 }
 
 function createSupabaseHandler(
@@ -769,6 +837,7 @@ function createSupabaseHandler(
   instance?: SupabaseIntegrationInstance,
 ) {
   const setCookies: string[] = [];
+  let requestCookies: ReturnType<typeof readSupabaseRequestCookies> | undefined;
 
   const options: SupabaseIntegrationClientOptions = {
     auth: {
@@ -777,7 +846,9 @@ function createSupabaseHandler(
     },
     cookies: {
       getAll() {
-        return parseCookieHeaderList(context.request.headers.get("cookie"));
+        // Read once per client so an unreadable cookie is expired only once.
+        requestCookies ??= readSupabaseRequestCookies(context.request, setCookies);
+        return requestCookies;
       },
       setAll(cookiesToSet) {
         for (const cookie of cookiesToSet) {
@@ -803,6 +874,38 @@ function createSupabaseHandler(
     supabase,
     setCookies,
   };
+}
+
+/**
+ * Expire this browser's Supabase session after a sign-out Supabase could not
+ * complete.
+ *
+ * signOut() keeps the session when it cannot revoke it: Supabase Auth is
+ * unreachable or fails, or the session could not be refreshed first. The
+ * visitor still asked to sign out here, so every cookie of the client's
+ * session, whether the browser sent it or Supabase just rewrote it, is expired
+ * after Supabase's own cookie writes.
+ */
+function expireSupabaseSession(
+  client: SupabaseIntegrationClient,
+  request: Request,
+  setCookies: string[],
+) {
+  // supabase-js keeps the key on the auth client: `sb-<ref>-auth-token`, or
+  // the `cookieOptions.name` an app-owned factory passed.
+  const storageKey = (client.auth as unknown as { storageKey?: unknown }).storageKey;
+  if (typeof storageKey !== "string") return;
+
+  const keys = [storageKey, `${storageKey}-code-verifier`, `${storageKey}-user`];
+  const names = new Set([
+    ...parseCookieHeaderList(request.headers.get("cookie")).map((cookie) => cookie.name),
+    ...setCookies.map((cookie) => decodeURIComponent(cookie.slice(0, cookie.indexOf("=")))),
+  ]);
+  for (const name of names) {
+    if (keys.some((key) => isChunkLike(name, key))) {
+      setCookies.push(serializeCookie(name, "", request, { ...DEFAULT_COOKIE_OPTIONS, maxAge: 0 }));
+    }
+  }
 }
 
 async function readSupabaseJsonObject(
@@ -1217,17 +1320,29 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
             },
           });
 
+          // signUp() stores the PKCE code verifier the confirmation link needs,
+          // and can refresh an existing session first, so every response from
+          // here on carries the cookies the client wrote.
+          const headers = new Headers();
+          appendSetCookies(headers, setCookies);
+
           if (error) {
             const message = normalizeSupabaseMessage(error.message);
             if (clientRequest) {
-              return jsonError(message, 400);
+              return jsonError(message, 400, headers);
             }
 
             if (pages.signUp && pages.signUp !== signupPath) {
-              return redirectToPage(pages.signUp, context, env.appBaseUrl, {
-                returnTo: parsedRequest.returnTo,
-                error: message,
-              });
+              return redirectToPage(
+                pages.signUp,
+                context,
+                env.appBaseUrl,
+                {
+                  returnTo: parsedRequest.returnTo,
+                  error: message,
+                },
+                setCookies,
+              );
             }
 
             return renderAuthPage({
@@ -1242,11 +1357,9 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
                 tone: "error",
                 message,
               },
+              setCookies,
             });
           }
-
-          const headers = new Headers();
-          appendSetCookies(headers, setCookies);
 
           if (data.session) {
             const redirectTo = new URL(
@@ -1289,11 +1402,17 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           }
 
           if (pages.signIn && pages.signIn !== loginPath) {
-            return redirectToPage(pages.signIn, context, env.appBaseUrl, {
-              returnTo: parsedRequest.returnTo,
-              message: "check-email",
-              email: parsedRequest.email,
-            });
+            return redirectToPage(
+              pages.signIn,
+              context,
+              env.appBaseUrl,
+              {
+                returnTo: parsedRequest.returnTo,
+                message: "check-email",
+                email: parsedRequest.email,
+              },
+              setCookies,
+            );
           }
 
           return renderCheckEmailPage(
@@ -1301,6 +1420,7 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
             signInViewPath,
             parsedRequest.email,
             parsedRequest.returnTo,
+            setCookies,
           );
         },
       },
@@ -1312,6 +1432,38 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           const code = requestUrl.searchParams.get("code");
           const returnTo = getReturnTo(requestUrl.searchParams.get("returnTo"), "/dashboard");
 
+          /**
+           * Send a failed sign-in back to the sign-in page with the reason, as
+           * the email and password routes do. The built-in route starts
+           * `defaultProvider` on every visit, so it could not show the error and
+           * a provider that fails at once would loop; answer it here instead.
+           */
+          function rejectSignIn(message: string, setCookies: string[] = []) {
+            const error = normalizeSupabaseMessage(message);
+            if (signInViewPath === loginPath && input.defaultProvider) {
+              const headers = new Headers({ "content-type": "text/plain; charset=utf-8" });
+              appendSetCookies(headers, setCookies);
+              return new Response(error, { status: 400, headers });
+            }
+
+            return redirectToPage(
+              signInViewPath,
+              context,
+              env.appBaseUrl,
+              { returnTo, error },
+              setCookies,
+            );
+          }
+
+          // The provider or Supabase Auth reports a cancelled consent or an
+          // expired email link as `?error=` with no code.
+          const providerError =
+            requestUrl.searchParams.get("error_description") ||
+            requestUrl.searchParams.get("error");
+          if (providerError) {
+            return rejectSignIn(providerError);
+          }
+
           if (!code) {
             return new Response("Missing Supabase authorization code.", { status: 400 });
           }
@@ -1319,7 +1471,8 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           const { supabase, setCookies } = createSupabaseHandler(context, env, input.instance);
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) {
-            return new Response(error.message, { status: 500 });
+            // The exchange can refresh an expired session first; keep those cookies.
+            return rejectSignIn(error.message, setCookies);
           }
 
           const headers = new Headers();
@@ -1368,11 +1521,7 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           const { supabase, setCookies } = createSupabaseHandler(context, env, input.instance);
           const { error } = await supabase.auth.signOut();
           if (error) {
-            if (clientRequest) {
-              return jsonError(error.message, 500);
-            }
-
-            return new Response(error.message, { status: 500 });
+            expireSupabaseSession(supabase, context.request, setCookies);
           }
 
           const headers = new Headers();

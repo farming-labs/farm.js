@@ -67,6 +67,19 @@ describe("RSC route module loading", () => {
     }
   });
 
+  it("leaves an error no error.tsx handles to the dev server, and answers it in production", () => {
+    const answer = "JSON.stringify({ error: true, url: request.url, status: 500, message })";
+    const unhandled =
+      "if (request.method !== 'POST' && !getMatchingBoundary(matchedPage?.pattern, errors, 'error')) {\n      throw err;";
+    expect(entry(true)).toContain(unhandled);
+    expect(entry(true)).not.toContain(answer);
+    expect(entry(false)).toContain(answer);
+    expect(entry(false)).not.toContain(unhandled);
+    // The production error page is not loaded in development, which has its own.
+    expect(entry(false)).toContain("createDefaultErrorMarkup(");
+    expect(entry(true)).not.toContain("createDefaultErrorMarkup");
+  });
+
   it("loads modules in order and replaces a failed one with a stub that rethrows", async () => {
     const failure = new Error("missing import");
     const { loadFarmDevRouteModules } = createDevLoader({ pages: {} });

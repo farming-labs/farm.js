@@ -6,7 +6,7 @@ import path from "node:path";
 import { createServer } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import { pluginHook } from "./plugin-hook";
-import { FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE } from "../server/vite-config";
+import { getFarmClientOptimizeDepsInclude } from "../server/vite-config";
 import { logger } from "../utils";
 import { defineConfig, farmPlugin, farmServerOnlyEntriesPlugin } from "../vite";
 import { withoutNodePath } from "./without-node-path";
@@ -18,7 +18,7 @@ describe("Farm Vite dependency optimization", () => {
     expect(config.optimizeDeps).toMatchObject({
       noDiscovery: false,
       holdUntilCrawlEnd: true,
-      include: [...FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE],
+      include: getFarmClientOptimizeDepsInclude(),
     });
     expect(config.optimizeDeps.entries).toEqual([
       "src/app/**/{page,layout,loading,error,not-found,default}.{js,jsx,ts,tsx}",
@@ -136,7 +136,8 @@ describe("Farm Vite link delegation", () => {
     const end = source.indexOf("if (import.meta.hot)", start);
     const delegation = source.slice(start, end);
 
-    expect(delegation).toContain("if (target.hasAttribute('download')) return;");
+    expect(delegation).toContain("if (!targetsCurrentContext(target)) return;");
+    expect(source).toContain("if (targetsCurrentContext(element)) break;");
     expect(delegation).toContain("if (event.defaultPrevented) return;");
     expect(delegation).toContain("hasAbsoluteNavigationHref(href)");
     expect(delegation).not.toContain("}, true)");
@@ -190,7 +191,7 @@ it("declares client and SSR development environments without adding production b
   const configure = plugin.config as Function;
   expect(configure({}, { command: "serve", mode: "development" }).environments).toEqual({
     client: {},
-    ssr: {},
+    ssr: { dev: { preTransformRequests: true } },
   });
   expect(configure({}, { command: "build", mode: "production" }).environments).toBeUndefined();
 });

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ViteDevServer } from "vite";
 import { build } from "../build";
+import { FARM_CLIENT_ROOT_ID } from "../client-root-exports";
 import { resolveConfig } from "../config";
 import { createServer } from "../server/create-server";
 import { getAvailablePort } from "./dev-server-port";
@@ -55,14 +56,18 @@ async function createApp(): Promise<string> {
 export default function About() { return <h1 className="title">About</h1>; }
 `,
     // An async page: its data loads on the server, as for the web page.
-    "src/app/notes/page.tsx": `export const mobile = { native: true };
+    "src/app/notes/page.tsx": `import { Link } from "@farm.js/core";
+export const mobile = { native: true };
 async function load() { return [{ id: 1, title: "First" }, { id: 2, title: "Second" }]; }
 export default async function Notes() {
   const notes = await load();
   return (
     <main className="flex flex-col gap-2 p-4">
       <h1 className="text-2xl font-bold">Notes</h1>
-      <ul>{notes.map((note) => <li key={note.id}><a href={"/notes/" + note.id}>{note.title}</a></li>)}</ul>
+      <ul>
+        {notes.map((note) => <li key={note.id}><a href={"/notes/" + note.id}>{note.title}</a></li>)}
+        <li><Link href="/about">About</Link></li>
+      </ul>
     </main>
   );
 }
@@ -96,6 +101,7 @@ function expectNotesTree(tree: any) {
   expect(links).toEqual([
     expect.objectContaining({ href: "https://notes.example.com/notes/1", children: ["First"] }),
     expect.objectContaining({ href: "https://notes.example.com/notes/2", children: ["Second"] }),
+    expect.objectContaining({ href: "https://notes.example.com/about", children: ["About"] }),
   ]);
 }
 
@@ -121,6 +127,23 @@ describe("native tier stylesheets in the production handler", () => {
 });
 
 describe("native tier screens from the web server", () => {
+  it("uses the browser entry when a native page imports Link from @farm.js/core in development", async () => {
+    const root = await createApp();
+    const server = await createServer({
+      root,
+      images: { provider: "none" },
+      mobile: MOBILE,
+      vite: { server: { middlewareMode: true, ws: false, watch: null } },
+    });
+    servers.add(server);
+
+    const { client } = server.environments;
+    const url = "/src/app/notes/page.tsx";
+    await client.transformRequest(url);
+    const page = await client.moduleGraph.getModuleByUrl(url);
+    expect(Array.from(page!.importedModules, (mod) => mod.id)).toContain(FARM_CLIENT_ROOT_ID);
+  });
+
   it("answers in development, and only for apps with a mobile block", async () => {
     const root = await createApp();
     const start = async (config: object) => {

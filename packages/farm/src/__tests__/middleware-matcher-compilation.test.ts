@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   compileMiddlewareConfig,
   matchesCompiledMiddlewareConfig,
@@ -99,5 +99,59 @@ describe("compiled middleware config", () => {
     expect(
       matchesCompiledMiddlewareConfig("/projects/beta", compiled, context("/projects/beta")),
     ).toEqual({ matched: true, params: { project: "beta" } });
+  });
+
+  it("matches static config matchers and excludes without RegExp while preserving trailing-slash semantics", () => {
+    const nativeRegExp = globalThis.RegExp;
+    let compilations = 0;
+    vi.stubGlobal(
+      "RegExp",
+      new Proxy(nativeRegExp, {
+        construct(target, args) {
+          compilations++;
+          return Reflect.construct(target, args);
+        },
+      }),
+    );
+    let execSpy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      const compiled = compileMiddlewareConfig({
+        matcher: ["/", "/api/users", "/dashboard"],
+        exclude: ["/api/health"],
+      });
+      const excludeOnly = compileMiddlewareConfig({ exclude: ["/api/health"] });
+      expect(compilations).toBe(0);
+
+      execSpy = vi.spyOn(nativeRegExp.prototype, "exec");
+      expect(matchesCompiledMiddlewareConfig("/", compiled, context("/"))).toEqual({
+        matched: true,
+      });
+      expect(
+        matchesCompiledMiddlewareConfig("/api/users", compiled, context("/api/users")),
+      ).toEqual({ matched: true });
+      // Config matchers accept an optional trailing slash.
+      expect(
+        matchesCompiledMiddlewareConfig("/api/users/", compiled, context("/api/users/")),
+      ).toEqual({ matched: true });
+      expect(
+        matchesCompiledMiddlewareConfig("/api/users/extra", compiled, context("/api/users/extra")),
+      ).toEqual({ matched: false });
+      // Exclude keeps exact comparison without trailing-slash relaxation.
+      expect(
+        matchesCompiledMiddlewareConfig("/api/health", excludeOnly, context("/api/health")),
+      ).toEqual({ matched: false });
+      expect(
+        matchesCompiledMiddlewareConfig("/api/health/", excludeOnly, context("/api/health/")),
+      ).toEqual({ matched: true });
+      expect(execSpy).not.toHaveBeenCalled();
+
+      // Percent-encoded request paths still canonicalize before static matching.
+      expect(
+        matchesCompiledMiddlewareConfig("/%64ashboard", compiled, context("/%64ashboard")),
+      ).toEqual({ matched: true });
+    } finally {
+      execSpy?.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

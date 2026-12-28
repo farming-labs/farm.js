@@ -8,9 +8,9 @@ import { createFarmMarkdownViewResponse, FARM_MARKDOWN_VIEW_PARAMS } from "./mar
 export const FARM_MARKDOWN_CONTENT_TYPE = "text/markdown; charset=utf-8";
 
 /**
- * @internal Header on the anonymous page render that decides whether a page's Markdown
+ * @internal Header on the anonymous requests that decide whether a page's Markdown
  * source is public. Its value is a per-process secret, so a client cannot set it: the
- * render it selects is buffered to the end, where a late `redirect()` or `notFound()`
+ * page render it selects is buffered to the end, where a late `redirect()` or `notFound()`
  * still sets the status instead of a script in an already-sent 200 document.
  */
 export const FARM_MARKDOWN_PAGE_CHECK_HEADER = "x-farm-markdown-page-check";
@@ -138,6 +138,8 @@ export interface CreateMarkdownMirrorResponseOptions {
 export interface ApplyMarkdownNegotiationHeadersOptions {
   config?: FarmMarkdownResolvedConfig;
   pathname: string;
+  /** @internal Only HTML responses need to search the page routes for a Markdown alternate. */
+  routeExists?: (pathname: string) => boolean;
   /** See {@link ResolveMarkdownMirrorTargetOptions.routePathname}. */
   routePathname?: FarmMarkdownRoutePathname;
 }
@@ -450,7 +452,10 @@ export function applyMarkdownNegotiationHeaders(
   response: Response,
   options: ApplyMarkdownNegotiationHeadersOptions,
 ): Response {
-  if (!isHtmlResponse(response)) {
+  if (
+    !isHtmlResponse(response) ||
+    (options.routeExists && !options.routeExists(options.pathname))
+  ) {
     return response;
   }
 

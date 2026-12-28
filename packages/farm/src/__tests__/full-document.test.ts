@@ -8,6 +8,7 @@ import { renderToPipeableStream } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   classifyFarmDocumentPrefix,
+  pendingFarmDocumentPrefix,
   composeFarmFullDocument,
   createFarmStreamedDocumentTransform,
   openFarmStreamedDocument,
@@ -454,6 +455,17 @@ describe("full-document detection", () => {
     expect(classifyFarmDocumentPrefix(`${hoisted}${fragmentMarkup}`)).toBe("fragment");
   });
 
+  it("keeps partial head, layout and document tags undecided across chunk boundaries", () => {
+    const prefix = '<link rel="preload" href="/demo.js"/><div style="display:contents"><html';
+    for (let end = 1; end <= prefix.length; end++) {
+      expect(classifyFarmDocumentPrefix(prefix.slice(0, end))).toBe("pending");
+    }
+    expect(classifyFarmDocumentPrefix(prefix + ">")).toBe("document");
+    expect(pendingFarmDocumentPrefix(prefix)).toBe("<html");
+    expect(pendingFarmDocumentPrefix("<div style='display:contents'>")).toBe("");
+    expect(pendingFarmDocumentPrefix("<main>")).toBeNull();
+  });
+
   it("classifies a layout whose async scripts and precedence styles React hoisted", async () => {
     const markup = await renderLayout([
       React.createElement("meta", { key: "c", charSet: "utf-8" }),
@@ -531,24 +543,25 @@ describe("full-document composition", () => {
   });
 
   it("adds a fallback icon only when the document links none", () => {
+    const fallbackIcon = '<link rel="icon" href="/favicon.ico">';
     const bare = composeFarmFullDocument("<html><head></head><body></body></html>", {
       headAssets: "",
       bodyFooter: "",
-      fallbackIcon: true,
+      fallbackIcon,
     });
-    expect(bare).toContain('<link rel="icon" href="data:,">');
+    expect(bare).toContain(fallbackIcon);
 
     const withIcon = composeFarmFullDocument(
       '<html><head><link rel="icon" href="/favicon.svg"></head><body></body></html>',
-      { headAssets: "", bodyFooter: "", fallbackIcon: true },
+      { headAssets: "", bodyFooter: "", fallbackIcon },
     );
-    expect(withIcon).not.toContain("data:,");
+    expect(withIcon).not.toContain(fallbackIcon);
 
     const notRequested = composeFarmFullDocument("<html><head></head><body></body></html>", {
       headAssets: "",
       bodyFooter: "",
     });
-    expect(notRequested).not.toContain("data:,");
+    expect(notRequested).not.toContain('rel="icon"');
   });
 
   it("inserts injected markup literally even with $-replacement sequences", () => {
@@ -582,7 +595,7 @@ describe("full-document composition", () => {
 
 describe("streamed full documents", () => {
   const assets = {
-    fallbackIcon: true,
+    fallbackIcon: '<link rel="icon" href="data:,">',
     viewport: "",
     headAssets: '<script type="module" src="/@vite/client"></script>',
     bodyFooter: "",

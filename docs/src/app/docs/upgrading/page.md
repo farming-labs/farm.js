@@ -36,6 +36,10 @@ pnpm add @farm.js/core@latest
 pnpm add -D @farm.js/cli@latest @farm.js/devtools@latest
 ```
 
+If the app declares `vite`, set it to the exact version in `dependencies.vite` of the installed
+`node_modules/@farm.js/core/package.json`. Another version installs a second Vite beside core's.
+`farm upgrade` does this after it installs core.
+
 pnpm 10.16 and newer can hold back versions published in the last day through
 `minimumReleaseAge`. Templates add `@farm.js/*` to `minimumReleaseAgeExclude`; add the same entry
 to your `pnpm-workspace.yaml` if an upgrade right after a release resolves an older version.
@@ -115,8 +119,8 @@ first.
 
 ## Deprecated APIs
 
-These still work in 0.2 and log where to move. They are scheduled for removal in a later minor
-release, so replace them while you upgrade.
+These still work in 0.2, except `transformPage` (see below), and log where to move. They are
+scheduled for removal in a later minor release, so replace them while you upgrade.
 
 ### Plugin lifecycle hooks
 
@@ -136,15 +140,24 @@ release, so replace them while you upgrade.
 | `beforeRouteMatch` / `afterRouteMatch`                          | `router.before` / `router.after` |
 | `beforeRender`                                                  | `render.before`                  |
 | `afterRender`, `transformHTML`                                  | `render.html`                    |
-| `transformPage`                                                 | `render.before` or `render.html` |
+| `transformPage` (never runs)                                    | `render.before` or `render.html` |
 | `beforeApiHandler`, `beforeRequest`                             | `runtime.before`                 |
 | `afterApiHandler`, `afterResponse`                              | `runtime.after`                  |
 | `requestContext` on the plugin context                          | `ctx.req`                        |
+
+`buildStart` runs only when `farm dev` starts and `build.before` runs only in `farm build`, so
+moving one to the other changes which command runs it. Move startup work that both commands need
+to `setup`, or to `dev.server` when only `farm dev` needs it. `farm build` skips `setup` and
+`build.before` when it reuses a cached build.
 
 `beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`;
 the production server never calls them, so move them before you deploy. `runtime.before` and
 `runtime.after` run in development and production, for pages and every other response as well as
 API handlers.
+
+`transformPage` never runs: Farm.js does not call it when rendering pages, and a plugin that declares
+it logs a warning. Move the work to `render.before`, which receives request metadata before a page
+renders, or `render.html`, which transforms the rendered HTML. Neither replaces the page component.
 
 ### Integrations and schemas
 

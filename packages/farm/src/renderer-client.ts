@@ -2,12 +2,16 @@
 
 import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "./router";
 import {
-  getRouter as getSPARouter,
+  getActiveFarmSPARouter,
+  IDLE_NAVIGATION_STATE,
+  loadFarmSPARouter,
   readPageState,
-  type FarmNavigationState,
-  type FarmNavigateOptions,
-} from "./client/spa-router";
-import { subscribeHistoryChange } from "./client/history-sync";
+  subscribeFarmNavigation,
+  writeFallbackPageState,
+  type FarmInstalledSPARouter,
+} from "./client/router-runtime";
+import type { FarmNavigationState, FarmNavigateOptions } from "./client/spa-router";
+import { notifyHistoryChange, subscribeHistoryChange } from "./client/history-sync";
 import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
 import { attachRevalidationListeners } from "./client-revalidation";
@@ -19,7 +23,13 @@ import {
   isFarmServerQueryBrowserRuntime,
   type ServerQueryFetchOptions,
 } from "./server-query-runtime";
-import { getTheme, setTheme, subscribeTheme, toggleTheme } from "./theme/runtime";
+import {
+  getThemeHydrationSnapshot,
+  getTheme,
+  setTheme,
+  subscribeTheme,
+  toggleTheme,
+} from "./theme/runtime";
 import type { FarmThemePreference, FarmThemeSnapshot } from "./theme/types";
 import { createFarmLocaleCookie } from "./i18n/resolver";
 import { localizeFarmHref, stripFarmLocaleFromPathname } from "./i18n/routing";
@@ -67,6 +77,12 @@ import {
 export interface FarmClientStore<TSnapshot> {
   /** Returns the current snapshot. It must return the same value until the state changes. */
   getSnapshot(): TSnapshot;
+  /**
+   * Returns what the server rendered, when that can differ from `getSnapshot()` in the browser. A
+   * binding renders it while it hydrates the server's HTML. Once hydrated, it subscribes and moves
+   * on to `getSnapshot()`, as React's `useSyncExternalStore` does.
+   */
+  getServerSnapshot?(): TSnapshot;
   /** Calls `listener` after the snapshot changes. Returns a function that unsubscribes. */
   subscribe(listener: () => void): () => void;
 }
@@ -108,15 +124,23 @@ export interface FarmRendererRouter extends FarmClientStore<FarmRendererRouterSn
   replaceState<TState>(state: TState, href?: string): void;
 }
 
+/** Run `use` on the page's router, loading the SPA router first when the page installed none. */
+function withRouter(use: (router: FarmInstalledSPARouter) => Promise<void>): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  const router = getActiveFarmSPARouter();
+  return router ? use(router) : loadFarmSPARouter().then(use);
+}
+
 export function createRendererRouter(options: FarmRendererRouterOptions = {}): FarmRendererRouter {
   const basePath =
     options.basePath === undefined ? getFarmBasePath() : normalizeFarmBasePath(options.basePath);
   const matcher = options.routes?.length ? createFarmRouter([...options.routes]) : null;
-  const router = getSPARouter();
-  let snapshot = readRendererRouterSnapshot(basePath, matcher, router.getNavigationState());
+  const readNavigationState = () =>
+    getActiveFarmSPARouter()?.getNavigationState() ?? IDLE_NAVIGATION_STATE;
+  let snapshot = readRendererRouterSnapshot(basePath, matcher, readNavigationState());
 
   const read = () => {
-    snapshot = readRendererRouterSnapshot(basePath, matcher, router.getNavigationState());
+    snapshot = readRendererRouterSnapshot(basePath, matcher, readNavigationState());
     return snapshot;
   };
 
@@ -128,7 +152,7 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
         read();
         listener();
       };
-      const unsubscribeNavigation = router.subscribeNavigation(notify);
+      const unsubscribeNavigation = subscribeFarmNavigation(notify);
       const unsubscribeHistory = subscribeHistoryChange(notify);
       read();
       return () => {
@@ -137,24 +161,18 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
       };
     },
     push(href, navigateOptions) {
-      return typeof window === "undefined"
-        ? Promise.resolve()
-        : router.navigate(resolveRendererHref(href, basePath), navigateOptions);
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.navigate(target, navigateOptions));
     },
     replace(href, navigateOptions) {
-      return typeof window === "undefined"
-        ? Promise.resolve()
-        : router.navigate(resolveRendererHref(href, basePath), {
-            ...navigateOptions,
-            replace: true,
-          });
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.navigate(target, { ...navigateOptions, replace: true }));
     },
-    refresh: (refreshOptions) =>
-      typeof window === "undefined" ? Promise.resolve() : router.refresh(refreshOptions),
-    prefetch: (href) =>
-      typeof window === "undefined"
-        ? Promise.resolve()
-        : router.prefetch(resolveRendererHref(href, basePath)),
+    refresh: (refreshOptions) => withRouter((router) => router.refresh(refreshOptions)),
+    prefetch: (href) => {
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.prefetch(target));
+    },
     back() {
       if (typeof window !== "undefined") window.history.back();
     },
@@ -163,13 +181,27 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
     },
     pushState(state, href) {
       if (typeof window !== "undefined") {
-        router.pushState(state, href && resolveRendererHref(href, basePath));
+        const resolvedHref = href && resolveRendererHref(href, basePath);
+        const router = getActiveFarmSPARouter();
+        if (router) {
+          router.pushState(state, resolvedHref);
+        } else {
+          writeFallbackPageState("push", state, resolvedHref);
+          notifyHistoryChange("page-state");
+        }
         read();
       }
     },
     replaceState(state, href) {
       if (typeof window !== "undefined") {
-        router.replaceState(state, href && resolveRendererHref(href, basePath));
+        const resolvedHref = href && resolveRendererHref(href, basePath);
+        const router = getActiveFarmSPARouter();
+        if (router) {
+          router.replaceState(state, resolvedHref);
+        } else {
+          writeFallbackPageState("replace", state, resolvedHref);
+          notifyHistoryChange("page-state");
+        }
         read();
       }
     },
@@ -384,17 +416,17 @@ export function createRendererQuery<TInput, TData>(
   // Vue, Solid, and Svelte run setup (and subscribe) during server rendering.
   // Like React's server snapshot, a server render never reads or fills the
   // process-wide browser cache: it renders idle and the browser fetches.
+  const serverSnapshot: FarmRendererQuerySnapshot<TData> = {
+    data: undefined,
+    error: null,
+    status: "idle",
+    pending: false,
+    fetching: false,
+    stale: true,
+  };
   if (!isFarmServerQueryBrowserRuntime()) {
-    const snapshot: FarmRendererQuerySnapshot<TData> = {
-      data: undefined,
-      error: null,
-      status: "idle",
-      pending: false,
-      fetching: false,
-      stale: true,
-    };
     return {
-      getSnapshot: () => snapshot,
+      getSnapshot: () => serverSnapshot,
       subscribe: () => () => {},
       refetch: () => fetchServerQuery(query, input),
       dispose() {},
@@ -449,6 +481,7 @@ export function createRendererQuery<TInput, TData>(
         stale: cache.isStale(key),
       };
     },
+    getServerSnapshot: () => serverSnapshot,
     subscribe(listener) {
       listeners.add(listener);
       ensureStarted();
@@ -472,7 +505,9 @@ export interface FarmRendererTheme extends FarmClientStore<FarmThemeSnapshot> {
 
 export function createRendererTheme(): FarmRendererTheme {
   return {
-    getSnapshot: getTheme,
+    // On the server this is the request's theme, which the page's `<html>` has too.
+    getSnapshot: typeof window === "undefined" ? getThemeHydrationSnapshot : getTheme,
+    getServerSnapshot: getThemeHydrationSnapshot,
     subscribe: subscribeTheme,
     setTheme,
     toggleTheme,

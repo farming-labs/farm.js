@@ -49,20 +49,25 @@ export interface SentryPluginOptions {
   dsn?: string;
   /**
    * Browser project DSN. Reported through the client `error` hook for the
-   * errors Farm catches on the client (for example hydration failures).
+   * errors Farm.js catches on the client (for example hydration failures).
    * Window errors and unhandled rejections are left to Sentry's own
-   * handlers, so they are reported once. Must be provided
+   * handlers, so they are reported once; those that happen before the SDK
+   * finished loading are reported through the hook. Must be provided
    * explicitly — never reuse the server DSN: a browser DSN is public by
    * design, a server DSN is a secret. Without it no browser code is
    * registered and `@sentry/browser` stays out of the browser bundle.
    */
   browserDsn?: string;
+  /**
+   * Defaults to `sentryOptions.environment`, then `SENTRY_ENVIRONMENT`, then
+   * the mode Farm.js runs in: `development` or `production`.
+   */
   environment?: string;
   release?: string;
   tracesSampleRate?: number;
   /**
    * Error events can carry request headers and user data, so this stays off
-   * unless the application opts in.
+   * unless the application opts in, here or with `sentryOptions.sendDefaultPii`.
    */
   sendDefaultPii?: boolean;
   /** Set false to register the hooks but do no reporting. */
@@ -79,7 +84,8 @@ export interface SentryPluginOptions {
   /**
    * Extra options merged into `Sentry.init`, for anything this plugin does not
    * model directly such as `debug`, `beforeSend`, `ignoreErrors` or
-   * `integrations`. Explicit options above win over keys repeated here.
+   * `integrations`. Explicit options above win over keys repeated here, but
+   * their defaults do not: `sentryOptions.sendDefaultPii: true` is kept.
    */
   sentryOptions?: Record<string, unknown>;
   /**
@@ -186,16 +192,36 @@ export async function requireSentrySdk(
   return assertSentrySdk(await resolveSentrySdk(options), options);
 }
 
+/**
+ * The SDK to report through, or undefined when there is nothing to report to.
+ *
+ * Without a `dsn` or an `sdk` there is nothing to initialize, which is the
+ * usual state in local development when `SENTRY_DSN` is unset. The only
+ * client left is one the application started itself, for example with
+ * `Sentry.init` in `src/instrumentation.ts`. Every Sentry SDK keeps its client
+ * on the `__SENTRY__` global, so when that is missing no SDK has loaded and
+ * the import, which takes hundreds of milliseconds, is skipped.
+ */
+async function resolveReportingSdk(
+  options: SentryPluginOptions,
+): Promise<SentrySdkLike | undefined> {
+  if (options.sdk || options.dsn) return requireSentrySdk(options);
+  if ((globalThis as { __SENTRY__?: unknown }).__SENTRY__ === undefined) return undefined;
+
+  const sdk = await resolveSentrySdk(options);
+  return sdk?.getClient?.() ? sdk : undefined;
+}
+
 export function buildSentryInitOptions(
   options: SentryPluginOptions,
   context?: Pick<FarmInstrumentationContext, "mode">,
 ): Record<string, unknown> {
   const explicit: Record<string, unknown> = {
     dsn: options.dsn,
-    environment: options.environment ?? context?.mode,
+    environment: options.environment,
     release: options.release,
     tracesSampleRate: options.tracesSampleRate,
-    sendDefaultPii: options.sendDefaultPii ?? false,
+    sendDefaultPii: options.sendDefaultPii,
   };
 
   // Drop undefined so a passthrough key is not overwritten by an unset option.
@@ -203,7 +229,27 @@ export function buildSentryInitOptions(
     if (explicit[key] === undefined) delete explicit[key];
   }
 
-  return { ...options.sentryOptions, ...explicit };
+  const init: Record<string, unknown> = { ...options.sentryOptions, ...explicit };
+
+  // Defaults only fill what the application left unset, so `sentryOptions`
+  // and the SDK's own `SENTRY_ENVIRONMENT` can still change them.
+  if (init.environment === undefined) {
+    const environment = globalThis.process?.env?.SENTRY_ENVIRONMENT || context?.mode;
+    if (environment) init.environment = environment;
+  }
+  init.sendDefaultPii ??= false;
+
+  return init;
+}
+
+/** The mode a plugin hook runs in, matching the instrumentation `mode`. */
+function pluginMode(context: {
+  isDev?: boolean;
+  isProd?: boolean;
+}): Pick<FarmInstrumentationContext, "mode"> | undefined {
+  if (context.isDev) return { mode: "development" };
+  if (context.isProd) return { mode: "production" };
+  return undefined;
 }
 
 /** Initialize once. A second `init` would replace a working client. */
@@ -273,7 +319,7 @@ export function registerSentry(
     // here stops the process from booting. Losing telemetry is acceptable,
     // taking the application down with it is not.
     try {
-      const sdk = await requireSentrySdk(options);
+      const sdk = await resolveReportingSdk(options);
       if (!sdk) return;
 
       initSentryOnce(sdk, options, context);
@@ -349,24 +395,34 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
     options.browserDsn && enabled
       ? {
           public: resolveSentryBrowserPublicConfig(options),
-          async setup({ public: config }) {
+          async setup({ public: config, isDev, isProd }) {
             const runtime = await import("@farm.js/sentry/client");
-            return runtime.startSentryBrowserReporter({
-              browserDsn: config.browserDsn,
-              environment: config.environment,
-              release: config.release,
-              sendDefaultPii: config.sendDefaultPii,
-            });
+            return runtime.startSentryBrowserReporter(
+              {
+                browserDsn: config.browserDsn,
+                environment: config.environment,
+                release: config.release,
+                sendDefaultPii: config.sendDefaultPii,
+              },
+              { mode: isDev ? "development" : isProd ? "production" : undefined },
+            );
           },
           async error({ state, error, phase, location, navigation }) {
             // Window errors and unhandled rejections are left to Sentry's own
-            // handlers; reporting them here would double-send or lose
-            // farm.phase.
-            if (phase === "window" || phase === "unhandled-rejection") return;
+            // handlers once the SDK runs; reporting them here would
+            // double-send or lose farm.phase. One that happened while the SDK
+            // was still loading reached no Sentry handler, so it is reported
+            // here. Read this before waiting for the SDK.
+            const beforeSdkReady = !state.enabled;
+            if (!beforeSdkReady && (phase === "window" || phase === "unhandled-rejection")) return;
             await state.ready;
             if (!state.enabled) return;
             const runtime = await import("@farm.js/sentry/client");
-            runtime.reportSentryBrowserError(state, { error, phase, location, navigation });
+            runtime.reportSentryBrowserError(
+              state,
+              { error, phase, location, navigation },
+              { beforeSdkReady },
+            );
           },
         }
       : undefined;
@@ -389,14 +445,19 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
     },
 
     runtime: {
-      async start({ state }) {
+      async start({ state, isDev, isProd }) {
         if (!state.enabled) return;
 
         try {
-          state.sdk ??= await requireSentrySdk(state.options);
+          // Without an SDK to report through, the plugin stays inert: no event
+          // listener, which would turn on event building framework-wide, and
+          // no span per request.
+          state.sdk ??= await resolveReportingSdk(state.options);
           // `registerSentry` usually initialized already, and `initSentryOnce`
-          // checks for a live client so this does not replace it.
-          if (state.sdk) initSentryOnce(state.sdk, state.options);
+          // checks for a live client so this does not replace it. Used alone,
+          // the plugin passes its mode so development errors are not filed
+          // under the SDK's "production" default.
+          if (state.sdk) initSentryOnce(state.sdk, state.options, pluginMode({ isDev, isProd }));
         } catch (error) {
           // Server startup must not fail because reporting could not start.
           console.error("[farm:sentry] failed to initialize, continuing without it:", error);

@@ -188,6 +188,9 @@ test("reuses a node build after its server started and wrote V8's compile cache"
   try {
     await makeApp(root, 'export function GET() { return new Response("served"); }\n');
     await farmBuild(root);
+    // The build compiled the server into the cache its first start reads.
+    const built = await readdir(path.join(serverDir, ".compile-cache"), { recursive: true });
+    assert.ok(built.length > 0);
     assert.match(await farmBuild(root), new RegExp(REUSED));
 
     // `node out/server/index.mjs` keeps V8's code cache inside the output it starts from.

@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseMiddlewareCookieHeader } from "../middleware/cookie-header";
 import { decodeCookieName, parseRequestCookieHeader } from "../request-cookies";
 
@@ -31,5 +31,27 @@ describe("request cookie names", () => {
       { name: "my cookie", value: "a b" },
       { name: "__Host-sid", value: "v=1" },
     ]);
+  });
+
+  it("keeps empty parts, bare names and padding semantics", () => {
+    expect(parseRequestCookieHeader(" ")).toEqual([]);
+    expect(parseRequestCookieHeader(";; =b ; a ; c = d ;")).toEqual([
+      { name: "a", value: "" },
+      { name: "c", value: "d" },
+    ]);
+  });
+
+  it("skips URI decoding for names and values without a percent sign", () => {
+    const decode = vi.spyOn(globalThis, "decodeURIComponent");
+    try {
+      expect(parseRequestCookieHeader("theme=dark; _ga=GA1.1.123; a%20b=c%3D")).toEqual([
+        { name: "theme", value: "dark" },
+        { name: "_ga", value: "GA1.1.123" },
+        { name: "a b", value: "c=" },
+      ]);
+      expect(decode.mock.calls).toEqual([["a%20b"], ["c%3D"]]);
+    } finally {
+      decode.mockRestore();
+    }
   });
 });

@@ -8,6 +8,7 @@ import {
   generateFarmTypeArtifacts,
   getFarmDocsRouteTypeEntries,
   getIntegrationSchemas,
+  formatMissingFarmConfigMessage,
   hasPolyroutePluginOption,
   isNullableField,
   loadConfig,
@@ -167,7 +168,7 @@ export async function generateFarmArtifacts(options: GenerateFarmOptions = {}) {
   const userConfig = await loadConfig(root, options.configPath, "development");
 
   if (!userConfig && hasSchemaOptions(options)) {
-    throw new Error("No Farm config found. Please create farm.config.ts or config.ts.");
+    throw new Error(formatMissingFarmConfigMessage(root));
   }
 
   const resolvedConfig = await resolveConfig({ ...userConfig, root }, "development");

@@ -7,7 +7,7 @@
     <div class="hero-copy">
       <div class="eyebrow-row">
         <span>00</span>
-        <span>FARMJS / Svelte + Better Auth</span>
+        <span>Farm.js / Svelte + Better Auth</span>
       </div>
 
       <h1>Connect Postgres. Start at <code>/sign-up</code>.</h1>

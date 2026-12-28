@@ -5,7 +5,7 @@ description: "Your Farm.js documentation, powered by the @farming-labs/farmjs do
 
 # Getting Started
 
-These docs are served by the Farm docs runtime, powered by the
+These docs are served by the Farm.js docs runtime, powered by the
 [@farming-labs/farmjs](https://www.npmjs.com/package/@farming-labs/farmjs) docs
 framework. The same Markdown files power human pages, Markdown routes,
 `llms.txt`, the sitemap, search, and agent discovery through `/api/docs`.
@@ -19,7 +19,7 @@ own `page.md` — for example `src/app/docs/configuration/page.md` is served at
 ## Configure
 
 Site-wide docs settings live in `docs.config.ts` at the project root (title,
-navigation, search, `llms.txt`, sitemap, and robots). Farm auto-detects the
+navigation, search, `llms.txt`, sitemap, and robots). Farm.js auto-detects the
 installed adapter because `farm.config.ts` sets `docs: { enabled: true }` — no
 manual wiring required.
 

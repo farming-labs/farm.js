@@ -8,7 +8,7 @@ import ResourceLinks from "../components/resource-links.vue";
       <div class="hero-copy">
         <div class="eyebrow-row">
           <span>00</span>
-          <span>FARMJS / Vue + Better Auth</span>
+          <span>Farm.js / Vue + Better Auth</span>
         </div>
 
         <h1>Connect Postgres. Start at <code>/sign-up</code>.</h1>

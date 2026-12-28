@@ -27,6 +27,7 @@ export function isFarmImmutableAssetPath(pathname: string): boolean {
 
 /** The client output directories the build writes hashed files into. */
 const FARM_HASHED_ASSET_DIRS = ["assets", "chunks"] as const;
+const FARM_HASHED_ASSET_DIR_SET = new Set<string>(FARM_HASHED_ASSET_DIRS);
 
 // Characters a route rule key can hold literally: rou3 and the platforms' `_headers` files read
 // `:` and `*` as patterns. A hashed file with another character is simply not given the header.
@@ -92,9 +93,15 @@ export function planFarmImmutableAssets(
 
   const dirFiles = new Map<string, string[]>();
   for (const file of options.files) {
-    const dir = file.split("/")[1]!;
-    if (file.split("/").length > 2 && (FARM_HASHED_ASSET_DIRS as readonly string[]).includes(dir)) {
-      dirFiles.set(dir, [...(dirFiles.get(dir) ?? []), file]);
+    const slashIndex = file.indexOf("/", 1);
+    const dir = slashIndex > 1 ? file.slice(1, slashIndex) : "";
+    if (slashIndex > 1 && FARM_HASHED_ASSET_DIR_SET.has(dir)) {
+      let list = dirFiles.get(dir);
+      if (!list) {
+        list = [];
+        dirFiles.set(dir, list);
+      }
+      list.push(file);
     } else if (isImmutable(file)) {
       addRule(file);
     }

@@ -269,19 +269,41 @@ describe("universal docs build", () => {
       );
     });
 
-    function generateClientEntry(docsEntryPath: string | string[]) {
+    it("links the favicon the build found from the pages the adapter draws", () => {
+      const handler = generateFarmDocsAdapterHandlerArguments(
+        docsConfig,
+        undefined,
+        "/favicon.svg",
+      );
+      const evaluate = (resolved: FarmDocsResolvedConfig) =>
+        new Function("farmDocsResolvedConfig", `return ${handler.config};`)(resolved);
+      expect(evaluate(docsConfig)).toMatchObject({ favicon: "/favicon.svg", docsPath: "/docs" });
+      // A favicon the docs config sets replaces the app's.
+      expect(
+        evaluate({ ...docsConfig, config: { ...docsConfig.config, favicon: "/brand.png" } }),
+      ).toMatchObject({ favicon: "/brand.png" });
+    });
+
+    function generateClientEntry(docsEntryPath: string | string[], docsSearchModule?: string) {
       return generateClientHydrationEntry(
         [],
         [],
         [],
         "/app",
         "src",
-        false,
-        undefined,
+        docsSearchModule !== undefined,
+        docsSearchModule,
         docsEntryPath,
         undefined,
       );
     }
+
+    it("loads React for docs search in an app whose pages need no renderer in the browser", () => {
+      const source = generateClientEntry("/docs", "/theme/docs-command-search.mjs");
+      expect(source).toContain('import("react-dom/client")');
+      expect(source.match(/loadFarmDocsSearchRenderer\(\)/g)).toHaveLength(2);
+      expect(generateClientEntry("/docs")).not.toContain("react-dom");
+    });
 
     it("leaves every root's pages to document navigation in the client", () => {
       const source = generateClientEntry(["/docs", "/statewire/docs", "/pinboard/docs"]);

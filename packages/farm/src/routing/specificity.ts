@@ -63,11 +63,13 @@ export function compareRouteSpecificity(
 }
 
 // A rank as one character, higher ranks first: "a" (static) to "e" (optional catch-all).
-const rankKey = (rank: number) => String.fromCharCode(101 - rank);
-const SEGMENT_KEY = Object.fromEntries(
-  Object.entries(SEGMENT_RANK).map(([specificity, rank]) => [specificity, rankKey(rank)]),
-) as Record<RouteSegmentSpecificity, string>;
-const ROUTE_END_KEY = rankKey(ROUTE_END_RANK);
+const SEGMENT_KEY: Record<RouteSegmentSpecificity, string> = {
+  static: "a",
+  dynamic: "b",
+  "catch-all": "d",
+  "optional-catch-all": "e",
+};
+const ROUTE_END_KEY = "c";
 
 /**
  * `compareRouteSpecificity` as a string: the key of the more specific sequence sorts first, and

@@ -10,7 +10,7 @@ export default async function HomePage() {
         <div className="hero-copy">
           <div className="eyebrow-row">
             <span>00</span>
-            <span>FARMJS / Better Auth starter</span>
+            <span>Farm.js / Better Auth starter</span>
           </div>
 
           <h1>

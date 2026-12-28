@@ -42,7 +42,7 @@ function createContext(
 
 const owner: StripeBillingOwner = { kind: "user", id: "user_end" };
 
-function createBilling(initial: Partial<StripeBillingSnapshot> = {}) {
+function createBilling(initial: Partial<StripeBillingSnapshot> = {}, sdk?: unknown) {
   let snapshot: StripeBillingSnapshot = {
     owner,
     planId: "pro",
@@ -60,7 +60,8 @@ function createBilling(initial: Partial<StripeBillingSnapshot> = {}) {
     ...initial,
   };
   const integration = stripe({
-    instance: {
+    webhookSecret: "whsec_test",
+    instance: (sdk as never) ?? {
       async createCheckoutSession() {
         throw new Error("not needed");
       },
@@ -150,6 +151,73 @@ describe("stripe subscription end", () => {
     const billing = createBilling();
     await billing.webhook("customer.subscription.deleted", { id: "sub_old", status: "canceled" });
     expect(billing.snapshot()).toMatchObject({ planId: "pro", status: "active" });
+  });
+
+  it("ignores an update for another subscription of the same customer", async () => {
+    const billing = createBilling({ cancelAtPeriodEnd: false });
+    await billing.webhook("customer.subscription.updated", {
+      id: "sub_other",
+      status: "active",
+      items: { data: [{ quantity: 1, price: { id: "price_unrelated" } }] },
+    });
+    expect(billing.snapshot()).toMatchObject({
+      planId: "pro",
+      productId: "pro",
+      status: "active",
+      stripeSubscriptionId: "sub_end",
+    });
+  });
+
+  // Stripe does not deliver events in order: an update created before the deletion (a retried
+  // delivery, say) can arrive after it, still describing the subscription as active.
+  const lateUpdate = {
+    id: "sub_end",
+    status: "active",
+    cancel_at_period_end: true,
+    items: { data: [{ quantity: 5, price: { id: "price_pro" } }] },
+  };
+  const ended = { planId: "free", status: "canceled", stripeSubscriptionId: null };
+
+  it("does not revive an ended subscription from an update delivered after its deletion", async () => {
+    const billing = createBilling();
+    await billing.webhook("customer.subscription.deleted", { id: "sub_end", status: "canceled" });
+    await billing.webhook("customer.subscription.updated", lateUpdate);
+    expect(billing.snapshot()).toMatchObject(ended);
+  });
+
+  it("asks Stripe before adopting a subscription it has no record of", async () => {
+    const statuses: Record<string, string> = { sub_end: "canceled", sub_new: "active" };
+    const retrieved: string[] = [];
+    const constructEvent = (payload: string) => {
+      const event = JSON.parse(payload) as { data: unknown };
+      return { ...event, data: { object: event.data } };
+    };
+    const billing = createBilling(
+      {},
+      {
+        checkout: { sessions: {} },
+        billingPortal: { sessions: {} },
+        webhooks: { constructEvent, constructEventAsync: async (p: string) => constructEvent(p) },
+        subscriptions: {
+          async retrieve(id: string) {
+            retrieved.push(id);
+            return { id, status: statuses[id] };
+          },
+        },
+      },
+    );
+    await billing.webhook("customer.subscription.deleted", { id: "sub_end", status: "canceled" });
+    await billing.webhook("customer.subscription.updated", lateUpdate);
+    expect(billing.snapshot()).toMatchObject(ended);
+
+    // A subscription created outside checkout (Dashboard, API) is still picked up while it is live.
+    await billing.webhook("customer.subscription.updated", { ...lateUpdate, id: "sub_new" });
+    expect(billing.snapshot()).toMatchObject({
+      planId: "pro",
+      status: "active",
+      stripeSubscriptionId: "sub_new",
+    });
+    expect(retrieved).toEqual(["sub_end", "sub_new"]);
   });
 
   it("does not revive a canceled subscription for a one-off invoice", async () => {

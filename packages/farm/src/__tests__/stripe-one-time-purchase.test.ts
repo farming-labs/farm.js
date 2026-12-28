@@ -38,7 +38,10 @@ function createContext(request: Request, path: string, instance: unknown) {
 
 const owner: StripeBillingOwner = { kind: "user", id: "user_credits" };
 
-function createBilling(initial: StripeBillingSnapshot | null) {
+function createBilling(
+  initial: StripeBillingSnapshot | null,
+  session: Record<string, unknown> = {},
+) {
   let snapshot = initial;
   const hooks = {
     onCheckoutCompleted: vi.fn(),
@@ -87,7 +90,8 @@ function createBilling(initial: StripeBillingSnapshot | null) {
               productId: "credits",
             },
           ],
-        };
+          ...session,
+        } as never;
       },
       async constructWebhookEvent(input: { payload: string }) {
         return JSON.parse(input.payload) as {
@@ -201,5 +205,70 @@ describe("stripe one-time purchases without a plan", () => {
       productId: null,
       stripeCustomerId: "cus_credits",
     });
+  });
+});
+
+describe("stripe checkouts that sell no plan", () => {
+  const pastDuePro: StripeBillingSnapshot = {
+    owner,
+    planId: "pro",
+    productId: "pro",
+    status: "past_due",
+    stripeCustomerId: "cus_credits",
+    stripeSubscriptionId: "sub_pro",
+    currentPeriodEnd: new Date("2026-04-30T00:00:00.000Z"),
+    cancelAtPeriodEnd: false,
+    trialEndsAt: null,
+    trialUsedAt: null,
+    seatQuantity: null,
+    seatAllowanceOverride: null,
+    metadata: {},
+  };
+  // Sessions the app or Stripe created without Farm.js checkout: no owner or product metadata,
+  // bound to the owner through the customer.
+  const madeOutsideCheckout = { metadata: {}, subscriptionId: null, subscriptionStatus: null };
+
+  async function expectSubscriptionKept(billing: ReturnType<typeof createBilling>) {
+    expect(billing.snapshot()).toMatchObject({
+      planId: "pro",
+      productId: "pro",
+      status: "past_due",
+      stripeSubscriptionId: "sub_pro",
+    });
+    // The subscription stays linked, so its end still ends the plan.
+    await billing.webhook("customer.subscription.deleted", {
+      customer: "cus_credits",
+      id: "sub_pro",
+      status: "canceled",
+    });
+    expect(billing.snapshot()).toMatchObject({ planId: "free", status: "canceled" });
+  }
+
+  it("keep the subscription when a known customer saves a card in setup mode", async () => {
+    // The SDK adapter reports a setup-mode session with no mode and nothing paid.
+    const billing = createBilling(pastDuePro, {
+      ...madeOutsideCheckout,
+      mode: null,
+      paymentStatus: "no_payment_required",
+      amountSubtotal: null,
+      amountTotal: null,
+      currency: null,
+      lineItems: [],
+    });
+    await billing.webhook("checkout.session.completed", { id: "cs_setup" });
+    await expectSubscriptionKept(billing);
+  });
+
+  it("keep the subscription when a known customer pays for a product missing from billing.products", async () => {
+    const billing = createBilling(pastDuePro, {
+      ...madeOutsideCheckout,
+      lineItems: [{ description: "Add-on", quantity: 1, priceId: "price_addon", productId: null }],
+    });
+    await billing.webhook("checkout.session.completed", { id: "cs_addon" });
+    expect(billing.hooks.onCheckoutCompleted).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "cs_addon", purchasedProductId: null }),
+      expect.anything(),
+    );
+    await expectSubscriptionKept(billing);
   });
 });

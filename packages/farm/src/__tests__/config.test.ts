@@ -379,6 +379,30 @@ describe("loadConfig", () => {
 });
 
 describe("resolveConfig", () => {
+  it("calls a function-valued `vite` with Vite's command and mode", async () => {
+    const vite = ({ mode, command }: { mode: string; command: string }) => ({
+      define: { M: JSON.stringify(mode), C: JSON.stringify(command) },
+    });
+    const production = await resolveConfig({ vite }, "production");
+    expect(production.vite.define).toEqual({ M: '"production"', C: '"build"' });
+    const development = await resolveConfig({ vite }, "development");
+    expect(development.vite.define).toEqual({ M: '"development"', C: '"serve"' });
+  });
+
+  it("awaits an async `vite` function", async () => {
+    const resolved = await resolveConfig(
+      { vite: async () => ({ plugins: [{ name: "x" }] }) },
+      "production",
+    );
+    expect(resolved.vite.plugins[0].name).toBe("x");
+  });
+
+  it("rejects a `vite` function that does not return a config object", async () => {
+    await expect(resolveConfig({ vite: () => 42 }, "production")).rejects.toThrow(
+      /`vite` in farm\.config is a function that returned number/,
+    );
+  });
+
   it("warns once per unknown path after merging JavaScript config and layers", async ({
     onTestFinished,
   }) => {
@@ -1044,7 +1068,13 @@ describe("resolveConfig", () => {
       "/reports/**": {},
       "/old": { redirect: { to: "/new", status: 308 } },
       "/api/**": {
-        cors: true,
+        cors: {
+          origin: ["https://app.example"],
+          methods: ["GET", "POST"],
+          allowHeaders: "*",
+          credentials: false,
+          maxAge: false,
+        },
         headers: {
           "Access-Control-Allow-Origin": "https://app.example",
           "Access-Control-Allow-Methods": "GET, POST",
@@ -1294,6 +1324,30 @@ describe("resolveDeployConfig platform detection", () => {
     expect(deploy.target).toBe("cloudflare");
   });
 
+  it("reads FARM_DEPLOY_TARGET when nothing else selects a preset", () => {
+    const env = { FARM_DEPLOY_TARGET: "cloudflare", VERCEL: "1" };
+    expect(resolveDeployConfig({}, { env })).toMatchObject({
+      target: "cloudflare",
+      preset: "cloudflare-pages",
+      outputDir: ".farm/.output",
+    });
+    expect(resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "vercel" } })).toMatchObject({
+      target: "vercel",
+      preset: "vercel",
+      outputDir: ".vercel/output",
+    });
+
+    expect(resolveDeployConfig({ deploy: { target: "netlify" } }, { env }).target).toBe("netlify");
+    expect(resolveDeployConfig({ deploy: { preset: "bun" } }, { env }).preset).toBe("bun");
+    expect(resolveDeployConfig({}, { preset: "node-server", env }).target).toBe("node");
+    expect(resolveDeployConfig({}, { target: "netlify", env }).target).toBe("netlify");
+
+    expect(() => resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "vercle" } })).toThrow(
+      'Unknown deploy target "vercle"',
+    );
+    expect(resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "" } }).target).toBe("node");
+  });
+
   it("keeps the node-server default outside platform CI", () => {
     const deploy = resolveDeployConfig({}, { env: {} });
     expect(deploy.target).toBe("node");
@@ -1380,6 +1434,28 @@ describe("resolveDeployConfig", () => {
     // "Nitro entry is missing! Is "vercel-edge" preset correct?".
     expect(() => resolveDeployConfig(config, overrides)).toThrow(
       'Deploy preset "vercel-edge" is not supported: Farm\'s Nitro version has no vercel-edge preset. Use the "vercel" preset instead',
+    );
+  });
+
+  it.each([
+    ["cloudflare", '"cloudflare-pages" or "cloudflare-module"'],
+    ["azure", '"azure-swa"'],
+    ["firebase", '"firebase-app-hosting"'],
+    ["self-host", '"node-server"'],
+    ["farm", '"node-server"'],
+  ])("names the preset to use instead of %s", (preset, instead) => {
+    // The client and server were built first, and then Nitro asked "Is "cloudflare" preset correct?".
+    const message = `Deploy preset "${preset}" is not supported: Nitro has no preset with that name. Use ${instead} instead.`;
+    expect(() => resolveDeployConfig({ deploy: { preset } })).toThrow(message);
+    expect(() => resolveDeployConfig({}, { preset })).toThrow(message);
+  });
+
+  it("leaves other preset names to Nitro, and cloudflare as a target", () => {
+    expect(resolveDeployConfig({ deploy: { preset: "my-company-preset" } }).preset).toBe(
+      "my-company-preset",
+    );
+    expect(resolveDeployConfig({ deploy: { target: "cloudflare" } }).preset).toBe(
+      "cloudflare-pages",
     );
   });
 

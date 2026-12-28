@@ -1,4 +1,5 @@
 import type { CodeSplittingOptions, OutputOptions } from "rolldown";
+import { createFarmRouteChunkGroup, type FarmIslandRoutes } from "./client-route-chunks";
 import { createFarmIslandsReactOutput } from "./islands-react-chunk";
 
 /**
@@ -15,6 +16,24 @@ import { createFarmIslandsReactOutput } from "./islands-react-chunk";
  * file left is a dynamically imported module, which is never copied.
  */
 export const FARM_CLIENT_INLINE_CHUNK_BYTES = 32 * 1024;
+
+/**
+ * With route chunks, a shared chunk stays a file once its copies beyond the first would add this
+ * many bytes of transformed source (Rolldown's \`maxDuplicatedSize\`): its size times the number of
+ * extra copies.
+ *
+ * In islands mode, a chunk the islands share is copied into each island's chunk and route chunk
+ * that reads it. A page that loads several of those loads each copy, and a reader browsing pages
+ * downloads it again on each. On a 765-page islands docs app, 524 pages loaded more JavaScript with
+ * route chunks than without them until this bound; with it, 755 load less (median 13 KB brotli),
+ * and the first-load JavaScript of all its docs pages together went from 1,362 KB gzip to 1,080 KB.
+ * At 64 KB, those docs pages together were 1,119 KB. On the client-chunking benchmark, a route
+ * loads 26 files instead of 16 and 1.6% more JavaScript, and the client output halves.
+ *
+ * Without route chunks, the bound costs more than it saves: the benchmark's pages loaded 33 files
+ * instead of 6 and 17% more JavaScript.
+ */
+export const FARM_CLIENT_INLINE_CHUNK_DUPLICATED_BYTES = 32 * 1024;
 
 /**
  * Chunks holding styles stay files: Vite's CSS plugin emits a style module's CSS from every chunk
@@ -49,6 +68,20 @@ export interface FarmClientChunksOptions {
   inlineCommonChunks: boolean;
   /** Put React in one chunk ({@link createFarmIslandsReactOutput}): islands mode with React. */
   islandsReact: boolean;
+  /**
+   * Islands mode's web client: the routes each island renders on. Modules islands share go into
+   * one chunk per set of routes that load them ({@link createFarmRouteChunkGroup}).
+   */
+  islandRoutes?: FarmIslandRoutes;
+  /** Islands that hydrate when their page loads, which can share a file (`collectFarmEagerIslands`). */
+  eagerIslands?: ReadonlySet<string>;
+  /**
+   * Islands without known routes that render only on some of these routes, such as a dynamic
+   * route's page islands (`collectFarmPartialIslandRoutes`).
+   */
+  partialIslandRoutes?: FarmIslandRoutes;
+  /** The app's root, which the merged chunks' names are independent of. */
+  root?: string;
 }
 
 /**
@@ -60,29 +93,65 @@ export interface FarmClientChunksOptions {
  * automatic chunking.
  */
 export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
+  // Modules the client imports dynamically, from the finished module graph.
+  const dynamicallyImported = new Set<string>();
   return {
     name: "farm-client-chunks",
     enforce: "post" as const,
+    buildStart() {
+      dynamicallyImported.clear();
+    },
+    buildEnd(this: {
+      getModuleIds(): Iterable<string>;
+      getModuleInfo(id: string): { dynamicImporters: readonly string[] } | null;
+    }) {
+      for (const id of this.getModuleIds()) {
+        if ((this.getModuleInfo(id)?.dynamicImporters.length ?? 0) > 0) dynamicallyImported.add(id);
+      }
+    },
     outputOptions: {
       order: "post" as const,
       handler(output: OutputOptions): OutputOptions | null {
         if (CHUNKING_OPTIONS.some((key) => output[key] !== undefined)) return null;
-        const inline = options.inlineCommonChunks && canInlineCommonChunks(output);
+        const compatible = canInlineCommonChunks(output);
+        const inline = options.inlineCommonChunks && compatible;
         const islands = options.islandsReact ? createFarmIslandsReactOutput() : undefined;
-        if (!inline && !islands) return null;
+        // Captured modules leave their dependencies to other chunks, which needs strict execution
+        // order: the same output requirements as copying.
+        const routeGroup =
+          options.islandRoutes && compatible
+            ? createFarmRouteChunkGroup(
+                options.islandRoutes,
+                options.root ?? process.cwd(),
+                options.eagerIslands,
+                options.partialIslandRoutes,
+              )
+            : undefined;
+        if (!inline && !islands && !routeGroup) return null;
+        const groups = [
+          ...((islands?.codeSplitting as CodeSplittingOptions | undefined)?.groups ?? []),
+          ...(routeGroup ? [routeGroup] : []),
+        ];
         const codeSplitting: CodeSplittingOptions = {
-          ...(islands?.codeSplitting as CodeSplittingOptions | undefined),
+          ...(groups.length > 0 ? { groups } : {}),
           ...(inline
             ? {
                 experimentalInlineCommonChunks: {
                   maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES,
-                  exclude: STYLE_MODULE,
+                  ...(routeGroup
+                    ? { maxDuplicatedSize: FARM_CLIENT_INLINE_CHUNK_DUPLICATED_BYTES }
+                    : {}),
+                  // A module the client also imports dynamically (under strict execution order it
+                  // has no facade chunk) keeps one chunk: a copy in a reader's chunk made that
+                  // reader the chunk a document preloads for it, with all of the reader's imports.
+                  exclude: [STYLE_MODULE, (id: string) => dynamicallyImported.has(id)],
                 },
               }
             : {}),
         };
         return {
           ...output,
+          ...(routeGroup ? { strictExecutionOrder: true } : {}),
           codeSplitting,
           ...(islands ? { postBanner: output.postBanner ?? islands.postBanner } : {}),
         };

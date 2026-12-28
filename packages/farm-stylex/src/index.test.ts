@@ -122,16 +122,34 @@ describe("stylex plugin", () => {
     expect(result).toContain('<script type="module" src="/@id/virtual:stylex:runtime"');
   });
 
-  it("does not inject development assets into production HTML", async () => {
+  it("registers no HTML transform until configured for development", () => {
+    // The production server imports the config without running `configure`. Any
+    // `render.html` there makes it buffer every page instead of streaming.
     const plugin = stylex();
+    expect(plugin.render).toBeUndefined();
+  });
+
+  it("registers no HTML transform when configured for a production build", async () => {
+    const plugin = stylex();
+    const configure = () =>
+      plugin.configure?.({ plugins: [plugin] }, {
+        config: {} as never,
+        isDev: false,
+        isProd: true,
+      } as never);
+
+    await configure();
+    expect(plugin.render).toBeUndefined();
+
+    // The same instance can be configured for dev and then for a build.
     await plugin.configure?.({ plugins: [plugin] }, {
       config: {} as never,
-      isDev: false,
-      isProd: true,
+      isDev: true,
+      isProd: false,
     } as never);
-    const html = "<!doctype html><html><head></head><body></body></html>";
-
-    expect(plugin.render?.html?.(html, { pathname: "/" }, {} as never)).toBe(html);
+    expect(plugin.render?.html).toBeTypeOf("function");
+    await configure();
+    expect(plugin.render).toBeUndefined();
   });
 
   it("keeps production route evaluation transforms without development server hooks", async () => {

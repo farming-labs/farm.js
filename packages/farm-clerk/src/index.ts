@@ -1,6 +1,6 @@
 import { createClerkClient, type ClerkClient } from "@clerk/backend";
-import type { FarmIntegrationLogger } from "@farm.js/core";
-import { defineIntegration } from "@farm.js/core/integrations";
+import type { FarmIntegrationHandlerContext, FarmIntegrationLogger } from "@farm.js/core";
+import { defineIntegration, forwardIntegrationSetCookies } from "@farm.js/core/integrations";
 import {
   createDocumentNavigationMatchers,
   integrationConfig,
@@ -45,6 +45,24 @@ function resolveClerkKeys(input: ClerkIntegrationInput): ResolvedClerkConfig {
     publishableKey,
     secretKey: secretKey || undefined,
   };
+}
+
+/**
+ * The path and query string a signed-out visitor returns to after signing in.
+ * Clerk's own `__clerk_*` parameters (handshake token, dev browser JWT, ...)
+ * belong to this request only: replaying them after sign-in would rerun a
+ * stale handshake.
+ */
+function signInReturnPath(url: URL): string {
+  const clerkParams = [...url.searchParams.keys()].filter((name) => name.startsWith("__clerk_"));
+  if (clerkParams.length === 0) {
+    return `${url.pathname}${url.search}`;
+  }
+  const returnUrl = new URL(url);
+  for (const name of clerkParams) {
+    returnUrl.searchParams.delete(name);
+  }
+  return `${returnUrl.pathname}${returnUrl.search}`;
 }
 
 export function clerk(input: ClerkIntegrationInput = {}) {
@@ -110,10 +128,9 @@ export function clerk(input: ClerkIntegrationInput = {}) {
         ? [
             {
               matcher: protectedMatchers,
-              async handler(request: Request) {
+              async handler(request: Request, context: FarmIntegrationHandlerContext) {
                 const clerkClient = getClient();
                 const requestUrl = new URL(request.url);
-                const pathname = requestUrl.pathname;
                 const requestState = await clerkClient.authenticateRequest(request, {
                   authorizedParties: input.authorizedParties?.length
                     ? input.authorizedParties
@@ -126,7 +143,7 @@ export function clerk(input: ClerkIntegrationInput = {}) {
 
                 if (hasHandshakeParam && !requestState.isAuthenticated) {
                   const redirectUrl = new URL(signInUrl, request.url);
-                  redirectUrl.searchParams.set("redirect_url", pathname);
+                  redirectUrl.searchParams.set("redirect_url", signInReturnPath(requestUrl));
                   headers.set("location", redirectUrl.toString());
 
                   return new Response(null, {
@@ -147,9 +164,17 @@ export function clerk(input: ClerkIntegrationInput = {}) {
 
                 if (!requestState.isAuthenticated) {
                   const redirectUrl = new URL(signInUrl, request.url);
-                  redirectUrl.searchParams.set("redirect_url", pathname);
+                  redirectUrl.searchParams.set("redirect_url", signInReturnPath(requestUrl));
                   return Response.redirect(redirectUrl, 307);
                 }
+
+                // A signed-in state can still carry cookies: when the session
+                // token has expired and a refresh cookie is present, Clerk
+                // refreshes the session through its Backend API and returns the
+                // new session cookies. The request continues to the page, so
+                // hand them to the runtime; dropping them makes every document
+                // request refresh again.
+                forwardIntegrationSetCookies(context, headers.getSetCookie());
               },
             },
           ]

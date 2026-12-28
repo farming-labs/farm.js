@@ -49,7 +49,10 @@ export const auth = {
 };
 ```
 
-The object returned by `NextAuth(...)` also has this shape and can be passed directly.
+Use `@auth/core`, not `next-auth`. The `latest` `next-auth` release, v4, returns a Next.js API route
+handler from `NextAuth(...)`, with no `handlers` object. `authjs()` throws a `TypeError` when the
+instance has no `handlers.GET` or `handlers.POST` function, so the mistake surfaces when the config
+loads instead of as a `500` on every `/api/auth/*` request.
 
 ## Register it
 
@@ -94,8 +97,26 @@ const response = await fetch("/api/auth/session", { credentials: "include" });
 const session = await response.json();
 ```
 
-Protect pages with your Auth.js setup or with [Farm middleware](https://farmjs.dev/docs/middleware)
-that checks the session, then apply the app's own authorization rules to each resource.
+On the server, ask Auth.js for the session of the incoming request with the same `config`:
+
+```ts
+// src/lib/auth.ts
+import type { Session } from "@auth/core/types";
+
+export async function getSession(request: Request): Promise<Session | null> {
+  const response = await Auth(
+    new Request(new URL("/api/auth/session", request.url), {
+      headers: { cookie: request.headers.get("cookie") ?? "" },
+    }),
+    config,
+  );
+
+  return response.ok ? await response.json() : null;
+}
+```
+
+Protect pages with [Farm.js middleware](https://farmjs.dev/docs/middleware) that calls
+`getSession(request)`, then apply the app's own authorization rules to each resource.
 
 ## Options
 

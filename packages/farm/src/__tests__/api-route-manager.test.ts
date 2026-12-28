@@ -112,6 +112,42 @@ describe("APIRouteManager", () => {
     expect(manager.getRoutes().size).toBe(0);
   });
 
+  it("discovers route.blood only when the Polyroute Vite plugin is active", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-polyroute-blood-"));
+    tempDirs.push(root);
+    const dir = path.join(root, "api", "greet");
+    fs.mkdirSync(path.join(dir, ".blood"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "route.blood"), "pub fn handle() {}\n");
+    // A Blood route is its own package and may span several files; only route.blood is the entry.
+    fs.writeFileSync(path.join(dir, "package.blood"), 'Package { name: "greet" }\n');
+    fs.writeFileSync(path.join(dir, "greeting.blood"), "pub fn greeting() {}\n");
+    const imported: string[] = [];
+    const plugins: { name: string }[] = [];
+    const manager = new APIRouteManager(root, {
+      config: { plugins },
+      environments: {
+        ssr: {
+          runner: {
+            import: async (file: string) => {
+              imported.push(path.basename(file));
+              return { GET: () => new Response() };
+            },
+          },
+        },
+      },
+    } as any);
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+    plugins.push({ name: "polyroute" });
+    await manager.discoverRoutes();
+    expect([...manager.getRoutes().keys()]).toEqual(["/api/greet"]);
+    expect(manager.getRoutes().get("/api/greet")?.methods).toEqual(["GET"]);
+    expect(imported).toEqual(["route.blood"]);
+    fs.unlinkSync(path.join(dir, "route.blood"));
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+  });
+
   it("discovers JSX route files", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-api-route-"));
     tempDirs.push(root);
@@ -1234,5 +1270,54 @@ describe("APIRouteManager", () => {
       isRequest: true,
       url: "http://example.com/api/native?source=test",
     });
+  });
+
+  it("caches the indexed route matcher across requests and invalidates on route mutations", () => {
+    const manager = new APIRouteManager("/tmp/farm-api-cache-test");
+    const routes = manager.getRoutes();
+    for (let index = 0; index < 50; index++) {
+      const routePath = `/api/items-${index}`;
+      routes.set(routePath, {
+        path: routePath,
+        filePath: `/tmp/farm-api-cache-test/items-${index}/route.ts`,
+        methods: ["GET"],
+        endpoints: { GET: async () => Response.json({ index }) },
+      });
+    }
+    routes.set("/api/users/[id]", {
+      path: "/api/users/[id]",
+      filePath: "/tmp/farm-api-cache-test/users/[id]/route.ts",
+      methods: ["GET"],
+      endpoints: { GET: async () => Response.json({ ok: true }) },
+    });
+
+    // Warm the cached matcher once.
+    expect(manager.matchRoute("/api/items-0")?.route.path).toBe("/api/items-0");
+
+    const valuesSpy = vi.spyOn(routes, "values");
+    expect(manager.matchRoute("/api/items-49")?.route.path).toBe("/api/items-49");
+    expect(manager.matchRoute("/api/users/42")).toMatchObject({
+      route: { path: "/api/users/[id]" },
+      params: { id: "42" },
+    });
+    expect(manager.matchRoute("/docs/intro")).toBeNull();
+    expect(manager.matchRoute("/api/missing")).toBeNull();
+    expect(valuesSpy).not.toHaveBeenCalled();
+    valuesSpy.mockRestore();
+
+    // Live mutations on the returned Map immediately invalidate the cached matcher.
+    routes.set("/api/added", {
+      path: "/api/added",
+      filePath: "/tmp/farm-api-cache-test/added/route.ts",
+      methods: ["GET"],
+      endpoints: { GET: async () => Response.json({ added: true }) },
+    });
+    expect(manager.matchRoute("/api/added")?.route.path).toBe("/api/added");
+
+    routes.delete("/api/added");
+    expect(manager.matchRoute("/api/added")).toBeNull();
+
+    routes.clear();
+    expect(manager.matchRoute("/api/items-0")).toBeNull();
   });
 });

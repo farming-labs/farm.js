@@ -1,4 +1,6 @@
+import { FARM_ROOT_NEUTRAL_ENTRY } from "./client-root-exports";
 import { normalizeFarmServerComponentsConfig } from "./server-components-mode";
+import { findFarmAppPackageDir } from "./server-components-status";
 import { hasManagedMountSchema } from "./storage/mount-schema";
 import { logger } from "./utils";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -61,24 +63,46 @@ const FARM_SINGLE_HELPER_IMPORT_STATEMENT_RE =
 const FARM_UNSAFE_FAST_CONFIG_TOKEN_RE =
   /\b(?:require|import\.meta|__dirname|__filename|module|exports)\b/;
 
-const CONFIG_FILENAMES = [
+/**
+ * The config file names Farm.js accepts in an app or layer root, in the order it picks them.
+ * `loadConfig`, layer discovery, the dev restart watcher and the RSC plugin all use this list.
+ */
+export const FARM_CONFIG_FILENAMES = [
   "farm.config.ts",
-  "farm.config.tsx",
   "farm.config.mts",
-  "farm.config.cts",
   "farm.config.js",
-  "farm.config.jsx",
   "farm.config.mjs",
-  "farm.config.cjs",
   "config.ts",
-  "config.tsx",
   "config.mts",
-  "config.cts",
   "config.js",
-  "config.jsx",
   "config.mjs",
+  "farm.config.tsx",
+  "farm.config.cts",
+  "farm.config.jsx",
+  "farm.config.cjs",
+  "config.tsx",
+  "config.cts",
+  "config.jsx",
   "config.cjs",
-];
+] as const;
+
+const FARM_CONFIG_FILENAME_SET: ReadonlySet<string> = new Set(FARM_CONFIG_FILENAMES);
+
+/** Whether `file` is a Farm.js config file directly inside `root`. */
+export function isFarmConfigFile(file: string, root: string): boolean {
+  const normalized = file.replace(/\\/g, "/");
+  const rootSlug = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const relative = normalized.startsWith(`${rootSlug}/`)
+    ? normalized.slice(rootSlug.length + 1)
+    : normalized;
+
+  return FARM_CONFIG_FILENAME_SET.has(relative);
+}
+
+/** The error `farm build` and `farm generate` report when `root` has no Farm.js config. */
+export function formatMissingFarmConfigMessage(root: string): string {
+  return `No Farm.js config found in ${root}. Farm.js looks for ${FARM_CONFIG_FILENAMES.join(", ")}.`;
+}
 
 const LAYER_LOCAL_CONFIG_KEYS = new Set([
   "root",
@@ -279,6 +303,13 @@ export function createFarmConfigResolutionPlugin(options: { transform: OxcTransf
             return { id: toExternalSpecifier(configEntry), external: true };
           }
         }
+        // The rest of the root, such as `definePlugin`, comes with React. An app that doesn't
+        // install React gets the same functions from the entry without it.
+        const rootEntry = await resolveRuntimePath(FARM_CORE_PACKAGE);
+        if (rootEntry && !findFarmAppPackageDir(path.dirname(rootEntry), "react")) {
+          const neutralEntry = await resolveRuntimePath(FARM_ROOT_NEUTRAL_ENTRY);
+          if (neutralEntry) return { id: toExternalSpecifier(neutralEntry), external: true };
+        }
       }
 
       const resolvedId = await resolveRuntimePath(source);
@@ -443,6 +474,16 @@ const farmConfigFileDependencies = new Map<string, readonly string[]>();
  */
 export function getFarmConfigFileDependencies(configFile: string): readonly string[] {
   return farmConfigFileDependencies.get(path.resolve(configFile)) ?? [];
+}
+
+/** The config files of an app and its layers, with the project files that loading each one read. */
+export function getFarmConfigSourceFiles(
+  root: string,
+  layers: readonly ResolvedFarmLayer[] = [],
+): string[] {
+  return [findFarmConfigFile(root), ...layers.map((layer) => layer.configFile)].flatMap((file) =>
+    file ? [file, ...getFarmConfigFileDependencies(file)] : [],
+  );
 }
 
 /** @internal Records the project files a load of another config file, such as the docs config, read. */
@@ -664,7 +705,7 @@ function findNearestPackageRoot(entryPath: string): string | null {
 
 export function findFarmConfigFile(root: string, explicitPath?: string): string | undefined {
   if (explicitPath) return explicitPath;
-  for (const fileName of CONFIG_FILENAMES) {
+  for (const fileName of FARM_CONFIG_FILENAMES) {
     const candidate = path.join(root, fileName);
     if (existsSync(candidate)) return candidate;
   }

@@ -44,6 +44,12 @@ describe("getReturnTo open-redirect hardening", () => {
     expect(getReturnTo(null, "/dashboard")).toBe("/dashboard");
     expect(getReturnTo(undefined)).toBe("/");
   });
+
+  it("falls back for JSON values that are not strings", () => {
+    for (const value of [5, true, ["/settings"], { path: "/settings" }]) {
+      expect(getReturnTo(value, "/dashboard")).toBe("/dashboard");
+    }
+  });
 });
 
 describe("resolveAppPath open-redirect hardening", () => {

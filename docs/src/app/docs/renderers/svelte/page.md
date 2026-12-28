@@ -1,13 +1,13 @@
 ---
 title: "Svelte Renderer"
-description: "Use Svelte 5 components, runes, SSR, hydration, and typed FARMJS server calls through the @farm.js/svelte adapter."
+description: "Use Svelte 5 components, runes, SSR, hydration, and typed Farm.js server calls through the @farm.js/svelte adapter."
 section: "Core"
 ---
 
 # Svelte Renderer
 
 `@farm.js/svelte` connects Svelte component compilation, server rendering, and browser hydration to
-the FARMJS renderer contract. React remains the default unless the application selects Svelte.
+the Farm.js renderer contract. React remains the default unless the application selects Svelte.
 
 ## Create an app
 
@@ -40,7 +40,7 @@ src/app/page.svelte
 src/app/products/[id]/page.svelte
 ```
 
-Put FARMJS route exports in a module script. A layout renders its route content through Svelte's
+Put Farm.js route exports in a module script. A layout renders its route content through Svelte's
 `children` snippet:
 
 ```svelte
@@ -49,7 +49,7 @@ Put FARMJS route exports in a module script. A layout renders its route content 
   import "./globals.css";
 
   export const metadata: Metadata = {
-    title: "FARMJS with Svelte",
+    title: "Farm.js with Svelte",
   };
 </script>
 
@@ -81,14 +81,14 @@ Export `hydrate = true` from the module script, then use Svelte runes and events
 <button type="button" onclick={() => (count += 1)}>Count: {count}</button>
 ```
 
-FARMJS reads `hydrate` from the file before Svelte compiles it, so write the literal `true` or `false`. Any declaration works,
-including a type annotation or an export list. A value FARMJS can't read without running the code,
+Farm.js reads `hydrate` from the file before Svelte compiles it, so write the literal `true` or `false`. Any declaration works,
+including a type annotation or an export list. A value Farm.js can't read without running the code,
 such as an expression, an import, or a re-export, fails the build with an error that names the file.
 
-FARMJS server-renders the component with Svelte's server runtime and claims the existing markup with
+Farm.js server-renders the component with Svelte's server runtime and claims the existing markup with
 Svelte hydration in the browser.
 
-## Call FARMJS server code
+## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
 renderer-neutral. Call them from a Svelte component with `apiClient`, created once in `src/lib/api.ts` as shown in [API Client](/docs/api-client#create-both-callers-once):
@@ -132,16 +132,23 @@ Use the Svelte-native bindings for router, theme, and i18n stores:
 module, which needs `experimental.serverActions`; see
 [callable actions](/docs/renderers#native-client-bindings).
 
-The returned values implement Svelte's readable-store contract. `createReadable(store)` wraps
-your own state, a store from `createStore` in `@farm.js/core/renderer-client`, the same way; see
-[Shared client state](/docs/renderers#shared-client-state). `Link` from `@farm.js/svelte/link`
-navigates and prefetches like the React one; see [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
-`<form use:action.enhance>` submits a form through an action; see
-[action forms](/docs/renderers#action-forms). Fetchers and integration providers remain
-React-oriented today. `withDocs()` from `@farming-labs/farmjs` builds docs pages with Svelte;
-see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer). Markdown and MDX pages and [programmatic UI routes](/docs/routing#programmatic-routes) render with
-Svelte, and an `opengraph-image.svelte` component draws a
-[generated metadata image](/docs/routing#generated-metadata-images).
+The returned values implement Svelte's readable-store contract. These also work with Svelte:
+
+- **Your own state.** `createReadable(store)` wraps your own state, a store from `createStore` in
+  `@farm.js/core/renderer-client`, in the same readable-store contract; see
+  [Shared client state](/docs/renderers#shared-client-state).
+- **Links.** `Link` from `@farm.js/svelte/link` navigates and prefetches like the React one; see
+  [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
+- **Action forms.** `<form use:action.enhance>` submits a form through an action; see
+  [action forms](/docs/renderers#action-forms).
+- **Docs pages.** `withDocs()` from `@farming-labs/farmjs` builds docs pages with Svelte; see
+  [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer).
+- **Content and programmatic routes.** Markdown and MDX pages and
+  [programmatic UI routes](/docs/routing#programmatic-routes) render with Svelte.
+- **Metadata images.** An `opengraph-image.svelte` component draws a
+  [generated metadata image](/docs/routing#generated-metadata-images).
+
+Fetchers and integration providers remain React-oriented today.
 
 The Better Auth starter includes native Svelte routes, runes, and forms:
 

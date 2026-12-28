@@ -34,10 +34,13 @@ export function isFarmScriptURL(href: string): boolean {
   }
 }
 
-/** Compare resolved URLs, including a trailing "#" that the hash getter treats as empty. */
-export function isFarmSameDocumentFragment(href: string, currentHref: string): boolean {
-  const fragment = href.indexOf("#");
-  return fragment >= 0 && href.slice(0, fragment) === currentHref.split("#", 1)[0];
+/** Navigating between fragments of one page needs no route data. */
+export function isFarmCurrentPage(url: URL, current: Location | URL): boolean {
+  return (
+    url.origin === current.origin &&
+    url.pathname === current.pathname &&
+    url.search === current.search
+  );
 }
 
 export function isFarmExternalNavigationURL(url: URL, currentOrigin: string): boolean {

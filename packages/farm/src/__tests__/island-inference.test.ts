@@ -10,6 +10,7 @@ import {
   invalidateFarmRouteRootInferences,
   resolveFarmRouteRootStrategy,
 } from "../island-inference";
+import * as routeGroups from "../routing/route-groups";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-island-inference-"));
 let count = 0;
@@ -193,6 +194,52 @@ describe("inferFarmIslandStrategy", () => {
 });
 
 describe("resolveFarmRouteRootStrategy", () => {
+  it("matches server layouts only for a hydrating layout's root and matches each layout once", () => {
+    const file = app({
+      "app/page.tsx": "export default function Page() { return null; }",
+      "app/layout.tsx":
+        'import { Effect } from "./effect"; export default function Layout() { return <Effect />; }',
+      "app/effect.tsx":
+        '"use client"; import { useEffect } from "react"; export function Effect() { useEffect(() => {}); return null; }',
+    });
+    const server = {
+      pattern: "/",
+      modulePath: path.join(path.dirname(file), "layout.tsx"),
+      shouldHydrate: false,
+      hasIsolatedClientBoundaries: false,
+      islandStrategy: null,
+    };
+    const shop = { ...server, pattern: "/(shop)", modulePath: file, shouldHydrate: true };
+    const covers = vi.spyOn(routeGroups, "routeBoundaryCoversDirectory");
+    const resolve = (directory: string, layout: typeof shop) =>
+      resolveFarmRouteRootStrategy(
+        { modulePath: file, pattern: "/item", directory },
+        { shouldHydrate: false, islandStrategy: "idle" },
+        [server, layout],
+        path.dirname(path.dirname(file)),
+        true,
+      );
+    try {
+      expect(resolve("/(other)/item", shop)).toBe("idle");
+      expect(covers).toHaveBeenCalledExactlyOnceWith("/(shop)", "/(other)/item");
+      covers.mockClear();
+      expect(
+        resolve("/(shop)/item", {
+          ...shop,
+          shouldHydrate: false,
+          hasIsolatedClientBoundaries: true,
+        }),
+      ).toBe("idle");
+      expect(covers).toHaveBeenCalledExactlyOnceWith("/(shop)", "/(shop)/item");
+      covers.mockClear();
+      // The server ancestor renders an effect that prevents the root from waiting.
+      expect(resolve("/(shop)/item", shop)).toBe("load");
+      expect(covers.mock.calls.map(([pattern]) => pattern).sort()).toEqual(["/", "/(shop)"]);
+    } finally {
+      covers.mockRestore();
+    }
+  });
+
   /** A route under a layout that hydrates as one root around `provider`, with `page` inside it. */
   function route(provider: string, page: string, extra: Record<string, string> = {}) {
     const file = app({

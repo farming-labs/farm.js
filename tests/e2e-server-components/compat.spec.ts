@@ -127,6 +127,29 @@ test("a package provider in a layout keeps its state across client navigations",
   expect(errors).toEqual([]);
 });
 
+test("client components in an async layout below a package provider's layout hydrate", async ({
+  page,
+}) => {
+  const errors = await open(page, "/compat/layout-provider/async-layout");
+  await expect(page.getByRole("heading", { name: "Async layout page" })).toBeVisible();
+  // The menu kit is also a boundary of /compat/menu-stage, an async page. In the layout's menu,
+  // its popup still renders inside the menu instead of hydrating as an island of its own.
+  await page.getByRole("button", { name: "Layout menu" }).click();
+  await expect(page.getByRole("menuitem", { name: "Layout item" })).toBeVisible();
+  const counter = page.getByTestId("async-layout-counter");
+  await expect(counter).toHaveText("async layout: 0");
+  await counter.click();
+  await expect(counter).toHaveText("async layout: 1");
+  expect(errors).toEqual([]);
+});
+
+test("an async page's compound client component opens", async ({ page }) => {
+  const errors = await open(page, "/compat/menu-stage");
+  await page.getByRole("button", { name: "Staged menu" }).click();
+  await expect(page.getByRole("menuitem", { name: "Staged item" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("cache() from react runs once per request in server components, and cacheSignal() is live", async ({
   page,
 }) => {
@@ -206,11 +229,22 @@ test("react-tweet's server Tweet renders, with client parts that import CSS modu
   page,
   request,
 }) => {
-  expect((await request.get("/compat/tweet")).status()).toBe(200);
+  const response = await request.get("/compat/tweet");
+  expect(response.status()).toBe(200);
+  expect(await response.text()).toContain("A tweet rendered by a server component");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors = await open(page, "/compat/tweet");
-  await expect(page.getByTestId("tweet")).toBeVisible();
-  // The tweet's images and data come from Twitter's CDN, which a sandbox may not reach.
-  expect(errors.filter((error) => !/Failed to load resource/.test(error))).toEqual([]);
+  const tweet = page.getByTestId("tweet");
+  await expect(tweet).toContainText("A tweet rendered by a server component, from fixture data.");
+  await expect(tweet).toContainText("@farmjs");
+  // The tweet's own styles come from CSS modules its server components import.
+  await expect(tweet.getByRole("article").locator("..")).toHaveCSS("border-radius", "12px");
+  // "Copy link" is react-tweet's client component; its CSS module makes the button a flex row.
+  const copy = tweet.getByRole("button", { name: "Copy link" });
+  await expect(copy).toHaveCSS("display", "flex");
+  await copy.click();
+  await expect(copy).toContainText("Copied!");
+  expect(errors).toEqual([]);
 });
 
 test("react-hook-form's hooks work in a client component", async ({ page }) => {

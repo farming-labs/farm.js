@@ -127,6 +127,24 @@ describe("buildSentryBrowserInitOptions", () => {
       release: "v1",
     });
   });
+
+  it("falls back to the mode for the environment", () => {
+    expect(buildSentryBrowserInitOptions({}, { mode: "development" })).toMatchObject({
+      environment: "development",
+    });
+    expect(
+      buildSentryBrowserInitOptions({ environment: "preview" }, { mode: "development" }),
+    ).toMatchObject({ environment: "preview" });
+  });
+
+  it("lets sentryOptions override the defaults, not only unset options", () => {
+    const built = buildSentryBrowserInitOptions(
+      { sentryOptions: { environment: "staging", sendDefaultPii: true } },
+      { mode: "development" },
+    );
+
+    expect(built).toMatchObject({ environment: "staging", sendDefaultPii: true });
+  });
 });
 
 describe("initSentryBrowserOnce", () => {
@@ -387,6 +405,16 @@ describe("sentryClient", () => {
     expect(fake.captured).toHaveLength(1);
   });
 
+  it("initializes with the mode the page runs in", async () => {
+    const fake = createFakeBrowserSdk();
+    const plugin = sentryClient({ sdk: fake.sdk, browserDsn: "browser-dsn" });
+
+    await plugin.setup?.({ isDev: true, isProd: false } as never);
+
+    // Without it, development errors were filed under Sentry's "production".
+    expect(fake.inits[0]).toMatchObject({ environment: "development" });
+  });
+
   it("registers inert hooks without a browser DSN", async () => {
     const fake = createFakeBrowserSdk();
     const plugin = sentryClient({ sdk: fake.sdk });
@@ -453,11 +481,14 @@ describe("sentryClient with the real @sentry/browser", () => {
     expect(event.exception?.values?.[0]?.value).toBe("real error, reported once");
   });
 
-  it("does not report window errors or unhandled rejections", async () => {
+  it("does not report window errors or unhandled rejections once the SDK runs", async () => {
     const plugin = sentryClient({
       browserDsn: "https://key@example.com/2",
     });
     const state = await plugin.setup?.({} as never);
+    // Sentry's own handlers report these from here on. Ones that happen while
+    // the SDK is still loading are covered in client-early-errors.test.ts.
+    await state?.ready;
 
     const captured: unknown[] = [];
     SentryBrowser.getCurrentScope().addEventProcessor((event) => {

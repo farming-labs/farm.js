@@ -3,6 +3,14 @@
 import type { ReactElement } from "react";
 import { invokeAPIRouteEndpoint, matchAPIRoute, type APIRouteParams } from "./api/route-manager";
 import { getFarmDataCache } from "./cache";
+import {
+  PluginManager,
+  type FarmPlugin,
+  type FarmPluginRuntimeRequestHandler,
+  type FarmPluginRuntimeRequestOptions,
+  type RenderLifecyclePayload,
+} from "./plugin";
+import { normalizeFarmUserPlugins, type FarmUserPluginOption } from "./plugin-config";
 import { resolveFarmRouteContext, withFarmRouteContext } from "./route-context";
 import {
   createRouteModuleFromProgrammaticPage,
@@ -21,7 +29,13 @@ import {
 import { runWithServerActionRequest } from "./server-action-security";
 import type { ServerFn } from "./server-fn";
 import { createFarmSearchParams, searchParamsToObject } from "./search-params";
-import type { FarmContextFactory, MiddlewareProps, PluginContextProps, RouteModule } from "./types";
+import type {
+  FarmConfig,
+  FarmContextFactory,
+  MiddlewareProps,
+  PluginContextProps,
+  RouteModule,
+} from "./types";
 
 export type FarmTestQuery = URLSearchParams | Record<string, FarmRouterQueryValue>;
 export type FarmTestPathParams = FarmRouterPathParams;
@@ -132,6 +146,42 @@ export interface FarmTestHarness<TContext = unknown> {
     ...args: FarmTestServerFnArguments<TInput>
   ): Promise<TResult>;
   clearCache(): void;
+}
+
+export interface FarmPluginTestHarnessOptions {
+  /** Plugins as the `plugins` config takes them: falsy entries skipped, nested arrays flattened. */
+  plugins: readonly FarmUserPluginOption[];
+  /** The resolved config plugin hooks see as `context.config`. Defaults to `{}`. */
+  config?: FarmConfig;
+  /** Run as `farm dev` (`isDev: true`). Defaults to `false`, the production server. */
+  dev?: boolean;
+}
+
+export interface FarmPluginTestFetchOptions extends FarmPluginRuntimeRequestOptions {
+  /** Answers the request when no endpoint or `runtime.before` does. Defaults to an empty 200. */
+  handler?: FarmPluginRuntimeRequestHandler;
+}
+
+export interface FarmPluginTestHarness {
+  /**
+   * Runs one request through the plugins as the server does: `runtime.start` on the first call,
+   * then endpoints, `runtime.context`, `runtime.before`, the handler, `runtime.after`, and
+   * `runtime.error` when any of them throws. Errors are rethrown after the error hooks run.
+   */
+  fetch(
+    input?: string | URL | Request,
+    init?: FarmTestRequestOptions,
+    options?: FarmPluginTestFetchOptions,
+  ): Promise<Response>;
+  /**
+   * Runs the page render hooks on `html` as the server does: `render.before`, then the legacy
+   * `transformHTML`, then `render.html`. Starts the runtime first so `setup` state exists.
+   */
+  html(html: string, render?: Partial<RenderLifecyclePayload>): Promise<string>;
+  /** Starts the runtime if needed and returns the value the plugin's `setup` returned. */
+  state<TState>(plugin: FarmPlugin<TState, any, any, any, any, any, any>): Promise<TState>;
+  /** Runs `runtime.close` and the `lifecycle.onShutdown` cleanups in reverse order. */
+  close(reason?: string): Promise<void>;
 }
 
 /** Create a deterministic Web Request without depending on a test runner. */
@@ -304,6 +354,64 @@ export function createFarmTestHarness<TContext = unknown>(
 
     clearCache() {
       getFarmDataCache().clear();
+    },
+  };
+}
+
+/**
+ * Run plugins through Farm.js's real plugin runtime: hook order, `setup` state, `runtime.context`
+ * merging, short circuits, error hooks, and cleanup. Call `close()` when the test ends.
+ */
+export function createPluginTestHarness(
+  options: FarmPluginTestHarnessOptions,
+): FarmPluginTestHarness {
+  const dev = options.dev ?? false;
+  const manager = new PluginManager({
+    config: options.config ?? {},
+    isDev: dev,
+    isProd: !dev,
+  });
+  manager.addPlugins(normalizeFarmUserPlugins(options.plugins, console) as FarmPlugin[]);
+
+  return {
+    async fetch(input = "/", init, fetchOptions = {}) {
+      if (input instanceof Request && init !== undefined) {
+        throw new TypeError(
+          "createPluginTestHarness().fetch() takes request options only with a path or URL, not a Request",
+        );
+      }
+      const request = input instanceof Request ? input : createTestRequest(input, init);
+      const { handler = () => new Response(null, { status: 200 }), ...runtimeOptions } =
+        fetchOptions;
+      return manager.runRuntimeRequest(request, handler, runtimeOptions);
+    },
+
+    async html(html, render = {}) {
+      await manager.startRuntime();
+      const payload: RenderLifecyclePayload = {
+        pathname: "/",
+        method: "GET",
+        routePattern: null,
+        params: {},
+        ...render,
+      };
+      await manager.runHookParallel("beforeRender", payload);
+      const transformed = await manager.runHookSerial("transformHTML", html);
+      return await manager.runHookSerial("afterRender", transformed, payload);
+    },
+
+    async state<TState>(plugin: FarmPlugin<TState, any, any, any, any, any, any>) {
+      if (!manager.getPlugins().includes(plugin as FarmPlugin)) {
+        throw new Error(
+          `Plugin ${JSON.stringify(plugin.name)} is not in this harness; pass it in \`plugins\` first.`,
+        );
+      }
+      await manager.startRuntime();
+      return manager.getPluginState(plugin as FarmPlugin) as TState;
+    },
+
+    close(reason) {
+      return manager.closeRuntime(reason);
     },
   };
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyConfigResponseHeaders,
   createConfigHeadersMatcher,
@@ -24,12 +24,16 @@ const configRoutes: NonNullable<EntryContext["configRoutes"]> = {
   redirects: [
     { source: "/old", destination: "/about", permanent: true },
     { source: "/away", destination: "https://example.com/elsewhere" },
+    { source: "/legacy/[slug]", destination: "/posts/[slug]" },
   ],
   rewrites: [
     { source: "/alias", destination: "/about" },
     { source: "/about", destination: "/" },
   ],
-  headers: [{ source: "/static", headers: [{ key: "x-config", value: "on" }] }],
+  headers: [
+    { source: "/static", headers: [{ key: "x-config", value: "on" }] },
+    { source: "/cookie", headers: [{ key: "Set-Cookie", value: "seen=1" }] },
+  ],
 };
 
 /**
@@ -84,6 +88,10 @@ function configRouteRuntime() {
   return { ...runtime, payloadRequests };
 }
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("RSC config redirects, rewrites and headers", () => {
   it("generate nothing for an app without them", () => {
     const entry = generateRscEntry(baseContext);
@@ -128,6 +136,16 @@ describe("RSC config redirects, rewrites and headers", () => {
     expect(external.headers.get("location")).toBe("https://example.com/elsewhere");
   });
 
+  it("redirect a bracket source to its bracket destination", async () => {
+    const { resolveFarmConfigRoute } = configRouteRuntime();
+    const response = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/legacy/hello%2Fworld"),
+      false,
+    )) as Response;
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("/console/posts/hello%2Fworld");
+  });
+
   it("rewrite only a URL no route answers, keeping a payload request one", async () => {
     const { resolveFarmConfigRoute, payloadRequests } = configRouteRuntime();
     const rewritten = (await resolveFarmConfigRoute(
@@ -153,5 +171,14 @@ describe("RSC config redirects, rewrites and headers", () => {
     expect(farmConfigRouteMayHandlePath("/console/old")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/alias")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/prerendered")).toBe(false);
+  });
+
+  it("let a page headers() applies to prerender where its file is sent with them", () => {
+    vi.stubEnv("FARM_RSC_PRERENDER_HEADERS", "1");
+    const { farmConfigRouteMayHandlePath } = configRouteRuntime();
+    expect(farmConfigRouteMayHandlePath("/console/static")).toBe(false);
+    // A file can't add a cookie to the ones a response sets, and a redirect still wins.
+    expect(farmConfigRouteMayHandlePath("/console/cookie")).toBe(true);
+    expect(farmConfigRouteMayHandlePath("/console/old")).toBe(true);
   });
 });

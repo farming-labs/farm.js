@@ -59,10 +59,14 @@ export const FARM_COMPILE_CACHE_DIR = ".compile-cache";
  * The production entry, which primes V8's on-disk code cache before loading the server.
  *
  * Every start otherwise recompiles the whole server bundle from source, and a React app's
- * SSR bundle is around half a megabyte of it. `enableCompileCache` writes V8's bytecode
- * next to the output so later starts read it instead: measured on a built React starter,
- * importing the SSR bundle drops from 17.1 ms to 9.2 ms and boot to a first rendered page
- * from 95.2 ms to 88.2 ms.
+ * SSR bundle is around half a megabyte of it. `enableCompileCache` reads V8's bytecode from
+ * next to the output instead: measured on a built React starter, importing the SSR bundle drops
+ * from 17.1 ms to 9.2 ms and boot to a first rendered page from 95.2 ms to 88.2 ms. `farm build`
+ * fills the cache (see `FARM_COMPILE_CACHE_WARM_SOURCE`), and the server adds what it compiles.
+ *
+ * A portable cache keys entries by their path inside the folder, so the build's entries still
+ * match once the output is copied elsewhere. Node 22 takes only a directory and keys them by
+ * absolute path, which a Docker image that copies the output to the same path still matches.
  *
  * The server import has to stay dynamic. Static imports are compiled before any statement
  * in this module runs, so a cache enabled beside one is never consulted -- it writes no
@@ -70,6 +74,11 @@ export const FARM_COMPILE_CACHE_DIR = ".compile-cache";
  *
  * Nothing here can fail the server: Node validates each entry against the source and its
  * own version, and a stale, corrupt, unwritable or missing cache just compiles as before.
+ *
+ * An error while the server loads, such as an integration's missing key, stays fatal. Node prints
+ * the source line of an uncaught error before the error itself, and a line of the minified bundle
+ * can be over 100 KB: a pipe, which is how hosts collect logs, takes the first 64 KB, so the error
+ * was missing. The launcher prints the error alone, unless the app handles uncaught errors.
  */
 export function createFarmCompileCacheLauncher(serverModuleFile: string): string {
   return `import { dirname, join } from "node:path";
@@ -79,19 +88,112 @@ import { fileURLToPath } from "node:url";
 if (!process.env.NODE_COMPILE_CACHE) {
   try {
     const { enableCompileCache } = await import("node:module");
-    enableCompileCache?.(join(dirname(fileURLToPath(import.meta.url)), ${JSON.stringify(FARM_COMPILE_CACHE_DIR)}));
+    const directory = join(dirname(fileURLToPath(import.meta.url)), ${JSON.stringify(FARM_COMPILE_CACHE_DIR)});
+    try {
+      enableCompileCache?.({ directory, portable: true });
+    } catch {
+      // Node 22 takes the directory alone.
+      enableCompileCache?.(directory);
+    }
   } catch {
     // Node without the API, or an output directory it cannot write: start uncached.
   }
 }
 
-const farmServer = await import(${JSON.stringify(`./${serverModuleFile}`)});
+let farmServer;
+try {
+  farmServer = await import(${JSON.stringify(`./${serverModuleFile}`)});
+} catch (error) {
+  if (process.listenerCount("uncaughtException") === 0) {
+    process.once("uncaughtException", (uncaught) => {
+      console.error(uncaught);
+      process.exit(1);
+    });
+  }
+  throw error;
+}
 
 // The built server starts on import and exports a placeholder default. Pass it through so
 // the entry's module shape is the one Nitro emitted.
 export default farmServer.default;
 `;
 }
+
+/**
+ * Run at build time as `node --input-type=module --eval <source>`: writes V8's code cache for every
+ * module of the built server, enabled as the launcher enables it, without running any of the server.
+ *
+ * The server's folder arrives on stdin, so the build can start this process while it still bundles.
+ * Until then it loads `node:http`, which every server imports and which takes longest to load. If
+ * stdin ends without a folder, the build ended before it had a server.
+ *
+ * Each module is imported behind a module that throws. Node compiles a module and everything it
+ * imports statically while linking it, before any of it runs, and evaluation stops at the module
+ * that throws, which comes first. Chunks the server only loads lazily are listed too. One that
+ * cannot load, such as a chunk that imports an optional package the app never installed, is
+ * skipped on its own. The result is the last line of output, as JSON.
+ */
+export const FARM_COMPILE_CACHE_WARM_SOURCE = `import { readdirSync, realpathSync } from "node:fs";
+import { constants, enableCompileCache, flushCompileCache } from "node:module";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const http = import("node:http");
+let input = "";
+for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk;
+if (!input) process.exit(0);
+await http;
+
+// Node loads modules by their real path, as it loads the launcher. A portable entry is keyed by
+// its path from the cache folder, so a folder reached through a symlink would key every entry
+// differently from the server that reads it.
+const serverDir = realpathSync(input);
+const directory = join(serverDir, ${JSON.stringify(FARM_COMPILE_CACHE_DIR)});
+let portable = true;
+let enabled;
+try {
+  enabled = enableCompileCache({ directory, portable: true });
+} catch {
+  portable = false;
+  enabled = enableCompileCache(directory);
+}
+if (enabled.status !== constants.compileCacheStatus.ENABLED) {
+  const status = enabled.status === constants.compileCacheStatus.DISABLED ? "off" : "failed";
+  console.log(JSON.stringify({ status, reason: enabled.message ?? "" }));
+  process.exit(0);
+}
+
+const files = [];
+const walk = (dir) => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    // Packages load through the chunks that import them; the cache folder holds no code.
+    if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+    const file = join(dir, entry.name);
+    if (entry.isDirectory()) walk(file);
+    else if (/\\.m?js$/.test(entry.name)) files.push(file);
+  }
+};
+walk(serverDir);
+// The launcher compiles before it enables the cache, so its own entry would never be read.
+const launcher = join(serverDir, "index.mjs");
+
+const STOP = "farm:compile-only";
+const stop = "data:text/javascript," + encodeURIComponent("throw new Error(" + JSON.stringify(STOP) + ");");
+let modules = 0;
+const skipped = [];
+for (const file of files.sort()) {
+  if (file === launcher) continue;
+  const root = "import " + JSON.stringify(stop) + ";\\nimport " + JSON.stringify(pathToFileURL(file).href) + ";\\n";
+  try {
+    await import("data:text/javascript," + encodeURIComponent(root));
+  } catch (error) {
+    if (error?.message === STOP) modules++;
+    else skipped.push(relative(serverDir, file));
+  }
+}
+flushCompileCache();
+console.log(JSON.stringify({ status: "compiled", modules, skipped, portable }));
+`;
 
 /** The line a desktop entry run as its own process prints once it listens. */
 export const FARM_DESKTOP_READY_PREFIX = "farm:ready ";
@@ -152,11 +254,19 @@ if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
     ) {
       return srvxRequestListener(req, res);
     }
-    activeResponses.add(res);
     // App code (middleware, server functions, plugin runtime hooks) gets this request and may
     // copy or forward it, which new Request() and fetch() refuse for srvx's lazy wrapper.
-    const srvxReq = new NodeRequest({ req, res });
-    const request = srvxReq._request || srvxReq;
+    let request;
+    try {
+      const srvxReq = new NodeRequest({ req, res });
+      request = srvxReq._request || srvxReq;
+    } catch {
+      // A Web Request can't be a TRACE, nor have a Host such as "example.com:99999" in its URL.
+      res.statusCode = req.method === "TRACE" ? 501 : 400;
+      res.end();
+      return;
+    }
+    activeResponses.add(res);
     let pending;
     try {
       pending = farmDirectFetch(request, req, res, server.waitUntil);
@@ -666,8 +776,9 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 const host = options.host || "127.0.0.1";`
     : `const cert = process.env.NITRO_SSL_CERT;
 const key = process.env.NITRO_SSL_KEY;
-const configuredPort = Number(process.env.NITRO_PORT || process.env.PORT);
-const port = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 3000;
+const configuredPort = Number(process.env.NITRO_PORT?.trim() || process.env.PORT?.trim() || 3000);
+// PORT=0 asks the operating system for a free port, as srvx does; "Listening on" names it.
+const port = Number.isFinite(configuredPort) && configuredPort >= 0 ? configuredPort : 3000;
 const host = process.env.NITRO_HOST || process.env.HOST;`
 }
 ${node ? nodeServerSource(Boolean(desktop), directFetch, options.websocketAdapterModule) : bunServerSource(Boolean(desktop))}

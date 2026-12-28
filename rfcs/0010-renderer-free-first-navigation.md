@@ -98,7 +98,35 @@ to hydrate what the page holds.
    in a layout that hydrates as one root (`F-Render: tree`). For a link whose page streams, it
    leaves them out, so the page request, the entry and the router get the bandwidth first, and the
    entry requests the renderer once it runs. A document that runs the entry at once (no boot)
-   preloads them with the entry's imports.
+   preloads them with the entry's imports when the page can use the renderer.
+
+### Renderer preloads on a complete document
+
+Docs, client plugins and an app client entry can start the runtime on every page. In production
+the server can still omit the lazy renderer's hints on a complete app page with no hydration work.
+It keeps the entry's static imports, including anything imported by a plugin. The decision belongs
+to the rendered response because the same route can return different islands on different requests.
+
+Keep the hints for every island, including one that waits for interaction. Its own component can
+wait for the trigger, but delaying React DOM and islx as well adds work to the first click. Keep
+them for page and layout roots, slots, forms, actions and server trees. A stream's opening, a
+partial shell or an unresolved Suspense boundary cannot establish what the rest of the page needs.
+Keep the existing behavior for those cases, the boot script and client navigation responses.
+
+A plain document that omitted the hints gives its entry the renderer filenames relative to the
+entry URL. Once a client navigation passes its blockers, a route known to contain client
+boundaries can request the renderer alongside its HTML. A conditional island might not render
+on that visit. This is a deliberate trade-off for a click made as soon as the page appears.
+The destination markup covers forms, late boundaries and client content the route table could
+not identify. The router issues the low-priority hints once, without running the renderer or
+changing the island's hydration trigger. A click can still wait for an unfinished request.
+Navigating between plain pages can keep waiting. The boot entry manages its own preloads.
+
+The browser can paint an island before the immediate client entry runs. A preload alone
+cannot hold a click. On those documents the existing head script queues button clicks inside
+islands only, so their schedulers can replay them when ready. Links, form submissions and
+resets stay usable even if the entry never loads. A page or layout root keeps its document-wide
+queue, and a page that starts with the boot entry keeps the boot's own queue.
 
 ### Eligibility
 

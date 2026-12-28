@@ -151,11 +151,18 @@ Polar works especially well when the product is developer-facing, open-source, s
 - Set `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_SERVER`, and `APP_BASE_URL`.
 - Use sandbox/server config for local testing and production config for live billing.
 - Store the external customer ID with the billing owner so portal and status reads stay stable.
+- Checkout only sells products with `public: false` when they also set `purchasable: true`. A
+  hidden product is otherwise refused with `404`, so knowing its id is not enough to buy it.
 - `report-usage` sends the caller's `idempotencyKey` to Polar as the event `externalId`
-  `<external customer id>:<key>`, so one customer's key can never claim another's event.
+  `<external customer id>:<key>`, so one customer's key can never claim another's event. Polar
+  drops a repeated event, and a retry with the same key that reaches the same server within two
+  minutes gets the first answer back instead of counting toward the meter's hard cap again.
 - The billing POST routes act for the signed-in caller from its session cookie, so a request a
   browser sends from another origin is refused with `403`: a page on another site cannot report
   usage, start a checkout or open the portal for your visitor. Calls with no `Origin` (your own
   server, a script) are unaffected. If your frontend runs on another origin, list it in
   `allowedOrigins`, using the same syntax as `serverActions.allowedOrigins`.
+- When `resolveOwner` returns no owner, the routes that act for the owner, such as `status`,
+  `report-usage`, `checkout` and `portal`, answer `401` with `{ error }`. `products` needs no
+  owner, and `current-charges` returns an empty `free` summary.
 - Test checkout return URLs, portal return URLs, webhook signatures, and entitlement checks.

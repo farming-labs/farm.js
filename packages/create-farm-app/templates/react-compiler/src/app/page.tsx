@@ -11,7 +11,7 @@ export default function HomePage() {
         <div className="hero-copy">
           <div className="eyebrow-row">
             <span>00</span>
-            <span>FARMJS / React Compiler starter</span>
+            <span>Farm.js / React Compiler starter</span>
           </div>
 
           <h1>
@@ -19,7 +19,7 @@ export default function HomePage() {
           </h1>
 
           <p className="hero-summary">
-            Keep writing ordinary React. FARMJS prepares direct bindings for safe local state
+            Keep writing ordinary React. Farm.js prepares direct bindings for safe local state
             updates and leaves everything else with React.
           </p>
 

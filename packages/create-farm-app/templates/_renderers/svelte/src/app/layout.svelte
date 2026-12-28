@@ -4,7 +4,7 @@
   import "./svelte.css";
 
   export const metadata: Metadata = {
-    title: "FARMJS Svelte App",
+    title: "Farm.js Svelte App",
     description: "Built with Farm.js, the framework for the web and agents",
     icons: {
       icon: [{ url: "/favicon.svg", type: "image/svg+xml", sizes: "any" }],

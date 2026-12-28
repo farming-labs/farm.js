@@ -1189,6 +1189,7 @@ function toCurrentChargeLine(input: {
   };
 }
 
+/** Resolves the signed-in billing owner, or answers 401 when there is none. */
 async function requireOwner(
   ctx: FarmIntegrationHandlerContext,
   billing: AutumnBillingOptions,
@@ -1198,7 +1199,10 @@ async function requireOwner(
   const owner = await billing.resolveOwner(ctx);
 
   if (!owner) {
-    throw new Error("Autumn billing owner could not be resolved for this request.");
+    return Response.json(
+      { error: "You need to sign in before using Autumn billing." },
+      { status: 401 },
+    );
   }
 
   const externalCustomerId = await getOwnerExternalCustomerId(owner, billing, tools);
@@ -1511,6 +1515,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1556,6 +1561,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1664,6 +1670,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const expandedCustomer = await sdk.customers.getOrCreate({
             customerId: resolved.externalCustomerId,
             name: resolved.owner.name,
@@ -1709,6 +1716,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1732,6 +1740,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1753,6 +1762,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1805,6 +1815,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1925,6 +1936,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
 
           // A retried report with the same key replays the original result
           // instead of applying the usage a second time.
@@ -2114,6 +2126,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
               ? body.amount
               : 1;
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.customer, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -2158,6 +2171,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const successPath = resolveAppPath(body.successPath, "Autumn checkout successPath");
           const successUrl = successPath
             ? toAbsoluteUrl(successPath, ctx.request, appBaseUrl).toString()
@@ -2200,6 +2214,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           if (rejected) return rejected;
           const body = (await request.json().catch(() => ({}))) as AutumnPortalInput;
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const returnPath = resolveAppPath(body.returnTo, "Autumn portal returnTo");
           const returnUrl = returnPath
             ? toAbsoluteUrl(returnPath, ctx.request, appBaseUrl).toString()

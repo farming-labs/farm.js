@@ -11,8 +11,14 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
+import { farmCloudflareModulesPlugin } from "./cloudflare-modules";
 import { farmDevDeletedEntriesPlugin } from "./dev-module";
+import { warnFarmBundledServerEnv } from "./build/bundled-env";
+import { farmConfigDirnamePlugin } from "./build/source-location";
 import { loadTailwindVitePlugin } from "./build/tailwind";
+import { createBundledEnv, resolveEnv, setEnv } from "./env";
+import { getFarmConfigSourceFiles } from "./layers";
+import { resolveFarmVercelSkewProtection } from "./nitro/vercel-skew-protection";
 import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
 import type { FarmPlugin } from "./plugin";
@@ -20,7 +26,8 @@ import { normalizeFarmUserPlugins } from "./plugin-config";
 import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
-import { resolveConfig, resolveDeployOutputPath } from "./config";
+import { resolveConfig, resolveDeployOutputPath, resolveFarmViteOption } from "./config";
+import { createFarmThemeCssPlugin } from "./theme/vite";
 import { logger } from "./utils";
 import {
   describeFarmRscIgnoredRouteFile,
@@ -121,7 +128,9 @@ const FARM_RSC_CONFIG_KEYS = [
 
 /** Read by the RSC pipeline's own config hook, which `defineConfig` does not copy. */
 const FARM_RSC_PASSTHROUGH_KEYS = [
+  "distDir",
   "i18n",
+  "theme",
   "cache",
   "redirects",
   "rewrites",
@@ -213,19 +222,25 @@ export async function createFarmRscViteConfig(
 
   // The app's plugins (a layer's come first) get their `configure` hooks, as in Farm's other
   // pipelines, so what those add, such as Vite plugins or client settings, reaches this one too.
-  const layered = await resolveFarmRscCheckConfig(
-    userConfig,
-    root,
-    options.command === "build" ? "production" : "development",
-  );
+  const mode = options.command === "build" ? "production" : "development";
+  const layered = await resolveFarmRscCheckConfig(userConfig, root, mode);
   const config = await configureFarmRscPlugins(
     {
       ...userConfig,
-      vite: typeof userConfig.vite === "function" ? userConfig.vite({}) : userConfig.vite,
+      vite:
+        typeof userConfig.vite === "function"
+          ? await resolveFarmViteOption(userConfig.vite, {
+              command: options.command,
+              mode,
+              isSsrBuild: false,
+              isPreview: false,
+            })
+          : userConfig.vite,
       // Silent: every RSC dev server and build also runs resolveConfig, which warns about a Vite
       // plugin in `plugins`. Invalid entries still throw here.
       plugins: normalizeFarmUserPlugins(layered?.plugins, { warn() {} }),
       publicRuntimeConfig: layered?.publicRuntimeConfig ?? {},
+      env: layered?.env,
     },
     options.command,
   );
@@ -234,6 +249,10 @@ export async function createFarmRscViteConfig(
     throw new Error(`[Farm.js] ${formatFarmRscBlockingMessage(blockingKeys)}`);
   }
   warnFarmRscIgnoredRouteFiles(root, config);
+  // An invalid value stops `farm dev` and `farm build` here, as in Farm's other pipelines.
+  const env = resolveEnv(config.env);
+  setEnv(env);
+  if (options.command === "build") warnFarmBundledServerEnv(env);
 
   const { plugins: vitePlugins = [], ...viteOptions } = (config.vite ?? {}) as Record<string, any>;
   const rscConfig: Record<string, unknown> = {};
@@ -276,6 +295,10 @@ export async function createFarmRscViteConfig(
     options.command === "build"
       ? await resolveFarmRscServerPlugins(userConfig, config, root)
       : undefined;
+  const nitroOptions =
+    options.command === "build"
+      ? resolveFarmVercelSkewProtection(options.preset, config.deploy?.vercel?.skewProtection)
+      : undefined;
   const farmConfig = pluginRsc.defineConfig({
     ...rscConfig,
     ...(mobileClient ? { mobileClient } : {}),
@@ -298,6 +321,15 @@ export async function createFarmRscViteConfig(
             ),
           ]
         : []),
+      // The `dark:` variant that follows the theme, before Tailwind compiles the stylesheet.
+      ...(config.theme
+        ? [
+            createFarmThemeCssPlugin(
+              config.theme,
+              typeof config.basePath === "string" ? config.basePath : undefined,
+            ),
+          ]
+        : []),
       ...(tailwind ? [tailwind] : []),
       // Before the RSC plugin reads an app module. Only this pipeline has it: plugin-rsc runs every
       // package that depends on React through Vite, so the deep module is the one the barrel would
@@ -307,6 +339,7 @@ export async function createFarmRscViteConfig(
         root,
         packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
       }),
+      farmConfigDirnamePlugin(getFarmConfigSourceFiles(root, layered?.layers)),
       ...vitePlugins,
       viteRsc.default({ serverHandler: false, entries: FARM_RSC_ENTRIES }),
       ...(typeof createReactPlugin === "function" ? [createReactPlugin()] : []),
@@ -315,20 +348,32 @@ export async function createFarmRscViteConfig(
         config: {
           preset: options.preset,
           outputDir: options.outputDir && resolveDeployOutputPath(root, options.outputDir),
+          ...(nitroOptions ? { nitro: nitroOptions } : {}),
         },
       }),
       // Farm.js imports API routes and middleware itself here too, so deleting one reloads nothing.
-      ...(options.command === "serve" ? [farmDevDeletedEntriesPlugin()] : []),
+      ...(options.command === "serve"
+        ? [farmDevDeletedEntriesPlugin(), farmCloudflareModulesPlugin("node", { devRoot: root })]
+        : []),
     ],
   });
   for (const key of FARM_RSC_PASSTHROUGH_KEYS) {
     if (config[key] !== undefined) farmConfig[key] = config[key];
   }
 
+  // What getEnv() and publicEnv read. Only the server's bundles get the server values. In
+  // development those run in this process, where setEnv() above has set them.
+  const serverEnv = { define: { __FARM_ENV__: JSON.stringify(createBundledEnv(env)) } };
+  const envConfig: InlineConfig = {
+    define: { __FARM_PUBLIC_ENV__: JSON.stringify(env.public) },
+    ...(options.command === "build" ? { environments: { rsc: serverEnv, ssr: serverEnv } } : {}),
+  };
+
   const { mergeConfig } = await import("vite");
   return {
-    ...mergeConfig(farmConfig, viteOptions),
+    ...mergeConfig(mergeConfig(farmConfig, viteOptions), envConfig),
     root,
+    ...(config.publicDir ? { publicDir: config.publicDir } : {}),
     // The Farm config is the app's config; a stray vite.config must not add a second pipeline.
     configFile: false,
     mode: options.command === "build" ? "production" : "development",

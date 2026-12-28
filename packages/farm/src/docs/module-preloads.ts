@@ -27,6 +27,7 @@ interface ClientBundleChunk {
   name?: string;
   isEntry?: boolean;
   facadeModuleId?: string | null;
+  moduleIds?: string[];
   imports?: string[];
 }
 
@@ -58,14 +59,25 @@ export function collectFarmDocsModulePreloads(
     return into;
   };
 
-  const runtimeChunks = options.runtimeModuleIds
-    .map((id) => byModule.get(normalizeModuleId(id)))
-    .filter((chunk): chunk is ClientBundleChunk => Boolean(chunk));
   const entry = chunks.find((chunk) => chunk.isEntry && chunk.name === options.entryName);
-  if (!entry || runtimeChunks.length === 0) return null;
+  const [ui, ...optional] = options.runtimeModuleIds.map(normalizeModuleId);
+  if (!entry || !ui) return null;
+
+  // Rolldown can put the adapter in a shared chunk without a facade. Only the UI
+  // loads on every docs page, so keep the fallback out of config and page lookup.
+  const adapter =
+    byModule.get(ui) ??
+    chunks.find(
+      (chunk) => !chunk.isEntry && chunk.moduleIds?.some((id) => normalizeModuleId(id) === ui),
+    );
+  if (!adapter) return null;
 
   const runtime = withStaticImports(entry.fileName, new Set());
-  for (const chunk of runtimeChunks) withStaticImports(chunk.fileName, runtime);
+  withStaticImports(adapter.fileName, runtime);
+  for (const id of optional) {
+    const chunk = byModule.get(id);
+    if (chunk) withStaticImports(chunk.fileName, runtime);
+  }
 
   const files: string[] = [];
   const indexOf = new Map<string, number>();
@@ -101,6 +113,7 @@ export function createFarmDocsModulePreloadPlugin(options: {
   buildDir: string;
   importer: string;
   entryName: string;
+  /** The adapter UI first, followed by the optional config module. */
   modules: readonly string[];
 }) {
   let runtimeModuleIds: string[] = [];
@@ -114,7 +127,7 @@ export function createFarmDocsModulePreloadPlugin(options: {
       const resolved = await Promise.all(
         options.modules.map((specifier) => this.resolve(specifier, options.importer)),
       );
-      runtimeModuleIds = resolved.filter((value) => value !== null).map((value) => value!.id);
+      runtimeModuleIds = resolved[0] ? resolved.flatMap((value) => (value ? [value.id] : [])) : [];
     },
     async generateBundle(_output: unknown, bundle: Record<string, { type: string }>) {
       const manifest = collectFarmDocsModulePreloads(bundle, {

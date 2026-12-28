@@ -50,13 +50,20 @@ const PAGES_APP: Fixture = {
   "farm.config.ts": `export default {
   images: { provider: "none" },
   telemetry: false,
-  redirects: () => [{ source: "/old/:path*", destination: "/new/:path*" }],
+  redirects: () => [
+    { source: "/old/:path*.mdx", destination: "/new/:path*.md", permanent: true },
+    { source: "/old/:path*", destination: "/new/:path*" },
+  ],
   rewrites: () => [
+    { source: "/raw/:path*.json", destination: "/api/echo?q=:path*" },
     { source: "/dash", destination: "/admin" },
     { source: "/rw/:path*", destination: "/api/echo" },
     { source: "/rw-api", destination: "/api/echo" },
   ],
-  headers: () => [{ source: "/:path*", headers: [{ key: "x-config", value: "on" }] }],
+  headers: () => [
+    { source: "/old/:path*.mdx", headers: [{ key: "x-format", value: "mdx" }] },
+    { source: "/:path*", headers: [{ key: "x-config", value: "on" }] },
+  ],
 };`,
   "src/app/middleware.ts": MIDDLEWARE,
   "src/app/layout.tsx": `export default function Layout({ children }) { return <main>{children}</main>; }`,
@@ -201,6 +208,15 @@ async function get(origin: string, pathname: string, init?: RequestInit) {
 // Redirects, then rewrites (re-entering routing for the destination), then middleware, then the
 // route. headers() apply to whatever answers, matched on the requested path.
 const expectPagesApp: Run = async (origin) => {
+  const article = await get(origin, "/old/guide/a%2Fb.mdx?q=1");
+  expect(article.response.status).toBe(308);
+  expect(article.response.headers.get("location")).toBe("/new/guide/a%2Fb.md?q=1");
+  expect(article.response.headers.get("x-format")).toBe("mdx");
+
+  const data = await get(origin, "/raw/guide/chapter.json");
+  expect(data.response.status).toBe(200);
+  expect(JSON.parse(data.body)).toEqual({ path: "/api/echo", q: "guide/chapter" });
+
   // A rewrite into a guarded section runs the destination's middleware.
   const guarded = await get(origin, "/dash");
   expect(guarded.response.status, "/dash").toBe(401);
@@ -226,6 +242,7 @@ const expectPagesApp: Run = async (origin) => {
   const redirected = await get(origin, "/old/blocked?q=3");
   expect(redirected.response.status, "/old/blocked").toBe(307);
   expect(redirected.response.headers.get("location")).toBe("/new/blocked?q=3");
+  expect(redirected.response.headers.get("x-format")).toBeNull();
   expect(redirected.response.headers.get("x-config")).toBe("on");
   expect(redirected.response.headers.get("x-mw-path")).toBeNull();
   expect(redirected.body).toBe("Redirecting to /new/blocked?q=3");

@@ -113,13 +113,15 @@ The `farm` binary records each actionable command path, including nested command
 or `list-templates`, and a completed scaffold also records `project_created`. Help, version, and the
 `farm telemetry` privacy-control commands do not emit events.
 
-Every CLI event also has a random event ID for deduplication and the random local installation ID.
-The server immediately converts the installation ID into an HMAC hash using a server-only salt;
-the raw ID is not stored. Production-site check-ins have neither identifier and are upserted by the
-detected origin. A telemetry-enabled production server also answers
-`/.well-known/farm-telemetry` with the same framework metadata so the ingestion service can attest
-the claimed origin before storage. Receipt time is assigned by the server instead of trusting a
-client timestamp.
+Besides the fields in the table above:
+
+- **CLI events** also have a random event ID for deduplication and the random local installation
+  ID. The server immediately converts the installation ID into an HMAC hash using a server-only
+  salt; the raw ID is not stored.
+- **Production-site check-ins** have neither identifier and are upserted by the detected origin.
+  A telemetry-enabled production server also answers `/.well-known/farm-telemetry` with the same
+  framework metadata so the ingestion service can attest the claimed origin before storage.
+- **Receipt time** is assigned by the server instead of trusting a client timestamp.
 
 Farm.js does **not** collect or store:
 
@@ -135,12 +137,20 @@ remains alive. Telemetry can never make a Farm.js command fail, and there is no 
 
 ## Endpoint, validation, and retention
 
-CLI events are posted to `https://farmjs.dev/api/telemetry/v1/events`; production-site check-ins are
-posted to `https://farmjs.dev/api/telemetry/v1/sites`. Both endpoints accept a strict, versioned JSON
-schema, reject unknown fields and bodies larger than 8 KiB, and rate-limit traffic. CLI events are
-deduplicated by event ID. Before a production site is upserted, the service fetches its fixed
-well-known endpoint through a private-address-blocking connection, rejects redirects and oversized
-responses, and stores the metadata returned by that origin instead of client-claimed metadata.
+Each kind of telemetry is posted to its own endpoint:
+
+| Data                      | Endpoint                                     |
+| ------------------------- | -------------------------------------------- |
+| CLI events                | `https://farmjs.dev/api/telemetry/v1/events` |
+| Production-site check-ins | `https://farmjs.dev/api/telemetry/v1/sites`  |
+
+Both endpoints accept a strict, versioned JSON schema, reject unknown fields and bodies larger
+than 8 KiB, and rate-limit traffic. CLI events are deduplicated by event ID.
+
+Before a production site is upserted, the service fetches its fixed well-known endpoint through a
+private-address-blocking connection and rejects redirects and oversized responses. It stores the
+metadata returned by that origin instead of client-claimed metadata.
+
 Rows created before origin attestation was introduced remain conservatively labeled as unverified
 and disappear through the normal retention window unless a current deployment attests them.
 

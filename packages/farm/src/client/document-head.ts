@@ -1,4 +1,4 @@
-export const FARM_NAVIGATION_HEAD_SELECTOR = [
+export const FARM_NAVIGATION_HEAD_SELECTOR = /* @__PURE__ */ [
   "meta[name]",
   "meta[property]",
   "meta[http-equiv]",
@@ -7,8 +7,8 @@ export const FARM_NAVIGATION_HEAD_SELECTOR = [
   'link[rel~="author"]',
   'link[rel~="canonical"]',
   'link[rel~="alternate"]',
-  'link[rel~="icon"]',
-  'link[rel~="apple-touch-icon"]',
+  // icon, shortcut icon, apple-touch-icon, and `icons.other` such as mask-icon.
+  'link[rel*="icon"]',
   'link[rel~="manifest"]',
   'link[rel~="search"]',
   'link[rel~="next"]',

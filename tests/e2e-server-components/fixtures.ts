@@ -1,6 +1,6 @@
 import { test as base } from "@playwright/test";
 
-export { expect, type Page } from "@playwright/test";
+export { expect, type Page, type Request } from "@playwright/test";
 
 // The contract's tests, with a `request` that opens a connection for each request. Playwright's
 // default one reuses idle keep-alive connections without reading the server's `Keep-Alive:

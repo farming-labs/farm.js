@@ -124,6 +124,29 @@ describe("shouldBypassFarmRouterForDottedPath", () => {
     ).toBe(true);
   });
 
+  it("hands a real file to Vite without matching routes, and routes the same path once it is gone", () => {
+    const file = path.join(root, "widget.js");
+    fs.writeFileSync(file, "export {};\n");
+    let routeMatches = 0;
+    const routeManager = {
+      ...createRouteManager({ page: ["/widget.js"] }),
+      matchRoute: () => {
+        routeMatches++;
+        return { route: {} };
+      },
+    };
+    expect(shouldBypassFarmRouterForDottedPath("/widget.js", routeManager, [publicDir, root])).toBe(
+      true,
+    );
+    expect(routeMatches).toBe(0);
+
+    fs.rmSync(file);
+    expect(shouldBypassFarmRouterForDottedPath("/widget.js", routeManager, [publicDir, root])).toBe(
+      false,
+    );
+    expect(routeMatches).toBe(1);
+  });
+
   it("lets a real file shadow a matching metadata route", () => {
     const routeManager = createRouteManager({ metadata: ["/favicon.ico"] });
     expect(

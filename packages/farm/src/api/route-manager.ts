@@ -1,4 +1,4 @@
-import { loadFarmDevModule } from "../dev-module";
+import { compileFarmDevModule, loadFarmDevModule } from "../dev-module";
 import { mergePluginAPIRoutes, type PluginAPIDispatch } from "./plugin-route-runtime";
 import type { FarmPlugin } from "../plugin";
 import * as fs from "fs";
@@ -19,12 +19,11 @@ import { _runWithFarmI18nRequest, type FarmI18nRuntime } from "../i18n/server";
 import {
   API_ROUTE_METHODS,
   createFarmInternalServerErrorResponse,
+  createStaticAPIRouteMatcherAtBasePath,
   getAllowedAPIRouteMethods,
   invokeAPIRouteEndpoint,
   registerAPIRouteShape,
   type APIRouteShapeSource,
-  matchAPIRouteAtBasePath,
-  matchAPIRoute,
   resolveAPIRouteEndpoint,
   type APIRouteMatch,
 } from "./runtime";
@@ -79,9 +78,37 @@ export class APIRouteConflictError extends Error {
 
 export { API_ROUTE_METHODS };
 
+class VersionedAPIRouteMap extends Map<string, APIRoute> {
+  version = 0;
+
+  override set(key: string, value: APIRoute): this {
+    this.version++;
+    return super.set(key, value);
+  }
+
+  override delete(key: string): boolean {
+    const deleted = super.delete(key);
+    if (deleted) this.version++;
+    return deleted;
+  }
+
+  override clear(): void {
+    if (this.size > 0) this.version++;
+    super.clear();
+  }
+}
+
+/** How many route files past the one that runs Vite compiles at once. */
+const COMPILE_AHEAD = 8;
+
 export class APIRouteManager {
   private plugins: readonly FarmPlugin[];
-  private routes: Map<string, APIRoute> = new Map();
+  private routes: VersionedAPIRouteMap = new VersionedAPIRouteMap();
+  private cachedRouteMatcher: {
+    routes: VersionedAPIRouteMap;
+    version: number;
+    match: (pathname: string) => APIRouteMatch<APIRoute> | null;
+  } | null = null;
   private endpointSources: Map<string, Map<string, { appDir: string; filePath: string }>> =
     new Map();
   private routeShapes = new Map<string, APIRouteShapeSource<string>>();
@@ -154,6 +181,7 @@ export class APIRouteManager {
         });
         await next.discoverInto();
         this.routes = next.routes;
+        this.cachedRouteMatcher = null;
         this.endpointSources = next.endpointSources;
         this.routeShapes = next.routeShapes;
       });
@@ -169,14 +197,19 @@ export class APIRouteManager {
         ? withFarmSourceSnapshotOf(this.sourceSnapshot, () => this.findRouteFiles(apiDir))
         : this.findRouteFiles(apiDir);
 
-      for (const filePath of routeFiles) {
+      let next = 1;
+      for (const [index, filePath] of routeFiles.entries()) {
         await this.loadRoute(filePath, appDir);
+        // Routes run one at a time, in order, while Vite compiles the ones that follow.
+        while (this.viteServer && next < routeFiles.length && next <= index + COMPILE_AHEAD) {
+          void compileFarmDevModule(this.viteServer, routeFiles[next++]!);
+        }
       }
 
       await this.loadRootRoutes(appDir);
       await this.loadProgrammaticApiRoutes(appDir);
     }
-    this.routes = new Map(
+    this.routes = new VersionedAPIRouteMap(
       mergePluginAPIRoutes([...this.routes.values()], this.plugins, undefined, {
         bodySizeLimit: this.bodySizeLimit,
         dispatch: this.dispatch,
@@ -465,7 +498,7 @@ export class APIRouteManager {
       const method = request.method.toUpperCase();
 
       // Find matching route
-      const match = matchAPIRouteAtBasePath(this.routes, pathname, this.basePath);
+      const match = this.matchRoute(pathname);
       if (!match) {
         return new Response(JSON.stringify({ error: "Not Found" }), {
           status: 404,
@@ -512,7 +545,30 @@ export class APIRouteManager {
   }
 
   matchRoute(pathname: string): APIRouteMatch<APIRoute> | null {
-    return matchAPIRouteAtBasePath(this.routes, pathname, this.basePath);
+    return this.getRouteMatcher()(pathname);
+  }
+
+  private getRouteMatcher(): (pathname: string) => APIRouteMatch<APIRoute> | null {
+    if (this.routes.size === 0) {
+      return () => null;
+    }
+    if (
+      this.cachedRouteMatcher &&
+      this.cachedRouteMatcher.routes === this.routes &&
+      this.cachedRouteMatcher.version === this.routes.version
+    ) {
+      return this.cachedRouteMatcher.match;
+    }
+    const match = createStaticAPIRouteMatcherAtBasePath(
+      Array.from(this.routes.values()),
+      this.basePath,
+    );
+    this.cachedRouteMatcher = {
+      routes: this.routes,
+      version: this.routes.version,
+      match,
+    };
+    return match;
   }
 
   /**

@@ -27,6 +27,7 @@ describe("federation plugin", () => {
       "existing",
       "farm:federation:server-import-guard",
       "farm:federation:output-boundary",
+      "farm:federation:entry-imports",
       "module-federation-vite",
       "farm:federation:manifest",
     ]);

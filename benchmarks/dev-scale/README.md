@@ -71,3 +71,17 @@ Options: `--mdx` (default 800), `--tsx` (default 200), `--primitives` (default 6
 (default 10), `--out` to also write the JSON report to a file, and `--keep` to leave the generated
 workspace in place for profiling. Set `FARM_DEV_SCALE_CHROMIUM` to a Chromium executable when the
 one `@playwright/test` expects is not installed.
+
+## Route type refresh
+
+Build `@farm.js/core` in both checkouts, then run the following from the checkout under test.
+
+```sh
+node benchmarks/dev-scale/route-types.mjs ../farm-main
+```
+
+The script times declaration generation after adding or removing a page alongside 256 unchanged
+16 KiB helpers and one programmatic route. Each arm has 10 warmups and 80 samples. The control
+runs the baseline twice. The comparison interleaves the baseline and the dev server's reuse path,
+reversing order for both edits. Each sample must match a fresh declaration byte for byte.
+The median and p95 exclude Vite startup, watcher scheduling, and browser updates.

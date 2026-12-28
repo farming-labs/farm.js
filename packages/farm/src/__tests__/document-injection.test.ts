@@ -9,7 +9,10 @@ import {
   ensureFarmDocumentMeta,
   ensureFarmDocumentRoot,
   extractFarmFullDocument,
+  HOISTED_HEAD_ELEMENT,
+  markFarmDocumentLayouts,
 } from "../server/full-document";
+import { getFarmLayoutKey } from "../navigation/segment-navigation";
 
 const universalBuildSource = fs.readFileSync(
   path.join(process.cwd(), "src", "nitro", "universal-build.ts"),
@@ -22,7 +25,7 @@ const universalBuildSource = fs.readFileSync(
 // composer, then the buffered response's footer injection.
 function extractEmittedFullDocumentInjection(): string {
   const composeStart = universalBuildSource.indexOf(
-    "const composeFarmFullDocument = function(markup) {",
+    "const composeFarmFullDocument = function(markup, listed) {",
   );
   const composeEnd = universalBuildSource.indexOf("\n        };\n", composeStart);
   const injectStart = universalBuildSource.indexOf(
@@ -100,7 +103,7 @@ function createInjector(
     "hasFavicon",
     // Set before the composer runs, as the handler does once the whole page has rendered.
     // A document request, not a client navigation's, for a page that hydrates no root.
-    `let fullHtml;\nlet farmBootsClient = ${bootsClient};\nconst farmNavigationRequest = false;\nconst farmHydratesRoot = false;\nconst routePathname = "/";\nconst farmRouteClientModules = route.clientModule;\n` +
+    `let fullHtml;\nlet farmBootsClient = ${bootsClient};\nconst farmNavigationRequest = false;\nconst farmHydratesRoot = false;\nconst farmDeferRenderer = false;\nconst farmDocumentLayouts = "";\nconst routePathname = "/";\nconst farmRouteClientModules = route.clientModule;\n` +
       // Props without defer() values: prepared as they are, with no snapshot to write.
       "const farmDeferredData = { data: { page: clientPageProps, slots: routeSlotPayload }, records: [] };\n" +
       'const renderFarmDeferredDataScript = () => "";\n' +
@@ -345,5 +348,39 @@ describe("generated full-document injection", () => {
     expect(fullHtml.match(/<meta\b[^>]*charset/gi)).toHaveLength(1);
     expect(fullHtml.match(/name="viewport"/g)).toHaveLength(1);
     expect(fullHtml).toContain('content="width=500"');
+  });
+});
+
+describe("the layouts a document names", () => {
+  const start = universalBuildSource.indexOf("function peelFarmDocumentPrefix(");
+  const end = universalBuildSource.indexOf("\nfunction restoreFarmHoistedHead(", start);
+  const nameFarmDocumentLayouts = new Function(
+    `${universalBuildSource
+      .slice(start, end)
+      .replace("${HOISTED_HEAD_ELEMENT.source}", HOISTED_HEAD_ELEMENT.source)
+      .replace(/\\([\\`$])/g, "$1")}\nreturn nameFarmDocumentLayouts;`,
+  )() as (markup: string, keyOf: typeof getFarmLayoutKey, params: object) => string;
+  const documentIn = (...patterns: string[]) =>
+    patterns
+      .map(
+        (pattern) =>
+          `<div data-farm-layout-boundary="true" data-farm-layout-pattern="${pattern}" style="display:contents">`,
+      )
+      .join("") + '<html lang="en"><body>page</body></html>';
+
+  it("leaves out the root layout, which wraps every page", () => {
+    expect(nameFarmDocumentLayouts(documentIn("/"), getFarmLayoutKey, {})).toBe("");
+    expect(nameFarmDocumentLayouts(documentIn("/", "/(site)"), getFarmLayoutKey, {})).toBe(
+      ` data-farm-document-layouts='["/","/(site)"]'`,
+    );
+  });
+
+  it("puts the params in, as development does, and a param cannot end the attribute", () => {
+    const params = { lang: `x' onload='alert(1)"&<` };
+    const name = nameFarmDocumentLayouts(documentIn("/[lang]"), getFarmLayoutKey, params);
+    expect(name).toBe(
+      ` data-farm-document-layouts='["/x&#39;%20onload%3D&#39;alert(1)%22%26%3C"]'`,
+    );
+    expect(markFarmDocumentLayouts(documentIn("/[lang]"), params)).toContain(`<html${name} lang=`);
   });
 });

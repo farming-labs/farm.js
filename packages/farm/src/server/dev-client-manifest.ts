@@ -1,5 +1,5 @@
 import type { FarmClientRouteManifest } from "../routing/route-manager";
-import { getRouteGroupScope, stripRouteGroups } from "../routing/route-groups";
+import { getFarmClientLayoutScope } from "../routing/route-groups";
 
 /**
  * The development module that serves the whole client route manifest. A document inlines only
@@ -71,11 +71,10 @@ export function createFarmDevClientManifest(
 
   for (const layout of manifest.layouts) {
     if (layoutPatterns && !layoutPatterns.has(layout.pattern)) continue;
-    const groupScope = getRouteGroupScope(layout.pattern);
     clientManifest.layouts[layout.pattern] = {
       modulePath: layout.modulePath,
       pattern: layout.pattern,
-      ...(groupScope ? { urlPattern: stripRouteGroups(layout.pattern), groupScope } : {}),
+      ...getFarmClientLayoutScope(layout.pattern),
       shouldHydrate: layout.shouldHydrate,
       islandStrategy: layout.islandStrategy,
       // Islands mode: rebuilt from its server tree, so its module is never preloaded.
@@ -91,4 +90,64 @@ export function createFarmDevClientManifest(
   }
 
   return clientManifest;
+}
+
+/**
+ * Send each pattern and module path once in the full dev module. Expand the rows before
+ * either export is read so the router sees the same entries as it does in the HTML.
+ */
+export function generateFarmDevClientManifestModule(
+  manifest: FarmClientRouteManifest,
+  options: { sharedAssets: FarmDevSharedAsset[] },
+): string {
+  // With short route names, the decoder can outweigh the savings after compression.
+  if (manifest.routes.length < 64) {
+    return manifestModule(createFarmDevClientManifest(manifest, options));
+  }
+
+  const base = createFarmDevClientManifest({ ...manifest, routes: [] }, options);
+  const routes = manifest.routes.map((route) => [
+    route.pattern,
+    route.modulePath,
+    // Only a literal segment with all three flags present can round-trip as a string.
+    route.segments.map((part) =>
+      part.isDynamic === false && part.isCatchAll === false && part.isOptional === false
+        ? part.segment
+        : part,
+    ),
+    route.isClientComponent,
+    route.shouldHydrate,
+    route.islandStrategy,
+    route.renderPlan,
+    route.directory,
+    route.search,
+  ]);
+
+  return manifestModule(
+    { ...base, routes },
+    `const routes = {};
+for (const [pattern, modulePath, segments, isClientComponent, shouldHydrate, islandStrategy, renderPlan, directory, search] of manifest.routes) {
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    if (typeof segment === "string") {
+      segments[i] = { segment, isDynamic: false, isCatchAll: false, isOptional: false };
+    }
+  }
+  routes[pattern] = {
+    modulePath, pattern, ...(directory ? { directory } : {}), segments,
+    ...(search ? { search } : {}), isClientComponent, shouldHydrate, islandStrategy,
+    renderPlan, preloads: [modulePath], assets: []
+  };
+}
+manifest.routes = routes;
+`,
+  );
+}
+
+function manifestModule(data: unknown, unpack = ""): string {
+  // JSON.parse keeps route data out of the generated code and parses large tables in one pass.
+  return `const manifest = JSON.parse(${JSON.stringify(JSON.stringify(data))});
+${unpack}export const getManifest = () => manifest;
+export { manifest };
+`;
 }

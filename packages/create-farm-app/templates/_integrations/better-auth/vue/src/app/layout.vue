@@ -3,8 +3,8 @@ import type { Metadata } from "@farm.js/core";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FARMJS Vue Better Auth Starter",
-  description: "Better Auth with FARMJS and Vue",
+  title: "Farm.js Vue Better Auth Starter",
+  description: "Better Auth with Farm.js and Vue",
   icons: {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml", sizes: "any" }],
   },

@@ -28,7 +28,7 @@ export default function HomePage() {
         <div class="hero-copy">
           <div class="eyebrow-row">
             <span>00</span>
-            <span>FARMJS / Solid starter</span>
+            <span>Farm.js / Solid starter</span>
           </div>
 
           <h1>

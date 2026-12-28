@@ -219,22 +219,30 @@ async function invokeAPIRouteEndpointInContext(
 
   const headers = Object.fromEntries(request.headers.entries());
 
-  const queryValidation = await validateInput(types.query, query, "Invalid query parameters");
+  const queryValidation = types.query
+    ? await validateInput(types.query, query, "Invalid query parameters")
+    : query;
   if (queryValidation instanceof Response) {
     return queryValidation;
   }
 
-  const bodyValidation = await validateInput(types.body, body, "Invalid request body");
+  const bodyValidation = types.body
+    ? await validateInput(types.body, body, "Invalid request body")
+    : body;
   if (bodyValidation instanceof Response) {
     return bodyValidation;
   }
 
-  const headersValidation = await validateInput(types.headers, headers, "Invalid request headers");
+  const headersValidation = types.headers
+    ? await validateInput(types.headers, headers, "Invalid request headers")
+    : headers;
   if (headersValidation instanceof Response) {
     return headersValidation;
   }
 
-  const paramsValidation = await validateInput(types.params, params, "Invalid route parameters");
+  const paramsValidation = types.params
+    ? await validateInput(types.params, params, "Invalid route parameters")
+    : params;
   if (paramsValidation instanceof Response) return paramsValidation;
 
   const handlerContext = {
@@ -516,7 +524,6 @@ async function validateInput(
   value: unknown,
   error: string,
 ): Promise<unknown | Response> {
-  if (!schema) return value;
   try {
     return await parseRouteSchema(schema, value);
   } catch (validationError) {

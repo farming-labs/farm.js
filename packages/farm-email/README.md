@@ -57,6 +57,8 @@ What SMTP doesn't do:
 - No schedule route. `idempotencyKey`, `scheduledAt`, `tags`, and `topicId` are refused with `400`.
 - Attachments are inline base64 `content` only; the integration never reads a file path or fetches
   a URL.
+- One address string never names several recipients. A comma-separated list or a group in `to`,
+  `cc`, `bcc`, or `replyTo` is refused with `400`; pass an array.
 - Mail to a remote server always uses TLS. Only loopback hosts such as a local Mailpit may skip it.
 - Delivery webhooks stay with your provider.
 - It needs a runtime with TCP sockets. It is tested on Node.
@@ -103,6 +105,7 @@ The send, schedule, and preview routes spend the app's Resend credits and send f
 domain, so they refuse anonymous callers.
 
 - Pass `authorize(request, { route })`. Return `true` to allow, `false` for `401`, or a `Response`.
+  The request is a copy, so `authorize` can read its body, for example to check `to`.
 - Without `authorize`, the routes answer `401` unless `allowUnauthenticated: true` is set, which is
   only for apps that already gate the base path in middleware.
 - Requests from other origins get `403` unless listed in `allowedOrigins`.
@@ -134,7 +137,8 @@ await apiClient.email.schedule({
 ```
 
 `when` accepts a `Date`, a number of seconds from now, an `emailSchedule` delay or preset, or a
-string, which is passed to Resend as is.
+string, which is passed to Resend as is. The send route always sends now and refuses `scheduledAt`
+with `400`, so `authorize` can gate scheduling by `route`.
 
 ## Routes
 
@@ -149,6 +153,9 @@ string, which is passed to Resend as is.
 `basePath` moves them all. The webhook route mounts only when `webhooks` is set, with its secret
 defaulting to `RESEND_WEBHOOK_SECRET`. A failed verification gets `400`, and `onError` can return a
 response of its own.
+
+When Resend refuses a send or schedule, the route answers with Resend's status and message. When
+Resend can't be reached or answers without an email id, it answers `502`.
 
 ## Entry points
 

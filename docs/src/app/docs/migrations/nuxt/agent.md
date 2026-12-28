@@ -64,9 +64,9 @@ and a record of the Nuxt app's behavior before you change it: list every page UR
   when it loads `farm.config.ts`.
 - Vue routes are server-rendered HTML with no client JavaScript unless the route module exports
   `hydrate = true`. Vue hydrates at the route boundary: a hydrated page hydrates its whole route.
-- Farm.js has no Vue `Link` component and does not intercept plain `<a>` clicks. `<a href>` performs a
-  full document navigation. SPA navigation in Vue is `useRouter().push()` from
-  `@farm.js/vue/bindings`.
+- Farm.js does not intercept plain `<a>` clicks: `<a href>` performs a full document navigation.
+  SPA navigation in Vue is `Link` or `useRouter().push()` from `@farm.js/vue/bindings`, in
+  hydrated routes.
 - Install Vue plugins (Pinia, vue-i18n, UI libraries) with an app setup module: `vue({ app:
 "./src/vue-app.ts" })` in `farm.config.ts`, where the module default-exports `defineVueApp((app,
 { ssr }) => { app.use(...) })` from `@farm.js/vue`. Farm.js calls it for every Vue app: once per
@@ -224,7 +224,7 @@ grep -rn --include='*.vue' --include='*.ts' -e "#app" -e "#imports" -e "#compone
 | `[Vue warn]: Failed to resolve component: ProductCard`                  | Auto-imported component                                               | Import the SFC explicitly in `<script setup>`.                                             |
 | Unknown attribute such as `path="/..."` on the root element             | Missing `defineOptions({ inheritAttrs: false })`                      | Add it to every page and layout.                                                           |
 | Buttons do nothing in the browser                                       | Route does not export `hydrate = true`                                | Add `export const hydrate = true` in a normal `<script lang="ts">` block.                  |
-| Full page reload on every link                                          | Plain `<a href>`; Farm.js has no Vue link interception                | Use the `AppLink` component from the Navigation section in hydrated routes.                |
+| Full page reload on every link                                          | Plain `<a href>`; Farm.js does not intercept plain anchors            | Use `Link` from `@farm.js/vue/bindings` in hydrated routes.                                |
 | `Cannot find module '@/...'` or `~/...`                                 | Alias points at the old `app/` layout                                 | Move files under `src/` and rewrite to `@/`; update tsconfig `paths`.                      |
 | `pnpm start` serves old content or `Cannot find module .output/...`     | Start script still points at Nuxt output                              | Use `node .farm/.output/server/index.mjs`.                                                 |
 | `pnpm install` fails with `nuxt: command not found`                     | `postinstall: nuxt prepare` left in `package.json`                    | Remove the script.                                                                         |
@@ -343,46 +343,39 @@ because a browser async `setup` needs a `<Suspense>` boundary that Farm.js's Vue
 
 Canonical docs: [/docs/renderers/vue](/docs/renderers/vue), [/docs/routing](/docs/routing).
 
-| Nuxt API                              | Farm.js Vue equivalent                                                                        | Status      |
-| ------------------------------------- | --------------------------------------------------------------------------------------------- | ----------- |
-| `<NuxtLink to>`                       | `<a href>` (document navigation) or `AppLink` below (SPA, hydrated routes)                    | `different` |
-| `<NuxtLink prefetch>`                 | `router.prefetch(href)` from `useRouter()`                                                    | `different` |
-| `navigateTo(url)` in a component      | `useRouter().push(url)` / `.replace(url)` from `@farm.js/vue/bindings`                        | `rename`    |
-| `navigateTo(url, { external: true })` | `window.location.assign(url)`                                                                 | `different` |
-| `navigateTo` in route middleware      | `context.redirect(url)` or `redirect(url)` from `@farm.js/core/navigation` in `middleware.ts` | `different` |
-| `useRouter().back()/forward()`        | `useRouter().back()/forward()`                                                                | `same`      |
-| `useRoute().params`                   | page prop `params`; in the browser `useRouter({ routes: ["/posts/[id]"] }).params.value`      | `different` |
-| `useRoute().query`                    | page prop `searchParams` (Promise); in the browser `useRouter().searchParams.value`           | `different` |
-| `useRoute().path`                     | page prop `path`; in the browser `useRouter().pathname.value`                                 | `different` |
-| `refreshNuxtData()` / route reload    | `useRouter().refresh()`                                                                       | `different` |
-| `abortNavigation()`                   | Return a `Response` from `middleware.ts`                                                      | `different` |
+| Nuxt API                              | Farm.js Vue equivalent                                                                         | Status      |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------- |
+| `<NuxtLink to>`                       | `Link` from `@farm.js/vue/bindings` (SPA, hydrated routes) or `<a href>` (document navigation) | `different` |
+| `<NuxtLink prefetch>`                 | `Link`'s `prefetch` prop, or `router.prefetch(href)` from `useRouter()`                        | `different` |
+| `navigateTo(url)` in a component      | `useRouter().push(url)` / `.replace(url)` from `@farm.js/vue/bindings`                         | `rename`    |
+| `navigateTo(url, { external: true })` | `window.location.assign(url)`                                                                  | `different` |
+| `navigateTo` in route middleware      | `context.redirect(url)` or `redirect(url)` from `@farm.js/core/navigation` in `middleware.ts`  | `different` |
+| `useRouter().back()/forward()`        | `useRouter().back()/forward()`                                                                 | `same`      |
+| `useRoute().params`                   | page prop `params`; in the browser `useRouter({ routes: ["/posts/[id]"] }).params.value`       | `different` |
+| `useRoute().query`                    | page prop `searchParams` (Promise); in the browser `useRouter().searchParams.value`            | `different` |
+| `useRoute().path`                     | page prop `path`; in the browser `useRouter().pathname.value`                                  | `different` |
+| `refreshNuxtData()` / route reload    | `useRouter().refresh()`                                                                        | `different` |
+| `abortNavigation()`                   | Return a `Response` from `middleware.ts`                                                       | `different` |
 
 `useRouter()` returns refs and computed values. During server rendering it reports pathname `/`
 and empty params, so read URL data from page props on the server. `params` in the browser needs
 the `routes` option. Use it only inside component `setup`.
 
 ```vue
-<!-- src/components/AppLink.vue: use inside routes that export hydrate = true -->
+<!-- inside a route that exports hydrate = true -->
 <script setup lang="ts">
-import { useRouter } from "@farm.js/vue/bindings";
-
-const props = defineProps<{ href: string }>();
-const router = useRouter();
-
-function onClick(event: MouseEvent) {
-  if (event.defaultPrevented || event.button !== 0) return;
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  void router.push(props.href);
-}
+import { Link } from "@farm.js/vue/bindings";
 </script>
 
 <template>
-  <a :href="href" @click="onClick" @pointerenter="router.prefetch(href)"><slot /></a>
+  <Link href="/about" prefetch="intent">About</Link>
 </template>
 ```
 
-In routes that do not hydrate, `AppLink` renders a working `<a href>` (document navigation).
+`Link` takes `href` or a route pattern with `params`, plus `query`, `hash`, `prefetch`,
+`prefetchDelay`, `replace`, `scroll`, `viewTransition`, `locale`, and `trailingSlash`. It applies
+`basePath` and renders an ordinary `<a href>`. See
+[Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
 
 ## Route middleware
 
@@ -502,7 +495,7 @@ with `CLIENT_SERVER_FUNCTION`, and API routes plus `apiClient` remain the path. 
 
 Module-level state in server-imported modules is shared by every request on the server. Only keep
 mutable module state in code that runs in the browser. Client state survives Farm.js SPA navigation
-(`router.push`) but not document navigation (`<a href>` without `AppLink`).
+(`Link` or `router.push`) but not document navigation (a plain `<a href>`).
 
 ## Server routes and mutations
 

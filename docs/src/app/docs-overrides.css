@@ -11,6 +11,17 @@
   --farm-code-bright: #d4d4d4;
   --farm-code-string: #e8e8e8;
   --farm-code-legend: #8f8f8f;
+  /* The Farm.js mark beside FARM.JS: three rows of a square and a bar, fading down. */
+  --farm-docs-mark:
+    linear-gradient(currentColor 0 0) 0 0 / 4px 4px no-repeat,
+    linear-gradient(currentColor 0 0) 6px 0 / 10px 4px no-repeat,
+    linear-gradient(color-mix(in srgb, currentColor 64%, transparent) 0 0) 0 6px / 4px 4px no-repeat,
+    linear-gradient(color-mix(in srgb, currentColor 64%, transparent) 0 0) 6px 6px / 10px 4px
+      no-repeat,
+    linear-gradient(color-mix(in srgb, currentColor 34%, transparent) 0 0) 0 12px / 4px 4px
+      no-repeat,
+    linear-gradient(color-mix(in srgb, currentColor 34%, transparent) 0 0) 6px 12px / 6px 4px
+      no-repeat;
 }
 
 /* ---------- reading ---------- */
@@ -911,6 +922,28 @@ html[data-farm-docs-runtime] .farm-docs-announcement a:is(:hover, :focus-visible
   text-decoration-color: #fff;
 }
 
+/* ---------- page grid: sidebar, page, and On this page fill the window at every width ----------
+   The Pixel Border grid (0.2.99) names only the sidebar, header, main, and toc areas, but the newer
+   docs runtime also places the phone-size On this page popover in a toc-popover area, shown below
+   1280px, and sidebar tabs in a tabs area. An item whose area the grid lacks gets implicit tracks
+   after the grid's own, so from 1024 to 1279px the popover took a column as wide as its label at
+   the right edge and a row below the page: the header's border stopped short of the llms.txt cell,
+   the page narrowed to 230px at 1024px, and the popover's button sat alone at the bottom right.
+   Name every area, and hide the popover where the On this page column is shown. */
+@media (min-width: 1024px) {
+  #farm-docs-root #nd-docs-layout.grid:not([data-fd-framework]) {
+    grid-template:
+      "sidebar header header" 44px
+      "sidebar toc-popover toc" auto
+      "sidebar tabs toc" auto
+      "sidebar main toc" 1fr /
+      var(--fd-sidebar-col) minmax(0, 1fr) var(--fd-toc-width) !important;
+  }
+  #farm-docs-root #nd-docs-layout [data-toc-popover] {
+    display: none !important;
+  }
+}
+
 /* ---------- docs header: a real search field and a quiet llms.txt label ---------- */
 
 /* The header row (sticky on desktop, fixed on phones) pins itself to the very top, so move it and
@@ -991,6 +1024,174 @@ html[data-farm-docs-runtime] #nd-subnav {
     order: 2;
     margin-left: auto;
   }
+}
+
+/* ---------- phones and tablets: the header and menu drawers carry the sidebar's brand ----------
+   Below 1024px the sidebar opens as a drawer from the header's menu button. Pixel Border hides the
+   header's Farm.js link and keeps the llms.txt cell's 105px free at the header's end even though
+   the cell only shows from 1024px, so phones and tablets got an empty bar with search stranded
+   short of the edge. The header now shows the sidebar's brand row (mark, FARM.JS, / DOCS) and
+   search sits at the edge. Generated text is given empty alt text so the link keeps its own name. */
+@media (max-width: 1023px) {
+  #farm-docs-root #nd-docs-layout #nd-subnav {
+    padding-right: 0;
+  }
+  #farm-docs-root #nd-docs-layout #nd-subnav > a {
+    order: 2;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0;
+    height: 16px;
+    margin-left: 16px;
+    padding-left: 24px;
+    background: var(--farm-docs-mark);
+    color: var(--color-fd-foreground);
+    font-family: var(--fd-font-mono, ui-monospace, monospace);
+    font-size: 0;
+    font-weight: 500;
+    line-height: 16px;
+    text-transform: uppercase;
+  }
+  #farm-docs-root #nd-docs-layout #nd-subnav > a::before,
+  #farm-docs-root #nd-docs-layout #nd-subnav > a::after {
+    font-size: 12px;
+    letter-spacing: 0.03em;
+  }
+  #farm-docs-root #nd-docs-layout #nd-subnav > a::before {
+    content: "FARM";
+    content: "FARM" / "";
+  }
+  #farm-docs-root #nd-docs-layout #nd-subnav > a::after {
+    content: ".JS";
+    content: ".JS" / "";
+    opacity: 0.52;
+  }
+  #farm-docs-root #nd-docs-layout #nd-subnav > div.flex-1 {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  #farm-docs-root #nd-docs-layout #nd-subnav > div.flex-1::before {
+    content: "/ DOCS";
+    content: "/ DOCS" / "";
+    margin-left: 12px;
+    color: var(--color-fd-foreground);
+    font-family: var(--fd-font-mono, ui-monospace, monospace);
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+
+  /* Without the sidebar the page took the whole window, so a 1000px tablet set 960px lines; keep
+     the desktop page width as its limit. */
+  #farm-docs-root #nd-docs-layout article#nd-page {
+    max-width: var(--fd-content-width);
+    margin-inline: auto;
+  }
+
+  /* The tablet drawer's header pads 58px at the end for its close button, so the version row's
+     end inset grows to keep it on the drawer's rail lines; its header also starts 2px further in
+     than the desktop sidebar's. */
+  #farm-docs-root
+    #nd-docs-layout:has([data-fd-tablet-sidebar-state="open"])
+    aside#nd-sidebar
+    .farm-docs-version {
+    --farm-docs-version-start: 17px;
+    --farm-docs-version-end: 45px;
+  }
+}
+
+/* The phone drawer's top row shows the same brand as the sidebar and closes with Pixel Border's
+   cross. The theme draws that cross on a button labelled "Open Sidebar", but the runtime now
+   labels it "Close Sidebar", so the drawer showed a sidebar-panel icon instead. */
+#farm-docs-root aside#nd-sidebar-mobile > div:first-child > div {
+  gap: 0;
+}
+#farm-docs-root aside#nd-sidebar-mobile > div:first-child > div::before {
+  content: "FARM";
+  content: "FARM" / "";
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding-left: 24px;
+  background: var(--farm-docs-mark);
+  font-weight: 500;
+  line-height: 16px;
+  text-transform: uppercase;
+}
+#farm-docs-root aside#nd-sidebar-mobile > div:first-child > div > div.flex-1 {
+  align-items: center;
+  color: var(--color-fd-foreground);
+  font-family: var(--fd-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+}
+#farm-docs-root aside#nd-sidebar-mobile > div:first-child > div > div.flex-1::before {
+  content: ".JS";
+  content: ".JS" / "";
+  font-weight: 500;
+  opacity: 0.52;
+}
+#farm-docs-root aside#nd-sidebar-mobile > div:first-child > div > div.flex-1::after {
+  content: "/ DOCS";
+  content: "/ DOCS" / "";
+  margin: 0 8px 0 auto;
+}
+#farm-docs-root
+  aside#nd-sidebar-mobile
+  > div:first-child
+  > div
+  > button[aria-controls="nd-sidebar-mobile"] {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+#farm-docs-root
+  aside#nd-sidebar-mobile
+  > div:first-child
+  > div
+  > button[aria-controls="nd-sidebar-mobile"]
+  svg {
+  display: none;
+}
+#farm-docs-root
+  aside#nd-sidebar-mobile
+  > div:first-child
+  > div
+  > button[aria-controls="nd-sidebar-mobile"]::before,
+#farm-docs-root
+  aside#nd-sidebar-mobile
+  > div:first-child
+  > div
+  > button[aria-controls="nd-sidebar-mobile"]::after {
+  position: absolute;
+  width: 18px;
+  height: 1px;
+  background: currentColor;
+  content: "";
+}
+#farm-docs-root
+  aside#nd-sidebar-mobile
+  > div:first-child
+  > div
+  > button[aria-controls="nd-sidebar-mobile"]::before {
+  transform: rotate(45deg);
+}
+#farm-docs-root
+  aside#nd-sidebar-mobile
+  > div:first-child
+  > div
+  > button[aria-controls="nd-sidebar-mobile"]::after {
+  transform: rotate(-45deg);
+}
+/* The runtime hides the drawer's empty footer with Tailwind's empty:hidden, but the theme ships
+   that utility in a cascade layer and this site's unlayered `flex` utility outranks it, so the
+   footer's top border drew a stray line across the bottom of the drawer. */
+#farm-docs-root .empty\:hidden:empty {
+  display: none;
 }
 
 /* ---------- docs version selector: a row under the sidebar logo, a menu of release lines below it ----------

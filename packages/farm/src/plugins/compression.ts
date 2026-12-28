@@ -1,48 +1,47 @@
+import { ENCODINGS, selectEncoding, type SupportedEncoding } from "../accept-encoding";
 import { _withFarmResponseHeaders } from "../owned-response";
-import type { FarmPlugin, FarmPluginContext } from "../plugin";
+import { pauseOnDestroy } from "../pause-on-destroy";
+import type { FarmPlugin, FarmPluginContext, FarmPluginRuntimeAfterEvent } from "../plugin";
 import type { FarmRequest, FarmResponse } from "../types";
-import { pipeline, Readable } from "node:stream";
+import { pipeline, Readable, type Transform } from "node:stream";
 import { promisify } from "node:util";
+import * as zlib from "node:zlib";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
 
-type SupportedEncoding = "br" | "gzip";
+type ZstdCompressFn = (
+  buf: zlib.InputType,
+  options: { params?: Record<number, number>; pledgedSrcSize?: number },
+  callback: (error: Error | null, result: Buffer) => void,
+) => void;
+type CreateZstdCompressFn = (options?: {
+  flush?: number;
+  params?: Record<number, number>;
+}) => Transform;
 
-const Q_VALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
+const zlibRecord = zlib as unknown as {
+  zstdCompress?: ZstdCompressFn;
+  createZstdCompress?: CreateZstdCompressFn;
+};
+const zstdConstants = constants as unknown as Record<string, number | undefined>;
+const nativeZstdSupported =
+  typeof zlibRecord.zstdCompress === "function" &&
+  typeof zlibRecord.createZstdCompress === "function" &&
+  typeof zstdConstants.ZSTD_e_flush === "number" &&
+  typeof zstdConstants.ZSTD_c_compressionLevel === "number";
 
-function parseEncodingQuality(header: string): Map<string, number> {
-  const qualities = new Map<string, number>();
+let zstdSupportOverrideForTests: boolean | undefined;
 
-  for (const item of header.split(",")) {
-    const [rawEncoding, ...parameters] = item.trim().split(";");
-    const encoding = rawEncoding?.trim().toLowerCase();
-    if (!encoding) continue;
-
-    let quality = 1;
-    for (const parameter of parameters) {
-      const [rawName, rawValue] = parameter.split("=", 2);
-      if (rawName?.trim().toLowerCase() !== "q") continue;
-      const value = rawValue?.trim() ?? "";
-      quality = Q_VALUE.test(value) ? Number(value) : 0;
-    }
-
-    qualities.set(encoding, Math.max(qualities.get(encoding) ?? 0, quality));
-  }
-
-  return qualities;
+/** Whether the current Node runtime exposes built-in zstd compression APIs. */
+export function isZstdCompressionSupported(): boolean {
+  return zstdSupportOverrideForTests ?? nativeZstdSupported;
 }
 
-function selectEncoding(header: string): SupportedEncoding | undefined {
-  if (!header.trim()) return undefined;
-
-  const qualities = parseEncodingQuality(header);
-  const wildcard = qualities.get("*") ?? 0;
-  const quality = (encoding: SupportedEncoding) => qualities.get(encoding) ?? wildcard;
-  const brotli = quality("br");
-  const gzip = quality("gzip");
-
-  if (brotli <= 0 && gzip <= 0) return undefined;
-  return brotli >= gzip ? "br" : "gzip";
+/** @internal Override zstd feature detection in tests. */
+export function _setZstdCompressionSupportedForTests(value: boolean | undefined): void {
+  zstdSupportOverrideForTests = value;
 }
+
+const ENCODINGS_WITHOUT_ZSTD = ENCODINGS.filter((encoding) => encoding !== "zstd");
 
 // Media types worth a compressor pass, listed the way nginx and CDN configs do
 // it: an allowlist. A denylist fails open, so a png, mp4, zip, xlsx or woff2
@@ -131,8 +130,14 @@ function appendVary(headers: Headers, value: string): void {
 }
 
 // Dynamic responses need bounded compression work. Node defaults to quality
-// 11, spending substantially more CPU for a small size gain.
+// 11 for Brotli, spending substantially more CPU for a small size gain; zstd
+// level 3 matches its fast default tier.
 const BROTLI_QUALITY = 5;
+// Node counts the buffer behind Brotli's window as memory held outside the heap: 8 MB per stream at
+// the default of 22 bits, which made a busy server collect its whole heap every few pages. A 1 MB
+// window still reaches back over a large page, whose hydration data repeats its text.
+const BROTLI_STREAM_WINDOW_BITS = 20;
+const ZSTD_LEVEL = 3;
 
 // Below this size the encoder costs more than it saves: a health check or a
 // small JSON answer took twice the CPU when compressed, and came out no smaller.
@@ -142,6 +147,9 @@ const MIN_COMPRESSED_BYTES = 1024;
 // A complete body up to this size is read before choosing how to send it. A
 // larger one, or one that is still open, keeps the streaming path.
 const MAX_SETTLED_BODY_BYTES = 1024 * 1024;
+
+// How long a body without a first chunk may hold back the response headers.
+const FIRST_CHUNK_WAIT_MS = 5;
 
 // A proxied response (`return fetch(upstream)`, an external rewrite) carries the
 // upstream's `Transfer-Encoding`. These answers are re-framed here, and a
@@ -171,9 +179,17 @@ type ShellEncodings = { html: string } & Partial<Record<SupportedEncoding, Promi
 const compressedShells = new WeakMap<StoredShell, ShellEncodings>();
 const brotli = promisify(brotliCompress);
 const gzipBuffer = promisify(gzip);
+const zstdBuffer = nativeZstdSupported ? promisify(zlibRecord.zstdCompress!) : undefined;
 
 function encodeText(text: string | Uint8Array, encoding: SupportedEncoding): Promise<Buffer> {
   const input = typeof text === "string" ? Buffer.from(text) : text;
+  if (encoding === "zstd" && zstdBuffer) {
+    return zstdBuffer(input, {
+      params: { [zstdConstants.ZSTD_c_compressionLevel!]: ZSTD_LEVEL },
+      // Without the size, zstd prepares a window for a body of any length.
+      pledgedSrcSize: input.byteLength,
+    });
+  }
   return encoding === "br"
     ? brotli(input, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } })
     : gzipBuffer(input);
@@ -229,25 +245,43 @@ type SettledBody =
       readonly next: Promise<ReadableStreamReadResult<unknown>> | undefined;
     };
 
-// Reads what the body already holds without waiting on its producer. A string,
-// JSON, or byte body is complete within the current turn of the event loop; a
-// streaming render is still open when the turn ends and goes on unchanged.
+const endOfTurn = () =>
+  new Promise<typeof TURN_ENDED>((resolve) => setImmediate(resolve, TURN_ENDED));
+
+// Reads what the body holds without waiting on its producer. A string, JSON, or
+// byte body is complete within the current turn of the event loop. A React Server
+// Components page starts a turn or two later, or after a 1 ms timer when the
+// server is idle, and is then complete in one turn unless it suspends. So an
+// empty body gets a few milliseconds for its first chunk, which delays nothing a
+// client could render, and a body still open one turn after it streams unchanged.
 async function readSettledBody(body: ReadableStream<unknown>): Promise<SettledBody> {
   const reader = body.getReader();
   const head: unknown[] = [];
   let size = 0;
-  const turn = new Promise<typeof TURN_ENDED>((resolve) => setImmediate(resolve, TURN_ENDED));
+  let firstChunkTimer: ReturnType<typeof setTimeout> | undefined;
+  let end = endOfTurn();
+  let next = reader.read();
 
-  while (size <= MAX_SETTLED_BODY_BYTES) {
-    const next = reader.read();
+  while (true) {
     let result: ReadableStreamReadResult<unknown> | typeof TURN_ENDED;
     try {
-      result = await Promise.race([next, turn]);
+      result = await Promise.race([next, end]);
     } catch {
       // The streaming path reports the source failure on the response body.
+      clearTimeout(firstChunkTimer);
       return { complete: false, head, reader, next };
     }
-    if (result === TURN_ENDED) return { complete: false, head, reader, next };
+    if (result === TURN_ENDED) {
+      if (head.length > 0 || firstChunkTimer) return { complete: false, head, reader, next };
+      end = new Promise((resolve) => {
+        firstChunkTimer = setTimeout(resolve, FIRST_CHUNK_WAIT_MS, TURN_ENDED);
+      });
+      continue;
+    }
+    if (firstChunkTimer && head.length === 0) {
+      clearTimeout(firstChunkTimer);
+      end = endOfTurn();
+    }
     if (result.done) {
       const bytes = new Uint8Array(size);
       let offset = 0;
@@ -265,6 +299,8 @@ async function readSettledBody(body: ReadableStream<unknown>): Promise<SettledBo
     }
     head.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
     size += chunk.byteLength;
+    if (size > MAX_SETTLED_BODY_BYTES) break;
+    next = reader.read();
   }
   return { complete: false, head, reader, next: undefined };
 }
@@ -319,18 +355,22 @@ function compressResponse(
   encoding: SupportedEncoding,
   body: ReadableStream<unknown>,
 ): Response {
-  // Both compressors must flush per chunk. Without an explicit flush mode brotli
-  // buffers until its 4 MB window fills or the source ends, so a streaming SSR,
-  // RSC, or NDJSON response delivers nothing to the client until it completes -
-  // and `selectEncoding` prefers brotli on every tie, so that is the default
-  // path for an ordinary browser.
+  // Flush each chunk so SSR, RSC and NDJSON reach the client before the stream closes.
   const compressor =
-    encoding === "br"
-      ? createBrotliCompress({
-          flush: constants.BROTLI_OPERATION_FLUSH,
-          params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+    encoding === "zstd" && zlibRecord.createZstdCompress
+      ? zlibRecord.createZstdCompress({
+          flush: zstdConstants.ZSTD_e_flush,
+          params: { [zstdConstants.ZSTD_c_compressionLevel!]: ZSTD_LEVEL },
         })
-      : createGzip({ flush: constants.Z_SYNC_FLUSH });
+      : encoding === "br"
+        ? createBrotliCompress({
+            flush: constants.BROTLI_OPERATION_FLUSH,
+            params: {
+              [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY,
+              [constants.BROTLI_PARAM_LGWIN]: BROTLI_STREAM_WINDOW_BITS,
+            },
+          })
+        : createGzip({ flush: constants.Z_SYNC_FLUSH });
   const input = Readable.fromWeb(body as any);
   const output = pipeline(input, compressor, () => {
     // pipeline forwards source failures to the compressed body and destroys
@@ -339,7 +379,7 @@ function compressResponse(
   });
   const headers = compressedHeaders(response, encoding);
 
-  return new Response(Readable.toWeb(output) as ReadableStream<Uint8Array>, {
+  return new Response(Readable.toWeb(pauseOnDestroy(output)) as ReadableStream<Uint8Array>, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -373,7 +413,10 @@ export function compressFarmResponse(
   if (!isCompressionEligible(request, response, bufferedText)) return response;
   if (request.method === "HEAD") return varyIdentityResponse(response);
 
-  const encoding = selectEncoding(request.headers.get("accept-encoding") ?? "");
+  const encoding = selectEncoding(
+    request.headers.get("accept-encoding") ?? "",
+    isZstdCompressionSupported() ? ENCODINGS : ENCODINGS_WITHOUT_ZSTD,
+  );
   if (!encoding) return varyIdentityResponse(response);
   if (bufferedText === undefined) {
     return compressUnbufferedResponse(response, encoding, ResponseClass);
@@ -389,9 +432,12 @@ export function compressFarmResponse(
 }
 
 export function createCompressionPlugin({
+  leavesAsIs,
   beforeRequest: overrideBeforeRequest,
   afterResponse: overrideAfterResponse,
 }: {
+  /** @internal Whether to send this answer as it is, with no `Vary` on an encoding. */
+  leavesAsIs?: (event: FarmPluginRuntimeAfterEvent) => boolean;
   /**
    * Registers the flat `beforeRequest` hook, which only `farm dev` calls; production never runs
    * it. Use `runtime.before` in a plugin of your own for work that must also run in production.
@@ -416,9 +462,9 @@ export function createCompressionPlugin({
     enforce: "post",
 
     runtime: {
-      after({ request, response, isProd }) {
-        if (!isProd) return;
-        return compressFarmResponse(request, response);
+      after(event) {
+        if (!event.isProd || leavesAsIs?.(event)) return;
+        return compressFarmResponse(event.request, event.response);
       },
     },
 

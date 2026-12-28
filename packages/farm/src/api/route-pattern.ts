@@ -72,7 +72,7 @@ export function createStaticAPIRouteMatcher<T extends { path: string }>(routes: 
       const normalizedRoute = exactTable.get(normalizedPathname);
       if (normalizedRoute) return { route: normalizedRoute, params: {} };
     }
-    const segments = getPathSegments(normalizedPathname).map(decodePathSegment);
+    const segments = getRequestPathSegments(normalizedPathname);
     let best: IndexedAPIRoute<T> | undefined;
     let bestMatch: APIRouteMatch<T> | null = null;
     let node: APIRoutePrefix<T> | undefined = root;
@@ -112,7 +112,7 @@ export function matchAPIRoute<T extends { path: string }>(
     }
   }
 
-  const pathnameSegments = getPathSegments(normalizedPathname).map(decodePathSegment);
+  const pathnameSegments = getRequestPathSegments(normalizedPathname);
   let bestMatch: APIRouteMatch<T> | null = null;
   let bestSpecificity: RouteSegmentSpecificity[] | null = null;
   for (const route of routes.values()) {
@@ -202,9 +202,13 @@ function matchRouteEntry(
 }
 
 function getPathSegments(pathname: string): string[] {
-  return normalizePathname(pathname)
-    .split("/")
-    .filter((segment) => segment.length > 0);
+  return pathname.split("/").filter((segment) => segment.length > 0);
+}
+
+function getRequestPathSegments(pathname: string): string[] {
+  const segments = getPathSegments(pathname);
+  // Split before decoding so an escaped slash stays inside its parameter.
+  return pathname.includes("%") ? segments.map(decodePathSegment) : segments;
 }
 
 function normalizePathname(pathname: string): string {
@@ -237,6 +241,7 @@ export function parseDynamicSegment(
 }
 
 function decodePathSegment(segment: string): string {
+  if (!segment.includes("%")) return segment;
   try {
     return decodeURIComponent(segment);
   } catch {

@@ -765,7 +765,7 @@ async function exchangePreviewAccount(
   return account;
 }
 
-function createDefaultPreviewAuthRuntime(): PreviewAuthRuntime {
+export function createDefaultPreviewAuthRuntime(): PreviewAuthRuntime {
   return {
     interactive: !!process.stdin.isTTY && !process.env.CI,
     fetch,

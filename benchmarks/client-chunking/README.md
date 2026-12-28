@@ -49,9 +49,17 @@ node benchmarks/client-chunking/run.mjs --baseline ../farm-main --app-groups --o
 ```
 
 `--baseline-core` and `--baseline-cli` take the two package directories instead of a checkout.
-Without a baseline both builds use this checkout. Other options: `--runs` (default 10),
-`--warmups` (default 2), `--profiles` (default `desktop,mobile`), `--skip-load` (builds and the
-correctness check only), and `--keep` to leave the generated apps in place.
+The CLI loads the `@farm.js/core` it resolves from its own directory, so a baseline CLI must resolve
+the baseline core. Without a baseline both builds use this checkout. Other options: `--runs`
+(default 10), `--warmups` (default 2), `--profiles` (default `desktop,mobile`), `--skip-load`
+(builds and the correctness check only), `--keep` to leave the generated apps in place,
+`--islands` to build every variant in islands mode (`serverComponents: { mode: "islands" }`), and
+`--channel` to run an installed browser through Playwright (`--channel chrome`).
+
+In islands mode the pages and the root layout stay on the server and each client component
+hydrates as an island. A route's static JS is then the entry's static imports, the renderer (React
+DOM and the islands runtime), and the chunks of the client components its page and the root layout
+render.
 
 The script:
 
@@ -82,6 +90,69 @@ average before and after, and the HTTP protocol the pages used.
 
 DOMContentLoaded waits for the client entry and its static imports only. The page's own chunks
 load from a dynamic import, so the hydration time is the measure of a page becoming interactive.
+
+## Results in islands mode (2026-12-19)
+
+macOS 26.2 on an Apple M1 (8 cores), Node 24.21.0, Google Chrome 159 through Playwright
+(`--channel chrome`), on 2026-12-19. Other sessions shared the machine (load average 4 to 5.5).
+Baseline: `main` at 626caa621. `--islands`, 2 warmup rounds and 8 measured rounds per variant,
+profile and route. The raw report is in `results/2026-12-19-macos-m1-islands.json`. `before` copies
+shared chunks under 32 KB into each reader; `after` also merges the modules islands share into one
+chunk per set of routes that load them (RFC 0020), and copies what it leaves.
+
+- In islands mode every island chunk carried its own copy of the modules it shares with the other
+  islands of its route, so a route downloaded the same code several times. Merging stores it once:
+  336 of 337 routes download less JavaScript, median -109.6 KB gzip (293.1 KB to 182.0 KB). The home
+  page, which renders one island beside the header, grows 3.8 KB (2.4%): the same modules, in a
+  merged chunk that compresses slightly worse than its copies.
+- Each route preloads 3 more script files at the median (13 to 16, 16 to 19 at the maximum): the
+  merged chunks. This fixture assigns components to pages at random, so most islands share code
+  with a different set of routes; apps whose islands render together on the same routes (layout
+  islands, a docs page's widgets) merge more.
+- Hydration is 16% to 24% faster: mobile 2,096 ms to 1,589 ms on the heaviest route and 1,873 ms to
+  1,513 ms on the median route, with the A/A server within 40 ms of `before`. DCL and LCP are within
+  the A/A spread.
+- The whole `chunks/` output shrinks from 23.5 MB to 4.2 MB, and the client build is about 0.8 s
+  faster (2.6 s to 1.8 s, three builds each), since it writes far fewer copies.
+
+#### Build output
+
+| Variant | Chunks | Median chunk | Under 2 KB | `chunks/` size (gzip) | Preloads per route (median / p95 / max) | Route static JS gzip (median / p95 / max) |
+| ------- | -----: | -----------: | ---------: | --------------------: | --------------------------------------: | ----------------------------------------: |
+| before  |    138 |     192.9 KB |          5 |      23.5 MB (5.2 MB) |                            13 / 15 / 16 |            293.1 KB / 368.9 KB / 405.0 KB |
+| after   |    142 |      22.8 KB |          9 |       4.2 MB (1.1 MB) |                            16 / 18 / 19 |            182.0 KB / 204.8 KB / 221.5 KB |
+
+#### Page loads
+
+Protocols: http/1.1. Median (p95) in ms; spread is min to max of hydration.
+
+| Profile | Route         | Variant   |       DCL |       LCP |   TBT |    Hydrated | Hydrated min to max | JS requests | JS transfer |
+| ------- | ------------- | --------- | --------: | --------: | ----: | ----------: | ------------------: | ----------: | ----------: |
+| desktop | /docs/s10/p12 | before    | 143 (149) | 116 (129) | 0 (0) |   391 (404) |          386 to 407 |          17 |    367.6 KB |
+| desktop | /docs/s10/p12 | after     | 140 (145) | 120 (139) | 0 (0) |   308 (311) |          306 to 312 |          20 |    210.7 KB |
+| desktop | /docs/s10/p12 | before-aa | 140 (146) | 126 (139) | 0 (0) |   388 (391) |          387 to 392 |          17 |    367.6 KB |
+| desktop | /docs/s5/p11  | before    | 140 (142) | 114 (128) | 0 (0) |   370 (386) |          368 to 392 |          13 |    268.1 KB |
+| desktop | /docs/s5/p11  | after     | 143 (143) | 112 (119) | 0 (0) |   311 (324) |          308 to 329 |          16 |    193.5 KB |
+| desktop | /docs/s5/p11  | before-aa | 141 (143) | 112 (133) | 0 (0) |   370 (371) |          368 to 371 |          13 |    268.1 KB |
+| mobile  | /docs/s10/p12 | before    | 511 (527) | 404 (412) | 0 (0) | 2096 (2142) |        2090 to 2143 |          17 |    367.6 KB |
+| mobile  | /docs/s10/p12 | after     | 519 (527) | 406 (419) | 0 (0) | 1589 (1611) |        1574 to 1618 |          20 |    210.7 KB |
+| mobile  | /docs/s10/p12 | before-aa | 522 (529) | 406 (425) | 0 (0) | 2135 (2142) |        2114 to 2142 |          17 |    367.6 KB |
+| mobile  | /docs/s5/p11  | before    | 514 (528) | 400 (412) | 0 (0) | 1873 (1889) |        1866 to 1894 |          13 |    268.1 KB |
+| mobile  | /docs/s5/p11  | after     | 512 (524) | 396 (400) | 0 (0) | 1513 (1541) |        1492 to 1543 |          16 |    193.5 KB |
+| mobile  | /docs/s5/p11  | before-aa | 512 (520) | 394 (404) | 0 (0) | 1872 (1879) |        1865 to 1880 |          13 |    268.1 KB |
+
+#### The 32 KB copy beside merging
+
+The merge leaves some shared modules to automatic chunking: modules only lazy imports or the
+entry reach, and shared code that would form the same chunk either way. Built without the copy when
+merging applies (same fixture, `--islands`, static analysis only), a route preloads 67 script files
+at the median (85 at p95, 98 at most) instead of 16, and downloads 15.0 KB more gzip at the median
+(197.1 KB against 182.0 KB), since each leftover becomes a file of its own. The copy stays.
+
+#### Correctness
+
+All five routes render the same `main` text and the lazy block in every variant, the counter
+increments after hydration, and no variant logs a console error or fails a request.
 
 ## Results
 

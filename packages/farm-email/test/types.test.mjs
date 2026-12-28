@@ -11,8 +11,33 @@ const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
  * Compile an app-shaped file against the built declarations. Every
  * `@ts-expect-error` must be needed, so a type that silently widens fails here.
  */
+function typeCheck(file, source) {
+  const filename = path.join(packageDir, file).replace(/\\/g, "/");
+  const options = {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    jsx: ts.JsxEmit.ReactJSX,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) =>
+    name === filename
+      ? ts.createSourceFile(name, source, languageVersion, true)
+      : getSourceFile(name, languageVersion, onError, shouldCreateNewSourceFile);
+  const program = ts.createProgram({ rootNames: [filename], options, host });
+  return ts.formatDiagnostics(ts.getPreEmitDiagnostics(program), {
+    getCanonicalFileName: (name) => name,
+    getCurrentDirectory: () => packageDir,
+    getNewLine: () => "\n",
+  });
+}
+
 test("smtp() is type-safe from options to typed callers", () => {
-  const filename = path.join(packageDir, "smtp.type-test.ts").replace(/\\/g, "/");
   const source = `
 import { createElement } from "react";
 import { createTransport } from "nodemailer";
@@ -92,27 +117,36 @@ async function readResult() {
   data.when;
 }
 `;
-  const options = {
-    strict: true,
-    noEmit: true,
-    skipLibCheck: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    jsx: ts.JsxEmit.ReactJSX,
-    types: [],
-  };
-  const host = ts.createCompilerHost(options);
-  const getSourceFile = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) =>
-    name === filename
-      ? ts.createSourceFile(name, source, languageVersion, true)
-      : getSourceFile(name, languageVersion, onError, shouldCreateNewSourceFile);
-  const program = ts.createProgram({ rootNames: [filename], options, host });
-  const diagnostics = ts.formatDiagnostics(ts.getPreEmitDiagnostics(program), {
-    getCanonicalFileName: (name) => name,
-    getCurrentDirectory: () => packageDir,
-    getNewLine: () => "\n",
-  });
-  assert.equal(diagnostics, "");
+  assert.equal(typeCheck("smtp.type-test.ts", source), "");
+});
+
+test("resend() schedules only through the schedule route", () => {
+  const source = `
+import { createElement } from "react";
+import { createIntegrations } from "@farm.js/core/client";
+import { resend, template } from "./dist/index.js";
+
+function Welcome(props: { name: string }) {
+  return createElement("p", null, props.name);
+}
+const email = resend({
+  apiKey: "re_test",
+  templates: { welcome: template(Welcome, { subject: "Hi" }) },
+  authorize: () => true,
+});
+type AppIntegrations = { email: typeof email };
+const { apiClient } = createIntegrations<AppIntegrations>();
+
+apiClient.email.send.post({
+  body: { templateId: "welcome", to: "a@app.test", data: { name: "Ada" }, idempotencyKey: "k" },
+});
+apiClient.email.schedule.post({
+  body: { templateId: "welcome", to: "a@app.test", data: { name: "Ada" }, when: "2030-01-01T09:00:00Z" },
+});
+apiClient.email.send.post({
+  // @ts-expect-error the send route refuses scheduledAt; schedule through the schedule route
+  body: { templateId: "welcome", to: "a@app.test", data: { name: "Ada" }, scheduledAt: "2030-01-01T09:00:00Z" },
+});
+`;
+  assert.equal(typeCheck("resend.type-test.ts", source), "");
 });

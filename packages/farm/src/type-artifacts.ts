@@ -28,6 +28,7 @@ import { createSyncModelTypeDeclarations } from "./schema-model-types";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "./mobile/native-server-fn-names";
 import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
 import type { ResolvedFarmConfig } from "./config";
+import type { ProgrammaticRouteCache } from "./routes.server";
 import { logger } from "./utils";
 
 export { generateFarmI18nTypes };
@@ -50,7 +51,7 @@ export interface GenerateFarmTypeArtifactsOptions {
   imageTypesOutFile?: string;
   i18nTypesOutFile?: string;
   i18nConfig?: ResolvedFarmI18nConfig;
-  /** The app loads Polyroute, so its Rust, Go, and Python API routes join the typed client. */
+  /** The app loads Polyroute, so its Rust, Go, Python, and Blood API routes join the typed client. */
   polyroute?: boolean;
   routes?: boolean;
   api?: boolean;
@@ -59,8 +60,10 @@ export interface GenerateFarmTypeArtifactsOptions {
   i18n?: boolean;
   /** Compare generated content with disk without writing files. */
   check?: boolean;
-  /** @internal Shared build snapshot to reuse cached directory listings. */
+  /** @internal Reuse the build's directory listings and raw source text. */
   sourceSnapshot?: FarmSourceSnapshotStore;
+  /** @internal Only the dev server reuses page literals between unified declaration updates. */
+  programmaticRoutes?: ProgrammaticRouteCache;
 }
 
 export interface GenerateFarmTypeArtifactsResult {
@@ -110,7 +113,9 @@ export async function generateFarmTypeArtifacts(
       sourceRoots,
       sourceSnapshot: options.sourceSnapshot,
     };
-    unifiedSections.push(await createRouteTypeDeclarations(routeOptions, unifiedTypesPath));
+    unifiedSections.push(
+      await createRouteTypeDeclarations(routeOptions, unifiedTypesPath, options.programmaticRoutes),
+    );
     result.routeTypesPath = unifiedTypesPath;
   } else if (shouldGenerateRoutes) {
     const routeOptions = {
@@ -152,20 +157,7 @@ export async function generateFarmTypeArtifacts(
       ...(options.layers ?? [])
         .map((layer) => layer.configFile)
         .filter((file): file is string => Boolean(file)),
-      options.configPath
-        ? resolve(root, options.configPath)
-        : [
-            "farm.config.ts",
-            "farm.config.mts",
-            "farm.config.js",
-            "farm.config.mjs",
-            "farm.config.cts",
-            "farm.config.cjs",
-            "config.ts",
-            "config.js",
-          ]
-            .map((name) => join(root, name))
-            .find((file) => existsSync(file)),
+      options.configPath ? resolve(root, options.configPath) : findFarmConfigFile(root),
     ].filter((file): file is string => Boolean(file));
     if (pluginRoutes.length && !configFiles.length) {
       throw new Error(

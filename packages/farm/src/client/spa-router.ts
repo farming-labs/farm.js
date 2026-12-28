@@ -9,15 +9,18 @@ import {
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
 import { getHashTargetElement } from "./hash-target";
+import { createFarmViewportPrefetch } from "./viewport-prefetch";
+import { prefetchFarmLink } from "./link-prefetch";
 import {
   isFarmBlockedNavigationURL,
+  isFarmCurrentPage,
   isFarmExternalNavigationURL,
-  isFarmSameDocumentFragment,
   resolveFarmNavigationURL,
 } from "./navigation-url";
 import { applyFarmMetadataToDocument, type NavigationMetadata } from "./metadata-reconciler";
 import type { FarmClientNavigationSession, FarmClientPluginManager } from "./plugin";
 import { _hydrateFarmI18n, isFarmLocaleChangeHref } from "../i18n/client-state";
+import { _hydrateFarmTheme } from "../theme/navigation";
 import type { FarmI18nClientSnapshot } from "../i18n/types";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRouteRenderPlan } from "../navigation/render-plan";
@@ -27,9 +30,17 @@ import {
 } from "../navigation/page-data-redirect";
 import { getFarmIslandValueHeaders } from "./island-value-protocol";
 import { runFarmNavigationDelegates } from "./navigation-delegate";
+import {
+  attachFallbackFarmSPARouter,
+  detachFallbackFarmSPARouter,
+  FARM_PAGE_STATE_KEY,
+  getInstalledFarmSPARouter,
+  readPageState,
+} from "./router-runtime";
 
 export { getHashTargetElement } from "./hash-target";
 export { isFarmExternalNavigationURL } from "./navigation-url";
+export { getInstalledFarmSPARouter, readPageState } from "./router-runtime";
 
 /**
  * Farm.js SPA Router
@@ -55,6 +66,10 @@ interface PageData {
   fragment?: {
     html: string;
     layoutPatterns: string[];
+    /** The key each layout's boundary carries in `html`: its pattern with the params in it. */
+    layoutKeys?: string[];
+    /** Whether `html` starts with the `<html>` of a root layout the page does not show. */
+    opensDocument?: boolean;
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];
@@ -64,6 +79,8 @@ interface PageData {
     slots: string[];
   };
   i18n?: FarmI18nClientSnapshot;
+  /** The theme the fragment was rendered with, in an app with the `theme` config. */
+  theme?: string;
 }
 
 interface RouteSlotPageData {
@@ -107,14 +124,6 @@ interface PendingPrefetch {
   cacheable: boolean;
 }
 
-interface ViewportPrefetchTask {
-  href: string;
-  elements: Set<HTMLAnchorElement>;
-  cancelled: boolean;
-  started: boolean;
-}
-
-const MAX_CONCURRENT_VIEWPORT_PREFETCHES = 4;
 // The browser's own limit for a redirect chain.
 const MAX_PAGE_DATA_REDIRECTS = 20;
 
@@ -165,7 +174,6 @@ export interface FarmNavigationState {
 
 export type FarmNavigationListener = (state: FarmNavigationState) => void;
 
-const FARM_PAGE_STATE_KEY = "__farmPageState";
 const FARM_INTERCEPT_FROM_KEY = "__farmInterceptFrom";
 const FARM_HISTORY_INDEX_KEY = "__farmHistoryIndex";
 const FARM_HISTORY_KEY = "__farmHistoryKey";
@@ -198,24 +206,22 @@ const IDLE_NAVIGATION_STATE: FarmNavigationState = {
 
 function getActiveLayoutChainHeader(): string | undefined {
   if (typeof document === "undefined") return undefined;
-  const patterns = [
+  const keys = [
     // A layout that renders the document itself has no boundary element: the document names it.
-    ...readDocumentLayoutPatterns(),
+    ...readDocumentLayoutKeys(),
     ...Array.from(document.querySelectorAll<HTMLElement>('[data-farm-layout-boundary="true"]'))
-      .map((element) => element.dataset.farmLayoutPattern)
-      .filter((pattern): pattern is string => Boolean(pattern)),
+      .map((element) => element.dataset.farmLayoutKey || element.dataset.farmLayoutPattern)
+      .filter((key): key is string => Boolean(key)),
   ];
-  return patterns.length > 0 ? JSON.stringify(patterns) : undefined;
+  return keys.length > 0 ? JSON.stringify(keys) : undefined;
 }
 
-function readDocumentLayoutPatterns(): string[] {
+function readDocumentLayoutKeys(): string[] {
   try {
-    const patterns: unknown = JSON.parse(
+    const keys: unknown = JSON.parse(
       document.documentElement.getAttribute("data-farm-document-layouts") || "[]",
     );
-    return Array.isArray(patterns)
-      ? patterns.filter((pattern): pattern is string => typeof pattern === "string")
-      : [];
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [];
   } catch {
     return [];
   }
@@ -235,13 +241,7 @@ export class SPARouter {
   private prefetchingUrls: Set<string> = new Set();
   private pendingPrefetches: Map<string, PendingPrefetch> = new Map();
   private cacheGeneration = 0;
-  private prefetchObserver?: IntersectionObserver;
-  private observedPrefetchLinks: Map<HTMLAnchorElement, string> = new Map();
-  private prefetchTimers: Map<Element, ReturnType<typeof setTimeout>> = new Map();
-  private viewportPrefetchQueue: ViewportPrefetchTask[] = [];
-  private viewportPrefetchTasksByHref: Map<string, ViewportPrefetchTask> = new Map();
-  private viewportPrefetchTasksByElement: Map<HTMLAnchorElement, ViewportPrefetchTask> = new Map();
-  private activeViewportPrefetches = 0;
+  private viewportPrefetch?: ReturnType<typeof createFarmViewportPrefetch>;
   private destroyed = false;
   private blockers: Set<FarmNavigationBlocker> = new Set();
   private unloadBlockers: Map<FarmNavigationBlocker, () => boolean> = new Map();
@@ -350,17 +350,11 @@ export class SPARouter {
     this.destroyed = true;
     this.cancelActiveNavigation();
     this.clearCache();
-    this.prefetchObserver?.disconnect();
-    this.prefetchObserver = undefined;
-    for (const timer of this.prefetchTimers.values()) clearTimeout(timer);
-    this.observedPrefetchLinks.clear();
-    this.prefetchTimers.clear();
-    for (const task of this.viewportPrefetchQueue) task.cancelled = true;
-    this.viewportPrefetchQueue.length = 0;
-    this.viewportPrefetchTasksByHref.clear();
-    this.viewportPrefetchTasksByElement.clear();
+    this.viewportPrefetch?.disconnect();
+    this.viewportPrefetch = undefined;
     window.removeEventListener("popstate", this.onPopState);
     window.removeEventListener("beforeunload", this.onBeforeUnload);
+    detachFallbackFarmSPARouter(this);
   }
 
   /**
@@ -419,7 +413,7 @@ export class SPARouter {
     }
 
     // Same page navigation - update fragment history without fetching route data.
-    if (!refresh && pathname === window.location.pathname && search === window.location.search) {
+    if (!refresh && isFarmCurrentPage(url, window.location)) {
       this.cancelActiveNavigation();
       if (url.hash === window.location.hash) return;
 
@@ -614,7 +608,7 @@ export class SPARouter {
     if (isFarmLocaleChangeHref(href)) return;
     const url = resolveFarmNavigationURL(href, window.location.href);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     if (this.options.shouldUseDocumentNavigation(url.pathname)) return;
     const fullPath = url.pathname + url.search;
     const interceptFrom = window.location.pathname + window.location.search;
@@ -643,119 +637,15 @@ export class SPARouter {
    */
   observeForPrefetch(element: HTMLAnchorElement): void {
     if (this.destroyed || typeof IntersectionObserver === "undefined") return;
-
-    const href = element.getAttribute("href");
-    if (!href || this.isExternalUrl(href)) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver();
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  }
-
-  /**
-   * Stop observing an element
-   */
-  unobserveForPrefetch(element: HTMLAnchorElement): void {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    const timer = this.prefetchTimers.get(element);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.prefetchTimers.delete(element);
-    }
-    this.cancelQueuedViewportPrefetch(element);
-  }
-
-  private getPrefetchObserver(): IntersectionObserver {
-    this.prefetchObserver ??= new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const element = entry.target as HTMLAnchorElement;
-          const href = this.observedPrefetchLinks.get(element);
-          if (!href) continue;
-
-          this.prefetchObserver?.unobserve(element);
-          this.observedPrefetchLinks.delete(element);
-          // Delay viewport work slightly so links passed during a scroll do not
-          // immediately compete with the active document for network slots.
-          const timer = setTimeout(() => {
-            if (this.prefetchTimers.get(element) !== timer) return;
-            this.prefetchTimers.delete(element);
-            this.enqueueViewportPrefetch(element, href);
-          }, this.options.prefetchTimeout);
-          this.prefetchTimers.set(element, timer);
-        }
-      },
-      { rootMargin: "200px" },
+    this.viewportPrefetch ??= createFarmViewportPrefetch(
+      (href) => prefetchFarmLink(this, href),
+      this.options.prefetchTimeout,
     );
-    return this.prefetchObserver;
+    this.viewportPrefetch.observe(element);
   }
 
-  private enqueueViewportPrefetch(element: HTMLAnchorElement, href: string): void {
-    if (this.destroyed) return;
-    let task = this.viewportPrefetchTasksByHref.get(href);
-    if (!task) {
-      task = { href, elements: new Set(), cancelled: false, started: false };
-      this.viewportPrefetchTasksByHref.set(href, task);
-      this.viewportPrefetchQueue.push(task);
-    }
-    task.elements.add(element);
-    this.viewportPrefetchTasksByElement.set(element, task);
-    this.drainViewportPrefetchQueue();
-  }
-
-  private cancelQueuedViewportPrefetch(element: HTMLAnchorElement): void {
-    const task = this.viewportPrefetchTasksByElement.get(element);
-    if (!task) return;
-    this.viewportPrefetchTasksByElement.delete(element);
-    task.elements.delete(element);
-    if (task.elements.size > 0) return;
-    if (task.started) return;
-    task.cancelled = true;
-    if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-      this.viewportPrefetchTasksByHref.delete(task.href);
-    }
-  }
-
-  private drainViewportPrefetchQueue(): void {
-    while (
-      !this.destroyed &&
-      this.activeViewportPrefetches < MAX_CONCURRENT_VIEWPORT_PREFETCHES &&
-      this.viewportPrefetchQueue.length > 0
-    ) {
-      const task = this.viewportPrefetchQueue.shift()!;
-      if (task.cancelled || task.elements.size === 0) {
-        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-          this.viewportPrefetchTasksByHref.delete(task.href);
-        }
-        continue;
-      }
-
-      task.started = true;
-      this.activeViewportPrefetches += 1;
-      let prefetchResult: Promise<void> | void;
-      try {
-        prefetchResult = this.prefetch(task.href);
-      } catch {
-        prefetchResult = undefined;
-      }
-      void Promise.resolve(prefetchResult)
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-            this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          for (const element of task.elements) {
-            if (this.viewportPrefetchTasksByElement.get(element) === task) {
-              this.viewportPrefetchTasksByElement.delete(element);
-            }
-          }
-          this.activeViewportPrefetches -= 1;
-          this.drainViewportPrefetchQueue();
-        });
-    }
+  unobserveForPrefetch(element: HTMLAnchorElement): void {
+    this.viewportPrefetch?.unobserve(element);
   }
 
   addBlocker(blocker: FarmNavigationBlocker, shouldBlockUnload?: () => boolean): () => void {
@@ -854,6 +744,7 @@ export class SPARouter {
     this.updateDocumentMetadata(options.pageData.metadata);
 
     _hydrateFarmI18n(options.pageData.i18n);
+    _hydrateFarmTheme(options.pageData.theme);
 
     if (this.onNavigate) {
       await this.onNavigate(options.pageData, { refresh: options.refresh === true });
@@ -909,25 +800,25 @@ export class SPARouter {
     signal?: AbortSignal,
     readDocument = false,
   ): Promise<PageData> {
-    const cacheKey = getPageDataCacheKey(path, interceptFrom);
+    // The active layout chain lets the server omit shared shell HTML from the fragment without
+    // inspecting component source. The fragment then fits only pages that show those layouts.
+    const activeLayoutChain = getActiveLayoutChainHeader();
+    const cacheKey = getPageDataCacheKey(path, interceptFrom, activeLayoutChain);
     // Check cache first
     const cached = fresh ? undefined : this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.options.cacheMaxAge) {
       return cached.data;
     }
 
-    // Fetch from server. The active layout chain lets the server omit shared
-    // shell HTML from the fragment without inspecting component source.
-    const activeLayoutChain = getActiveLayoutChainHeader();
-    const prefetchKey = JSON.stringify([path, interceptFrom, activeLayoutChain]);
+    // Fetch from server.
     let generation = this.cacheGeneration;
-    const pending = this.pendingPrefetches.get(prefetchKey);
+    const pending = this.pendingPrefetches.get(cacheKey);
     if (pending && recover) {
       if (fresh) {
         // An explicit refresh must not reuse, or later be overwritten by, old work.
         pending.cacheable = false;
         pending.resolve(undefined);
-        this.pendingPrefetches.delete(prefetchKey);
+        this.pendingPrefetches.delete(cacheKey);
       } else {
         // Cancelling this navigation must not cancel the background prefetch.
         const cancellation = createClientCancellation(signal);
@@ -950,7 +841,7 @@ export class SPARouter {
         resolve = done;
       });
       prefetch = { data, resolve, cacheable: true };
-      this.pendingPrefetches.set(prefetchKey, prefetch);
+      this.pendingPrefetches.set(cacheKey, prefetch);
     }
     const cacheData = (data: PageData) => {
       if (!this.destroyed && generation === this.cacheGeneration && prefetch?.cacheable !== false) {
@@ -984,8 +875,8 @@ export class SPARouter {
     } finally {
       // Release joiners on failure too: navigation retries through its own recovery path.
       prefetch?.resolve(undefined);
-      if (prefetch && this.pendingPrefetches.get(prefetchKey) === prefetch) {
-        this.pendingPrefetches.delete(prefetchKey);
+      if (prefetch && this.pendingPrefetches.get(cacheKey) === prefetch) {
+        this.pendingPrefetches.delete(cacheKey);
       }
     }
   }
@@ -1203,6 +1094,7 @@ export class SPARouter {
       this.updateDocumentMetadata(pageData.metadata);
 
       _hydrateFarmI18n(pageData.i18n);
+      _hydrateFarmTheme(pageData.theme);
 
       // Call the navigation handler to update React
       if (this.onNavigate) {
@@ -1263,15 +1155,10 @@ export class SPARouter {
    * Check if URL is cached
    */
   private isCached(path: string, interceptFrom?: string): boolean {
-    const cached = this.cache.get(getPageDataCacheKey(path, interceptFrom));
+    const cached = this.cache.get(
+      getPageDataCacheKey(path, interceptFrom, getActiveLayoutChainHeader()),
+    );
     return cached !== undefined && Date.now() - cached.timestamp < this.options.cacheMaxAge;
-  }
-
-  /**
-   * Check if URL is external
-   */
-  private isExternalUrl(href: string): boolean {
-    return href.startsWith("http://") || href.startsWith("https://") || href.startsWith("//");
   }
 
   private async shouldBlockNavigation(context: FarmNavigationBlockerContext): Promise<boolean> {
@@ -1544,11 +1431,6 @@ function dispatchDeploymentMismatch(error: Error): void {
 /**
  * Get or create the global router instance
  */
-export function getInstalledFarmSPARouter(): SPARouter | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as Window & { __FARM_SPA_ROUTER__?: SPARouter }).__FARM_SPA_ROUTER__;
-}
-
 export function getRouter(): SPARouter {
   if (typeof window === "undefined") {
     // Return a no-op router for SSR
@@ -1564,6 +1446,7 @@ export function getRouter(): SPARouter {
   if (!routerInstance) {
     routerInstance = new SPARouter();
   }
+  attachFallbackFarmSPARouter(routerInstance);
 
   return routerInstance;
 }
@@ -1588,13 +1471,6 @@ export function pushState(state: unknown, href?: string): void {
 
 export function replaceState(state: unknown, href?: string): void {
   getRouter().replaceState(state, href);
-}
-
-export function readPageState<TState = unknown>(): TState | null {
-  if (typeof window === "undefined") return null;
-  const state = window.history.state;
-  if (!state || typeof state !== "object") return null;
-  return ((state as Record<string, unknown>)[FARM_PAGE_STATE_KEY] as TState | undefined) ?? null;
 }
 
 function createHistoryState(
@@ -1630,8 +1506,15 @@ function resolvePageDataRedirectTarget(location: string, from: URL): URL | null 
   return target;
 }
 
-function getPageDataCacheKey(path: string, interceptFrom?: string): string {
-  return interceptFrom ? `${path}\nintercept:${interceptFrom}` : path;
+function getPageDataCacheKey(
+  path: string,
+  interceptFrom: string | undefined,
+  activeLayoutChain: string | undefined,
+): string {
+  let key = path;
+  if (interceptFrom) key += `\nintercept:${interceptFrom}`;
+  if (activeLayoutChain) key += `\nlayouts:${activeLayoutChain}`;
+  return key;
 }
 
 function createNavigationLocation(url: URL): FarmNavigationLocation {

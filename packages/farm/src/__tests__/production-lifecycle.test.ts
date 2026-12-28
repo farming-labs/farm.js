@@ -188,6 +188,20 @@ describe("Farm production lifecycle", () => {
     expect(liveness?.status).toBe(503);
   });
 
+  it("checks the parsed pathname without reading the request URL again", async () => {
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig({ health: { livenessPath: "/live" } }),
+    });
+    for (const path of ["/api/go?next=/live", "/live///?check=1"]) {
+      const request = new Request("https://example.com" + path);
+      const url = new URL(request.url);
+      const readUrl = vi.spyOn(request, "url", "get");
+      const response = await lifecycle.handleHealthRequest(request, url);
+      expect(response?.status).toBe(path.startsWith("/live") ? 200 : undefined);
+      expect(readUrl).not.toHaveBeenCalled();
+    }
+  });
+
   it("fails readiness and rejects new work while draining", async () => {
     const handler = vi.fn(async () => new Response("should not run"));
     const lifecycle = createFarmProductionLifecycle({

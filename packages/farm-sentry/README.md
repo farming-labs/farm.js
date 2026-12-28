@@ -38,6 +38,12 @@ export default defineConfig({
 });
 ```
 
+Without a `dsn`, for example when `SENTRY_DSN` is unset in local development, the plugin and
+`registerSentry` stay inert: they do not load `@sentry/node`, listen for Farm.js events, or open
+request spans. The plugin still reports to a Sentry client the application initialized itself
+before the server started, such as with `Sentry.init` in `src/instrumentation.ts`, and to an SDK
+passed through `sdk`.
+
 ## Initialize early
 
 The Node SDK patches other modules as they load, so it has to run before the rest of the
@@ -76,6 +82,8 @@ code is registered and `@sentry/browser` stays out of the browser bundle.
 Browser errors are tagged with the Farm.js error phase (`farm.phase`) and the page they happened on,
 with the route pattern when the error happened during a navigation. Window errors and unhandled
 rejections are left to Sentry's own handlers, so they are reported once, with Sentry's mechanism.
+One that happens while the SDK is still loading, before Sentry's handlers exist, is reported by
+Farm.js once the SDK is ready, so it is not lost.
 
 Loading starts in the client `setup` hook and hydration does not wait for the SDK download — the
 `error` hook awaits the load instead. If a browser DSN is configured but `@sentry/browser` is not
@@ -131,22 +139,25 @@ The flush is handed to `waitUntil`, so the host keeps the invocation alive until
 
 ## Options
 
-| Option             | Default              | Description                                                                    |
-| ------------------ | -------------------- | ------------------------------------------------------------------------------ |
-| `dsn`              |                      | Sentry project DSN.                                                            |
-| `browserDsn`       |                      | Browser project DSN, provided explicitly. Never reuse the server DSN.          |
-| `environment`      | instrumentation mode | Environment name.                                                              |
-| `release`          |                      | Release identifier for the deploy.                                             |
-| `tracesSampleRate` |                      | Fraction of requests traced. Errors are always sent.                           |
-| `sendDefaultPii`   | `false`              | Include request headers and user data.                                         |
-| `enabled`          | `true`               | Set false to register the hooks but report nothing.                            |
-| `sdk`              | `@sentry/node`       | An SDK module to use instead of importing it.                                  |
-| `flushOnResponse`  | `false`              | Flush after every response and after a failed request.                         |
-| `flushTimeoutMs`   | `2000`               | Flush timeout.                                                                 |
-| `sourceMaps`       | `false`              | Generate source maps in the production build. Does not upload them, see below. |
+| Option             | Default        | Description                                                                                                               |
+| ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `dsn`              |                | Sentry project DSN.                                                                                                       |
+| `browserDsn`       |                | Browser project DSN, provided explicitly. Never reuse the server DSN.                                                     |
+| `environment`      | Farm.js mode   | Environment name. Without it, `sentryOptions.environment`, then `SENTRY_ENVIRONMENT`, then `development` or `production`. |
+| `release`          |                | Release identifier for the deploy.                                                                                        |
+| `tracesSampleRate` |                | Fraction of requests traced. Errors are always sent.                                                                      |
+| `sendDefaultPii`   | `false`        | Include request headers and user data. `sentryOptions.sendDefaultPii` also works.                                         |
+| `enabled`          | `true`         | Set false to register the hooks but report nothing.                                                                       |
+| `sdk`              | `@sentry/node` | An SDK module to use instead of importing it.                                                                             |
+| `flushOnResponse`  | `false`        | Flush after every response and after a failed request.                                                                    |
+| `flushTimeoutMs`   | `2000`         | Flush timeout.                                                                                                            |
+| `sourceMaps`       | `false`        | Generate source maps in the production build. Does not upload them, see below.                                            |
 
 `sendDefaultPii` stays off by default because error events can carry request headers and user
-data.
+data. Set it to `true`, either as an option or in `sentryOptions`, to opt in.
+
+The environment defaults to the mode Farm.js runs in, so errors from `farm dev` are filed under
+`development`, with or without `src/instrumentation.ts`. Browser errors follow the same default.
 
 ## Source maps
 

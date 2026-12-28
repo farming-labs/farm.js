@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { Readable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { invokeAPIRouteEndpoint } from "../api/runtime";
 import { getCurrentRequest } from "../server/request";
 import {
@@ -12,6 +12,7 @@ import {
 import {
   bufferFarmRequestBody,
   matchesFarmIfNoneMatch,
+  readFarmRequestBody,
   readNodeRequestBody,
   resolveFarmServerConfig,
 } from "../server-http";
@@ -140,6 +141,86 @@ describe("Farm server HTTP policy", () => {
           health: { livenessPath, readinessPath: "/health/ready" },
         }),
       ).toThrow(/browser-unstable|backslashes/);
+    }
+  });
+
+  function streamedUpload(...chunks: Uint8Array[]) {
+    return new Request("https://example.com/api/upload", {
+      method: "POST",
+      body: new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+  }
+
+  it("lets Fetch snapshot a single chunk without first assembling a copy", async () => {
+    const chunk = new Uint8Array([99, 0, 255, 42, 99]).subarray(1, 4);
+    const request = streamedUpload(chunk);
+    const set = vi.spyOn(Uint8Array.prototype, "set");
+    try {
+      const buffered = await bufferFarmRequestBody(request, 3);
+      expect(set.mock.calls.some(([source]) => source === chunk)).toBe(false);
+      chunk.fill(0);
+      expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+    } finally {
+      set.mockRestore();
+    }
+  });
+
+  it("buffers the actual view when a chunk overrides its buffer and byte offset", async () => {
+    class Chunk extends Uint8Array {
+      override get buffer() {
+        return new Uint8Array([99, 1, 2, 3]).buffer;
+      }
+      override get byteOffset() {
+        return 0;
+      }
+    }
+
+    const bytes = new Uint8Array([99, 0, 255, 42]);
+    const chunk = new Chunk(bytes.buffer, 1, 3);
+    const buffered = await bufferFarmRequestBody(streamedUpload(chunk), 3);
+    expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+  });
+
+  it("returns independently owned bytes to direct readers of a single chunk", async () => {
+    const chunk = new Uint8Array([0, 255, 42]);
+    const bytes = await readFarmRequestBody(streamedUpload(chunk), 3);
+    chunk.fill(0);
+    expect(bytes).toEqual(new Uint8Array([0, 255, 42]));
+    expect(bytes.buffer.byteLength).toBe(3);
+  });
+
+  it("copies shared and resizable chunks into ordinary buffers accepted by Fetch", async () => {
+    for (const buffer of [new SharedArrayBuffer(3), new ArrayBuffer(3, { maxByteLength: 6 })]) {
+      const chunk = new Uint8Array(buffer);
+      chunk.set([0, 255, 42]);
+      const buffered = await bufferFarmRequestBody(streamedUpload(chunk), 3);
+      chunk.fill(0);
+      expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+    }
+  });
+
+  it("assembles streamed bytes once before passing the body to a Fetch handler", async () => {
+    const bytes = new Uint8Array([99, 0, 255, 42, 99]);
+    const first = bytes.subarray(1, 3);
+    const request = streamedUpload(first, bytes.subarray(3, 4));
+
+    const set = vi.spyOn(Uint8Array.prototype, "set");
+    try {
+      const buffered = await bufferFarmRequestBody(request, 3);
+      // Fetch can copy the ArrayBuffer internally. Farm.js should never recopy its assembled view.
+      const assembly = set.mock.calls.findIndex(([source]) => source === first);
+      expect(assembly).toBeGreaterThanOrEqual(0);
+      expect(set.mock.calls.some(([source]) => source === set.mock.contexts[assembly])).toBe(false);
+      bytes.fill(0);
+      expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+    } finally {
+      set.mockRestore();
     }
   });
 

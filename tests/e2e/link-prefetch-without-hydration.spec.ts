@@ -26,6 +26,121 @@ async function openStaticPage(page: Page) {
 }
 
 test.describe("Link prefetch on a page that does not hydrate", () => {
+  test("skips the current page in the viewport but honors a new query and explicit prefetch", async ({
+    page,
+  }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    const current = new URL(page.url()).pathname;
+    await page.getByTestId("static-viewport").evaluate((template) => {
+      const nav = document.createElement("nav");
+      for (const suffix of ["", "#title", "?tab=other"]) {
+        const link = template.cloneNode(true) as HTMLAnchorElement;
+        link.removeAttribute("data-testid");
+        link.href = location.pathname + suffix;
+        nav.append(link);
+      }
+      document.body.prepend(nav);
+    });
+
+    // The changed query enters the viewport last, after both links to the current page.
+    await expect.poll(() => prefetched.includes(current + "?tab=other")).toBe(true);
+    expect(prefetched).not.toContain(current);
+    await page.evaluate(() => (window as any).__FARM_SPA_ROUTER__.prefetch(location.pathname));
+    await expect.poll(() => prefetched.filter((path) => path === current)).toHaveLength(1);
+  });
+
+  test("prefetches only the same-tab link and leaves downloads and new tabs to the browser", async ({
+    page,
+  }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    await page.getByTestId("static-viewport").evaluate((template) => {
+      const nav = document.createElement("nav");
+      for (const kind of ["download", "tab", "self"]) {
+        const link = template.cloneNode(true) as HTMLAnchorElement;
+        link.href = "/about?static=" + kind;
+        link.dataset.testid = kind;
+        if (kind === "download") link.download = "about.html";
+        else link.target = kind === "tab" ? "_blank" : "_self";
+        nav.append(link);
+      }
+      document.body.prepend(nav);
+    });
+
+    // All three enter the viewport together. The last link confirms the observer ran.
+    await expect.poll(() => prefetched.includes("/about?static=self")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=download");
+    expect(prefetched).not.toContain("/about?static=tab");
+
+    const download = page.waitForEvent("download");
+    await page.getByTestId("download").click();
+    expect((await download).suggestedFilename()).toBe("about.html");
+    const popup = page.waitForEvent("popup");
+    await page.getByTestId("tab").click();
+    const report = await popup;
+    await expect(report).toHaveURL(/\/about\?static=tab$/);
+    await report.close();
+    await expect(page).toHaveURL(/\/prefetch-e2e\/static$/);
+  });
+
+  test("drops a stale viewport request and uses the new href on the next entry", async ({
+    page,
+  }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    await expect.poll(() => prefetched.includes("/about?static=render")).toBe(true);
+    const link = page.getByTestId("static-viewport");
+    await link.evaluate((anchor) => {
+      const control = anchor.cloneNode(true) as HTMLAnchorElement;
+      control.removeAttribute("data-testid");
+      control.href = "/about?static=control";
+      anchor.after(control);
+      anchor.setAttribute("href", "/about?static=replacement");
+    });
+    await link.scrollIntoViewIfNeeded();
+    await expect.poll(() => prefetched.includes("/about?static=control")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=viewport");
+    expect(prefetched).not.toContain("/about?static=replacement");
+    await page.getByTestId("static-home").scrollIntoViewIfNeeded();
+    await expect(link).not.toBeInViewport();
+    await link.scrollIntoViewIfNeeded();
+    await expect.poll(() => prefetched.includes("/about?static=replacement")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=viewport");
+  });
+
+  test("waits for fresh intent when a hover handler changes the destination", async ({ page }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    await expect.poll(() => prefetched.includes("/about?static=render")).toBe(true);
+    const link = page.getByTestId("static-intent");
+    await link.evaluate((anchor) => {
+      anchor.setAttribute("data-farm-prefetch-delay", "0");
+      const control = anchor.cloneNode(true) as HTMLAnchorElement;
+      control.dataset.testid = "control";
+      control.href = "/about?static=control";
+      anchor.after(control);
+      anchor.addEventListener(
+        "mouseover",
+        () => {
+          anchor.setAttribute("href", "/about?static=replacement");
+          // This focus schedules a second timer after the original hover.
+          control.focus();
+        },
+        { once: true },
+      );
+    });
+
+    await link.hover();
+    await expect.poll(() => prefetched.includes("/about?static=control")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=intent");
+    expect(prefetched).not.toContain("/about?static=replacement");
+
+    await page.getByTestId("control").hover();
+    await link.hover();
+    await expect.poll(() => prefetched.includes("/about?static=replacement")).toBe(true);
+  });
+
   test("follows each Link's mode", async ({ page }) => {
     const prefetched = trackPrefetches(page);
     await openStaticPage(page);
@@ -62,7 +177,7 @@ test.describe("Link prefetch on a page that does not hydrate", () => {
     await expect(page.getByTestId("hydrated")).toHaveText("yes");
     const count = (path: string) => prefetched.filter((entry) => entry === path).length;
 
-    // The Link and the router's handler both schedule this one; the router drops the duplicate.
+    // Both the Link and the document handler see this hover.
     await page.getByTestId("link-intent").hover();
     await expect.poll(() => count("/about?mode=intent")).toBe(1);
     // A later link with the same delay: once it is in, a duplicate of the first would be too.

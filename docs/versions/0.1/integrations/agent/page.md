@@ -136,10 +136,14 @@ Every request reaches `authorize` before the agents. Return `false` to answer `4
 
 ```ts
 agent({
-  authorize: (request) =>
-    request.headers.get("authorization") === `Bearer ${process.env.AGENT_TOKEN}`,
+  authorize: (request) => {
+    const token = process.env.AGENT_TOKEN;
+    return Boolean(token) && request.headers.get("authorization") === `Bearer ${token}`;
+  },
 });
 ```
+
+Check that the token is set before comparing it. Without the check, a deploy that is missing `AGENT_TOKEN` compares against the literal string `Bearer undefined`, and any caller who sends that header gets in.
 
 Set `authorize` before anyone else can reach the app; a middleware or plugin guard on `basePath` works too. Without either, anyone who can reach the server can list every run with its input and output, read a run and its events, answer its interrupt, cancel or delete it, and start new runs.
 

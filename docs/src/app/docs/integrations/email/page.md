@@ -168,6 +168,11 @@ When the server refuses some recipients, the send still succeeds and lists them 
 it refuses all of them or can't be reached, the route answers `502` with the SMTP error code, such
 as `EENVELOPE` or `ESOCKET`. The server's full reply goes to the server log, not to the caller.
 
+Each entry in `to`, `cc`, `bcc`, and `replyTo` names one recipient, such as `ada@example.com` or
+`Ada <ada@example.com>`. A string that holds a comma-separated list or an address group is refused
+with `400`, so the recipients `authorize` checks are the ones the mail goes to. Pass several
+recipients as an array.
+
 ## Send through Resend
 
 `resend()` lives in `@farm.js/email` and takes the same templates, defaults, and `authorize`.
@@ -231,6 +236,12 @@ await api.email.schedule.post({
 });
 ```
 
+### Handle send failures
+
+When Resend refuses a send or schedule, the route answers with Resend's status and message, such
+as `429` when rate limited. When Resend can't be reached or answers without an email id, the route
+answers `502`, so a client can tell a failure worth retrying from a request it must fix.
+
 ## Preview before sending
 
 Both integrations mount the preview route.
@@ -273,8 +284,9 @@ origin, and `resend()` adds `/schedule`. Those routes send from your domain and 
 provider's quota, so they refuse anonymous callers: without `authorize` they answer `401` and
 nothing is sent.
 
-`authorize` receives the request and the route being called. Return `true` to allow, `false` for a
-generic `401`, or a `Response` to answer the caller yourself.
+`authorize` receives a copy of the request and the route being called, so it can read the body
+without consuming the one the route sends from. Return `true` to allow, `false` for a generic `401`,
+or a `Response` to answer the caller yourself.
 
 ```ts
 export const email = resend({
@@ -288,6 +300,9 @@ export const email = resend({
   },
 });
 ```
+
+Mail is scheduled only through `/schedule`: `/send` refuses `scheduledAt` with `400`, so a check on
+`route` like this one covers every way to schedule.
 
 `smtp()` has no schedule route, so its `route` is `"send"` or `"preview"`, and checking for
 `"schedule"` is a type error.
@@ -304,12 +319,23 @@ resend({ templates, allowUnauthenticated: true });
 
 The recipient (`to`) and template data come from the request body, so `authorize` is where you
 decide who may address mail to whom. `to` may be an array, so check every recipient there, not
-only the first. The sender, copy, and attachment fields (`from`, `replyTo`, `cc`, `bcc`,
-`attachments`, `tags`, `topicId`) come from your template and `defaults` configuration: a request
-that sets any of them is rejected with `400`, so a caller allowed to send a template cannot send
-it as someone else, copy it to extra recipients, or attach files. Resend fetches an attachment's
-`path` URL itself, so a caller-chosen attachment can pull any URL into your mail. To let trusted
-callers choose these fields, opt in:
+only the first:
+
+```ts
+authorize: async (request) => {
+  const user = await getSessionUser(request);
+  if (!user) return false;
+  const { to } = await request.json();
+  return [to].flat().every((address) => address === user.email);
+},
+```
+
+The sender, copy, and attachment fields (`from`, `replyTo`, `cc`, `bcc`, `attachments`, `tags`,
+`topicId`) come from your template and `defaults` configuration: a request that sets any of them
+is rejected with `400`, so a caller allowed to send a template cannot send it as someone else, copy
+it to extra recipients, or attach files. Resend fetches an attachment's `path` URL itself, so a
+caller-chosen attachment can pull any URL into your mail. To let trusted callers choose these
+fields, opt in:
 
 ```ts
 resend({ templates, authorize, allowCallerHeaders: true });

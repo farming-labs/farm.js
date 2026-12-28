@@ -106,6 +106,75 @@ describe("docs module preloads", () => {
     },
   );
 
+  it("preloads the adapter inside a shared chunk and only its static dependencies", () => {
+    const outputs = bundle();
+    const shared = {
+      ...chunk("chunks/shared.js", { imports: ["chunks/react.js", "missing.js"] }),
+      moduleIds: [runtimeModuleIds[0]!.replace(/\//g, "\\") + "?v=1", moduleId("extra.md")],
+      dynamicImports: ["chunks/tabs.js"],
+    };
+    delete outputs["chunks/adapter.js"];
+    const manifest = collectFarmDocsModulePreloads(
+      { ...outputs, [shared.fileName]: shared },
+      { root: ROOT, entryName: "farm-client", runtimeModuleIds },
+    )!;
+    expect(files(manifest, manifest.runtime)).toEqual([
+      "farm-client-h1.js",
+      "chunks/runtime.js",
+      "chunks/shared.js",
+      "chunks/react.js",
+      "chunks/docs.config.js",
+    ]);
+    expect(files(manifest, manifest.pages["/src/app/docs/page.mdx"]!)).toEqual([
+      "chunks/page-a.js",
+      "chunks/tabs.js",
+    ]);
+    expect(manifest.pages["/extra.md"]).toBeUndefined();
+  });
+
+  it("keeps an adapter facade ahead of shared copies without scanning their modules", () => {
+    const shared = {
+      ...chunk("chunks/shared.js"),
+      get moduleIds(): string[] {
+        throw new Error("Unexpected shared module scan");
+      },
+    };
+    const manifest = collectFarmDocsModulePreloads(
+      { [shared.fileName]: shared, ...bundle() },
+      { root: ROOT, entryName: "farm-client", runtimeModuleIds },
+    )!;
+    expect(files(manifest, manifest.runtime)).toContain("chunks/adapter.js");
+  });
+
+  it("finds a shared adapter without a config and ignores unrelated entries", () => {
+    const adapter = moduleId("ui.ts");
+    const manifest = collectFarmDocsModulePreloads(
+      {
+        "other.js": { ...chunk("other.js", { entry: true }), moduleIds: [adapter] },
+        ...bundle(),
+        "ui.js": { ...chunk("ui.js"), moduleIds: [adapter] },
+      },
+      { root: ROOT, entryName: "farm-client", runtimeModuleIds: [adapter] },
+    )!;
+    expect(files(manifest, manifest.runtime)).toEqual([
+      "farm-client-h1.js",
+      "chunks/runtime.js",
+      "ui.js",
+    ]);
+  });
+
+  it("records nothing when only the config survives", () => {
+    const outputs = bundle();
+    delete outputs["chunks/adapter.js"];
+    expect(
+      collectFarmDocsModulePreloads(outputs, {
+        root: ROOT,
+        entryName: "farm-client",
+        runtimeModuleIds,
+      }),
+    ).toBeNull();
+  });
+
   it("records nothing when the bundle has no docs adapter chunk", () => {
     expect(
       collectFarmDocsModulePreloads(bundle(), {
@@ -156,6 +225,14 @@ describe("docs module preloads", () => {
       await plugin.generateBundle(undefined, {
         "farm-client-h1.js": bundle()["farm-client-h1.js"]!,
       });
+      expect(await readFarmDocsModulePreloads(buildDir)).toBeNull();
+
+      // A resolved config must not take the place of an unresolved adapter.
+      await plugin.buildStart.call({
+        resolve: async (specifier: string) =>
+          path.isAbsolute(specifier) ? { id: specifier } : null,
+      });
+      await plugin.generateBundle(undefined, bundle());
       expect(await readFarmDocsModulePreloads(buildDir)).toBeNull();
     } finally {
       rmSync(buildDir, { recursive: true, force: true });

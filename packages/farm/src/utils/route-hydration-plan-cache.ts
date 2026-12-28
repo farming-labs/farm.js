@@ -353,26 +353,31 @@ export class RouteHydrationPlanDiskCache {
     }
 
     const paths: PathStamp[] = [];
-    const pathIndexes = new Map<string, number>();
-    const stampCache = new Map<string, PathStamp | undefined>();
+    // Keyed by the path itself, one map per kind: routes share most of their files, so each path
+    // is looked up once per route that read it, tens of thousands of times in a large app. A
+    // `${kind}:${path}` key would build and hash a new string on every lookup.
+    const fileIndexes = new Map<string, number>();
+    const directoryIndexes = new Map<string, number>();
+    const fileStampCache = new Map<string, PathStamp | undefined>();
+    const directoryStampCache = new Map<string, PathStamp | undefined>();
     const exemptRecentFiles = options?.exemptRecentFiles;
 
     const getStamp = (target: string, kind: "file" | "directory"): PathStamp | undefined => {
-      const cacheKey = `${kind}:${target}`;
-      let stamp = stampCache.get(cacheKey);
-      if (stamp === undefined && !stampCache.has(cacheKey)) {
+      const stampCache = kind === "file" ? fileStampCache : directoryStampCache;
+      let stamp = stampCache.get(target);
+      if (stamp === undefined && !stampCache.has(target)) {
         stamp = stampPath(target, kind);
-        stampCache.set(cacheKey, stamp);
+        stampCache.set(target, stamp);
       }
       return stamp;
     };
 
     const internStamp = (stamp: PathStamp, kind: "file" | "directory"): number => {
-      const cacheKey = `${kind}:${stamp[0]}`;
-      let index = pathIndexes.get(cacheKey);
+      const pathIndexes = kind === "file" ? fileIndexes : directoryIndexes;
+      let index = pathIndexes.get(stamp[0]);
       if (index === undefined) {
         index = paths.push(stamp) - 1;
-        pathIndexes.set(cacheKey, index);
+        pathIndexes.set(stamp[0], index);
       }
       return index;
     };

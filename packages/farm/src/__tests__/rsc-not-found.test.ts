@@ -228,16 +228,25 @@ describe("a production server on the RSC pipeline", () => {
     });
     servers.add(server);
 
-    // An unmatched URL keeps the plain 404, for a document and for a client navigation, which
-    // then loads the URL as a document.
-    const unmatched = await fetch(`${server.origin}/nowhere`);
-    expect(unmatched.status).toBe(404);
-    expect(await unmatched.text()).toBe("Not Found");
+    // A browser gets the page inside the root layout; a client that shows no page, the plain text.
+    const document = await fetch(`${server.origin}/nowhere`, { headers: { accept: "text/html" } });
+    expect(document.status).toBe(404);
+    expect(document.headers.get("content-type")).toContain("text/html");
+    const html = await document.text();
+    expect(html).toContain("farm-default-not-found");
+    expect(html).toContain("site nav");
+    const plain = await fetch(`${server.origin}/nowhere`);
+    expect(plain.status).toBe(404);
+    expect(await plain.text()).toBe("Not Found");
+    // A client navigation gets it as a payload, as an app's own not-found page.
     const navigation = await fetch(`${server.origin}/nowhere.rsc`, {
       headers: { accept: "text/x-component" },
     });
     expect(navigation.status).toBe(404);
-    expect(await navigation.text()).toBe("Not Found");
+    expect(navigation.headers.get("content-type")).toContain("text/x-component");
+    const payload = await navigation.text();
+    expect(payload).toContain("farm-default-not-found");
+    expect(payload).toContain("site nav");
 
     const latePayload = await fetchLateNotFoundPayload(server.origin, "/late");
     expect(latePayload.status).toBe(404);

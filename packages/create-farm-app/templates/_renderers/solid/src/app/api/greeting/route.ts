@@ -10,6 +10,6 @@ export const POST = createEndpoint(
     }),
   },
   async ({ body }) => ({
-    message: `Hello, ${body.name}, from the FARMJS server.`,
+    message: `Hello, ${body.name}, from the Farm.js server.`,
   }),
 );

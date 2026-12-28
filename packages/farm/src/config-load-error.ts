@@ -101,6 +101,7 @@ export function mapConfigLoadError(
       let column = Number(columnText);
       if (line < 1 || column < 1) return frame;
       let file = localFiles.get(id);
+      let mapped = frame;
       if (generated.has(id)) {
         const adjusted = fastConfig
           ? columnBeforeImportEdits(fastConfig, line, column - 1)
@@ -111,17 +112,18 @@ export function mapConfigLoadError(
         file = pos.source.startsWith("file:")
           ? fileURLToPath(pos.source)
           : path.resolve(path.dirname(modulePath ?? files[0]), pos.source);
-        if (!files.includes(file)) return [];
         line = pos.line;
         column = pos.column + 1;
+        mapped = `${callSite.slice(0, -id.length)}${file}:${line}:${column}${suffix}`;
+        // A module outside the project files, such as a layer installed in node_modules, keeps
+        // its frame, but the location names a project file.
+        if (!files.includes(file)) return mapped;
       } else if (!file) {
         return frame;
       }
       const relative = path.relative(projectRoot, realpathSync(file)).split(path.sep).join("/");
       diagnostic.location ??= `${relative}:${line}:${column}`;
-      return generated.has(id)
-        ? `${callSite.slice(0, -id.length)}${file}:${line}:${column}${suffix}`
-        : frame;
+      return mapped;
     });
     const mappedStack = frames.join("\n");
     diagnostic.stack = mappedStack;

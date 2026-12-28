@@ -2,7 +2,7 @@ import type { LayoutProps, Metadata } from "@farm.js/core";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FARMJS App",
+  title: "Farm.js App",
   description: "Built with Farm.js, the framework for the web and agents",
   icons: {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml", sizes: "any" }],

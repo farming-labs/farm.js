@@ -94,6 +94,13 @@ use it for package publishing, release validation, or any workflow that consumes
 - **Routing** (`/docs/routing`) – File-based routing
 - **Layouts** (`/docs/layouts`) – Root and nested layouts
 
+## Holiday look
+
+From December 1 to January 6, on the visitor's own calendar, the header mark, the homepage hero and
+the agents hero get a pixel-art winter farm. It lives in `src/components/holiday`: the dates are in
+`season.ts` and the drawings in `sprites.ts`. The server HTML never changes, and out of season its
+chunks are never requested. Add `?holiday=on` or `?holiday=off` to a URL to preview either state.
+
 ## Docs versions
 
 `/docs` documents the release line of the workspace's `@farm.js/core`. Each older line keeps its

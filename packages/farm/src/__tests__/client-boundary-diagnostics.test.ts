@@ -40,15 +40,22 @@ interface Props {
 
 const secret = process.env.DATABASE_URL;
 const { API_KEY } = process.env;
+const region = process.env.APP_REGION;
+const zone = process.env["APP_ZONE"];
 
 export default function Widget(props: Props) {
-  return <p>{props.label}{String(Boolean(fs) && emit && secret && API_KEY)}</p>;
+  return <p>{props.label}{String(Boolean(fs) && emit && secret && API_KEY && region && zone)}</p>;
 }
 `;
 
 const FILES: Record<string, string> = {
   "package.json": '{"type":"module","private":true}',
-  "farm.config.ts": "export default { images: { provider: 'none' }, telemetry: false };",
+  // Vite replaces the APP_REGION and APP_ZONE reads with these values, so neither is reported.
+  "farm.config.ts": `export default {
+  images: { provider: "none" },
+  telemetry: false,
+  vite: { define: { "process.env.APP_REGION": '"eu"', "process.env.APP_ZONE": '"eu-1"' } },
+};`,
   "src/app/layout.tsx": `export default function Layout({ children }) { return <main>{children}</main>; }`,
   "src/app/page.tsx": `import Widget from "./widget";
 export default function Page() { return <Widget label="hi" />; }`,

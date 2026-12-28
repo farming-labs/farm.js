@@ -32,6 +32,20 @@ describe("Farm federation Vite boundary", () => {
     ]);
   });
 
+  it("redirects entry imports only in the client build", () => {
+    const plugins = createFarmFederationVitePlugins(
+      { remoteAliases: [], upstream: { name: "checkout" } },
+      () => [],
+    );
+    const plugin = plugins.find(
+      (candidate) => (candidate as { name?: string }).name === "farm:federation:entry-imports",
+    ) as { apply: (config: object, environment: { command: string }) => boolean };
+
+    expect(plugin.apply.call({}, { build: { ssr: true } }, { command: "build" })).toBe(false);
+    expect(plugin.apply.call({}, { build: { ssr: false } }, { command: "build" })).toBe(true);
+    expect(plugin.apply.call({}, { build: { ssr: false } }, { command: "serve" })).toBe(false);
+  });
+
   it("keeps upstream plugins out of production SSR builds", () => {
     const plugin = restrictPluginToClient({ name: "upstream", apply: "build" });
     const apply = plugin.apply as (config: object, environment: { command: string }) => boolean;

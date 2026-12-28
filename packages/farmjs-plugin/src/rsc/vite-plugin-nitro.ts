@@ -31,7 +31,7 @@
 import type { Plugin } from "vite";
 import path from "path";
 import type { ResolvedConfig } from "vite";
-import { buildRscNitro } from "./nitro-build.js";
+import { buildRscNitro, type BuildRscNitroOptions } from "./nitro-build.js";
 import { waitForRscOutputs } from "./nitro-build.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 
@@ -53,6 +53,8 @@ export interface NitroPluginOptions {
     preset?: string;
     /** Deployment output directory (default `.output`). */
     outputDir?: string;
+    /** Options for the Nitro build, from the app's config. */
+    nitro?: BuildRscNitroOptions["nitro"];
   };
   /** Base output dir when not using .nitro/vite/dist (fallback). */
   outDir?: string;
@@ -133,6 +135,7 @@ export default function nitro(options: NitroPluginOptions = {}): Plugin {
           serverEntryName,
           preset: options.config?.preset ?? process.env.NITRO_PRESET ?? "vercel",
           outputDir: options.config?.outputDir,
+          nitro: options.config?.nitro,
           clientAssetsDir,
         };
       }
@@ -152,6 +155,7 @@ export async function runNitroFromBuildApp(): Promise<void> {
         preset: string;
         clientAssetsDir?: string;
         outputDir?: string;
+        nitro?: BuildRscNitroOptions["nitro"];
       }
     | undefined;
   const bundle = (globalThis as any).__FARM_NITRO_SERVER_BUNDLE as Record<
@@ -188,6 +192,7 @@ async function runCapturedNitroBuild(
     preset: string;
     clientAssetsDir?: string;
     outputDir?: string;
+    nitro?: BuildRscNitroOptions["nitro"];
   },
   bundle: Record<
     string,
@@ -224,5 +229,6 @@ async function runCapturedNitroBuild(
     assetsDir: paths.clientAssetsDir ?? "assets",
     preset,
     outputDir: paths.outputDir,
+    nitro: paths.nitro,
   });
 }

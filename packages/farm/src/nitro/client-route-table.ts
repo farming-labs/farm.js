@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FarmIslandStrategy } from "../island";
+import { parseRoutePattern, type RouterSegment } from "../routing/matcher";
 import {
+  compareRouteSpecificity,
   getRoutePatternShape,
   getRoutePatternSpecificity,
   type RouteSegmentSpecificity,
@@ -26,6 +28,8 @@ export interface FarmClientRouteTableEntry {
   pageShouldHydrate: boolean;
   /** A docs route without a page module, which matches before the app's pages. */
   docs?: true;
+  /** A page with nothing for the client, listed only so no other route matches its paths. */
+  serverOnly?: true;
   hasIsolatedClientBoundaries?: true;
   islandStrategy: FarmIslandStrategy;
   /**
@@ -53,9 +57,10 @@ export function createFarmClientRouteTable(
     hasIsolatedClientBoundaries: boolean;
     islandStrategy: FarmIslandStrategy;
   }>,
+  serverOnlyPatterns: readonly string[] = [],
 ): FarmClientRouteTableEntry[] {
   let loaders = 0;
-  return clientPages.map((page) => ({
+  const table: FarmClientRouteTableEntry[] = clientPages.map((page) => ({
     pattern: page.pattern,
     ...(page.directory ? { directory: page.directory } : {}),
     pageShouldHydrate: page.pageShouldHydrate,
@@ -64,6 +69,61 @@ export function createFarmClientRouteTable(
     islandStrategy: page.islandStrategy,
     ...(page.pageShouldHydrate ? { loader: loaders++ } : {}),
   }));
+  const shadowed = getFarmShadowedServerPatterns(
+    serverOnlyPatterns,
+    clientPages.map((page) => page.pattern),
+  );
+  for (const pattern of shadowed) {
+    table.push({ pattern, serverOnly: true, pageShouldHydrate: false, islandStrategy: "load" });
+  }
+  return table;
+}
+
+/**
+ * The patterns of `serverOnly` pages that a client route would match in their place, such as
+ * `/blog/about` next to `/blog/[slug]`. The table holds only the routes the client runs something
+ * for, so without these the client took the server's page for the dynamic one and hydrated that.
+ */
+function getFarmShadowedServerPatterns(
+  serverOnly: readonly string[],
+  clientPatterns: readonly string[],
+): string[] {
+  const shapes = new Set(clientPatterns.map((pattern) => getRoutePatternShape(pattern, "router")));
+  // A pattern without a dynamic segment never stands behind another one at its path.
+  const dynamic = clientPatterns
+    .map(readRoutePattern)
+    .filter(({ specificity }) => !specificity.every(isStatic));
+  if (dynamic.length === 0) return [];
+  return serverOnly.filter((pattern) => {
+    if (shapes.has(getRoutePatternShape(pattern, "router"))) return false;
+    const page = readRoutePattern(pattern);
+    return dynamic.some(
+      (route) =>
+        compareRouteSpecificity(page.specificity, route.specificity) < 0 &&
+        routesShareUrl(page.segments, route.segments),
+    );
+  });
+}
+
+function readRoutePattern(pattern: string) {
+  return {
+    segments: parseRoutePattern(pattern),
+    specificity: getRoutePatternSpecificity(pattern, "router"),
+  };
+}
+
+/** Whether one URL can match both routes. */
+function routesShareUrl(left: RouterSegment[], right: RouterSegment[]): boolean {
+  for (let index = 0; ; index++) {
+    const a = left[index];
+    const b = right[index];
+    if (!a || !b) {
+      const rest = a ?? b;
+      return !rest || (rest.type === "dynamic" && rest.optional);
+    }
+    if ((a.type === "dynamic" && a.catchAll) || (b.type === "dynamic" && b.catchAll)) return true;
+    if (a.type === "static" && b.type === "static" && a.value !== b.value) return false;
+  }
 }
 
 /**

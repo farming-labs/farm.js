@@ -18,7 +18,13 @@ function escapeHTML(value: string): string {
 }
 
 export function renderOpenAPIReferenceHTML(spec: OpenAPISpec, config: OpenAPIConfig): string {
-  return `
+  const { prefix, encodedSpec, suffix } = renderOpenAPIReferenceParts(spec, config);
+  return prefix + encodedSpec + suffix;
+}
+
+export function renderOpenAPIReferenceParts(spec: OpenAPISpec, config: OpenAPIConfig) {
+  return {
+    prefix: `
 <!DOCTYPE html>
 <html>
   <head>
@@ -30,7 +36,9 @@ export function renderOpenAPIReferenceHTML(spec: OpenAPISpec, config: OpenAPICon
   <body>
     <script
       id="api-reference"
-      data-url="data:application/json;base64,${Buffer.from(JSON.stringify(spec)).toString("base64")}"
+      data-url="data:application/json;base64,`,
+    encodedSpec: Buffer.from(JSON.stringify(spec)).toString("base64"),
+    suffix: `"
     ></script>
     <script
       src="${SCALAR_API_REFERENCE_SCRIPT.url}"
@@ -39,7 +47,8 @@ export function renderOpenAPIReferenceHTML(spec: OpenAPISpec, config: OpenAPICon
     ></script>
   </body>
 </html>
-    `;
+    `,
+  };
 }
 
 export interface OpenAPIManagerContext extends OpenAPIGeneratorContext {

@@ -68,6 +68,13 @@ body {
   background: #000;
 }
 
+/* A hero that fills the first screen: the viewport less the announcement (28px) and the header
+   (45px) above it. Its copy is centred, and a short window lets it grow to fit instead. */
+.farm-first-screen {
+  align-content: center;
+  min-height: calc(100svh - 73px);
+}
+
 .farm-home .font-mono {
   font-family: var(--font-graft-mono), ui-monospace, SFMono-Regular, Menlo, monospace !important;
   letter-spacing: 0;
@@ -1447,16 +1454,7 @@ html[data-farm-docs-runtime="true"] figure.shiki code span {
   height: 16px;
   flex: 0 0 16px;
   margin-right: 8px;
-  background:
-    linear-gradient(currentColor 0 0) 0 0 / 4px 4px no-repeat,
-    linear-gradient(currentColor 0 0) 6px 0 / 10px 4px no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 64%, transparent) 0 0) 0 6px / 4px 4px no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 64%, transparent) 0 0) 6px 6px / 10px 4px
-      no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 34%, transparent) 0 0) 0 12px / 4px 4px
-      no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 34%, transparent) 0 0) 6px 12px / 6px 4px
-      no-repeat;
+  background: var(--farm-docs-mark);
 }
 
 #nd-docs-layout aside#nd-sidebar > div:first-child > div:first-child > a {

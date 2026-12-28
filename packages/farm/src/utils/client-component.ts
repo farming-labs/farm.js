@@ -13,9 +13,12 @@ import {
 import {
   farmReactServerBuildReachesClientModules,
   findFarmPackageManifest,
+  findFarmPackageStylesheets,
   findFarmReactServerClientModules,
   findFarmReactServerClientNames,
   findFarmServerBundledPackage,
+  persistPackageScanCache,
+  usePackageScanCacheFile,
   type FarmServerBundledPackage,
 } from "../islands-react-server-exports";
 import { isFarmIslandStrategy, type FarmIslandStrategy } from "../island";
@@ -29,6 +32,7 @@ import { logger } from "../utils";
 import {
   getPackageClientBoundaryCache,
   PackageInspectionTrace,
+  runWithPackageClientBoundaryCacheFile,
 } from "./package-client-boundary-cache";
 import { formatFarmHydrateExportError, readFarmHydrateExport } from "./hydrate-export";
 import {
@@ -42,11 +46,14 @@ import {
   getFarmSourceStamp,
   hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
+  hasFarmPackageManifest,
+  isFarmBuildSourceSnapshot,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
   readFarmDirectoryEntries,
   readFarmPackageManifest,
+  withFarmSourceSnapshot,
 } from "./source-snapshot";
 
 export {
@@ -347,12 +354,24 @@ export function hasUseClientDirective(content: string | null): boolean {
     return false;
   }
 
-  // Fast path: directive at the very start of the file.
-  const normalized = content.trimStart();
-  if (normalized.startsWith("'use client'") || normalized.startsWith('"use client"')) {
+  // Fast path: inspect the first non-whitespace byte without copying or scanning the whole file.
+  let start = 0;
+  const len = content.length;
+  while (start < len && isWhitespaceCode(content.charCodeAt(start))) {
+    start++;
+  }
+  if (start === len) {
+    return false;
+  }
+  const first = content.charCodeAt(start);
+  if (
+    (first === 39 && content.startsWith("'use client'", start)) ||
+    (first === 34 && content.startsWith('"use client"', start))
+  ) {
     return true;
   }
-  if (!normalized.includes("use client")) {
+  // A directive prologue can only begin with a quote, comment (`/`), `;`, or skipped template literal.
+  if (first !== 34 && first !== 39 && first !== 47 && first !== 59 && first !== 96) {
     return false;
   }
 
@@ -430,29 +449,37 @@ function canStartRegularExpression(previous: ModuleSourceToken | undefined): boo
 }
 
 function skipRegularExpression(content: string, startIndex: number): number | null {
+  const len = content.length;
   let index = startIndex + 1;
   let inCharacterClass = false;
 
-  while (index < content.length) {
-    const character = content[index];
-    if (character === "\n" || character === "\r") return null;
-    if (character === "\\") {
+  while (index < len) {
+    const code = content.charCodeAt(index);
+    if (code === 10 || code === 13) return null;
+    if (code === 92) {
       index += 2;
       continue;
     }
-    if (character === "[") {
+    if (code === 91) {
       inCharacterClass = true;
       index++;
       continue;
     }
-    if (character === "]" && inCharacterClass) {
+    if (code === 93 && inCharacterClass) {
       inCharacterClass = false;
       index++;
       continue;
     }
-    if (character === "/" && !inCharacterClass) {
+    if (code === 47 && !inCharacterClass) {
       index++;
-      while (index < content.length && /[A-Za-z]/.test(content[index])) index++;
+      while (index < len) {
+        const flag = content.charCodeAt(index);
+        if ((flag >= 65 && flag <= 90) || (flag >= 97 && flag <= 122)) {
+          index++;
+        } else {
+          break;
+        }
+      }
       return index;
     }
     index++;
@@ -499,96 +526,101 @@ function isIdentifierPartCode(code: number): boolean {
 /** With `prologueOnly`, stops at the first token that cannot belong to a directive prologue. */
 function scanModuleSourceTokens(content: string, prologueOnly = false): ModuleSourceToken[] {
   const tokens: ModuleSourceToken[] = [];
+  const len = content.length;
   let index = 0;
   let line = 1;
 
-  while (index < content.length) {
-    const character = content[index];
-    if (isWhitespaceCode(content.charCodeAt(index))) {
-      if (character === "\n") line++;
+  while (index < len) {
+    const code = content.charCodeAt(index);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 128 && isWhitespaceCode(code))) {
+      if (code === 10) line++;
       index++;
       continue;
     }
 
-    if (character === "/" && content[index + 1] === "/") {
-      index += 2;
-      while (index < content.length && content[index] !== "\n") index++;
-      continue;
-    }
-    if (character === "/" && content[index + 1] === "*") {
-      index += 2;
-      while (index < content.length) {
-        if (content[index] === "\n") line++;
-        if (content[index] === "*" && content[index + 1] === "/") {
-          index += 2;
-          break;
+    if (code === 47) {
+      const next = content.charCodeAt(index + 1);
+      if (next === 47) {
+        const nl = content.indexOf("\n", index + 2);
+        if (nl === -1) {
+          index = len;
+        } else {
+          line++;
+          index = nl + 1;
         }
-        index++;
-      }
-      continue;
-    }
-
-    if (character === "/" && canStartRegularExpression(tokens[tokens.length - 1])) {
-      const endIndex = skipRegularExpression(content, index);
-      if (endIndex !== null) {
-        index = endIndex;
         continue;
       }
+      if (next === 42) {
+        const closeIndex = content.indexOf("*/", index + 2);
+        const endIndex = closeIndex === -1 ? len : closeIndex;
+        let nl = content.indexOf("\n", index + 2);
+        while (nl !== -1 && nl < endIndex) {
+          line++;
+          nl = content.indexOf("\n", nl + 1);
+        }
+        index = closeIndex === -1 ? len : closeIndex + 2;
+        continue;
+      }
+      if (canStartRegularExpression(tokens[tokens.length - 1])) {
+        const endIndex = skipRegularExpression(content, index);
+        if (endIndex !== null) {
+          index = endIndex;
+          continue;
+        }
+      }
     }
 
-    if (character === '"' || character === "'") {
-      const quote = character;
+    if (code === 34 || code === 39) {
+      const quote = code;
       const tokenLine = line;
-      let value = "";
-      index++;
-      while (index < content.length) {
-        const next = content[index];
-        if (next === "\\") {
-          value += next;
-          if (index + 1 < content.length) value += content[index + 1];
+      const start = ++index;
+      let end = len;
+      while (index < len) {
+        const next = content.charCodeAt(index);
+        if (next === 92) {
           index += 2;
           continue;
         }
         if (next === quote) {
+          end = index;
           index++;
           break;
         }
-        if (next === "\n") line++;
-        value += next;
+        if (next === 10) line++;
         index++;
       }
-      tokens.push({ kind: "string", value, line: tokenLine });
+      tokens.push({ kind: "string", value: content.slice(start, end), line: tokenLine });
       continue;
     }
 
-    if (character === "`") {
+    if (code === 96) {
       index++;
-      while (index < content.length) {
-        const next = content[index];
-        if (next === "\\") {
+      while (index < len) {
+        const next = content.charCodeAt(index);
+        if (next === 92) {
           index += 2;
           continue;
         }
-        if (next === "`") {
+        if (next === 96) {
           index++;
           break;
         }
-        if (next === "\n") line++;
+        if (next === 10) line++;
         index++;
       }
       continue;
     }
 
-    if (isIdentifierStartCode(content.charCodeAt(index))) {
+    if (isIdentifierStartCode(code)) {
       const start = index++;
-      while (index < content.length && isIdentifierPartCode(content.charCodeAt(index))) index++;
+      while (index < len && isIdentifierPartCode(content.charCodeAt(index))) index++;
       tokens.push({ kind: "identifier", value: content.slice(start, index), line });
       if (prologueOnly) return tokens;
       continue;
     }
 
-    tokens.push({ kind: "punctuation", value: character, line });
-    if (prologueOnly && character !== ";") return tokens;
+    tokens.push({ kind: "punctuation", value: content[index], line });
+    if (prologueOnly && code !== 59) return tokens;
     index++;
   }
 
@@ -613,11 +645,13 @@ function isIslandExportStart(tokens: readonly ModuleSourceToken[], index: number
 }
 
 export function getIslandStrategyExport(content: string | null): FarmIslandStrategy | null {
-  if (!content) return null;
+  if (!content || !content.includes("island")) return null;
 
   const tokens = tokenizeModuleSource(content);
+  let foundIslandExport = false;
   for (let index = 0; index < tokens.length - 2; index++) {
     if (!isIslandExportStart(tokens, index)) continue;
+    foundIslandExport = true;
 
     let valueIndex = index + 3;
     if (tokens[valueIndex]?.value === ":") {
@@ -638,7 +672,7 @@ export function getIslandStrategyExport(content: string | null): FarmIslandStrat
     return literal.value;
   }
 
-  if (tokens.some((_token, index) => isIslandExportStart(tokens, index))) {
+  if (foundIslandExport) {
     throw new Error(
       'Farm island configuration must be a static "load", "interaction", "visible", or "idle" string literal.',
     );
@@ -666,7 +700,7 @@ export function stripUseClientDirective(content: string): string {
  * runtime guards against those at hydration time.
  */
 export function hasAsyncDefaultExport(content: string | null): boolean {
-  if (!content) return false;
+  if (!content || !content.includes("async") || !content.includes("default")) return false;
 
   const tokens = tokenizeModuleSource(content);
   for (let index = 0; index < tokens.length - 2; index++) {
@@ -681,7 +715,8 @@ export function hasAsyncDefaultExport(content: string | null): boolean {
     }
     if (
       exported.kind === "identifier" &&
-      !["function", "class"].includes(exported.value) &&
+      exported.value !== "function" &&
+      exported.value !== "class" &&
       tokens[index + 3]?.value !== "(" &&
       isAsyncLocalDeclaration(tokens, exported.value)
     ) {
@@ -857,11 +892,13 @@ const STYLESHEET_SOURCE = /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)$/;
  * The stylesheets these server modules import, directly or through the server modules they
  * import, in import order. The client entry leaves server-only pages and layouts out (in islands
  * mode, every page and layout), so it imports these instead. A `"use client"` module's
- * stylesheets come with the module.
+ * stylesheets come with the module. `reactServer` reads a package's `react-server` build, which
+ * islands mode renders.
  */
 export function collectFarmServerStylesheets(
   modulePaths: readonly string[],
   root?: string,
+  options: { reactServer: boolean } = { reactServer: false },
 ): string[] {
   const stylesheets = new Set<string>();
   const visited = new Set<string>();
@@ -877,6 +914,11 @@ export function collectFarmServerStylesheets(
       if (!imported.path) continue;
       if (STYLESHEET_SOURCE.test(imported.path)) stylesheets.add(imported.path);
       else if (imported.local) visit(imported.path);
+      else {
+        for (const stylesheet of findFarmPackageStylesheets(content, file, specifier, options)) {
+          stylesheets.add(stylesheet);
+        }
+      }
     }
   };
   for (const modulePath of modulePaths) {
@@ -1275,6 +1317,7 @@ export function enforceFarmIsolatedHydrationRouteBudget(
   }
 
   for (const layout of sortedLayouts) {
+    if (!layout.metadata.hasIsolatedClientBoundaries) continue;
     const hasRouteWideAncestor = sortedLayouts.some(
       (ancestor) =>
         ancestor !== layout &&
@@ -1282,13 +1325,24 @@ export function enforceFarmIsolatedHydrationRouteBudget(
         ancestor.metadata.shouldHydrate &&
         layoutAppliesToRoute(ancestor.pattern, layout.pattern),
     );
-    if (hasRouteWideAncestor && layout.metadata.hasIsolatedClientBoundaries) {
-      if (options.serverOwners && !layout.metadata.asyncOwnerIslands) {
+    if (hasRouteWideAncestor) {
+      if (options.serverOwners) {
         // Islands mode: the ancestor's root rebuilds this server layout from its tree, as
         // getClientModuleHydrationPlan plans a layout that hydrates as one root. Its module stays
         // on the server instead of joining the client entry of every page.
-        layout.metadata.shouldHydrate = layout.metadata.legacyShouldHydrate;
-        layout.metadata.islandStrategy = layout.metadata.legacyIslandStrategy;
+        if (layout.metadata.asyncOwnerIslands) {
+          // The tree awaits an async layout, so its client components hydrate there as well. Its
+          // plan has no route-wide strategy, so it takes its boundaries' (one shared, else load).
+          const strategies = new Set(
+            layout.metadata.isolatedBoundaries.map((boundary) => boundary.islandStrategy),
+          );
+          delete layout.metadata.asyncOwnerIslands;
+          layout.metadata.shouldHydrate = true;
+          layout.metadata.islandStrategy = strategies.size === 1 ? [...strategies][0]! : "load";
+        } else {
+          layout.metadata.shouldHydrate = layout.metadata.legacyShouldHydrate;
+          layout.metadata.islandStrategy = layout.metadata.legacyIslandStrategy;
+        }
         layout.metadata.hasIsolatedClientBoundaries = false;
         layout.metadata.serverTreeLayout = true;
         continue;
@@ -1457,7 +1511,7 @@ interface StaticImportScanResult {
  * callers inspect the full package boundary rather than narrowing via barrel re-exports.
  */
 function getStaticImportScan(content: string | null): StaticImportScanResult {
-  if (!content) {
+  if (!content || (!content.includes("import") && !content.includes("export"))) {
     return { localBindings: NO_IMPORT_BINDINGS, importedExports: NO_IMPORTED_EXPORTS };
   }
   return memoizeInFarmSourceSnapshot("import-scan", content, () => scanStaticImportInfo(content));
@@ -2972,6 +3026,13 @@ function getImportSpecifiers(
   options: { reexportsOnly?: boolean; dynamic?: boolean } = {},
 ): string[] {
   if (!content) return [];
+  if (
+    options.reexportsOnly && !options.dynamic
+      ? !content.includes("export") || !content.includes("from")
+      : !content.includes("import") && !content.includes("export")
+  ) {
+    return [];
+  }
   const specifiers = memoizeInFarmSourceSnapshot(
     `specifiers:${options.reexportsOnly === true}:${options.dynamic === true}`,
     content,
@@ -3011,7 +3072,10 @@ function scanImportSpecifiers(
       continue;
     }
     if (braceDepth !== 0) continue;
-    if (keyword.kind !== "identifier" || !["import", "export"].includes(keyword.value)) {
+    if (
+      keyword.kind !== "identifier" ||
+      (keyword.value !== "import" && keyword.value !== "export")
+    ) {
       continue;
     }
     if (reexportsOnly && keyword.value !== "export") continue;
@@ -3074,8 +3138,7 @@ function isTypeOnlyNamedClause(
   let entryStartsAt = startIndex + 1;
   for (let index = entryStartsAt; index <= closingBraceIndex; index++) {
     if (index !== closingBraceIndex && tokens[index]?.value !== ",") continue;
-    const entry = tokens.slice(entryStartsAt, index);
-    if (entry.length > 0 && entry[0].value !== "type") return false;
+    if (index > entryStartsAt && tokens[entryStartsAt]!.value !== "type") return false;
     entryStartsAt = index + 1;
   }
   return true;
@@ -3203,12 +3266,12 @@ function matchProjectImportAlias(alias: ProjectImportAlias, specifier: string): 
 
 function getProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   // Each bare import a plan resolves asks for the aliases; the config files' stamps are checked
-  // once per plan.
+  // once per plan, or once per build, whose config files cannot change while it runs.
   return memoizeInFarmSourceSnapshot(
     "project-aliases",
     farmSourceSnapshotPathKey(projectRoot),
     () => readProjectImportAliases(projectRoot),
-    () => false,
+    isFarmBuildSourceSnapshot,
   );
 }
 
@@ -3400,66 +3463,44 @@ function resolvePackageModuleSourcePath(
   specifier: string,
   root?: string,
 ): string | null {
-  const packageParts = specifier.split("/");
-  const packageName = specifier.startsWith("@")
-    ? packageParts.slice(0, 2).join("/")
-    : packageParts[0];
-  const packageSubpath = packageParts.slice(packageName.startsWith("@") ? 2 : 1).join("/");
-  const packageDirectory = findPackageDirectory(importerPath, packageName, root);
-  if (!packageDirectory) return null;
+  let slash = specifier.indexOf("/");
+  if (slash >= 0 && specifier.startsWith("@")) slash = specifier.indexOf("/", slash + 1);
+  const packageName = slash < 0 ? specifier : specifier.slice(0, slash);
+  const packageSubpath = slash < 0 ? "" : specifier.slice(slash + 1);
+  const file = findPackageJson(importerPath, packageName, root);
+  if (!file) return null;
 
-  const packageJsonPath = path.join(packageDirectory, "package.json");
-  const packageJson = readFarmPackageManifest(packageJsonPath);
-  const exportKey = packageSubpath ? `./${packageSubpath}` : ".";
-  const exportTarget = resolvePackageExport(packageJson?.exports, exportKey);
+  const directory = path.dirname(file);
+  const manifest = readFarmPackageManifest(file);
   const candidates = new Set<string>();
-
-  if (exportTarget?.startsWith("./")) {
-    candidates.add(path.resolve(packageDirectory, exportTarget));
-  }
-  if (packageSubpath) {
-    candidates.add(path.join(packageDirectory, packageSubpath));
-  } else {
-    for (const entry of [packageJson?.browser, packageJson?.module, packageJson?.main]) {
-      if (typeof entry === "string") candidates.add(path.resolve(packageDirectory, entry));
+  if (manifest) {
+    const target = resolvePackageExport(
+      manifest.exports,
+      packageSubpath ? `./${packageSubpath}` : ".",
+    );
+    if (target && target.startsWith("./")) candidates.add(path.resolve(directory, target));
+    if (!packageSubpath) {
+      for (const entry of [manifest.browser, manifest.module, manifest.main]) {
+        if (typeof entry === "string") candidates.add(path.resolve(directory, entry));
+      }
     }
-    candidates.add(path.join(packageDirectory, "index"));
   }
-
+  candidates.add(path.join(directory, packageSubpath || "index"));
   return resolveSourceCandidate(candidates);
 }
 
-function findPackageDirectory(
-  importerPath: string,
-  packageName: string,
-  root?: string,
-): string | null {
-  const searchRoots = new Set<string>();
-  let current = path.dirname(importerPath);
-  while (true) {
-    searchRoots.add(current);
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  if (root) {
-    current = path.resolve(root);
-    while (true) {
-      searchRoots.add(current);
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
+function findPackageJson(importerPath: string, packageName: string, root?: string): string | null {
+  const seen = new Set<string>();
+  const search = (start: string) => {
+    for (let dir = start; !seen.has(dir); dir = path.dirname(dir)) {
+      seen.add(dir);
+      if (!hasFarmNodeModulesDirectory(dir)) continue;
+      const file = path.join(dir, "node_modules", packageName, "package.json");
+      if (hasFarmPackageManifest(file)) return file;
     }
-  }
-
-  for (const searchRoot of searchRoots) {
-    if (!hasFarmNodeModulesDirectory(searchRoot)) continue;
-    const packageDirectory = path.join(searchRoot, "node_modules", packageName);
-    if (fs.existsSync(path.join(packageDirectory, "package.json"))) {
-      return packageDirectory;
-    }
-  }
-  return null;
+    return null;
+  };
+  return search(path.dirname(importerPath)) || (root ? search(path.resolve(root)) : null);
 }
 
 function resolvePackageExport(exportsField: unknown, exportKey: string): string | null {
@@ -3672,7 +3713,10 @@ export function collectFarmServerBundledPackages(directory: string): string[] {
 }
 
 /** As `collectFarmServerBundledPackages`, with why each package is bundled. */
-export function collectFarmServerBundledPackageInfo(directory: string): FarmServerBundledPackage[] {
+export function collectFarmServerBundledPackageInfo(
+  directory: string,
+  readSource?: (file: string, read: typeof readIfExists) => string | null,
+): FarmServerBundledPackage[] {
   const found = new Map<string, FarmServerBundledPackage>();
   const checked = new Set<string>();
   const walk = (current: string) => {
@@ -3686,7 +3730,10 @@ export function collectFarmServerBundledPackageInfo(directory: string): FarmServ
         continue;
       }
       if (!isScannedSourceFile(entry.name)) continue;
-      const content = readIfExists(file);
+      const content =
+        readSource && !mayCompileFarmRendererSource(file)
+          ? readSource(file, readIfExists)
+          : readIfExists(file);
       if (!content) continue;
       for (const specifier of getImportSpecifiers(content)) {
         const name = bareSpecifierPackage(specifier);
@@ -3771,42 +3818,44 @@ export function noteFarmClientReachableModuleChange(
  * code there.
  */
 export function getFarmClientReachableModules(directory: string, root: string): Set<string> {
-  const resolvedRoot = path.resolve(root);
-  const resolvedDirectory = path.resolve(directory);
-  const key = `${resolvedRoot}\0${resolvedDirectory}`;
+  const dir = path.resolve(directory);
+  const key = `${path.resolve(root)}\0${dir}`;
   const cached = clientReachableModules.get(key);
   if (cached) return cached.modules;
   const reachable = new Set<string>();
-  const reads = new Map<string, ClientReachableRead>();
+  // An entry can be reached through another entry before its own turn in the queue.
+  const reads = new Map<string, ClientReachableRead & { pending?: string[] }>();
+  const nonEntry = { entry: false };
   const queue: string[] = [];
   const walk = (current: string) => {
-    const entries = readFarmDirectoryEntries(current);
-    if (!entries) return;
-    for (const entry of entries) {
+    for (const entry of readFarmDirectoryEntries(current) || []) {
       const file = path.join(current, entry.name);
       if (entry.isDirectory()) {
         if (!entry.name.startsWith(".") && !CLIENT_PACKAGE_SCAN_SKIP.has(entry.name)) walk(file);
       } else if (isScannedSourceFile(entry.name)) {
-        const clientEntry = isClientEntrySource(readIfExists(file));
-        reads.set(file, { entry: clientEntry });
-        if (clientEntry) queue.push(file);
+        const source = readIfExists(file);
+        const client = isClientEntrySource(source);
+        if (client) queue.push(file);
+        reads.set(
+          file,
+          client ? { entry: true, pending: getClientReachableImports(source) } : nonEntry,
+        );
       }
     }
   };
-  walk(resolvedDirectory);
+  walk(dir);
   while (queue.length > 0) {
-    const file = path.resolve(queue.pop()!);
+    const file = queue.pop()!;
     if (reachable.has(file)) continue;
     reachable.add(file);
-    const imports = getClientReachableImports(readIfExists(file));
+    // Keep only the import signature once the entry has been visited.
     const read = reads.get(file);
-    if (read) read.imports = imports.join("\0");
-    else reads.set(file, { imports: imports.join("\0") });
+    const imports = (read && read.pending) || getClientReachableImports(readIfExists(file));
+    reads.set(file, { entry: read && read.entry, imports: imports.join("\0") });
     for (const specifier of imports) {
-      const imported = resolveImportedModule(file, specifier, root);
-      if (imported.local && imported.path && !reachable.has(path.resolve(imported.path))) {
-        queue.push(imported.path);
-      }
+      const { local, path: target } = resolveImportedModule(file, specifier, root);
+      const next = local && target && path.resolve(target);
+      if (next && !reachable.has(next)) queue.push(next);
     }
   }
   clientReachableModules.set(key, { modules: reachable, reads });
@@ -3820,8 +3869,26 @@ export function getFarmClientReachableModules(directory: string, root: string): 
  * packages stay out of the pre-bundle (their own dependencies stay in, through `pkg > dep`) and
  * the browser gets one copy of each. A package that defines fonts stays out too, so Farm's font
  * compiler transforms it.
+ *
+ * With `cacheDir`, the lookup saves package scans and client boundaries for the next start.
+ * An entry applies again only while every file it was read from is unchanged.
  */
 export function resolveFarmClientOptimizeDeps(
+  directory: string,
+  root: string,
+  cacheDir?: string,
+): { include: string[]; exclude: string[] } {
+  // One lookup reads each file and inspects each package once, however many modules import it.
+  const resolve = () => withFarmSourceSnapshot(() => findClientOptimizeDeps(directory, root));
+  if (!cacheDir) return resolve();
+  usePackageScanCacheFile(path.join(cacheDir, "package-scans.json"));
+  const boundaries = path.join(cacheDir, "client-boundaries.json");
+  const result = runWithPackageClientBoundaryCacheFile(boundaries, resolve);
+  persistPackageScanCache();
+  return result;
+}
+
+function findClientOptimizeDeps(
   directory: string,
   root: string,
 ): { include: string[]; exclude: string[] } {

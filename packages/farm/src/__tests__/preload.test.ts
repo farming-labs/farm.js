@@ -79,6 +79,45 @@ describe("smart preload manager", () => {
     expect(lowercase.mock.contexts).not.toContain(html);
   });
 
+  it("skips the HTML tag walk for script hints while still enforcing the Link header", () => {
+    const html =
+      '<link rel="modulepreload" href="/entry.js">' +
+      '<link rel="preload" href="/chunk.js" as="script">'.repeat(200) +
+      "<main>Content</main>";
+    const config = resolveFarmPerformanceConfig({ preload: { maxFonts: 1 } }).preload;
+    const font = "</body.woff2>; rel=preload; as=font";
+    const indexOf = vi.spyOn(String.prototype, "indexOf");
+    const result = manageFarmDocumentPreloads(
+      html,
+      font + ", </extra.woff2>; rel=preload; as=font",
+      config,
+    );
+    const tagSearches = indexOf.mock.calls.filter(
+      (args, i) => indexOf.mock.contexts[i] === html && args[0] === "<",
+    );
+    indexOf.mockRestore();
+
+    expect(result).toEqual({
+      html,
+      linkHeader: font,
+      warnings: [{ kind: "font", count: 2, budget: 1, removed: 1 }],
+    });
+    expect(tagSearches).toHaveLength(0);
+  });
+
+  it.each(["AS\n=\t'FoNt'", 'as = "font"', "as=FONT"])(
+    "keeps the parser for a budgeted %s before the relation",
+    (attribute) => {
+      const config = resolveFarmPerformanceConfig({ preload: { maxFonts: 0 } }).preload;
+      const script = '<link rel="preload" as="script" href="/main.js">';
+      const html = script + `<link\t${attribute} rel="alternate preload" href="/body.woff2">`;
+      expect(manageFarmHtmlPreloads(html, config)).toEqual({
+        value: script,
+        warnings: [{ kind: "font", count: 1, budget: 0, removed: 1 }],
+      });
+    },
+  );
+
   it("scans a cached shell once while budgeting each response's Link header", () => {
     const config = resolveFarmPerformanceConfig({ preload: { maxImages: 1 } }).preload;
     const hint = '<link rel="preload" as="image" href="/cover.webp">';

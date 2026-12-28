@@ -380,7 +380,7 @@ export const schema = z.string();`;
           writeRoute(
             "middleware.ts",
             `export function middleware(request, context) {
-            if (new URL(request.url).pathname === "/middleware-failure") throw new Error("private middleware failure");
+            if (new URL(request.url).pathname.endsWith("/middleware-failure")) throw new Error("private middleware failure");
             context.headers.set("cache-control", "public, max-age=60");
           }`,
           );
@@ -683,7 +683,11 @@ export default function sitemap({ path }) {
           );
           writeRoute(
             "llms-full.ts",
-            `export default function llmsFull({ defaults }) { return { ...defaults, title: "Custom full" }; }`,
+            `export default async function llmsFull({ defaults, markdown }) {
+  // A path reads the page's Markdown, as its full URL does.
+  const about = await markdown("/console/about");
+  return { ...defaults, title: about?.includes("route file app") ? "Custom full" : "No page" };
+}`,
           );
           // manifest.ts, a static opengraph-image with its alt text, and a generated image in a
           // dynamic segment, which renders with the app's @vercel/og.
@@ -854,9 +858,14 @@ export function GET() { return Response.json({ locale: getLocale(), source: getL
             process.platform === "win32" ? "junction" : "dir",
           );
         }
+        // The build wraps the export of a layout file that imports CSS.
+        if (name === "i18n") {
+          writeFileSync(path.join(srcDir, "layout.css"), "body { margin: 0; }");
+        }
         writeFileSync(
           path.join(srcDir, "layout.tsx"),
           `${name === "nested-layouts" ? 'import { Provider } from "./components/provider";' : ""}
+${name === "i18n" ? 'import "./layout.css";' : ""}
 export default function Layout({ children }) {
   return ${name === "nested-layouts" ? "<section>Root layout marker <Provider>{children}</Provider></section>" : name === "i18n" ? '<html lang="en"><body>{children}</body></html>' : "<html><body>{children}</body></html>"};
 }`,
@@ -1087,11 +1096,11 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
         }
 
         if (name === "config-routes") {
-          // A static page config headers apply to stays server-rendered; another prerenders.
+          // A static page prerenders with config headers too: this server sends them with it.
           const publicDir = path.join(outputDir, "public", "console");
           expect(existsSync(path.join(publicDir, "prerendered", "index.html"))).toBe(true);
-          expect(existsSync(path.join(publicDir, "static", "index.html"))).toBe(false);
-          expect(existsSync(path.join(publicDir, "static.rsc"))).toBe(false);
+          expect(existsSync(path.join(publicDir, "static", "index.html"))).toBe(true);
+          expect(existsSync(path.join(publicDir, "static.rsc"))).toBe(true);
         }
 
         const isolatedOutput = path.join(isolatedRoot, ".output");
@@ -1269,6 +1278,18 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
               expect(body).toContain("&quot;tag&quot;:[&quot;a&quot;,&quot;b&quot;]");
             } else {
               expect(JSON.parse(body).message).toBe("Internal Server Error");
+              // A browser gets Farm.js's default error page instead, without the original message.
+              const page = await fetch(origin + "/" + route, {
+                headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+                signal: AbortSignal.timeout(10_000),
+              });
+              const html = await page.text();
+              expect(page.status, logs).toBe(500);
+              expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+              expect(page.headers.get("cache-control")).toBe("private, no-store");
+              expect(html).toContain("data-farm-default-error");
+              expect(html).toContain("GET /" + route);
+              expect(html).not.toContain("private ");
             }
           }
           expect(logs).not.toContain("glob is not defined");
@@ -1276,7 +1297,20 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
           const go = await fetch(origin + "/go", { redirect: "manual" });
           expect(go.status).toBe(307);
           expect(go.headers.get("location")).toBe("/");
-          expect((await fetch(origin + "/missing")).status).toBe(404);
+          // The app has no not-found page: a browser gets Farm.js's, a link renders it in place,
+          // and a request for anything else keeps the plain answer.
+          for (const [accept, contentType] of [
+            ["text/html", "text/html"],
+            ["text/x-component", "text/x-component"],
+            ["image/avif,image/webp,*/*;q=0.8", "text/plain"],
+          ] as const) {
+            const missing = await fetch(origin + "/missing", { headers: { accept } });
+            const body = await missing.text();
+            expect(missing.status, logs).toBe(404);
+            expect(missing.headers.get("content-type")).toContain(contentType);
+            if (contentType === "text/plain") expect(body).toBe("Not Found");
+            else expect(body, logs).toContain("farm-default-not-found__home");
+          }
           const postFailure = await fetch(origin + "/middleware-failure", {
             method: "POST",
             headers: { origin },
@@ -1284,6 +1318,17 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
           });
           expect(postFailure.status).toBe(500);
           expect(await postFailure.text()).toBe("Server function failed");
+          // An API client gets the JSON a throwing API route answers, never a page.
+          for (const init of [
+            { headers: { accept: "text/html,*/*;q=0.8" } },
+            { method: "POST", headers: { origin }, body: "x" },
+          ]) {
+            const apiFailure = await fetch(`${origin}${mount}/middleware-failure`, init);
+            expect(apiFailure.status, logs).toBe(500);
+            expect(apiFailure.headers.get("content-type")).toBe("application/json");
+            expect(apiFailure.headers.get("cache-control")).toBe("private, no-store");
+            expect(await apiFailure.json()).toEqual({ error: "Internal Server Error" });
+          }
           if (name === "default") {
             const flight = await fetch(origin + "/broken", {
               headers: { accept: "text/x-component" },
@@ -1303,7 +1348,10 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
               signal: AbortSignal.timeout(10_000),
             });
             expect(badBoundary.status).toBe(500);
-            expect(await badBoundary.json()).toMatchObject({ message: "Internal Server Error" });
+            // The next error.tsx above it answers.
+            const badBoundaryPage = await badBoundary.text();
+            expect(badBoundaryPage, logs).toContain("Route error rendered");
+            expect(badBoundaryPage).not.toMatch(/private (?:original|boundary) failure/);
           }
         }
         const aliasedResponse = await fetch(`${origin}${mount}/root-runtime`);
@@ -1430,7 +1478,13 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
             expect(response.status, `${pathname} ${logs}`).toBe(200);
             expect(await response.text(), pathname).toContain(marker);
           }
-          expect((await fetch(origin + "/console/missing")).status).toBe(404);
+          const missing = await fetch(origin + "/console/missing", {
+            headers: { accept: "text/html" },
+          });
+          expect(missing.status, logs).toBe(404);
+          expect(await missing.text(), logs).toContain(
+            'class="farm-default-not-found__home" href="/console"',
+          );
           // Without trailingSlash, a page's trailing-slash URL redirects to the one without.
           for (const [pathname, location] of [
             ["/console/about/?tab=1", "/console/about?tab=1"],

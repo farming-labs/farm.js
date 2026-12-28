@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "../router";
 import {
+  addFarmNavigationBlocker,
+  getActiveFarmSPARouter,
+  getInstalledFarmRscRouter,
   getInstalledFarmSPARouter,
-  getRouter as getSPARouter,
+  IDLE_NAVIGATION_STATE,
   readPageState,
-  type FarmNavigationBlockerContext,
-  type FarmNavigationState,
-} from "./spa-router";
+  registerFarmScrollElement,
+  subscribeFarmNavigation,
+  writeFallbackPageState,
+} from "./router-runtime";
+import type { FarmNavigationBlockerContext, FarmNavigationState } from "./spa-router";
 import { notifyHistoryChange, subscribeHistoryChange } from "./history-sync";
 import { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
+import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { getFarmI18nClientState } from "../i18n/client-state";
 import { _peekCurrentRequestUrl } from "../server/request-bridge";
 import { stripFarmLocaleFromPathname } from "../i18n/routing";
@@ -79,7 +85,7 @@ export interface FarmRouterNavigateOptions {
   scroll?: boolean;
 }
 
-function navigateViaRouter(
+export function navigateViaRouter(
   href: string,
   basePath: string,
   replace: boolean,
@@ -88,7 +94,7 @@ function navigateViaRouter(
   if (typeof window === "undefined") return;
 
   const url = applyFarmBasePath(href, basePath);
-  const spaRouter = getInstalledFarmSPARouter();
+  const spaRouter = getInstalledFarmSPARouter() ?? getInstalledFarmRscRouter();
   if (spaRouter) {
     void spaRouter.navigate(url, {
       replace,
@@ -97,7 +103,11 @@ function navigateViaRouter(
     return;
   }
 
-  // No Farm SPA router: the RSC router (or none) renders on the history change below. A host's
+  if (isFarmBlockedNavigationURL(resolveFarmNavigationURL(url, window.location.href))) {
+    return;
+  }
+
+  // No Farm router: whatever renders the page listens to the history change below. A host's
   // navigation delegate gets the move first, as Farm's routers offer it, and taking it leaves the
   // URL as it is. Without a delegate the history write stays synchronous.
   if (hasFarmNavigationDelegates()) {
@@ -172,12 +182,26 @@ export function useRouter(options: UseRouterOptions = {}) {
 
   const pushState = <TState>(pageState: TState, href?: string) => {
     if (typeof window === "undefined") return;
-    getSPARouter().pushState(pageState, resolveClientHref(href, basePath));
+    const resolvedHref = resolveClientHref(href, basePath);
+    const activeRouter = getActiveFarmSPARouter();
+    if (activeRouter) {
+      activeRouter.pushState(pageState, resolvedHref);
+      return;
+    }
+    writeFallbackPageState("push", pageState, resolvedHref);
+    notifyHistoryChange("page-state");
   };
 
   const replaceState = <TState>(pageState: TState, href?: string) => {
     if (typeof window === "undefined") return;
-    getSPARouter().replaceState(pageState, resolveClientHref(href, basePath));
+    const resolvedHref = resolveClientHref(href, basePath);
+    const activeRouter = getActiveFarmSPARouter();
+    if (activeRouter) {
+      activeRouter.replaceState(pageState, resolvedHref);
+      return;
+    }
+    writeFallbackPageState("replace", pageState, resolvedHref);
+    notifyHistoryChange("page-state");
   };
 
   const back = () => {
@@ -220,14 +244,51 @@ export function usePageState<TState = unknown>(): TState | null {
   return state;
 }
 
-export function useNavigation(): FarmNavigationState {
-  const [state, setState] = useState<FarmNavigationState>(() =>
-    getSPARouter().getNavigationState(),
+export function usePathname(): string {
+  const basePath = getFarmBasePath();
+  const [pathname, setPathname] = useState<string>(() => readCurrentPathname(basePath));
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleChange = () => {
+      setPathname(readCurrentPathname(basePath));
+    };
+
+    handleChange();
+    return subscribeHistoryChange(handleChange);
+  }, [basePath]);
+
+  return pathname;
+}
+
+export function useSearchParams(): URLSearchParams {
+  const [searchParams, setSearchParams] = useState<URLSearchParams>(() =>
+    readCurrentSearchParams(),
   );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    return getSPARouter().subscribeNavigation(setState);
+
+    const handleChange = () => {
+      setSearchParams(readCurrentSearchParams());
+    };
+
+    handleChange();
+    return subscribeHistoryChange(handleChange);
+  }, []);
+
+  return searchParams;
+}
+
+export function useNavigation(): FarmNavigationState {
+  const [state, setState] = useState<FarmNavigationState>(
+    () => getActiveFarmSPARouter()?.getNavigationState() ?? IDLE_NAVIGATION_STATE,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    return subscribeFarmNavigation(setState);
   }, []);
 
   return state;
@@ -243,7 +304,7 @@ export function useBlocker(options: UseBlockerOptions): UseBlockerReturn {
       return;
     }
 
-    return getSPARouter().addBlocker(
+    return addFarmNavigationBlocker(
       async (context) => {
         const current = optionsRef.current;
         const when = typeof current.when === "function" ? current.when(context) : current.when;
@@ -275,10 +336,20 @@ export function useScrollRestoration<TElement extends HTMLElement = HTMLElement>
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    return getSPARouter().registerScrollElement(key, element);
+    return registerFarmScrollElement(key, element);
   }, [key]);
 
   return ref;
+}
+
+function readCurrentPathname(basePath: string): string {
+  const url = readCurrentUrl();
+  if (!url) return "/";
+  return normalizeClientPathname(url.pathname, basePath);
+}
+
+function readCurrentSearchParams(): URLSearchParams {
+  return readCurrentUrl()?.searchParams ?? new URLSearchParams();
 }
 
 function readRouterState(basePath: string, routeMatcher: FarmRouter | null): RouterState {

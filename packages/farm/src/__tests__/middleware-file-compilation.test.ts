@@ -139,4 +139,76 @@ describe("file middleware pattern reuse", () => {
       }
     });
   }
+
+  it("matches static file routes without RegExp and rejects dynamic prefix misses before RegExp.exec", () => {
+    const nativeRegExp = globalThis.RegExp;
+    let staticCompilations = 0;
+    vi.stubGlobal(
+      "RegExp",
+      new Proxy(nativeRegExp, {
+        construct(target, args) {
+          staticCompilations++;
+          return Reflect.construct(target, args);
+        },
+      }),
+    );
+    const execSpy = vi.spyOn(nativeRegExp.prototype, "exec");
+    try {
+      const staticEntry = { path: "/admin/billing" };
+      expect(matchesMiddlewareRoute("/admin/billing", staticEntry)).toEqual({ matched: true });
+      expect(matchesMiddlewareRoute("/admin/billing/", staticEntry)).toEqual({ matched: true });
+      expect(matchesMiddlewareRoute("/admin/billing/invoices", staticEntry)).toEqual({
+        matched: true,
+      });
+      expect(matchesMiddlewareRoute("/admin/billing-other", staticEntry)).toEqual({
+        matched: false,
+      });
+      expect(staticCompilations).toBe(0);
+      expect(execSpy).not.toHaveBeenCalled();
+      expect(matchesMiddlewareRoute("/%61dmin/billing/invoices", staticEntry)).toEqual({
+        matched: true,
+      });
+    } finally {
+      execSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+
+    const dynamicEntries = Array.from({ length: 20 }, (_, index) => ({
+      path: `/resource-${index}/[id]`,
+    }));
+    // Warm compilation before measuring exec calls.
+    for (const entry of dynamicEntries) {
+      expect(matchesMiddlewareRoute("/warm", entry)).toEqual({ matched: false });
+    }
+
+    const dynExecSpy = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      for (const entry of dynamicEntries) {
+        if (matchesMiddlewareRoute("/missing", entry).matched) {
+          throw new Error("expected /missing not to match");
+        }
+      }
+      const missExecCount = dynExecSpy.mock.calls.length;
+      dynExecSpy.mockClear();
+
+      let matchedCount = 0;
+      let matchedResult: ReturnType<typeof matchesMiddlewareRoute> | undefined;
+      for (const entry of dynamicEntries) {
+        const res = matchesMiddlewareRoute("/resource-19/value/nested", entry);
+        if (res.matched) {
+          matchedCount++;
+          matchedResult = res;
+        }
+      }
+      const hitExecCount = dynExecSpy.mock.calls.length;
+      dynExecSpy.mockRestore();
+
+      expect(missExecCount).toBe(0);
+      expect(hitExecCount).toBe(1);
+      expect(matchedCount).toBe(1);
+      expect(matchedResult).toEqual({ matched: true, params: { id: "value" } });
+    } finally {
+      dynExecSpy.mockRestore();
+    }
+  });
 });

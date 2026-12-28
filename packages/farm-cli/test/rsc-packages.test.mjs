@@ -120,6 +120,27 @@ test("CI never installs: islands needs nothing, an rsc mode fails with the comma
   }
 });
 
+test("targets a pnpm starter root for RSC installs and the CI instructions", async () => {
+  const root = await createApp({ "@farm.js/core": { version: "0.1.40" } });
+  try {
+    await writeFile(path.join(root, "pnpm-workspace.yaml"), 'packages:\n  - "."\n');
+    const commands = [];
+    const run = fakeInstaller(root, commands);
+    await assert.rejects(
+      ensureFarmRscPackages(flag, root, run, { CI: "true" }),
+      /pnpm add --workspace-root @farm\.js\/plugin/,
+    );
+    assert.deepEqual(commands, []);
+    await ensureFarmRscPackages(flag, root, run, {});
+    assert.deepEqual(commands, [
+      "pnpm add --workspace-root @farm.js/plugin@0.1.40",
+      "pnpm add --workspace-root @vitejs/plugin-rsc@0.5.32 react@19.2.8 react-dom@19.2.8 react-server-dom-webpack@19.2.8",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("an app inside a workspace uses the workspace root's package manager", async () => {
   const workspace = await mkdtemp(path.join(os.tmpdir(), "farm-cli-rsc-workspace-"));
   const root = path.join(workspace, "apps", "web");

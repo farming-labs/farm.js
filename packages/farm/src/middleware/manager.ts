@@ -9,6 +9,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type { ViteDevServer } from "vite";
 import { toFileModuleUrl } from "../utils/file-module";
+import { readFarmDirectoryEntries } from "../utils/source-snapshot";
 import type { IncomingMessage, ServerResponse } from "http";
 import type {
   FarmMiddlewareConfig,
@@ -59,6 +60,14 @@ export interface DiscoveredMiddleware {
 function isMiddlewareResponse(value: unknown): value is Response {
   return value instanceof Response;
 }
+
+// In the order a folder's middleware is picked when it has more than one.
+const MIDDLEWARE_FILE_NAMES = [
+  "middleware.ts",
+  "middleware.tsx",
+  "middleware.js",
+  "middleware.jsx",
+];
 
 /**
  * Middleware Manager - discovers and executes middleware
@@ -164,21 +173,34 @@ export class MiddlewareManager {
     directory: string,
     discovered: Array<{ location: MiddlewareRouteLocation; middleware: DiscoveredMiddleware }>,
   ): Promise<void> {
-    if (!fs.existsSync(dir)) {
-      return;
+    // The other startup scans list the same folders: a listing whose folder is unchanged is reused.
+    let entries = readFarmDirectoryEntries(dir);
+    if (!entries) {
+      if (!fs.existsSync(dir)) {
+        return;
+      }
+      // A folder that exists but cannot be listed fails discovery as it always did.
+      entries = fs.readdirSync(dir, { withFileTypes: true });
     }
 
-    // Check for middleware.ts in current directory
-    const middlewareFile = this.findMiddlewareFile(dir);
-    if (middlewareFile) {
+    // The parent already joined each child path. Let Node handle app roots and trailing separators.
+    const prefix = directory && !dir.endsWith(path.sep) ? dir + path.sep : "";
+    // The listing names the candidates, so a folder without one (nearly every folder) costs no
+    // further check. A name that is not a plain file (a link) is checked as before.
+    const listed = new Map(entries.map((entry) => [entry.name, entry]));
+    for (const name of MIDDLEWARE_FILE_NAMES) {
+      const entry = listed.get(name);
+      if (!entry) continue;
+      const middlewareFile = prefix ? prefix + name : path.join(dir, name);
+      if (!entry.isFile() && !fs.existsSync(middlewareFile)) continue;
       const middleware = await this.loadMiddleware(middlewareFile, routePath);
       if (middleware) {
         discovered.push({ location: { path: routePath, directory }, middleware });
       }
+      break;
     }
 
     // Recursively check subdirectories
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
       // `_private` folders still route their pages, so their middleware has to guard them.
       if (entry.isDirectory() && !entry.name.startsWith(".")) {
@@ -190,20 +212,6 @@ export class MiddlewareManager {
         );
       }
     }
-  }
-
-  /**
-   * Find middleware file in directory
-   */
-  private findMiddlewareFile(dir: string): string | null {
-    const extensions = [".ts", ".tsx", ".js", ".jsx"];
-    for (const ext of extensions) {
-      const filePath = path.join(dir, `middleware${ext}`);
-      if (fs.existsSync(filePath)) {
-        return filePath;
-      }
-    }
-    return null;
   }
 
   /**

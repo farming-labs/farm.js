@@ -106,16 +106,26 @@ export function normalizeWebhookConfig<TEvent extends FarmWebhookEvent = FarmWeb
         };
       });
 
-  const seenPaths = new Set<string>();
+  // The integration router drops empty path segments, so `/billing/webhook` and
+  // `/billing/webhook/` match the same requests and only the first route would ever run.
+  const seenPaths = new Map<string, { name: string; path: string }>();
   for (const definition of normalized) {
     if (!definition.path.trim()) {
       throw new Error(`Webhook "${definition.name}" requires a non-empty path.`);
     }
 
-    if (seenPaths.has(definition.path)) {
-      throw new Error(`Webhook path "${definition.path}" is duplicated in the integration config.`);
+    const routeKey = definition.path.split("/").filter(Boolean).join("/");
+    const existing = seenPaths.get(routeKey);
+    if (existing) {
+      const sameRequests =
+        existing.path === definition.path
+          ? ""
+          : ` "${existing.path}" and "${definition.path}" match the same requests because empty path segments are ignored.`;
+      throw new Error(
+        `Webhook path "${definition.path}" is duplicated in the integration config: webhooks "${existing.name}" and "${definition.name}" use the same route.${sameRequests} Give each webhook a distinct path.`,
+      );
     }
-    seenPaths.add(definition.path);
+    seenPaths.set(routeKey, { name: definition.name, path: definition.path });
   }
 
   return normalized;

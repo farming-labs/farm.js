@@ -111,8 +111,8 @@ async function renderRootLayout(
   const source = entry();
   const start = source.indexOf("  // Render layouts inside out");
   const end = source.indexOf("  // A root layout that renders <html>", start);
-  const helpersStart = source.indexOf("function FarmLocaleDocument(");
-  const helpersEnd = source.indexOf("function applyFarmI18nResponse(", helpersStart);
+  const helpersStart = source.indexOf("function FarmDocument(");
+  const helpersEnd = source.indexOf("\n}\n", source.indexOf("function withFarmDocumentProps(")) + 3;
   const rootModule = { default: Layout };
   return new Function(
     "React",
@@ -122,6 +122,9 @@ async function renderRootLayout(
     "pageContent",
     "pageProps",
     "h",
+    "pattern",
+    "keyFarmSegment",
+    "keyFarmLayout",
     `${source.slice(helpersStart, helpersEnd)}
 return (async () => {
 ${source.slice(start, end)}
@@ -135,6 +138,10 @@ return layoutContent;
     React.createElement("main", null, "page"),
     { params: {} },
     React.createElement,
+    "/page.tsx",
+    // Keys are layout-composition.test.ts's.
+    (_file: string, content: unknown) => content,
+    (_module: unknown, _index: number, content: unknown) => content,
   );
 }
 
@@ -171,6 +178,27 @@ describe("RSC root layouts that render <html> under i18n", () => {
     expect(thenableHtml.props).toMatchObject({ lang: "fr", dir: "ltr" });
   });
 
+  it("set them below the wrapper of a layout file that imports CSS", async () => {
+    const Layout = async ({ children }: { children: React.ReactNode }) =>
+      React.createElement("html", { lang: "en" }, React.createElement("body", null, children));
+    // As @vitejs/plugin-rsc wraps the default export of a module with CSS imports.
+    const wrapped = (props: { children: React.ReactNode }) =>
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement("link", { rel: "stylesheet", href: "/layout.css" }),
+        React.createElement(Layout, props),
+      );
+    const fragment = await renderComponent(
+      await renderRootLayout(wrapped, { locale: "ar", direction: "rtl" }),
+    );
+    const [stylesheet, layout] = fragment.props.children;
+    expect(stylesheet.props.href).toBe("/layout.css");
+    const html = await renderComponent(layout);
+    expect(html.props).toMatchObject({ lang: "ar", dir: "rtl" });
+    expect(html.props.children.props.children.props.children).toBe("page");
+  });
+
   it("leave other root layouts, client layouts and non-<html> results as React renders them", async () => {
     const Section = ({ children }: { children: React.ReactNode }) =>
       React.createElement("section", null, children);
@@ -189,7 +217,7 @@ describe("RSC root layouts that render <html> under i18n", () => {
 
   it("are rendered as written without i18n", () => {
     const source = entry({ i18n: undefined, i18nCatalogs: undefined });
-    expect(source).not.toContain("FarmLocaleDocument");
-    expect(source).not.toContain("withFarmDocumentLocale");
+    expect(source).not.toContain("FarmDocument");
+    expect(source).not.toContain("withFarmDocumentProps");
   });
 });

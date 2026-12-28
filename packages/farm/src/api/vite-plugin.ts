@@ -32,9 +32,10 @@ import {
 } from "./route-manager";
 import {
   createFarmInternalServerErrorResponse,
+  createStaticAPIRouteMatcherAtBasePath,
   FARM_INTERNAL_SERVER_ERROR_BODY,
   isFarmAPIPathname,
-  matchAPIRouteAtBasePath,
+  type APIRouteMatch,
 } from "./runtime";
 import { mergePluginAPIRoutes } from "./plugin-route-runtime";
 import type { PluginRoutesFactory } from "./route";
@@ -147,6 +148,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
 
   // API routes cache
   let apiRoutesCache: Map<string, ApiRoute> = new Map();
+  let apiRouteMatcher: (pathname: string) => APIRouteMatch<ApiRoute> | null = () => null;
   let apiRouterHandler: ((req: Request) => Promise<Response>) | null = null;
   let projectRoot = process.cwd();
   let devServer: ViteDevServer | undefined;
@@ -306,11 +308,12 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
           }).map((route) => [route.path, route]),
         )
       : null;
-    const totalEndpoints = Array.from(servedRoutes().values()).reduce(
-      (sum, route) => sum + route.methods.length,
-      0,
-    );
+    const routes = Array.from(servedRoutes().values());
+    const totalEndpoints = routes.reduce((sum, route) => sum + route.methods.length, 0);
+    const matcher =
+      totalEndpoints > 0 ? createStaticAPIRouteMatcherAtBasePath(routes, basePath) : () => null;
 
+    apiRouteMatcher = matcher;
     apiRouterHandler = null;
 
     if (totalEndpoints > 0) {
@@ -319,7 +322,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
         const method = request.method.toUpperCase();
         const pathname = url.pathname;
 
-        const match = matchAPIRouteAtBasePath(servedRoutes(), pathname, basePath);
+        const match = matcher(pathname);
         if (!match) {
           return new Response(JSON.stringify({ error: "Not Found" }), {
             status: 404,
@@ -717,10 +720,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
       ): Promise<unknown> => {
         const i18n = (await devI18n)!;
         const pathname = (req.url || "/").split("?")[0]!;
-        if (
-          !isFarmAPIPathname(pathname, basePath) &&
-          !matchAPIRouteAtBasePath(servedRoutes(), pathname, basePath)
-        ) {
+        if (!isFarmAPIPathname(pathname, basePath) && !apiRouteMatcher(pathname)) {
           return handle();
         }
         const headers = new Headers();
@@ -763,7 +763,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
 
           const farmMiddleware = (server as any).__farmMiddleware__;
           let middlewareRan = false;
-          if (!matchAPIRouteAtBasePath(servedRoutes(), pathname, basePath)) {
+          if (!apiRouteMatcher(pathname)) {
             // A path under the API base with no route of its own may still be a middleware
             // rewrite to one, as in production; nothing downstream runs middleware for it.
             if (!farmMiddleware || !apiRouterHandler || !isFarmAPIPathname(pathname, basePath)) {
@@ -773,10 +773,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
             if (await farmMiddleware.execute(req, res, pathname, new Map<string, any>())) return;
             middlewareRan = true;
             const rewrittenPathname = (req.url || url).split("?")[0];
-            if (
-              rewrittenPathname === pathname ||
-              !matchAPIRouteAtBasePath(servedRoutes(), rewrittenPathname, basePath)
-            ) {
+            if (rewrittenPathname === pathname || !apiRouteMatcher(rewrittenPathname)) {
               return next();
             }
           }
@@ -805,10 +802,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
             // reaches the API router.
             const currentUrl = req.url || url;
             const currentPathname = currentUrl.split("?")[0];
-            if (
-              currentPathname !== pathname &&
-              !matchAPIRouteAtBasePath(servedRoutes(), currentPathname, basePath)
-            ) {
+            if (currentPathname !== pathname && !apiRouteMatcher(currentPathname)) {
               // Rewritten off the API surface; let the page pipeline serve it.
               return next();
             }

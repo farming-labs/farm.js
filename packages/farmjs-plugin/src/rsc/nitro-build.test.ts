@@ -11,12 +11,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { get } from "node:http";
+import { get, type IncomingMessage } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { buffer } from "node:stream/consumers";
+import * as zlib from "node:zlib";
+import { describe, expect, it, vi } from "vitest";
 import { buildRscNitro, rewriteRscEntryImports } from "./nitro-build";
 
 const delay = (milliseconds: number) =>
@@ -37,22 +38,16 @@ async function availablePort(): Promise<number> {
 }
 
 /** The response's own bytes: fetch would decode them and hide what the server sent. */
-function rawGet(url: string, acceptEncoding?: string) {
-  return new Promise<{ encoding: string | undefined; body: Buffer }>((resolve, reject) => {
-    const request = get(
-      url,
-      { headers: acceptEncoding ? { "accept-encoding": acceptEncoding } : {} },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
-        response.on("end", () =>
-          resolve({ encoding: response.headers["content-encoding"], body: Buffer.concat(chunks) }),
-        );
-        response.on("error", reject);
-      },
-    );
-    request.on("error", reject);
+async function rawGet(url: string, headers: Record<string, string> = {}) {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    get(url, { headers }, resolve).on("error", reject);
   });
+  return {
+    status: response.statusCode,
+    encoding: response.headers["content-encoding"],
+    vary: response.headers.vary,
+    body: await buffer(response),
+  };
 }
 
 async function stopProcess(child: ChildProcess): Promise<void> {
@@ -142,6 +137,35 @@ globalThis.__VITE_RSC_LOAD_SSR__ = () => import("/project/.nitro/vite/dist/ssr/i
       rmSync(outputRoot, { recursive: true, force: true });
     }
   });
+
+  it("precompresses node-server stylesheets and keeps small scripts and supplied copies intact", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-assets-"));
+    try {
+      const rscDir = path.join(root, "dist", "rsc");
+      const publicDir = path.join(root, "dist", "client");
+      mkdirSync(rscDir, { recursive: true });
+      mkdirSync(publicDir, { recursive: true });
+      const rendererPath = path.join(rscDir, "index.js");
+      writeFileSync(rendererPath, "export default { fetch() { return new Response('ok'); } };");
+      const css = ".card { padding: 1rem; }\n".repeat(80);
+      writeFileSync(path.join(publicDir, "style.css"), css);
+      writeFileSync(path.join(publicDir, "tiny.js"), "export const a = 1;");
+      writeFileSync(path.join(publicDir, "vendor.js"), "export {};\n".repeat(120));
+      writeFileSync(path.join(publicDir, "vendor.js.br"), "app brotli");
+      writeFileSync(path.join(publicDir, "vendor.js.zst"), "app zstd");
+
+      await buildRscNitro({ root, rendererPath, publicDir, preset: "node-server" });
+
+      const output = path.join(root, ".output", "public");
+      const brotli = readFileSync(path.join(output, "style.css.br"));
+      expect(zlib.brotliDecompressSync(brotli).toString()).toBe(css);
+      expect(existsSync(path.join(output, "tiny.js.br"))).toBe(false);
+      expect(readFileSync(path.join(output, "vendor.js.br"), "utf8")).toBe("app brotli");
+      expect(readFileSync(path.join(output, "vendor.js.zst"), "utf8")).toBe("app zstd");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("boots node-server output after the project and workspace dependencies are removed", async () => {
     const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-build-"));
@@ -257,14 +281,29 @@ export function render() {
         /^standalone-rsc:<strong>native<\/strong>:(::ffff:)?127\.0\.0\.1$/,
       );
 
-      // A client script goes out gzipped to a browser that accepts it, and plain to one that does not.
       const script = `http://127.0.0.1:${port}/assets/client-h0123abcd.js`;
-      const gzipped = await rawGet(script, "gzip");
-      expect(gzipped.encoding).toBe("gzip");
-      expect(gunzipSync(gzipped.body).toString()).toBe(clientScript);
+      const zstd = zlib.zstdDecompressSync;
+      for (const [accept, encoding, decode] of [
+        ["gzip", "gzip", zlib.gunzipSync],
+        ["gzip;q=0.3, zstd;q=0.5, br", "br", zlib.brotliDecompressSync],
+        ["br;q=0.4, zstd", zstd ? "zstd" : "br", zstd ?? zlib.brotliDecompressSync],
+      ] as const) {
+        const encoded = await rawGet(script, { "accept-encoding": accept });
+        expect(encoded.encoding, accept).toBe(encoding);
+        expect(encoded.vary, accept).toContain("Accept-Encoding");
+        expect(decode(encoded.body).toString(), accept).toBe(clientScript);
+      }
       const plain = await rawGet(script);
       expect(plain.encoding).toBeUndefined();
+      expect(plain.vary).toContain("Accept-Encoding");
       expect(plain.body.toString()).toBe(clientScript);
+      const range = await rawGet(script, {
+        "accept-encoding": "br, zstd, gzip",
+        range: "bytes=3-9",
+      });
+      expect(range.status).toBe(206);
+      expect(range.encoding).toBeUndefined();
+      expect(range.body.toString()).toBe(clientScript.slice(3, 10));
     } finally {
       if (child) await stopProcess(child);
       rmSync(fixtureRoot, { recursive: true, force: true });
@@ -286,20 +325,25 @@ export function render() {
       // static pages, and pages that queue their payloads, both only during the build.
       writeFileSync(
         path.join(rscDir, "index.js"),
-        `export default {
+        `const long = "prerendered text. ".repeat(100);
+export default {
   async fetch(request) {
     const url = new URL(request.url);
     const prerendering = process.env.FARM_RSC_PRERENDER === "1" && request.headers.has("x-nitro-prerender");
     if (prerendering && url.pathname === "/__farm/rsc-prerender-routes") {
-      return new Response("<!doctype html>", {
-        headers: { "content-type": "text/html; charset=utf-8", "x-nitro-prerender": "%2Fabout" },
+      return new Response("<!doctype html>" + long, {
+        headers: { "content-type": "text/html; charset=utf-8", "x-nitro-prerender": "%2Fabout,%2Fguide" },
       });
     }
     if (url.pathname === "/about.rsc") {
       return new Response("0:payload", { headers: { "content-type": "text/x-component" } });
     }
+    if (url.pathname === "/guide.rsc") {
+      return new Response("0:" + long, { headers: { "content-type": "text/x-component" } });
+    }
     const headers = { "content-type": "text/html; charset=utf-8" };
-    if (prerendering) headers["x-nitro-prerender"] = "%2Fabout.rsc";
+    if (prerendering) headers["x-nitro-prerender"] = "%2F" + url.pathname.slice(1) + ".rsc";
+    if (url.pathname === "/guide") return new Response("<html>" + long + "</html>", { headers });
     return new Response("<html>" + url.pathname + (prerendering ? " static" : " dynamic") + "</html>", { headers });
   },
 };`,
@@ -307,14 +351,29 @@ export function render() {
       writeFileSync(path.join(ssrDir, "index.js"), "export function renderHTML() {}");
 
       const outputDir = path.join(fixtureRoot, ".output");
-      await buildRscNitro({
-        root: fixtureRoot,
-        rendererPath: path.join(rscDir, "index.js"),
-        ssrPath: path.join(ssrDir, "index.js"),
-        publicDir: clientDir,
-        outputDir,
-        preset: "node-server",
-      });
+      const written = [
+        vi.spyOn(process.stdout, "write").mockReturnValue(true),
+        vi.spyOn(process.stderr, "write").mockReturnValue(true),
+        ...(["log", "info", "warn", "error"] as const).map((method) =>
+          vi.spyOn(console, method).mockImplementation(() => {}),
+        ),
+      ];
+      try {
+        await buildRscNitro({
+          root: fixtureRoot,
+          rendererPath: path.join(rscDir, "index.js"),
+          ssrPath: path.join(ssrDir, "index.js"),
+          publicDir: clientDir,
+          outputDir,
+          preset: "node-server",
+        });
+        // The bundler's notices about Nitro's own chunk groups are nothing an app can act on.
+        const output = written.flatMap((spy) => spy.mock.calls.map((call) => String(call[0])));
+        expect(output.join("\n")).toContain("Building RSC server with Nitro");
+        expect(output.join("\n")).not.toContain("MISSING_CODE_SPLITTING_GROUP_DEBUG_NAME");
+      } finally {
+        for (const spy of written) spy.mockRestore();
+      }
 
       const publicDir = path.join(outputDir, "public");
       expect(readFileSync(path.join(publicDir, "about", "index.html"), "utf-8")).toBe(
@@ -323,6 +382,15 @@ export function render() {
       expect(readFileSync(path.join(publicDir, "about.rsc"), "utf-8")).toBe("0:payload");
       // The seed route leaves nothing behind.
       expect(existsSync(path.join(publicDir, "__farm"))).toBe(false);
+      // Pages and payloads of 1 KB or more get compressed copies, which the server picks from.
+      expect(existsSync(path.join(publicDir, "about.rsc.br"))).toBe(false);
+      for (const file of [path.join("guide", "index.html"), "guide.rsc"]) {
+        const source = readFileSync(path.join(publicDir, file));
+        const gzip = readFileSync(path.join(publicDir, `${file}.gz`));
+        const brotli = readFileSync(path.join(publicDir, `${file}.br`));
+        expect(zlib.gunzipSync(gzip).equals(source), file).toBe(true);
+        expect(zlib.brotliDecompressSync(brotli).equals(source), file).toBe(true);
+      }
 
       const port = await availablePort();
       child = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
@@ -344,6 +412,13 @@ export function render() {
       const payload = await fetch(`http://127.0.0.1:${port}/about.rsc`);
       expect(payload.headers.get("content-type")).toContain("text/x-component");
       expect(await payload.text()).toBe("0:payload");
+      for (const pathname of ["/guide", "/guide.rsc"]) {
+        const guide = await fetch(`http://127.0.0.1:${port}${pathname}`, {
+          headers: { "accept-encoding": "gzip, deflate, br" },
+        });
+        expect(guide.headers.get("content-encoding"), pathname).toBe("br");
+        expect(await guide.text()).toContain("prerendered text.");
+      }
       expect(await (await fetch(`http://127.0.0.1:${port}/other`)).text()).toBe(
         "<html>/other dynamic</html>",
       );
@@ -452,6 +527,147 @@ export default {
         }),
       ).rejects.toThrow(/Prerendering failed for:\s+\/broken/);
     } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("tells the handler once when Node sent a response or its client left", async () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-finished-"));
+    let child: ChildProcess | undefined;
+
+    try {
+      const rscDir = path.join(fixtureRoot, "dist", "rsc");
+      const ssrDir = path.join(fixtureRoot, "dist", "ssr");
+      const clientDir = path.join(fixtureRoot, "dist", "client");
+      for (const dir of [rscDir, ssrDir, clientDir]) mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(rscDir, "index.js"),
+        `const events = [];
+export default {
+  async fetch(request, context) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/events") return Response.json(events);
+    // The build asks for the pages to prerender.
+    if (!["/sent", "/late", "/streaming"].includes(pathname)) return new Response(null, { status: 404 });
+    const finished = () => events.push(pathname);
+    if (pathname !== "/late") context.onResponseFinished(finished);
+    if (pathname === "/sent") return new Response("sent");
+    if (pathname === "/late") {
+      // The client leaves while the handler runs: Node has no more events to report.
+      await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+      setTimeout(() => context.onResponseFinished(finished), 20);
+      return new Response("late");
+    }
+    // A stream that never ends.
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode("first")); },
+    }));
+  },
+};`,
+      );
+      writeFileSync(path.join(ssrDir, "index.js"), "export function renderHTML() {}");
+      const outputDir = path.join(fixtureRoot, ".output");
+      await buildRscNitro({
+        root: fixtureRoot,
+        rendererPath: path.join(rscDir, "index.js"),
+        ssrPath: path.join(ssrDir, "index.js"),
+        publicDir: clientDir,
+        outputDir,
+        preset: "node-server",
+      });
+
+      const port = await availablePort();
+      const origin = `http://127.0.0.1:${port}`;
+      child = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
+        cwd: fixtureRoot,
+        env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
+        stdio: "ignore",
+      });
+      const events = async () => (await fetch(`${origin}/events`)).json();
+      await expect.poll(() => events().catch(() => null), { timeout: 10_000 }).toEqual([]);
+
+      expect(await (await fetch(`${origin}/sent`)).text()).toBe("sent");
+      await expect.poll(events).toEqual(["/sent"]);
+
+      const streaming = new AbortController();
+      const { body } = await fetch(`${origin}/streaming`, { signal: streaming.signal });
+      await body!.getReader().read();
+      expect(await events()).toEqual(["/sent"]);
+      streaming.abort();
+      await expect.poll(events).toEqual(["/sent", "/streaming"]);
+
+      const late = new AbortController();
+      const request = fetch(`${origin}/late`, { signal: late.signal }).catch(() => {});
+      await delay(200);
+      late.abort();
+      await request;
+      await expect.poll(events).toEqual(["/sent", "/streaming", "/late"]);
+    } finally {
+      if (child) await stopProcess(child);
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("starts from V8's code cache, which the build fills without running the app", async () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-code-cache-"));
+    let child: ChildProcess | undefined;
+
+    try {
+      const rscDir = path.join(fixtureRoot, "dist", "rsc");
+      const ssrDir = path.join(fixtureRoot, "dist", "ssr");
+      const clientDir = path.join(fixtureRoot, "dist", "client");
+      const loads = path.join(fixtureRoot, "loads.txt");
+      for (const dir of [rscDir, ssrDir, clientDir]) mkdirSync(dir, { recursive: true });
+      writeFileSync(loads, "");
+      writeFileSync(
+        path.join(rscDir, "index.js"),
+        `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(loads)}, process.env.FARM_RSC_PRERENDER ? "prerender " : "server ");
+export default {
+  async fetch() {
+    return new Response((await globalThis.__VITE_RSC_LOAD_SSR__()).render());
+  },
+};`,
+      );
+      writeFileSync(path.join(ssrDir, "index.js"), 'export const render = () => "rendered";');
+      const outputDir = path.join(fixtureRoot, ".output");
+      await buildRscNitro({
+        root: fixtureRoot,
+        rendererPath: path.join(rscDir, "index.js"),
+        ssrPath: path.join(ssrDir, "index.js"),
+        publicDir: clientDir,
+        outputDir,
+        preset: "node-server",
+      });
+      // Only the prerender pass runs the app's code during a build.
+      expect(readFileSync(loads, "utf-8")).not.toContain("server");
+
+      const port = await availablePort();
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(port),
+        NODE_DEBUG_NATIVE: "COMPILE_CACHE",
+      };
+      delete env.NODE_COMPILE_CACHE;
+      delete env.NODE_DISABLE_COMPILE_CACHE;
+      // V8 flags in it can change the version Node files the cache under.
+      delete env.NODE_OPTIONS;
+      let logs = "";
+      child = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
+        cwd: fixtureRoot,
+        env,
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      child.stderr?.on("data", (chunk) => (logs += chunk.toString()));
+      const page = () => fetch(`http://127.0.0.1:${port}/`).then((response) => response.text());
+      await expect.poll(() => page().catch(() => null), { timeout: 10_000 }).toBe("rendered");
+
+      expect(logs).toMatch(/server\/farm-server\.mjs was accepted/);
+      expect(logs).toMatch(/dist\/rsc\/index\.js was accepted/);
+      expect(logs).toMatch(/dist\/ssr\/index\.js was accepted/);
+    } finally {
+      if (child) await stopProcess(child);
       rmSync(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);

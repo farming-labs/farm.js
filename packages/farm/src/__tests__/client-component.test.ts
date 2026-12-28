@@ -15,6 +15,7 @@ import {
   getClientModuleMetadata,
   getFarmClientHydrationPlanOptions,
   getIslandStrategyExport,
+  hasAsyncDefaultExport,
   hasHydrateExport,
   hasUseClientDirective,
   resolveFarmIsolatedClientHydrationMode,
@@ -1578,7 +1579,14 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       const islands = owners();
       expect(islands[0]!.metadata).toMatchObject({ shouldHydrate: true, serverTreeLayout: true });
       expect(islands[1]!.metadata.hasIsolatedClientBoundaries).toBe(true);
-      enforceFarmIsolatedHydrationRouteBudget(islands, [], () => true, { serverOwners: true });
+      const applies = vi.fn(() => true);
+      const clientLayout = { pattern: "/account", depth: 1, metadata: plan("shell.tsx") };
+      enforceFarmIsolatedHydrationRouteBudget([...islands, clientLayout], [], applies, {
+        serverOwners: true,
+      });
+      // Only the layout with isolated boundaries needs an ancestor check.
+      expect(applies.mock.calls).toEqual([["/", "/(catalog)"]]);
+      expect(clientLayout.metadata.shouldHydrate).toBe(true);
       // The root's React root rebuilds the nested layout, so the client entry never imports it.
       expect(islands[1]!.metadata).toMatchObject({
         shouldHydrate: true,
@@ -1603,6 +1611,76 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
         isolatedBoundaries: [],
       });
       expect(routeWide[1]!.metadata.serverTreeLayout).toBeUndefined();
+    });
+
+    it("renders a nested async server layout from its tree below a layout that hydrates as one root", () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-client-async-tree-layout-"));
+      tempDirs.push(root);
+      const appDir = path.join(root, "src", "app");
+      fs.mkdirSync(path.join(appDir, "(catalog)", "[section]"), { recursive: true });
+      fs.writeFileSync(
+        path.join(appDir, "shell.tsx"),
+        '"use client";\nexport function Shell({ nav, children }) { return <div>{nav}{children}</div>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "star-button.tsx"),
+        '"use client";\nexport function StarButton({ count }) { return <button>{count}</button>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "filter-menu.tsx"),
+        '"use client";\nexport function FilterMenu({ label }) { return <button>{label}</button>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "layout.tsx"),
+        'import { Shell } from "./shell";\nexport default function RootLayout({ children }) { return <Shell nav={<nav />}>{children}</Shell>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "(catalog)", "layout.tsx"),
+        'import { StarButton } from "../star-button";\nexport default async function CatalogLayout({ children }) { const count = await Promise.resolve(1); return <section><StarButton count={count} />{children}</section>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "(catalog)", "[section]", "layout.tsx"),
+        'import { FilterMenu } from "../../filter-menu";\nasync function SectionLayout({ children }) { const label = await Promise.resolve("Filters"); return <div><FilterMenu label={label} />{children}</div>; }\nexport default SectionLayout;\n',
+      );
+      const options = { asyncOwnerIslands: true, serverTreeLayouts: true };
+      const plan = (file: string) =>
+        getClientModuleHydrationPlan(path.join(appDir, file), root, "enabled", options);
+      const layouts = [
+        { pattern: "/", depth: 0, metadata: plan("layout.tsx") },
+        { pattern: "/(catalog)", depth: 1, metadata: plan("(catalog)/layout.tsx") },
+        {
+          pattern: "/(catalog)/[section]",
+          depth: 2,
+          metadata: plan("(catalog)/[section]/layout.tsx"),
+        },
+      ];
+      expect(layouts[1]!.metadata).toMatchObject({ asyncOwnerIslands: true, shouldHydrate: false });
+
+      enforceFarmIsolatedHydrationRouteBudget(layouts, [], () => true, { serverOwners: true });
+
+      // The root's tree awaits an async layout, so its client components hydrate there too.
+      for (const [index, boundary] of [
+        [1, "star-button.tsx"],
+        [2, "filter-menu.tsx"],
+      ] as const) {
+        const metadata = layouts[index]!.metadata;
+        expect(metadata).toMatchObject({
+          shouldHydrate: true,
+          islandStrategy: "load",
+          serverTreeLayout: true,
+          hasIsolatedClientBoundaries: false,
+        });
+        expect(metadata.suppressedAsyncHydration).toBeUndefined();
+        expect(metadata.asyncOwnerIslands).toBeUndefined();
+        expect(metadata.isolatedBoundaries.map((entry) => entry.modulePath)).toEqual([
+          path.join(appDir, boundary),
+        ]);
+      }
+      expect(
+        getFarmServerTreeLayoutPatterns(
+          layouts.map(({ pattern, metadata }) => ({ pattern, ...metadata })),
+        ),
+      ).toEqual(new Set(["/", "/(catalog)", "/(catalog)/[section]"]));
     });
 
     it("suppresses an overflowing async layout before keeping a route island", () => {
@@ -1739,6 +1817,22 @@ export function Chart() {}
     expect(() => getIslandStrategyExport("export const island = getStrategy();")).toThrow(
       /must be a static/,
     );
+  });
+
+  it("distinguishes an absent island declaration from a malformed first declaration", () => {
+    expect(getIslandStrategyExport("export const islands = 1;")).toBeNull();
+    expect(getIslandStrategyExport("export const")).toBeNull();
+    expect(getIslandStrategyExport('export const island: Strategy = "idle" as const;')).toBe(
+      "idle",
+    );
+    for (const source of [
+      "export const island",
+      "export const island: Strategy",
+      'export const island = "visible" + suffix;',
+      'export const island = choose(); export const island = "load";',
+    ]) {
+      expect(() => getIslandStrategyExport(source), source).toThrow(/must be a static/);
+    }
   });
 
   it("ignores unrelated island exports in imported server modules", () => {
@@ -2223,16 +2317,18 @@ export function Chart() {}
       source.match(/isFarmExternalNavigationURL\(url, window\.location\.origin\)/g),
     ).toHaveLength(4);
     expect(source.match(/if \(isFarmDocsPath\(url\.pathname\)\) return;/g)).toHaveLength(2);
-    expect(source.match(/if \(hasAbsoluteNavigationHref\(href\)\) return;/g)).toHaveLength(2);
-    expect(source).toContain('const href = element.getAttribute("href");');
+    expect(
+      source.match(/const href = getFarmRoutedHref\(anchor\);\s+if \(!href\) return;/g),
+    ).toHaveLength(2);
+    expect(source).toContain("if (getFarmPrefetchHref(element, trigger))");
     expect(
       source.match(
-        /const href = anchor\.getAttribute\("href"\);\s+if \(!href\) return;\s+if \(anchor\.hasAttribute\("download"\)\) return;/g,
+        /import \{[^}]*\bgetFarmRoutedHref\b[^}]*\} from "@farm\.js\/core\/internal\/client-runtime"/g,
       ),
     ).toHaveLength(2);
-    expect(source).toContain("prefetchObserver: null");
-    expect(source).toContain("this.observedPrefetchLinks.set(element, href);");
-    expect(source).toContain("this.activeViewportPrefetches < 4");
+    expect(source).toContain("this.viewportPrefetch ??= createFarmViewportPrefetch(");
+    expect(source).toContain("this.viewportPrefetch.observe(element);");
+    expect(source).toContain("this.viewportPrefetch?.unobserve(element);");
     expect(source).toContain("createHistoryState(");
     expect(source).toContain("revertBlockedPopState: function(from)");
     expect(source).toContain('if (action === "pop") this.revertBlockedPopState(from)');
@@ -2276,7 +2372,7 @@ export function Chart() {}
     expect(source).toContain("MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION");
     expect(source).toContain("pageData.fragment?.html");
     expect(source).toContain("replaceNavigationBoundary(");
-    expect(source).toContain("activeLayoutPatterns");
+    expect(source).toContain("activeLayoutKeys");
     expect(source).not.toContain("async function moduleLooksClient(");
     expect(source).toContain(
       "if (document.documentElement.dataset.farmDocsRuntime === 'true') return;",
@@ -2290,5 +2386,54 @@ export function Chart() {}
     expect(routerSource).toContain(
       'if (document.documentElement.dataset.farmDocsRuntime === "true") return;',
     );
+  });
+
+  it("fast-paths hasUseClientDirective without trimStart or full-file scanning on ordinary modules", () => {
+    const ordinary = `import React from "react";\nexport default function Page() { return "use client"; }\n`;
+    const trimSpy = vi.spyOn(String.prototype, "trimStart");
+    const includesSpy = vi.spyOn(String.prototype, "includes");
+    try {
+      expect(hasUseClientDirective(ordinary)).toBe(false);
+      expect(hasUseClientDirective(`\uFEFF  "use client";\nexport default function A() {}`)).toBe(
+        true,
+      );
+      expect(hasUseClientDirective(`// leading comment\n'use client'\nexport const x = 1;`)).toBe(
+        true,
+      );
+      expect(
+        hasUseClientDirective(
+          `/* multi\nline */\n"use strict";\n"use client";\nexport const x = 1;`,
+        ),
+      ).toBe(true);
+      expect(hasUseClientDirective("/* unterminated comment")).toBe(false);
+      expect(trimSpy).not.toHaveBeenCalled();
+      expect(includesSpy).not.toHaveBeenCalled();
+    } finally {
+      trimSpy.mockRestore();
+      includesSpy.mockRestore();
+    }
+  });
+
+  it("preserves island strategy and async default detection across comments, escapes, and regexes", () => {
+    const plain = `import { x } from "./x";\nexport default function Plain() { return "hello"; }\n`;
+    expect(getIslandStrategyExport(plain)).toBeNull();
+    expect(hasAsyncDefaultExport(plain)).toBe(false);
+
+    const escaped = [
+      "/* line 1",
+      " * line 2 */",
+      "const pattern = /[a/b]+/gi;",
+      'const quote = "escaped \\" quote \\\\";',
+      "// single-line comment",
+      'export const island = "visible" as const;',
+      "const Page = async () => null;",
+      "export default Page;",
+    ].join("\n");
+    expect(getIslandStrategyExport(escaped)).toBe("visible");
+    expect(hasAsyncDefaultExport(escaped)).toBe(true);
+
+    expect(() =>
+      getIslandStrategyExport(`/* header */\nexport const island = getStrategy();\n`),
+    ).toThrow(/Farm island configuration must be a static/);
   });
 });

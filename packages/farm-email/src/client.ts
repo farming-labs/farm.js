@@ -46,11 +46,11 @@ export interface EmailSendBaseInput {
   tags?: Tag[];
   attachments?: Attachment[];
   topicId?: string | null;
-  scheduledAt?: string;
   idempotencyKey?: string;
 }
 
-export interface EmailScheduleBaseInput extends Omit<EmailSendBaseInput, "scheduledAt"> {
+/** Scheduling goes through the schedule route; the send route refuses `scheduledAt`. */
+export interface EmailScheduleBaseInput extends EmailSendBaseInput {
   when: EmailScheduleWhen;
 }
 
@@ -252,6 +252,11 @@ export interface SmtpEmailAttachment {
 }
 
 export interface SmtpEmailSendBaseInput {
+  /**
+   * One recipient per entry, such as `ada@example.com` or `Ada <ada@example.com>`,
+   * here and in `cc`, `bcc`, and `replyTo`. Pass several as an array: a string
+   * that holds a comma-separated list or a group is refused with 400.
+   */
   to: string | string[];
   cc?: string | string[];
   bcc?: string | string[];

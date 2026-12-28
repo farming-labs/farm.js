@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { Request } from "@playwright/test";
+import type { Locator, Request } from "@playwright/test";
 import { expect, test, type Page } from "./fixtures";
 
 // The server components contract. Every test runs against the same app built with
@@ -241,6 +241,21 @@ test("a Suspense boundary streams its fallback first, then the content", async (
   await expect(page.getByTestId("slow-content")).toBeVisible();
 });
 
+// Retrying a timed-out click can increment the counter twice. Interaction islands hydrate
+// on that first click and replay it, while load islands attach their handlers on startup.
+async function clickStreamCounter(page: Page, button: Locator, expected: string) {
+  if (mode === "islands") {
+    const island = page.locator("f-island").filter({ has: button });
+    if ((await island.getAttribute("strategy")) !== "interaction") {
+      await expect(island).toHaveAttribute("data-farm-island-hydrated", "true");
+    }
+  } else {
+    await hydrated(page);
+  }
+  await button.click();
+  await expect(button).toHaveText(expected);
+}
+
 test("client components before and inside slow Suspense content both hydrate", async ({
   page,
   request,
@@ -254,40 +269,82 @@ test("client components before and inside slow Suspense content both hydrate", a
   // Islands mode starts the client while the body streams, in development too: the Early counter
   // works before the slow content is released. The RSC client starts once the stream ends.
   if (mode !== "islands") await release();
-  await expect(async () => {
-    await early.click({ timeout: 100 });
-    await expect(early).toHaveText(/^Early: [1-9]/, { timeout: 50 });
-  }).toPass({ intervals: [20], timeout: 10_000 });
-  if (mode === "islands") {
-    expect(await page.evaluate(() => document.readyState)).toBe("loading");
-    expect(await page.getByTestId("slow-content").count()).toBe(0);
-    await release();
+  try {
+    await clickStreamCounter(page, early, "Early: 1");
+    if (mode === "islands") {
+      expect(await page.evaluate(() => document.readyState)).toBe("loading");
+      expect(await page.getByTestId("slow-content").count()).toBe(0);
+    }
+  } finally {
+    if (mode === "islands") await release();
   }
 
   const late = page.getByRole("button", { name: /^Late: / });
   await expect(page.getByTestId("slow-content")).toBeVisible();
-  await expect(async () => {
-    await late.click({ timeout: 200 });
-    await expect(late).toHaveText(/^Late: [1-9]/, { timeout: 100 });
-  }).toPass({ timeout: 10_000 });
+  await clickStreamCounter(page, late, "Late: 1");
 });
+
+test("every click made while the client starts counts once its island hydrates", async ({
+  page,
+}) => {
+  test.skip(mode !== "islands", "The RSC client hydrates the whole document at once.");
+  // The client waits for this promise before it schedules the islands.
+  await page.addInitScript(() => {
+    const scope = window as unknown as Record<string, unknown>;
+    const started = new Promise((resolve) => (scope.startIslands = resolve));
+    Object.defineProperty(window, "__FARM_PPR_REFRESH_PROMISE__", {
+      get() {
+        scope.clientRuns = true;
+        return started;
+      },
+    });
+  });
+  await page.goto("/stream");
+  const early = page.getByRole("button", { name: /^Early: / });
+  // The boot script holds this click and loads the client, then stops holding.
+  await early.click();
+  await page.waitForFunction(() => (window as unknown as Record<string, unknown>).clientRuns);
+  await page.waitForLoadState("networkidle");
+  await early.click();
+  await expect(early).toHaveText("Early: 0");
+  await page.evaluate(() => (window as unknown as { startIslands(): void }).startIslands());
+  await expect(early).toHaveText("Early: 2");
+});
+
+async function heldStreamLink(page: Page) {
+  const token = randomUUID();
+  const url = `/stream?hold=${token}`;
+  const stream = page.getByRole("link", { name: "Stream", exact: true });
+  // A hover prefetch buffers the whole response. These tests need the navigation's stream.
+  await stream.evaluate((link, href) => {
+    link.setAttribute("data-farm-prefetch", "none");
+    link.setAttribute("href", href);
+  }, url);
+  return { stream, token, url };
+}
 
 test("a client navigation shows a Suspense page before its slow content arrives", async ({
   page,
+  request,
 }) => {
   test.skip(mode !== "islands", "islands navigations stream");
   const errors = collectErrors(page);
   await page.goto("/");
   await hydrated(page);
   await page.evaluate(() => ((window as unknown as { sameDocument: boolean }).sameDocument = true));
-  await page.getByRole("link", { name: "Stream", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Stream" })).toBeVisible();
-  await expect(page.getByTestId("slow-fallback")).toBeVisible();
-  expect(await page.getByTestId("slow-content").count()).toBe(0);
-  await expect(page).toHaveURL(/\/stream$/);
-  const early = page.getByRole("button", { name: /^Early: / });
-  await early.click();
-  await expect(early).toHaveText("Early: 1");
+  const { stream, token, url } = await heldStreamLink(page);
+  try {
+    await stream.click();
+    await expect(page.getByRole("heading", { name: "Stream" })).toBeVisible();
+    await expect(page.getByTestId("slow-fallback")).toBeVisible();
+    expect(await page.getByTestId("slow-content").count()).toBe(0);
+    await expect(page).toHaveURL(url);
+    const early = page.getByRole("button", { name: /^Early: / });
+    await early.click();
+    await expect(early).toHaveText("Early: 1");
+  } finally {
+    expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
+  }
 
   await expect(page.getByTestId("slow-content")).toBeVisible();
   await expect(page.getByTestId("slow-fallback")).toHaveCount(0);
@@ -365,23 +422,31 @@ test("a navigation request gets the layouts it keeps as boundaries, and flush ma
   expect(flushes.join("")).toContain("Slow content arrived");
 });
 
-test("leaving a streaming page drops the rest of its content", async ({ page }) => {
+test("leaving a streaming page drops the rest of its content", async ({ page, request }) => {
   test.skip(mode !== "islands", "islands navigations stream");
   const errors = collectErrors(page);
   await page.goto("/");
   await hydrated(page);
-  const streamRequest = page.waitForRequest((request) => request.url().endsWith("/stream"));
-  await page.getByRole("link", { name: "Stream", exact: true }).click();
-  const request = await streamRequest;
+  const { stream, token, url } = await heldStreamLink(page);
   const streamEnded = new Promise<void>((resolve) => {
-    const end = (ended: typeof request) => ended === request && resolve();
+    const end = (ended: Request) => {
+      if (!ended.url().endsWith(url)) return;
+      page.off("requestfinished", end);
+      page.off("requestfailed", end);
+      resolve();
+    };
     page.on("requestfinished", end);
     page.on("requestfailed", end);
   });
-  await expect(page.getByTestId("slow-fallback")).toBeVisible();
-  await page.getByRole("link", { name: "Home", exact: true }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByTestId("slow-fallback")).toHaveCount(0);
+  try {
+    await stream.click();
+    await expect(page.getByTestId("slow-fallback")).toBeVisible();
+    await page.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("slow-fallback")).toHaveCount(0);
+  } finally {
+    expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
+  }
   // Whether the browser dropped the response or it finished, the slow content never shows.
   await streamEnded;
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -392,21 +457,26 @@ test("leaving a streaming page drops the rest of its content", async ({ page }) 
 
 test("a promise passed to a client component streams in, and the component works before it", async ({
   page,
+  request,
 }) => {
   const errors = collectErrors(page);
-  await page.goto("/promise", { waitUntil: "commit" });
+  // RSC starts the client after the response ends. Only islands can hold the quote back.
+  const token = mode === "islands" ? randomUUID() : undefined;
   const like = page.getByRole("button", { name: /^Likes: / });
-  let quoteArrivedFirst = true;
-  await expect(async () => {
-    await like.click({ timeout: 100 });
-    await expect(like).toHaveText(/^Likes: [1-9]/, { timeout: 50 });
-    quoteArrivedFirst = (await page.getByTestId("quote").count()) > 0;
-  }).toPass({ intervals: [20], timeout: 10_000 });
-  // As with Suspense content: islands start while the body streams, RSC once it ends.
-  if (mode === "islands") expect(quoteArrivedFirst).toBe(false);
+  try {
+    await page.goto(token ? `/promise?hold=${token}` : "/promise", { waitUntil: "commit" });
+    await clickStreamCounter(page, like, "Likes: 1");
+    if (token) {
+      await expect(page.getByTestId("quote-fallback")).toBeVisible();
+      await expect(page.getByTestId("quote")).toHaveCount(0);
+    }
+  } finally {
+    if (token) expect((await request.get(`/promise?release=${token}`)).ok()).toBe(true);
+  }
   // The resolved value keeps its types (a Date).
   await expect(page.getByTestId("quote")).toHaveText("Promises cross the wire (2026)");
   await expect(page.getByTestId("quote-fallback")).toHaveCount(0);
+  await expect(like).toHaveText("Likes: 1");
   expect(errors).toEqual([]);
 });
 
@@ -445,6 +515,52 @@ function documentRequests(page: Page): string[] {
   });
   return documents;
 }
+
+test("navigations and actions name the deployment that rendered the page", async ({
+  page,
+  request,
+}) => {
+  const header = "x-farm-deployment-id";
+  const deploymentId = (await request.get("/action")).headers()[header];
+  expect(deploymentId).toBeTruthy();
+
+  // A page rendered on request, and one prerendered by the build.
+  for (const start of ["/", "/static/a"]) {
+    // Islands mode can fetch the page before the click, and RSC mode adds .rsc to its URL.
+    const navigation = page.waitForRequest(
+      (sent) =>
+        sent.resourceType() === "fetch" && /^\/action(\.rsc)?$/.test(new URL(sent.url()).pathname),
+    );
+    await page.goto(start);
+    await hydrated(page);
+    await page.getByRole("link", { name: "Action", exact: true }).click();
+    expect((await navigation).headers()[header], `navigation from ${start}`).toBe(deploymentId);
+    await expect(page.getByRole("heading", { name: "Action" })).toBeVisible();
+
+    // In islands mode, an action is matched by the deployment cookie instead of the header.
+    if (mode === "islands") continue;
+    const action = page.waitForRequest((sent) => sent.method() === "POST");
+    await page.getByLabel("Title").fill(`Deployment ${randomUUID()}`);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    expect((await action).headers()[header], `action from ${start}`).toBe(deploymentId);
+  }
+});
+
+test("a deploy leaves the names of unchanged client files alone", async ({ request }) => {
+  test.skip(dev, "the dev server's client files have no content hash");
+  // A file's name is a hash of its content, so an ID in one file renames it and its importers.
+  const deploymentId = (await request.get("/action")).headers()["x-farm-deployment-id"];
+  expect(deploymentId).toBeTruthy();
+  // Cloudflare Pages keeps the server in a `_worker.js` directory next to the client files.
+  const files = readdirSync(publicDir, { recursive: true, encoding: "utf8" }).filter(
+    (file) => file.endsWith(".js") && file.split(path.sep)[0] !== "_worker.js",
+  );
+  expect(files.length).toBeGreaterThan(0);
+  const named = files.filter((file) =>
+    readFileSync(path.join(publicDir, file), "utf8").includes(deploymentId),
+  );
+  expect(named).toEqual([]);
+});
 
 test("a server action runs from a form, with JavaScript, without reloading the page", async ({
   page,
@@ -631,9 +747,11 @@ test("a large value shared by two client components survives client navigation",
   if (mode === "islands") {
     const documents: string[] = [];
     for (const { url, headers } of await Promise.all(requests)) {
+      // Chrome accepts zstd, which Node can send from 22.15 on and Playwright cannot decode, so
+      // Playwright asks for the encodings it knows.
       const sent = Object.fromEntries(
         Object.entries(headers).filter(
-          ([name]) => !["host", "connection", "content-length"].includes(name),
+          ([name]) => !["host", "connection", "content-length", "accept-encoding"].includes(name),
         ),
       );
       documents.push(await (await page.request.get(url, { headers: sent })).text());
@@ -757,6 +875,40 @@ test("a server action reads what route middleware put in its context", async ({ 
   await hydrated(page);
   await page.getByRole("button", { name: "Record user" }).click();
   await expect(page.getByTestId("action-user")).toHaveText("Ada");
+});
+
+test("a page reads its path, query and middleware data from its props", async ({ page }) => {
+  const errors = collectErrors(page);
+  const props = async (path: string, query: string) => {
+    await expect(page.getByTestId("path")).toHaveText(path);
+    await expect(page.getByTestId("query")).toHaveText(query);
+    await expect(page.getByTestId("reader")).toHaveText("Ada");
+  };
+  await page.goto("/route-props?q=one");
+  await hydrated(page);
+  await props("/route-props", "one");
+  await expect(page).toHaveTitle(/\/route-props for Ada/);
+
+  // The browser renders a client page from the props the server sent it.
+  await page.getByRole("link", { name: "Client page" }).click();
+  await props("/route-props/client", "two");
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await page.reload();
+  await hydrated(page);
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await props("/route-props/client", "two");
+  expect(errors).toEqual([]);
+});
+
+test("an error boundary reads the same props as the page that failed", async ({ request }) => {
+  const response = await request.get("/route-props/broken?q=one");
+  expect(response.status()).toBe(500);
+  const html = await response.text();
+  expect(html).toContain('<dd data-testid="path">/route-props/broken</dd>');
+  expect(html).toContain('<dd data-testid="query">one</dd>');
+  expect(html).toContain('<dd data-testid="reader">Ada</dd>');
 });
 
 test("a server action updates the server layout around its page and keeps the layout's client state", async ({
@@ -949,6 +1101,27 @@ test("a server action returns elements, with a server component's output and a l
   await counter.click();
   await expect(summary.getByRole("button", { name: "Returned clicks: 2" })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("a prerendered page posts server actions, from a client component and from a form", async ({
+  browser,
+  page,
+}) => {
+  const errors = collectErrors(page);
+  await page.goto("/static-action/call");
+  await hydrated(page);
+  await page.getByRole("button", { name: "Summarize" }).click();
+  await expect(page.getByTestId("action-element")).toContainText("Saved 3 items");
+  expect(errors).toEqual([]);
+
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const noScript = await context.newPage();
+  await noScript.goto("/static-action/form");
+  const response = noScript.waitForResponse((sent) => sent.request().method() === "POST");
+  await noScript.getByRole("button", { name: "Reserve" }).click();
+  // The status that the action sets, not the 405 of a static file.
+  expect((await response).status()).toBe(409);
+  await context.close();
 });
 
 test("a server action passed as a prop works before JavaScript loads", async ({ browser }) => {
@@ -1654,11 +1827,12 @@ test("Links in server components prefetch once the router loads", async ({ page 
   });
   await page.goto("/");
   await hydrated(page);
-  // Nothing hydrates here at load: one hover loads the client entry and, as that link is still
-  // under the pointer, the production router (dev loads both with the page). From then on each
-  // Link follows its mode: the nav's Links use the default, intent and viewport, and are in view.
+  // One hover loads the production router. Stream only prefetches on intent, while the
+  // adjacent Meta link uses the viewport. Neither needs a second pointer event.
+  expect(fetched).not.toContain("/stream");
   await page.getByRole("link", { name: "Stream", exact: true }).hover();
   await expect.poll(() => fetched.includes("/meta")).toBe(true);
+  await expect.poll(() => fetched.includes("/stream")).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -1856,6 +2030,32 @@ test("the next page of a layout that hydrates as one root updates the page on sc
   expect(errors).toEqual([]);
 });
 
+test("another page with the same elements starts with its own state, and the layout keeps its own", async ({
+  page,
+}) => {
+  const errors = collectErrors(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  await page.goto("/context/a");
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("clicker-item").click();
+  await expect(page.getByTestId("clicker-item")).toHaveText("item: 1");
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+  for (const heading of ["Twin", "Item a"]) {
+    await page.click("[data-twin]");
+    await expect(page.locator("h1")).toHaveText(heading);
+    await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+    await expect(page.getByTestId("clicker-item")).toHaveText("item: 0");
+    await page.getByTestId("clicker-item").click();
+    await expect(page.getByTestId("clicker-item")).toHaveText("item: 1");
+  }
+  expect(documents).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 test("once the page is idle, the boot fetches what a link runs and runs none of it", async ({
   page,
 }) => {
@@ -1905,4 +2105,70 @@ test("once the page is idle, the boot fetches what a link runs and runs none of 
   await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
   expect(rootModules.filter((file) => !requested.includes(`/${file}`))).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("Link and hooks from the root entry work in server and client components", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/core-root");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).not.toHaveText("/core-root: 0", { timeout: 250 });
+  }).toPass();
+
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  await page.getByRole("link", { name: "Server link" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nav page A");
+  await page.goBack();
+  await page.getByRole("link", { name: "Client link" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nav page B");
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("one module with createStore serves server components and the browser", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/shared-store");
+  await expect(page.getByTestId("server-read")).toHaveText("1 of 7");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).not.toHaveText("Items: 1", { timeout: 1000 });
+  }).toPass();
+  expect(errors).toEqual([]);
+});
+
+test("one module with createApiClients serves server components and the browser", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/api-callers");
+  await expect(page.getByTestId("server-call")).toHaveText("server");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).toHaveText("Call: browser", { timeout: 1000 });
+  }).toPass();
+  expect(errors).toEqual([]);
+});
+
+test("the app owns /assets: its pages and public files", async ({ page, request }) => {
+  await page.goto("/assets/42");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Asset 42");
+  await expect(page.locator('link[href$="banner.css"]')).toHaveCount(0);
+
+  const file = await request.get("/assets/banner.css");
+  expect(file.status()).toBe(200);
+  expect(file.headers()["content-type"]).toContain("text/css");
+  // Its name stays the same when its content changes, so a browser asks for it again.
+  expect(file.headers()["cache-control"] ?? "").not.toContain("immutable");
+  if (dev || target) return;
+  const href = await page.locator('link[rel="stylesheet"]').first().getAttribute("href");
+  const hashed = await request.get(href!);
+  expect(hashed.headers()["cache-control"]).toContain("immutable");
 });

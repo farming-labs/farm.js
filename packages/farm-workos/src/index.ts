@@ -4,6 +4,7 @@ import type { FarmIntegrationLogger } from "@farm.js/core";
 import { defineIntegration, integrationRoute } from "@farm.js/core/integrations";
 import {
   describeIntegrationOriginRejection,
+  forwardIntegrationSetCookies,
   resolveIntegrationAllowedOrigins,
   validateIntegrationRequestOrigin,
 } from "@farm.js/core/integrations";
@@ -147,16 +148,33 @@ async function getSession(
     sessionData,
     cookiePassword,
   });
-  const authentication = await session.authenticate();
-
-  if (!authentication.authenticated) {
+  let authentication: Awaited<ReturnType<typeof session.authenticate>>;
+  try {
+    authentication = await session.authenticate();
+  } catch {
+    // The SDK maps most unreadable cookies to "not authenticated" but rethrows
+    // others (a malformed seal fails with "Invalid expiration"). Treat them the
+    // same way: a signed-out visitor, not a 500 that also keeps sign-out from
+    // clearing the cookie.
     return null;
   }
 
-  return {
-    session,
-    authentication,
-  };
+  if (authentication.authenticated) {
+    return { session, authentication, sealedSession: undefined };
+  }
+
+  // WorkOS access tokens are short-lived. The sealed cookie also holds a refresh token, which
+  // gets a new access token (and may rotate), so the caller must send the new cookie back.
+  if (authentication.reason !== "invalid_jwt") {
+    return null;
+  }
+
+  const refreshed = await session.refresh();
+  if (!refreshed.authenticated || !refreshed.sealedSession) {
+    return null;
+  }
+
+  return { session, authentication: refreshed, sealedSession: refreshed.sealedSession };
 }
 
 function resolveCookieName(value: string | undefined, fallback: string, option: string): string {
@@ -462,19 +480,26 @@ export function workos(input: WorkOSIntegrationInput = {}) {
             );
           }
 
-          const { authentication } = sessionState;
-          return Response.json({
-            authenticated: true,
-            sessionId: authentication.sessionId,
-            organizationId: authentication.organizationId,
-            user: {
-              id: authentication.user.id,
-              email: authentication.user.email,
-              firstName: authentication.user.firstName,
-              lastName: authentication.user.lastName,
-              profilePictureUrl: authentication.user.profilePictureUrl,
+          const { authentication, sealedSession } = sessionState;
+          const headers = new Headers();
+          if (sealedSession) {
+            headers.append("set-cookie", createRequestCookie(cookieName, sealedSession, request));
+          }
+          return Response.json(
+            {
+              authenticated: true,
+              sessionId: authentication.sessionId,
+              organizationId: authentication.organizationId,
+              user: {
+                id: authentication.user.id,
+                email: authentication.user.email,
+                firstName: authentication.user.firstName,
+                lastName: authentication.user.lastName,
+                profilePictureUrl: authentication.user.profilePictureUrl,
+              },
             },
-          });
+            { headers },
+          );
         },
       }),
     ],
@@ -483,9 +508,14 @@ export function workos(input: WorkOSIntegrationInput = {}) {
         ? [
             {
               matcher: protectedMatchers,
-              async handler(request: Request) {
+              async handler(request: Request, context) {
                 const sessionState = await getSession(workos, request, cookieName, cookiePassword);
                 if (sessionState) {
+                  if (sessionState.sealedSession) {
+                    forwardIntegrationSetCookies(context, [
+                      createRequestCookie(cookieName, sessionState.sealedSession, request),
+                    ]);
+                  }
                   return;
                 }
 
