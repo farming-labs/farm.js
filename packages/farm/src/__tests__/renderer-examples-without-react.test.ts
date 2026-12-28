@@ -16,12 +16,24 @@ const REACT_ENTRIES = new Set([
 ]);
 const renderers = ["preact", "solid", "svelte", "vue"];
 
+/**
+ * The app's own files. A recursive `readdirSync` follows the links in `node_modules` into the
+ * workspace, which another test's temporary app can link back into itself.
+ */
+function sourceFiles(directory: string): string[] {
+  return readdirSync(path.join(repo, directory), { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "node_modules" || entry.name === ".farm") return [];
+    const file = path.join(directory, entry.name);
+    return entry.isDirectory() ? sourceFiles(file) : [file];
+  });
+}
+
 /** The files under `directory` that import a value from one of `REACT_ENTRIES`. */
 function reactImports(directory: string): string[] {
-  return readdirSync(path.join(repo, directory), { recursive: true, encoding: "utf8" })
-    .filter((file) => /\.(?:ts|tsx|vue|svelte)$/.test(file) && !/node_modules|\.farm/.test(file))
+  return sourceFiles(directory)
+    .filter((file) => /\.(?:ts|tsx|vue|svelte)$/.test(file))
     .flatMap((file) => {
-      const source = readFileSync(path.join(repo, directory, file), "utf8");
+      const source = readFileSync(path.join(repo, file), "utf8");
       return [...source.matchAll(/^\s*import (?!type\b)[^;]*?from "(@farm\.js\/core[^"]*)"/gm)]
         .filter((match) => REACT_ENTRIES.has(match[1]))
         .map((match) => `${file}: ${match[1]}`);
