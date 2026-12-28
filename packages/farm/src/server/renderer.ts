@@ -2285,7 +2285,10 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
 
       if (match.route) {
         const redirectLocation = resolveFarmTrailingSlashRedirect(url, this.config.trailingSlash);
-        if (redirectLocation) {
+        // A rewrite keeps the URL the visitor asked for, so its destination answers at either
+        // spelling, as in production.
+        const requestedUrl = (req as { originalUrl?: string }).originalUrl ?? req.url ?? "/";
+        if (redirectLocation && new URL(requestedUrl, url).pathname === pathname) {
           res.statusCode = 308;
           res.setHeader("Location", redirectLocation);
           res.end();

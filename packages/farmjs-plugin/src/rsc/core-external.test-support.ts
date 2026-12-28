@@ -721,6 +721,7 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
             ],
             rewrites: () => [
               { source: "/alias", destination: "/about" },
+              { source: "/alias-slash", destination: "/about/" },
               // /about is a page, so this never applies.
               { source: "/about", destination: "/" },
               { source: "/hello-alias", destination: "/api/hello" },
@@ -1395,6 +1396,12 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
       const rewritten = await send("/console/alias");
       expect(rewritten.status, logs).toBe(200);
       expect(await rewritten.text()).toContain("About page");
+      // A rewrite keeps the requested URL, so the destination's other spelling is no redirect.
+      for (const alias of ["/console/alias-slash", "/console/alias-slash.rsc"]) {
+        const kept = await send(alias);
+        expect(kept.status, logs).toBe(200);
+        expect(await kept.text()).toContain("About page");
+      }
       const rewrittenPayload = await send("/console/alias.rsc");
       expect(rewrittenPayload.status, logs).toBe(200);
       expect(rewrittenPayload.headers.get("content-type")).toContain("text/x-component");

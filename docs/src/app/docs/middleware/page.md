@@ -332,6 +332,9 @@ a direct request.
 - Integration guards, such as an auth integration's `protectedRoutes`, run for the rewritten path
   too.
 - Each middleware runs at most once per request, so repeated rewrites cannot loop.
+- The browser keeps the requested URL. A target page answers with or without a trailing slash,
+  whatever [`trailingSlash`](/docs/configuration#trailing-slashes) says, as it does behind a
+  configured rewrite.
 
 A configured [`rewrites()`](/docs/configuration#route-rules) entry is applied before middleware, so
 only the middleware matching its destination runs, in development and production. Configured
