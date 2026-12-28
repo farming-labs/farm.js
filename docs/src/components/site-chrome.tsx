@@ -265,7 +265,7 @@ export function SiteHeader({ activePage }: { activePage?: "blog" | "agents" }) {
           <HeaderIconLink href={xUrl} label="Farming Labs on X" src={xIconUrl} />
           <GithubStars stars={stats?.stars} />
           <a
-            className="inline-flex h-11 items-center gap-1.5 border-l border-white/12 bg-white bg-clip-padding px-5 font-mono text-[10px] font-normal uppercase tracking-normal text-black transition-colors duration-150 hover:bg-white/88 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white"
+            className="inline-flex h-11 items-center gap-1.5 border-l border-white/12 bg-(--farm-accent) bg-clip-padding px-5 font-mono text-[10px] font-normal uppercase tracking-normal text-black transition-colors duration-150 hover:bg-(--farm-accent)/88 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white"
             href="/docs"
           >
             <BookOpenText aria-hidden className="size-3.5" strokeWidth={1.6} />

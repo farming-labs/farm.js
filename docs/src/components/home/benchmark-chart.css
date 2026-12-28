@@ -16,7 +16,17 @@
 
 [data-series="farm"] .benchmark-point-ring {
   fill-opacity: 0.82;
+  stroke: var(--farm-accent);
   stroke-width: 1.2;
+}
+
+/* Farm.js's line and area take the site accent over the attributes' white. */
+[data-series="farm"] .benchmark-series-line {
+  stroke: var(--farm-accent);
+}
+
+#farmBenchmarkFill stop {
+  stop-color: var(--farm-accent);
 }
 
 .benchmark-point-hit {
