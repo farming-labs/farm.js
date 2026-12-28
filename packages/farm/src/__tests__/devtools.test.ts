@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PluginManager } from "../plugin";
 import { createFarmDevtoolsSnapshot } from "../devtools";
+import { getFarmTrafficSummary } from "../observability";
 import { renderFarmDevtoolsHtml } from "../devtools-ui";
 
 describe("farm devtools", () => {
@@ -270,6 +271,47 @@ describe("farm devtools", () => {
     });
     expect(snapshot.features.openapi).toBe(true);
     expect(snapshot.features.optimizedBoundary).toBe(true);
+    expect(snapshot.features.trafficClassification).toBe(false);
+    expect(snapshot.traffic).toBeUndefined();
+  });
+
+  it("reports traffic classification state and summary when enabled", async () => {
+    const traffic = {
+      enabled: true,
+      counts: {
+        ...getFarmTrafficSummary().counts,
+        "training-crawler": 1,
+        "search-crawler": 2,
+        agent: 3,
+        browser: 4,
+      },
+      recent: [
+        {
+          timestamp: "2026-07-20T10:00:00.000Z",
+          method: "GET",
+          pathname: "/pricing",
+          status: 200,
+          durationMs: 14,
+          traffic: { category: "agent" as const, agent: "ChatGPT-User" },
+        },
+      ],
+    };
+    const snapshot = await createFarmDevtoolsSnapshot({
+      root: "/repo/app",
+      srcDir: "src",
+      routeManager: {
+        getRoutes: () => new Map(),
+        getLayouts: () => new Map(),
+        getLoadings: () => new Map(),
+        getErrors: () => new Map(),
+      },
+      apiRouteManager: { getRoutes: () => new Map() },
+      middlewareManager: { getMiddlewares: () => [] },
+      config: { observability: { tracing: { classifyTraffic: true } } },
+      traffic,
+    });
+    expect(snapshot.features.trafficClassification).toBe(true);
+    expect(snapshot.traffic).toEqual(traffic);
   });
 
   it("renders the floating, navigable devtools inspector", async () => {

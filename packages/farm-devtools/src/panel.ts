@@ -1,11 +1,26 @@
 import "@fontsource-variable/geist/index.css";
 import "@fontsource-variable/geist-mono/index.css";
 import "./panel.css";
-import type { FarmDevtoolsSnapshot } from "@farm.js/core";
+import type { FarmDevtoolsSnapshot, FarmTrafficCategory } from "@farm.js/core";
 import type { InspectedModule, ModuleDetails } from "./types.js";
 import { DEVTOOLS_PATH } from "./types.js";
 import { codeBlock, createShortcutMatcher, escapeHtml as esc, heading, property } from "./ui.js";
 import { icon } from "./icons.js";
+
+const trafficLabels: Record<FarmTrafficCategory, string> = {
+  "training-crawler": "Training crawler",
+  "search-crawler": "AI search crawler",
+  crawler: "Other AI crawler",
+  agent: "Agent",
+  harness: "Coding agent or MCP",
+  search: "Search engine",
+  preview: "Link preview",
+  monitor: "Monitor",
+  bot: "Bot",
+  script: "Script",
+  browser: "Browser",
+  unknown: "Unknown",
+};
 
 export function startPanel(root: HTMLElement) {
   const window = root.ownerDocument.defaultView!;
@@ -22,6 +37,7 @@ export function startPanel(root: HTMLElement) {
     ["systems", "Systems", "layers"],
     ["plugins", "Plugins", "blocks"],
     ["runtime", "Runtime", "runtime"],
+    ["traffic", "Traffic", "radar"],
     ...(root.dataset.inspect === "true" ? [["inspect", "Inspect", "search"]] : []),
     ["diagnostics", "Diagnostics", "activity"],
     ["raw", "Snapshot", "terminal"],
@@ -32,6 +48,8 @@ export function startPanel(root: HTMLElement) {
   let snapshot: FarmDevtoolsSnapshot | undefined;
   let selectedRoute = 0;
   let selectedApi = 0;
+  let selectedTrafficCategory: "all" | FarmTrafficCategory = "all";
+  let trafficQuery = "";
   let selectedModule = "";
   let modules: InspectedModule[] = [];
   let refreshSequence = 0;
@@ -278,6 +296,115 @@ export function startPanel(root: HTMLElement) {
       ) +
       `<section class="fd-section fd-flush-top"><p class="fd-subtitle">Hook names describe registration, not a trace of calls. Parallel lifecycle hooks may finish in a different order. Config, public data, and private state are not included.</p>${plugins.map((plugin) => `<details class="fd-plugin"><summary><span class="fd-mono">${plugin.order}.</span> ${esc(plugin.name)} <span class="fd-tag">${esc(plugin.enforce)}</span></summary><dl class="fd-properties">${property("Version", plugin.version || "Not declared")}${property("API routes", plugin.routes ? "Declared" : "None")}</dl><div class="fd-runtime-grid"><section><h3>Server hooks</h3>${hookList(plugin.serverHooks)}</section><section><h3>Client hooks</h3>${hookList(plugin.clientHooks)}</section></div></details>`).join("") || empty("No active Farm plugins. Register a plugin in farm.config.ts to see its lifecycle here.")}</section>`;
   }
+  function renderTraffic() {
+    const traffic = snapshot!.traffic;
+    if (!traffic?.enabled) {
+      const snippet = `observability: {\n  tracing: {\n    classifyTraffic: true,\n  },\n}`;
+      copyValues.set("traffic-config", snippet);
+      main.innerHTML =
+        heading("Traffic", "Inspect requests to this development server.", "Disabled") +
+        `<section class="fd-section fd-flush-top">${empty(
+          "Enable observability.tracing.classifyTraffic in farm.config.ts and include request spans if you select specific span types.",
+        )}${codeBlock(snippet, "farm.config.ts", "traffic-config")}</section>`;
+      return;
+    }
+    const { counts, recent } = traffic;
+    const present = new Set(recent.map((entry) => entry.traffic.category));
+    const categories = Object.entries(trafficLabels).filter(([value]) =>
+      present.has(value as FarmTrafficCategory),
+    );
+    categories.unshift(["all", "All"]);
+    if (selectedTrafficCategory !== "all" && !present.has(selectedTrafficCategory))
+      selectedTrafficCategory = "all";
+    const toneFor = (category: string) =>
+      category === "training-crawler"
+        ? ' data-tone="warn"'
+        : category === "search-crawler" || category === "agent"
+          ? ' data-tone="info"'
+          : "";
+    main.innerHTML =
+      heading(
+        "Traffic",
+        "Session totals and the last 100 requests to this development server.",
+        "Local history",
+      ) +
+      `<div class="fd-stats fd-stats-4">${(
+        [
+          ["All requests", Object.values(counts).reduce((total, count) => total + count, 0)],
+          ["Training crawlers", counts["training-crawler"]],
+          ["AI search crawlers", counts["search-crawler"]],
+          ["Agent fetches", counts.agent],
+        ] as const
+      )
+        .map(
+          ([label, value]) =>
+            `<div class="fd-stat"><span class="fd-label">${esc(label)}</span><span class="fd-stat-value">${esc(value)}</span></div>`,
+        )
+        .join(
+          "",
+        )}</div><div class="fd-filter-row fd-traffic-controls"><div class="fd-traffic-filters" role="group" aria-label="Filter traffic by category">${categories
+        .map(
+          ([value, label]) =>
+            `<button type="button" class="fd-filter-chip" data-traffic-category="${value}" aria-pressed="${selectedTrafficCategory === value}">${label}</button>`,
+        )
+        .join(
+          "",
+        )}</div><label class="fd-search">${icon("search")}<input type="search" aria-label="Filter traffic requests" placeholder="Filter by path, agent, or method…" value="${esc(trafficQuery)}" data-filter><kbd>/</kbd></label></div><section class="fd-section fd-flush-top" data-traffic-list></section>`;
+
+    const filter = main.querySelector<HTMLInputElement>("[data-filter]")!;
+    const list = main.querySelector<HTMLElement>("[data-traffic-list]")!;
+    const buttons = main.querySelectorAll<HTMLButtonElement>("[data-traffic-category]");
+
+    function renderRows() {
+      const query = trafficQuery.trim().toLowerCase();
+      const filtered = recent.filter((entry) => {
+        if (selectedTrafficCategory !== "all" && entry.traffic.category !== selectedTrafficCategory)
+          return false;
+        if (!query) return true;
+        return [
+          entry.method,
+          entry.pathname,
+          entry.route ?? "",
+          entry.traffic.category,
+          trafficLabels[entry.traffic.category],
+          entry.traffic.agent ?? "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query);
+      });
+      list.innerHTML =
+        filtered
+          .map(
+            (entry) =>
+              `<div class="fd-traffic-row"><span class="fd-mono fd-traffic-method">${esc(entry.method)}</span><div class="fd-traffic-path">${inlineCode(entry.route || entry.pathname)}${entry.route && entry.route !== entry.pathname ? `<p class="fd-subtitle">${esc(entry.pathname)}</p>` : ""}</div><span class="fd-tag"${toneFor(entry.traffic.category)}>${esc(trafficLabels[entry.traffic.category] ?? "Unknown")}</span><span class="fd-traffic-name">${esc(entry.traffic.agent ?? "")}</span><span class="fd-mono fd-traffic-status">${esc(entry.status)} · ${esc(entry.durationMs)}ms</span></div>`,
+          )
+          .join("") ||
+        empty(
+          recent.length === 0
+            ? "No traced requests recorded yet. Refresh after sending requests to the app."
+            : "No requests match the current filter.",
+        );
+      buttons.forEach((button) =>
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.trafficCategory === selectedTrafficCategory),
+        ),
+      );
+    }
+
+    buttons.forEach((button) => {
+      button.onclick = () => {
+        selectedTrafficCategory = button.dataset.trafficCategory as typeof selectedTrafficCategory;
+        renderRows();
+      };
+    });
+    filter.oninput = () => {
+      trafficQuery = filter.value;
+      renderRows();
+    };
+    renderRows();
+  }
   async function inspect() {
     if (hmrPending) {
       main.innerHTML =
@@ -362,11 +489,12 @@ export function startPanel(root: HTMLElement) {
       if (button.dataset.view === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    const counts: Record<string, number> = {
+    const counts: Record<string, number | undefined> = {
       routes: snapshot.routes.length,
       api: snapshot.apiRoutes.length,
       diagnostics: snapshot.diagnostics.length,
       plugins: snapshot.plugins?.length ?? 0,
+      traffic: snapshot.traffic?.enabled ? snapshot.traffic.recent.length : undefined,
     };
     root
       .querySelectorAll<HTMLElement>("[data-count]")
@@ -393,6 +521,9 @@ export function startPanel(root: HTMLElement) {
         break;
       case "runtime":
         renderRuntime();
+        break;
+      case "traffic":
+        renderTraffic();
         break;
       case "diagnostics":
         main.innerHTML =

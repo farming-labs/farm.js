@@ -13,6 +13,7 @@ import type { FarmConfig } from "./types";
 import type { IgnoredRouteFile } from "./routing/route-manager";
 import { describeIgnoredAppRouteFile } from "./routing/scan-app-dir";
 import type { FarmPlugin } from "./plugin";
+import type { FarmTrafficSummary } from "./observability";
 import type { FarmDiscoveredWorkflow } from "./workflows";
 
 type RouteMapEntry = {
@@ -185,7 +186,9 @@ export type FarmDevtoolsSnapshot = {
     serverActions: boolean;
     optimizedBoundary: boolean;
     observability: boolean;
+    trafficClassification: boolean;
   };
+  traffic?: FarmTrafficSummary;
   diagnostics: FarmDevtoolsDiagnostic[];
 };
 
@@ -199,6 +202,7 @@ export interface CreateFarmDevtoolsSnapshotInput {
   workflows?: readonly FarmDiscoveredWorkflow[];
   /** Active plugins in the plugin manager's execution order, not raw config. */
   plugins?: readonly FarmPlugin[];
+  traffic?: FarmTrafficSummary;
   now?: () => Date;
   env?: Record<string, string | undefined>;
 }
@@ -671,7 +675,9 @@ export async function createFarmDevtoolsSnapshot(
       serverActions: Boolean(config.experimental?.serverActions),
       optimizedBoundary: Boolean(config.experimental?.optimizedBoundary),
       observability: featureEnabled(config.observability),
+      trafficClassification: input.traffic?.enabled ?? false,
     },
+    traffic: input.traffic,
     diagnostics,
   };
 }

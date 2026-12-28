@@ -6,6 +6,7 @@ import {
   type FarmAgentCrawlers,
   type FarmAgentRobotsOptions,
 } from "../agent-crawlers";
+import { FARM_AI_USER_AGENTS, classifyFarmTraffic } from "../agent-identity";
 import { createFarmMetadataRouteResponse } from "../metadata-route";
 
 async function renderRobots(
@@ -45,6 +46,88 @@ describe("FARM_AI_CRAWLERS", () => {
     });
     const all = [...FARM_AI_CRAWLERS.search, ...FARM_AI_CRAWLERS.training];
     expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("exposes user-triggered agents as a subset of search crawlers", () => {
+    expect(FARM_AI_USER_AGENTS).toEqual(["ChatGPT-User", "Claude-User", "Perplexity-User"]);
+    for (const token of FARM_AI_USER_AGENTS) {
+      expect(FARM_AI_CRAWLERS.search).toContain(token);
+    }
+  });
+});
+
+describe("classifyFarmTraffic", () => {
+  it("separates training crawlers from robots.txt policy directives", () => {
+    for (const token of FARM_AI_CRAWLERS.training) {
+      if (token === "Google-Extended" || token === "Applebot-Extended") {
+        expect(classifyFarmTraffic(token)).toEqual({
+          category: token === "Google-Extended" ? "unknown" : "bot",
+        });
+        continue;
+      }
+      expect(
+        classifyFarmTraffic(`Mozilla/5.0 (compatible; ${token}/1.0; +https://example.com/bot)`),
+      ).toEqual({ category: "training-crawler", agent: token });
+    }
+  });
+
+  it("splits search-group tokens into search-crawler and agent", () => {
+    for (const token of ["OAI-SearchBot", "Claude-SearchBot", "PerplexityBot"]) {
+      expect(
+        classifyFarmTraffic(`Mozilla/5.0 (compatible; ${token}/1.0; +https://example.com/bot)`),
+      ).toEqual({ category: "search-crawler", agent: token });
+    }
+    for (const token of FARM_AI_USER_AGENTS) {
+      expect(
+        classifyFarmTraffic(`Mozilla/5.0 (compatible; ${token}/1.0; +https://example.com/agent)`),
+      ).toEqual({ category: "agent", agent: token });
+    }
+  });
+
+  it("matches case-insensitively and returns canonical token casing", () => {
+    expect(classifyFarmTraffic("gptbot/1.2")).toEqual({
+      category: "training-crawler",
+      agent: "GPTBot",
+    });
+    expect(classifyFarmTraffic("chatgpt-user/1.0")).toEqual({
+      category: "agent",
+      agent: "ChatGPT-User",
+    });
+    expect(classifyFarmTraffic("perplexitybot/1.0")).toEqual({
+      category: "search-crawler",
+      agent: "PerplexityBot",
+    });
+  });
+
+  it("does not infer a human from a browser string, a script, missing data or a look-alike", () => {
+    expect(classifyFarmTraffic("curl/8.7.1")).toEqual({ category: "script" });
+    expect(classifyFarmTraffic("NotGPTBot/1.0")).toEqual({ category: "bot" });
+    for (const ua of [
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+      "MyChatGPT-UserX/1.0",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(classifyFarmTraffic(ua)).toEqual({ category: "unknown" });
+    }
+  });
+
+  it("keeps the shared client name and rejects conflicting vendors", () => {
+    expect(classifyFarmTraffic("GPTBot/1.0 ClaudeBot/1.0")).toEqual({ category: "unknown" });
+    expect(classifyFarmTraffic("GPTBot/1.0 OAI-SearchBot/1.0")).toEqual({
+      category: "training-crawler",
+      agent: "GPTBot",
+    });
+    expect(classifyFarmTraffic("GPTBot/1.0 OAI-SearchBot/1.0 ChatGPT-User/1.0")).toEqual({
+      category: "agent",
+      agent: "ChatGPT-User",
+    });
+  });
+
+  it("caps long user-agent headers at 2048 characters", () => {
+    const padding = "x".repeat(2100);
+    expect(classifyFarmTraffic(`${padding} GPTBot/1.0`)).toEqual({ category: "unknown" });
   });
 });
 

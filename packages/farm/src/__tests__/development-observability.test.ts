@@ -150,7 +150,8 @@ const server = await createServer({
   root: process.cwd(),
   srcDir: "src",
   images: { provider: "none" },
-  observability: { tracing: true },
+  observability: { tracing: { classifyTraffic: true } },
+  devtools: true,
 });
 process.once("SIGTERM", async () => {
   await server.close();
@@ -175,9 +176,11 @@ process.send?.("farm:test:ready");
       developmentServer.stderr?.on("data", (chunk) => output.push(String(chunk)));
 
       await waitForServerReady(developmentServer, () => output.join(""));
-      const request = async (pathname: string) => {
+      const request = async (pathname: string, agent = "OAI-SearchBot/1.0") => {
         try {
-          return await fetch(`http://localhost:${port}${pathname}`);
+          return await fetch(`http://localhost:${port}${pathname}`, {
+            headers: { "user-agent": agent },
+          });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           throw new Error(
@@ -194,10 +197,30 @@ process.send?.("farm:test:ready");
       }
       expect(body).toContain('data-instrumentation="development:nodejs"');
 
-      const apiResponse = await request("/api/failure");
+      const apiResponse = await request("/api/failure?private=1", "curl/8.7.1");
       expect(apiResponse.status).toBe(500);
       await expect(apiResponse.json()).resolves.toEqual({ error: "Internal Server Error" });
 
+      const snapshot = await (await request("/__farm/devtools.json")).json();
+      expect(snapshot.traffic).toMatchObject({
+        enabled: true,
+        counts: { "search-crawler": 1, script: 1 },
+        recent: [
+          {
+            pathname: "/api/failure",
+            route: "/api/failure",
+            status: 500,
+            traffic: { category: "script" },
+          },
+          {
+            pathname: "/",
+            status: 200,
+            traffic: { category: "search-crawler", agent: "OAI-SearchBot" },
+          },
+        ],
+      });
+      expect(JSON.stringify(snapshot.traffic)).not.toContain("private=1");
+      expect(JSON.stringify(snapshot.traffic)).not.toContain("curl/8.7.1");
       developmentServer.kill("SIGTERM");
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(
@@ -227,6 +250,8 @@ process.send?.("farm:test:ready");
           "http.request.method": "GET",
           "http.response.status_code": 200,
           "http.route": "/",
+          "farm.traffic.category": "search-crawler",
+          "farm.traffic.agent": "OAI-SearchBot",
         },
       });
       expect(requestSpan.events).toEqual(
@@ -238,6 +263,7 @@ process.send?.("farm:test:ready");
           "http.request.method": "GET",
           "http.response.status_code": 500,
           "http.route": "/api/failure",
+          "farm.traffic.category": "script",
         },
       });
       expect(failedApiRequestSpan.events).toContain("api.error");

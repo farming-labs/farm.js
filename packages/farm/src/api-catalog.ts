@@ -6,7 +6,7 @@
 
 import { resolveFarmAPIServerBasePath, resolveFarmAPIServerRoutePath } from "./api/server-path";
 import type { ResolvedFarmAPIConfig } from "./api/config";
-import { emitFarmAgentRead } from "./agent-identity";
+import { emitFarmAgentRead } from "./agent-read";
 import { applyFarmBasePath } from "./base-path";
 
 export const FARM_API_CATALOG_PATH = "/.well-known/api-catalog";
