@@ -7999,7 +7999,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 // Not @farm.js/core/client: that module's graph imports react, which other renderers' apps lack.
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
-import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
+import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, rememberFarmRenderedPage, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
 ${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
@@ -9835,6 +9835,7 @@ async function hydrate() {
         : ""
     }
 
+    rememberFarmRenderedPage(window.__FARM_PROPS__);
     let pageProps = normalizeServerProps(window.__FARM_PROPS__);
     applyCanonicalPathFromProps(pageProps);
 

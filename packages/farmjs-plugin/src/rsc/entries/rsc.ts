@@ -2044,6 +2044,8 @@ ${
       )
     ),
     rootContent: rootInner,
+    // Behind a rewrite, not the URL the address bar shows (rememberFarmRenderedUrl).
+    url: url.pathname + url.search,
     metadataHead,
     metadata: { title: metadataTitle },
 ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;

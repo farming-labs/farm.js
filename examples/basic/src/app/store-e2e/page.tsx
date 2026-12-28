@@ -1,6 +1,11 @@
 "use client";
 
+import { usePathname } from "@farm.js/core/navigation";
 import StoreDemo from "./store-demo";
+
+function Pathname() {
+  return <p data-testid="pathname">{usePathname()}</p>;
+}
 
 export default function StoreE2EPage() {
   return (
@@ -13,6 +18,7 @@ export default function StoreE2EPage() {
         </p>
       </div>
 
+      <Pathname />
       <StoreDemo />
     </div>
   );

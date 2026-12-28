@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "../router";
 import {
   addFarmNavigationBlocker,
@@ -13,6 +13,7 @@ import {
 } from "./router-runtime";
 import type { FarmNavigationBlockerContext, FarmNavigationState } from "./spa-router";
 import { notifyHistoryChange, subscribeHistoryChange } from "./history-sync";
+import { readFarmRenderedUrl } from "./rendered-url";
 import { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { getFarmI18nClientState } from "../i18n/client-state";
@@ -156,8 +157,9 @@ export function useRouter(options: UseRouterOptions = {}) {
     () => (routeKey ? createFarmRouter(routeKey.split("\n")) : null),
     [routeKey],
   );
+  const renderedUrl = useRenderedUrl();
   const [state, setState] = useState<RouterState>(() => {
-    return readRouterState(basePath, routeMatcher);
+    return readRouterState(basePath, routeMatcher, renderedUrl);
   });
 
   useEffect(() => {
@@ -246,7 +248,10 @@ export function usePageState<TState = unknown>(): TState | null {
 
 export function usePathname(): string {
   const basePath = getFarmBasePath();
-  const [pathname, setPathname] = useState<string>(() => readCurrentPathname(basePath));
+  const renderedUrl = useRenderedUrl();
+  const [pathname, setPathname] = useState<string>(() =>
+    readCurrentPathname(basePath, renderedUrl),
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -263,8 +268,9 @@ export function usePathname(): string {
 }
 
 export function useSearchParams(): URLSearchParams {
+  const renderedUrl = useRenderedUrl();
   const [searchParams, setSearchParams] = useState<URLSearchParams>(() =>
-    readCurrentSearchParams(),
+    readCurrentSearchParams(renderedUrl),
   );
 
   useEffect(() => {
@@ -342,18 +348,34 @@ export function useScrollRestoration<TElement extends HTMLElement = HTMLElement>
   return ref;
 }
 
-function readCurrentPathname(basePath: string): string {
-  const url = readCurrentUrl();
+const subscribeNever = () => () => {};
+const readNoRenderedUrl = () => null;
+
+/**
+ * While a component hydrates, the URL the server rendered it with, if a rewrite shows the page at
+ * another one. A hook starts with it, so the first render matches the HTML, and moves on to the
+ * address bar's in its effect. Null in any other render.
+ */
+function useRenderedUrl(): string | null {
+  return useSyncExternalStore(subscribeNever, readNoRenderedUrl, readFarmRenderedUrl);
+}
+
+function readCurrentPathname(basePath: string, renderedUrl?: string | null): string {
+  const url = readCurrentUrl(renderedUrl);
   if (!url) return "/";
   return normalizeClientPathname(url.pathname, basePath);
 }
 
-function readCurrentSearchParams(): URLSearchParams {
-  return readCurrentUrl()?.searchParams ?? new URLSearchParams();
+function readCurrentSearchParams(renderedUrl?: string | null): URLSearchParams {
+  return readCurrentUrl(renderedUrl)?.searchParams ?? new URLSearchParams();
 }
 
-function readRouterState(basePath: string, routeMatcher: FarmRouter | null): RouterState {
-  const url = readCurrentUrl();
+function readRouterState(
+  basePath: string,
+  routeMatcher: FarmRouter | null,
+  renderedUrl?: string | null,
+): RouterState {
+  const url = readCurrentUrl(renderedUrl);
   if (!url) {
     return {
       pathname: "/",
@@ -386,10 +408,10 @@ function readRouterState(basePath: string, routeMatcher: FarmRouter | null): Rou
  * another in the browser, which React reports as a hydration mismatch and
  * leaves the route without useful server rendered markup.
  */
-function readCurrentUrl(): URL | undefined {
+function readCurrentUrl(renderedUrl?: string | null): URL | undefined {
   if (typeof window !== "undefined") {
     try {
-      return new URL(window.location.href);
+      return new URL(renderedUrl ?? window.location.href, window.location.href);
     } catch {
       return undefined;
     }

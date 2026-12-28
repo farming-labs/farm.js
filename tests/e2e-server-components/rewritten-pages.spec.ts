@@ -12,9 +12,15 @@ async function expectLive(page: Page) {
 test("a page a rewrite shows runs in the browser at the URL that was asked for", async ({
   page,
 }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/action-rewrite/alias");
   await expectLive(page);
   expect(new URL(page.url()).pathname).toBe("/action-rewrite/alias");
+  // The server rendered the page's own path. React would report HTML that does not match.
+  const address = page.locator("section").getByTestId("address");
+  await expect(address).toHaveText(/^\/action-rewrite\/alias \/action-rewrite\/alias/);
+  expect(errors).toEqual([]);
 });
 
 test("so does one a link opens, and the page after it", async ({ page }) => {

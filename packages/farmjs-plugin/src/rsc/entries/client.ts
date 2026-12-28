@@ -96,6 +96,7 @@ import {
   isFarmBlockedNavigationURL,
   loadFarmTraversedPage,
   notifyRouterHistoryChange,
+  rememberFarmRenderedUrl,
   runFarmNavigationDelegates,
 } from '@farm.js/core/internal/client-runtime';
 `;
@@ -891,6 +892,8 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
     while (rootElForHydrate.nextElementSibling) rootElForHydrate.nextElementSibling.remove();
   }
   debug('Hydrating application');
+  // usePathname() and the hooks beside it start with what the server read.
+  rememberFarmRenderedUrl(initial.url);
   globalThis.__FARM_RSC_HYDRATED = true;
   // The server renders #root inside <html>{[<head>, <body>]}</html>. That two-child fork is part of
   // every useId below it, so the client hydrates #root at the same position (second of two) and
