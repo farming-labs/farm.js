@@ -4,7 +4,7 @@ import { defineComponent, h, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FarmClientStore } from "@farm.js/core/renderer-client";
 import type { ServerQuery } from "@farm.js/core/server-query";
-import { useServerQuery, useStore } from "../bindings";
+import { useRouter, useServerQuery, useStore } from "../bindings";
 import { createElement, createRoot, hydrateRoot } from "../client";
 
 /**
@@ -51,6 +51,27 @@ describe("Farm stores while Vue hydrates", () => {
     expect(console.warn).not.toHaveBeenCalled();
     expect(console.error).not.toHaveBeenCalled();
     root.unmount();
+  });
+
+  it("renders the router without the page state a reload kept, then with it", async () => {
+    const Cart = defineComponent(() => {
+      const { pageState } = useRouter();
+      return () =>
+        h("i", { class: pageState.value ? "open" : "closed" }, String(!!pageState.value));
+    });
+    window.history.replaceState({ __farmPageState: { modal: "cart" } }, "");
+    container.innerHTML = '<i class="closed">false</i>';
+    const serverElement = container.firstElementChild;
+
+    const root = hydrateRoot(container, createElement(Cart));
+    expect(container.innerHTML).toBe('<i class="closed">false</i>');
+    await nextTick();
+    expect(container.innerHTML).toBe('<i class="open">true</i>');
+    expect(container.firstElementChild).toBe(serverElement);
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
+    root.unmount();
+    window.history.replaceState(null, "");
   });
 
   it("starts from the server's snapshot and moves on once mounted", async () => {

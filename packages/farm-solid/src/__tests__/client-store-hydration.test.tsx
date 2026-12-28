@@ -2,7 +2,7 @@ import { sharedConfig, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FarmClientStore } from "@farm.js/core/renderer-client";
 import type { ServerQuery } from "@farm.js/core/server-query";
-import { useServerQuery, useStore } from "../bindings";
+import { useRouter, useServerQuery, useStore } from "../bindings";
 import { createElement, createRoot, hydrateRoot } from "../client";
 
 /**
@@ -60,6 +60,32 @@ describe("Farm stores while Solid hydrates", () => {
     await vi.waitFor(() => expect(container.innerHTML).toContain("<b>wheat</b>"));
     expect(read).toHaveBeenCalledTimes(1);
     root.unmount();
+  });
+
+  // Solid does not repair an attribute or a branch that differs, so it stayed on the page.
+  it("renders the router without the page state a reload kept, then with it", () => {
+    useRouter().replaceState({ modal: "cart" });
+    const rendered: unknown[] = [];
+    function Cart() {
+      const router = useRouter();
+      return (
+        <main class={router.pageState ? "open" : "closed"}>
+          <Show when={(rendered.push(router.pageState), router.pageState)} fallback={<i>closed</i>}>
+            <b>open</b>
+          </Show>
+        </main>
+      );
+    }
+    container.innerHTML = '<main data-hk="00" class="closed"><i data-hk="010">closed</i></main>';
+    const serverElement = container.querySelector("main");
+
+    const root = hydrateRoot(container, createElement(Cart));
+    expect(rendered[0]).toBeNull();
+    expect(container.querySelector("main")).toBe(serverElement);
+    expect(serverElement?.className).toBe("open");
+    expect(container.textContent).toBe("open");
+    root.unmount();
+    window.history.replaceState(null, "");
   });
 
   it("starts from the server's snapshot and moves on once mounted", () => {

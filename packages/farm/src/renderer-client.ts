@@ -12,6 +12,7 @@ import {
 } from "./client/router-runtime";
 import type { FarmNavigationState, FarmNavigateOptions } from "./client/spa-router";
 import { notifyHistoryChange, subscribeHistoryChange } from "./client/history-sync";
+import { readFarmRenderedUrl } from "./client/rendered-url";
 import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
 import { attachRevalidationListeners } from "./client-revalidation";
@@ -144,8 +145,24 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
     return snapshot;
   };
 
+  let serverSnapshot: FarmRendererRouterSnapshot | undefined;
+
   return {
     getSnapshot: () => snapshot,
+    // The server rendered a rewritten page at its own URL, and it never sees page state.
+    getServerSnapshot: () =>
+      (serverSnapshot ??=
+        typeof window === "undefined"
+          ? snapshot
+          : {
+              ...readRendererRouterSnapshot(
+                basePath,
+                matcher,
+                IDLE_NAVIGATION_STATE,
+                readFarmRenderedUrl(),
+              ),
+              pageState: null,
+            }),
     subscribe(listener) {
       if (typeof window === "undefined") return () => {};
       const notify = () => {
@@ -542,8 +559,9 @@ function readRendererRouterSnapshot(
   basePath: string,
   matcher: FarmRouter | null,
   navigation: FarmNavigationState,
+  renderedUrl?: string | null,
 ): FarmRendererRouterSnapshot {
-  const url = readRendererCurrentUrl();
+  const url = readRendererCurrentUrl(renderedUrl);
   if (!url) {
     return {
       pathname: "/",
@@ -576,8 +594,10 @@ function readRendererRouterSnapshot(
  * React's `useRouter()`, so a component renders the same path there as in the browser instead of
  * the site root, which hydration would then disagree with.
  */
-function readRendererCurrentUrl(): URL | undefined {
-  if (typeof window !== "undefined") return new URL(window.location.href);
+function readRendererCurrentUrl(renderedUrl?: string | null): URL | undefined {
+  if (typeof window !== "undefined") {
+    return new URL(renderedUrl ?? window.location.href, window.location.href);
+  }
   return _peekCurrentRequestUrl();
 }
 

@@ -18,6 +18,7 @@ import type { ServerFn } from "../server-fn";
 import type { ServerQuery } from "../server-query";
 import { createServerQueryCallKey } from "../server-query-runtime";
 import { setFarmBasePath } from "../base-path";
+import { rememberFarmRenderedUrl } from "../client/rendered-url";
 import { useRouter } from "../client/router";
 import { getRouter } from "../client/spa-router";
 
@@ -46,6 +47,32 @@ describe("renderer-neutral client primitives", () => {
 
     expect(listener).toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it("tells a hydrating component the URL and page state the server rendered with", () => {
+    const routes = ["/products/[id]", "/shop/[slug]"];
+    const plain = createRendererRouter({ routes });
+    expect(plain.getServerSnapshot!()).toEqual(plain.getSnapshot());
+    expect(plain.getServerSnapshot!()).toBe(plain.getServerSnapshot!());
+
+    // A reload keeps page state, and a rewrite shows a page at another URL than its own.
+    plain.replaceState({ modal: "cart" }, "/shop/wheat");
+    rememberFarmRenderedUrl("/products/42?tab=details");
+    const router = createRendererRouter({ routes });
+    const read = ({ pathname, searchParams, params, pageState } = router.getSnapshot()) => [
+      pathname,
+      searchParams.toString(),
+      params,
+      pageState,
+    ];
+    expect(read(router.getServerSnapshot!())).toEqual([
+      "/products/42",
+      "tab=details",
+      { id: "42" },
+      null,
+    ]);
+    expect(read()).toEqual(["/shop/wheat", "", { slug: "wheat" }, { modal: "cart" }]);
+    rememberFarmRenderedUrl(null);
   });
 
   it("uses the configured app base path for renderer-neutral routing", async () => {
