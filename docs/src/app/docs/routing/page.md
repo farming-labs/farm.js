@@ -370,8 +370,12 @@ request route data again.
 
 On `/docs`, both `#settings` and `/docs#settings` scroll to the anchor without loading
 route data. Back and Forward between fragments keep the page mounted. Native
-`hashchange` listeners still work, and `<a href="#">` scrolls to the top. A different
-pathname, query string, or intercepted-route context still performs route navigation.
+`hashchange` listeners still work. A different pathname, query string, or intercepted-route
+context still performs route navigation.
+
+Links scroll as they do in the browser. A link to the fragment the URL already has scrolls to it
+again, without a new history entry. `#` and `#top` scroll to the top, and a page whose URL names no
+element on it opens at its top.
 
 ### Native link behavior
 

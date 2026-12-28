@@ -67,6 +67,30 @@ test("a link can name an element on the next page, or keep the scroll position",
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
 });
 
+test("a link scrolls to its fragment each time it is clicked", async ({ page }) => {
+  await open(page, "/next/hash");
+  const bottom = page.getByTestId("bottom");
+  const entries = await page.evaluate(() => history.length);
+  for (const href of ["#bottom", "#bottom", "/next/hash#bottom", "/next/hash#bottom"]) {
+    await scrollTo(page, 0);
+    await expect(bottom).not.toBeInViewport();
+    await follow(page, href, "Hash");
+    await expect(bottom).toBeInViewport();
+    // Neither the page nor the router moves it back.
+    await page.waitForTimeout(200);
+    await expect(bottom).toBeInViewport();
+  }
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+
+  await follow(page, "/next/hash#top", "Hash");
+  await expectScroll(page, 0);
+  // Nothing has this name: the next page starts at its top.
+  await scrollTo(page, 900);
+  await follow(page, "/async#missing", "Async");
+  await expectScroll(page, 0);
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+});
+
 for (const [change, button, url] of [
   ["a query write", "Write query: none", "/late-address?token=wheat"],
   ["pushState()", "Push state: closed", "/late-address?tab=2"],

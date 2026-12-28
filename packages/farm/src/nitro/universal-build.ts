@@ -5487,7 +5487,7 @@ function isFarmDocsPath() {
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5543,15 +5543,15 @@ ${generateUniversalRouterStateProperties()}
     const to = url.pathname + url.search;
     if (!options.refresh && action !== "pop" && to === this.currentPath) {
       this.cancelActiveNavigation();
-      if (url.hash === window.location.hash) return;
-      const pageState = options.state === undefined
-        ? window.history.state?.[FARM_PAGE_STATE_KEY]
-        : options.state;
-      this.writeHistoryEntry(action, to, pageState, url);
-      if (options.scroll !== false) {
-        if (url.hash) getHashTargetElement(url.hash)?.scrollIntoView();
-        else window.scrollTo(0, 0);
+      const moves = url.hash !== window.location.hash;
+      if (moves) {
+        const pageState = options.state === undefined
+          ? window.history.state?.[FARM_PAGE_STATE_KEY]
+          : options.state;
+        this.writeHistoryEntry(action, to, pageState, url);
       }
+      // The hash getter is empty for a trailing "#", which still scrolls to the top.
+      if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
       return;
     }
     if (action === "pop" && to === this.currentPath) {
@@ -5618,8 +5618,7 @@ ${generateUniversalRouterStateProperties()}
         );
         this.currentPath = historyUrl.pathname + historyUrl.search;
         if (options.scroll !== false) {
-          if (url.hash) getHashTargetElement(url.hash)?.scrollIntoView();
-          else window.scrollTo(0, 0);
+          scrollToFarmHash(url.hash, true);
         } else {
           this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
         }
@@ -6120,7 +6119,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? '\nimport { createFarmPageBoundaryWrapper } from "@farm.js/core/internal/client-runtime";' : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? '\nimport { createFarmPageBoundaryWrapper } from "@farm.js/core/internal/client-runtime";' : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -7242,15 +7241,15 @@ ${
     const to = url.pathname + url.search;
     if (!options.refresh && action !== "pop" && to === this.currentPath) {
       this.cancelActiveNavigation();
-      if (url.hash === window.location.hash) return;
-      const pageState = options.state === undefined
-        ? window.history.state?.[FARM_PAGE_STATE_KEY]
-        : options.state;
-      this.writeHistoryEntry(action, to, pageState, url);
-      if (options.scroll !== false) {
-        if (url.hash) getHashTargetElement(url.hash)?.scrollIntoView();
-        else window.scrollTo(0, 0);
+      const moves = url.hash !== window.location.hash;
+      if (moves) {
+        const pageState = options.state === undefined
+          ? window.history.state?.[FARM_PAGE_STATE_KEY]
+          : options.state;
+        this.writeHistoryEntry(action, to, pageState, url);
       }
+      // The hash getter is empty for a trailing "#", which still scrolls to the top.
+      if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
       return;
     }
     if (action === "pop" && to === this.currentPath) {
@@ -7525,8 +7524,7 @@ ${
 
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       if (options.scroll !== false) {
-        if (url.hash) getHashTargetElement(url.hash)?.scrollIntoView();
-        else window.scrollTo(0, 0);
+        scrollToFarmHash(url.hash, true);
       } else {
         this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
       }

@@ -2311,9 +2311,8 @@ export function Chart() {}
     expect(source).toContain("stripFarmBasePath(pathname)");
     expect(source).toContain("writePageState: function(action, state, href)");
     expect(source).toContain("runViewTransition: async function(enabled, callback)");
-    expect(source.match(/getHashTargetElement\(url\.hash\)\?\.scrollIntoView\(\)/g)).toHaveLength(
-      4,
-    );
+    expect(source.match(/scrollToFarmHash\(url\.hash\)/g)).toHaveLength(2);
+    expect(source.match(/scrollToFarmHash\(url\.hash, true\)/g)).toHaveLength(2);
     expect(source).not.toContain("document.querySelector(url.hash)");
     expect(
       source.match(/isFarmExternalNavigationURL\(url, window\.location\.origin\)/g),
