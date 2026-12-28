@@ -1,10 +1,17 @@
 "use client";
 
 import { usePathname } from "@farm.js/core/navigation";
+import { asString, useQueryState } from "@farm.js/core/query/client";
 import StoreDemo from "./store-demo";
 
-function Pathname() {
-  return <p data-testid="pathname">{usePathname()}</p>;
+function Address() {
+  const [via] = useQueryState("via", asString);
+  return (
+    <p>
+      <span data-testid="pathname">{usePathname()}</span>{" "}
+      <span data-testid="via">{via ?? "direct"}</span>
+    </p>
+  );
 }
 
 export default function StoreE2EPage() {
@@ -18,7 +25,7 @@ export default function StoreE2EPage() {
         </p>
       </div>
 
-      <Pathname />
+      <Address />
       <StoreDemo />
     </div>
   );

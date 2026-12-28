@@ -241,7 +241,7 @@ export default defineConfig({
       },
       {
         source: '/store-rewrite',
-        destination: '/store-e2e',
+        destination: '/store-e2e?via=rewrite',
       },
     ];
   },

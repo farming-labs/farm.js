@@ -13,6 +13,7 @@ import {
   subscribeHistoryChange,
   writeFarmURLSearchHistory,
 } from "../client/history-sync";
+import { useRenderedUrl } from "../client/use-rendered-url";
 import { _peekCurrentRequestUrl } from "../server/request-bridge";
 import { emitter, type KeyUpdate } from "./sync";
 export { parseRouteParams, loadRouteParams, type RouteParamsInput } from "./params";
@@ -61,6 +62,15 @@ const getCurrentSearchParams = (): URLSearchParams => {
   // value on the server and another in the browser. React reports that as a
   // hydration mismatch and discards the server rendered markup for the branch.
   return _peekCurrentRequestUrl()?.searchParams ?? new URLSearchParams();
+};
+
+/** The search params of the first render: those the server rendered with while a page hydrates. */
+const useInitialSearchParams = (): (() => URLSearchParams) => {
+  const renderedUrl = useRenderedUrl();
+  return () =>
+    renderedUrl
+      ? new URL(renderedUrl, window.location.href).searchParams
+      : getCurrentSearchParams();
 };
 
 const parseSearchParam = <T>(searchParams: URLSearchParams, key: string, parser: Parser<T>) =>
@@ -295,8 +305,9 @@ export function useQueryState<TParser extends Parser<any>>(
   (value: NonNullable<ReturnType<TParser["parse"]>> | null) => void,
 ] {
   type T = NonNullable<ReturnType<TParser["parse"]>>;
+  const readInitialSearchParams = useInitialSearchParams();
   const [state, setState] = useState<T | null>(() => {
-    const searchParams = getCurrentSearchParams();
+    const searchParams = readInitialSearchParams();
     const parsed = parseSearchParam(searchParams, key, parser);
     return parsed;
   });
@@ -402,8 +413,9 @@ export function useQueryStates<T extends Record<string, Parser<any>>>(
   const keys = Object.keys(parsers);
   const watchKeys = JSON.stringify(keys);
 
+  const readInitialSearchParams = useInitialSearchParams();
   const [state, setState] = useState<{ [K in keyof T]: ReturnType<T[K]["parse"]> }>(() => {
-    const searchParams = getCurrentSearchParams();
+    const searchParams = readInitialSearchParams();
     const result = {} as { [K in keyof T]: ReturnType<T[K]["parse"]> };
 
     Object.entries(parsers).forEach(([key, parser]) => {

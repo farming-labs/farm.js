@@ -2043,9 +2043,9 @@ does not run.
 Rewrites use after-files semantics in development and production: an existing Farm.js page, API,
 integration, docs, image, or metadata route wins, and the rewrite is considered only as a fallback.
 
-The server renders a rewritten page at the destination, so `usePathname()` and `useSearchParams()`
-return the destination's path and query there. In the browser they return the URL in the address bar,
-from right after hydration. The same goes for `ctx.rewrite()` in middleware.
+The server renders a rewritten page at the destination, so `usePathname()`, `useSearchParams()` and
+`useQueryState()` read the destination's path and query there. In the browser they read the URL in
+the address bar, from right after hydration. The same goes for `ctx.rewrite()` in middleware.
 
 A rewrite destination on another origin is proxied: Farm.js forwards the request there and returns
 the upstream response, in development and production. As a proxy does, it drops the hop-by-hop
