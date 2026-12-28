@@ -43,11 +43,11 @@ describe("notFound() and redirect() in an RSC render", () => {
   it("passes every page render's errors through the digest handler", () => {
     const entry = generateRscEntry(context);
     expect(entry).toContain(
-      "renderToReadableStream(payload, { onError: farmRscOnError, temporaryReferences })",
+      "renderToReadableStream(payload, { onError: farmRscOnError, temporaryReferences }",
     );
-    expect(entry).toContain("renderToReadableStream(payload, { onError: farmRscOnError })");
+    expect(entry).toContain("renderToReadableStream(payload, { onError: farmRscOnError }");
     expect(generateRscEntry({ ...context, actionsEnabled: false })).toContain(
-      "renderToReadableStream(payload, { onError: farmRscOnError })",
+      "renderToReadableStream(payload, { onError: farmRscOnError }",
     );
   });
 

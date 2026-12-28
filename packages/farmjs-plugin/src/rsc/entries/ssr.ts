@@ -159,7 +159,48 @@ function injectBeforeStream(markerText, tagOrResolve) {
 function injectIntoHeadStream(tag) {
   return injectBeforeStream('</head>', tag);
 }
-
+${
+  ctx.development
+    ? ""
+    : `
+// React links a client component's stylesheets when a render reads its module. On first use the
+// module is still loading when its row arrives, so React read it between renders and dropped the
+// links: the first page a server rendered with it, or a build prerendered, came without its styles.
+// Each row waits for its modules instead.
+const readyClientModules = new Set();
+function loadClientModules(ids) {
+  return Promise.all(
+    ids.map(async (id) => {
+      const module = globalThis.__vite_rsc_client_require__(id);
+      try {
+        module.value = await module;
+        // What React marks a module it has loaded with.
+        module.status = 'fulfilled';
+        readyClientModules.add(id);
+      } catch {
+        // React reports it when it reads the row.
+      }
+    }),
+  );
+}
+function withClientModules(stream, clientModules) {
+  const reader = stream.getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      // The render names a module before it sends the row that uses it.
+      const loading = clientModules.splice(0).filter((id) => !readyClientModules.has(id));
+      if (loading.length > 0) await loadClientModules(loading);
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+}
+`
+}
 ${theme ? `${generateThemeDocumentStream()}\n` : ""}/** Collect Node stream (from renderToPipeableStream) into a single string. Supports Suspense. */
 function pipeableStreamToString(stream) {
   return new Promise((resolve, reject) => {
@@ -184,7 +225,11 @@ export async function renderHTML(firstArg, options = {}) {
   
   // Always deserialize the RSC stream before SSR. Rendering the raw payload directly
   // calls client references on the server (for example, a "use client" Counter).
-  const payload = await createFromReadableStream(s1);
+  const payload = await createFromReadableStream(${
+    ctx.development
+      ? "s1"
+      : "hasPayload && firstArg.clientModules ? withClientModules(s1, firstArg.clientModules) : s1"
+  });
   const rootElement = payload.root;
   // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet and
   // the deployment ID, which is set there before any script that loads the client.

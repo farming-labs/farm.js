@@ -375,6 +375,14 @@ export function generateRscEntry(ctx: EntryContext): string {
   // In development, marks the payload of an error.tsx or not-found.tsx shown in place of a page.
   const standsIn = ctx.development === true ? "\n    standsIn: true," : "";
   const pageCacheArg = sharedPageCache ? ", farmPageCacheControl" : "";
+  // The client modules a render refers to, which the HTML render waits for (loadClientModules in
+  // ssr.ts). In development their styles come another way (__FARM_RSC_DEV_CLIENT_STYLES__).
+  const waitsForClientModules = ctx.development !== true;
+  const clientModulesInit = waitsForClientModules ? "const clientModules = [];\n    " : "";
+  const clientModulesHook = waitsForClientModules
+    ? ", { onClientReference: ({ id }) => clientModules.push(id) }"
+    : "";
+  const clientModulesOption = waitsForClientModules ? ", clientModules" : "";
   const localRouteCheck = (ctx.configRoutes?.rewrites.length ?? 0) > 0;
   // Build the glob pattern for discovering routes (Farm convention: src/app when routesDir unset)
   const appSegment = ctx.routesDir === undefined ? "app" : ctx.routesDir.trim();
@@ -2078,11 +2086,11 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     // Full RSC mode with streaming
     debug('Using RSC streaming mode');
     
-    const rscStream = renderToReadableStream(payload, { onError: ${
+    ${clientModulesInit}const rscStream = renderToReadableStream(payload, { onError: ${
       ctx.development === true
         ? "(error) => (farmRenderErrors.push(error), farmRscOnError(error))"
         : "farmRscOnError"
-    }${ctx.actionsEnabled ? ", temporaryReferences" : ""} });
+    }${ctx.actionsEnabled ? ", temporaryReferences" : ""} }${clientModulesHook});
     
     if (acceptHeader.includes('text/x-component')) {
       debug('Returning RSC stream for client navigation');
@@ -2105,7 +2113,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     }
     if (ssr) {
       // Pass payload so SSR can stream the tree (Suspense fallback first, then content)
-      const html = await ssr.renderHTML({ payload, rscStream }${
+      const html = await ssr.renderHTML({ payload, rscStream${clientModulesOption} }${
         ctx.actionsEnabled || theme
           ? `, { ${[...(ctx.actionsEnabled ? ["formState"] : []), ...(theme ? [themeOption] : [])].join(", ")} }`
           : ""
@@ -2335,12 +2343,12 @@ async function renderFarmErrorPage(request, { ErrorComponent, layoutModules, err
     metadata: { title: 'Error' },
   };
   let failure;
-  const rscStream = renderToReadableStream(payload, {
+  ${clientModulesInit}const rscStream = renderToReadableStream(payload, {
     onError(error) {
       failure ??= { error };
       return farmRscOnError(error);
     },
-  });
+  }${clientModulesHook});
   const headers = new Headers(errorHeaders);
   headers.set('cache-control', 'private, no-store');
   headers.set('x-content-type-options', 'nosniff');
@@ -2362,7 +2370,7 @@ async function renderFarmErrorPage(request, { ErrorComponent, layoutModules, err
     void rscStream.cancel().catch(() => {});
     throw new Error('SSR environment unavailable');
   }
-  const html = await ssr.renderHTML({ payload, rscStream }${theme ? `, { ${themeOption} }` : ""});
+  const html = await ssr.renderHTML({ payload, rscStream${clientModulesOption} }${theme ? `, { ${themeOption} }` : ""});
   headers.set('content-type', 'text/html; charset=utf-8');
   return new Response(html, { status: 500, headers });
 }
@@ -2402,7 +2410,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
         (late ? '<meta name="robots" content="noindex">' : ''),
       metadata: { title: resolveMetadataTitle(notFoundMetadata.title) },
     };
-    const rscStream = renderToReadableStream(payload, { onError: farmRscOnError });
+    ${clientModulesInit}const rscStream = renderToReadableStream(payload, { onError: farmRscOnError }${clientModulesHook});
     if (asPayload) {
       return new Response(rscStream, {
         status: 404,
@@ -2419,7 +2427,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
       void rscStream.cancel().catch(() => {});
       return null;
     }
-    const html = await ssr.renderHTML({ payload, rscStream }${theme ? `, { ${themeOption} }` : ""});
+    const html = await ssr.renderHTML({ payload, rscStream${clientModulesOption} }${theme ? `, { ${themeOption} }` : ""});
     return new Response(html, {
       status: 404,
       headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
