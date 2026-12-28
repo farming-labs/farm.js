@@ -158,8 +158,10 @@ export function useRouter(options: UseRouterOptions = {}) {
     [routeKey],
   );
   const renderedUrl = useRenderedUrl();
+  const withoutPageState = useRenderedWithoutPageState();
   const [state, setState] = useState<RouterState>(() => {
-    return readRouterState(basePath, routeMatcher, renderedUrl);
+    const initial = readRouterState(basePath, routeMatcher, renderedUrl);
+    return withoutPageState ? { ...initial, pageState: null } : initial;
   });
 
   useEffect(() => {
@@ -230,7 +232,10 @@ export function useRouter(options: UseRouterOptions = {}) {
 }
 
 export function usePageState<TState = unknown>(): TState | null {
-  const [state, setState] = useState<TState | null>(() => readPageState<TState>());
+  const withoutPageState = useRenderedWithoutPageState();
+  const [state, setState] = useState<TState | null>(() =>
+    withoutPageState ? null : readPageState<TState>(),
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -358,6 +363,17 @@ const readNoRenderedUrl = () => null;
  */
 function useRenderedUrl(): string | null {
   return useSyncExternalStore(subscribeNever, readNoRenderedUrl, readFarmRenderedUrl);
+}
+
+const readFalse = () => false;
+const hasPageState = () => readPageState() !== null;
+
+/**
+ * True while a component hydrates and the history entry has page state, as after a reload. Only the
+ * browser has that state, so the first render leaves it out, as the server's did.
+ */
+function useRenderedWithoutPageState(): boolean {
+  return useSyncExternalStore(subscribeNever, readFalse, hasPageState);
 }
 
 function readCurrentPathname(basePath: string, renderedUrl?: string | null): string {

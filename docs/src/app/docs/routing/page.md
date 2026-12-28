@@ -683,6 +683,9 @@ export function ProductToolbar() {
 Page state is stored in `history.state`, so back/forward navigation restores the previous state
 without changing the URL unless you pass an href.
 
+A reload keeps it too. The server never sees page state, so it renders the page without it, and
+`usePageState()` returns the state right after hydration.
+
 ## Scroll restoration
 
 Farm.js restores window scroll during SPA navigation. Register nested scroll areas when a layout
