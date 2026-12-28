@@ -1,4 +1,5 @@
 import type IntlMessageFormat from "intl-messageformat";
+import { stripFarmBasePath } from "../base-path";
 import { resolveFarmNavigationURL } from "../client/navigation-url";
 import { getActiveFarmI18nSnapshot } from "./bridge";
 import { createFarmLocaleCookie } from "./resolver";
@@ -48,6 +49,14 @@ export function localizeActiveFarmHref(
       ? { ...snapshot, trailingSlash }
       : snapshot;
   return localizeFarmHref(href, locale || snapshot.locale, config);
+}
+
+/** The route path of a document URL: without the base path and the locale. */
+export function getActiveFarmRoutePathname(pathname: string): string {
+  const snapshot = getFarmI18nClientState();
+  return snapshot
+    ? resolveFarmLocalePath(pathname, snapshot).pathname
+    : stripFarmBasePath(pathname);
 }
 
 /** The target of a redirect() in the browser, as the server localizes the ones it answers. */

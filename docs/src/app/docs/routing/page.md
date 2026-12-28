@@ -392,6 +392,9 @@ Links keep the browser's own anchor behavior where it applies:
   current document in development and production. For example, `?tab=settings` from
   `/users/123?tab=profile` keeps `/users/123`, and `456` from `/users/123` resolves to
   `/users/456`.
+- **Search-only `Link`s.** `<Link href="?tab=settings">` keeps the page it is shown on, also in a
+  layout that several pages share. `query` and `hash` add to it, and `href="?"` clears the search.
+  To change the `locale` as well, give the link a path.
 
 ### Prefetching
 
