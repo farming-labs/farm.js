@@ -99,7 +99,8 @@ import type { MetadataImageKind } from "../metadata";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRendererServerModule } from "../renderer";
 import { createFarmRouteRenderPlan, type FarmRouteRenderPlan } from "../navigation/render-plan";
-import { getFarmSourceRoots, type FarmSourceRoot } from "../layers";
+import { getFarmAppDirectories, getFarmSourceRoots, type FarmSourceRoot } from "../layers";
+import { resolveFarmNotFoundComponentPath } from "../not-found";
 import {
   inspectStaticMetadataImage,
   isStaticMetadataImageFile,
@@ -394,6 +395,8 @@ export class RouteManager {
     projectRoot: string;
     manifest: FarmClientRouteManifest;
     isolatedClientBoundaryModules: ReadonlySet<string>;
+    /** The plans of the error and not-found files, which hydrate as pages do. */
+    statusPlans: ReadonlyMap<string, ClientModuleHydrationPlan>;
     islandsErrors: string[];
   };
   private reportedIslandsErrors = new Set<string>();
@@ -1501,7 +1504,7 @@ export class RouteManager {
       }
     }
     const {
-      result: { layoutEntries, routeEntries },
+      result: { layoutEntries, routeEntries, statusPlans },
       written: writtenClientReferences,
     } = trackFarmWrittenClientReferences(() => {
       const layoutPlanOptions = islandsMode
@@ -1551,29 +1554,34 @@ export class RouteManager {
         };
       };
       const pagePlanOptions = { ...planOptions, serverOwners: islandsMode };
+      const planPage = (modulePath: string) =>
+        this.planRouteModule(
+          `page:${modulePath}`,
+          edited,
+          () =>
+            getClientModuleHydrationPlan(
+              modulePath,
+              normalizedProjectRoot,
+              isolatedMode,
+              pagePlanOptions,
+            ),
+          getClientModuleHydrationPlanKey(
+            modulePath,
+            normalizedProjectRoot,
+            isolatedMode,
+            pagePlanOptions,
+          ),
+        );
       const plannedRoutes = Array.from(this.routes.values()).map((entry) => ({
         entry,
         metadata: isFarmMarkdownPageFile(entry.modulePath)
           ? markdownPagePlan()
-          : this.planRouteModule(
-              `page:${entry.modulePath}`,
-              edited,
-              () =>
-                getClientModuleHydrationPlan(
-                  entry.modulePath,
-                  normalizedProjectRoot,
-                  isolatedMode,
-                  pagePlanOptions,
-                ),
-              getClientModuleHydrationPlanKey(
-                entry.modulePath,
-                normalizedProjectRoot,
-                isolatedMode,
-                pagePlanOptions,
-              ),
-            ),
+          : planPage(entry.modulePath),
       }));
-      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes };
+      const statusPlans = new Map(
+        this.listStatusPageFiles().map((modulePath) => [modulePath, planPage(modulePath)]),
+      );
+      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes, statusPlans };
     });
     // Every Markdown page shares the components module, so one warning covers them all.
     const markdownFallback = routeEntries.find(
@@ -1736,7 +1744,13 @@ export class RouteManager {
         }))
       : [];
     const isolatedClientBoundaryModules = new Set<string>();
-    for (const { metadata } of [...layoutEntries, ...routeEntries, ...slotPlans]) {
+    const statusEntries = [...statusPlans.values()].map((metadata) => ({ metadata }));
+    for (const { metadata } of [
+      ...layoutEntries,
+      ...routeEntries,
+      ...slotPlans,
+      ...statusEntries,
+    ]) {
       // A server-tree layout's client components load from its tree, as islands do.
       if (!metadata.hasIsolatedClientBoundaries && !metadata.serverTreeLayout) continue;
       for (const boundary of metadata.isolatedBoundaries) {
@@ -1772,6 +1786,7 @@ export class RouteManager {
       projectRoot: normalizedProjectRoot,
       manifest,
       isolatedClientBoundaryModules,
+      statusPlans,
       islandsErrors,
     };
     return manifest;
@@ -1821,6 +1836,28 @@ export class RouteManager {
     const normalizedProjectRoot = path.resolve(projectRoot);
     this.generateClientManifest(normalizedProjectRoot);
     return this.clientManifestCache?.isolatedClientBoundaryModules ?? new Set();
+  }
+
+  /** The app's error and not-found files. */
+  private listStatusPageFiles(): string[] {
+    const notFoundPath = resolveFarmNotFoundComponentPath(
+      this.config,
+      getFarmAppDirectories(this.config),
+      this.getRendererNotFoundPath(),
+    );
+    return [
+      ...Array.from(this.errors.values(), (entry) => entry.modulePath),
+      ...(notFoundPath ? [notFoundPath] : []),
+    ];
+  }
+
+  /** @internal What the browser runs of an error or not-found file. */
+  getStatusPagePlan(
+    modulePath: string,
+    projectRoot: string = this.config.root,
+  ): ClientModuleHydrationPlan | undefined {
+    this.generateClientManifest(path.resolve(projectRoot));
+    return this.clientManifestCache?.statusPlans.get(modulePath);
   }
 
   /**

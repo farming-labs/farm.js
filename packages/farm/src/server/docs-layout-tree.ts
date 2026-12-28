@@ -70,7 +70,8 @@ export function resolveFarmDocsLayoutIslandStrategy(
 
 /**
  * The docs page in the place of an app page: its HTML inside the page boundary, and each layout
- * around it in its boundary, root first in `layouts`. When a layout hydrates, the chain is one
+ * around it in its boundary, root first in `layouts`. An error or not-found page takes the same
+ * place with its element (`page`, status-page.ts). When a layout hydrates, the chain is one
  * client root the browser draws, unkeyed, and a server-tree layout renders as its tree
  * (`renderServerTreeLayout`) with the docs page at its outlet. Otherwise the layouts' client
  * components are islands and each boundary takes its segment key (`layoutKey`, islands mode). The
@@ -79,7 +80,16 @@ export function resolveFarmDocsLayoutIslandStrategy(
 export async function createFarmDocsLayoutTree(
   runtime: FarmElementFactory,
   options: {
-    pageHtml: string;
+    /** The page as HTML the server keeps, or as an element. */
+    pageHtml?: string;
+    page?: {
+      element: unknown;
+      /** The page component runs in the browser too. */
+      hydrates: boolean;
+      islandStrategy: string;
+      /** Marks where React's IDs start in a page that hydrates below server layouts. */
+      mark?: (boundary: unknown) => unknown;
+    };
     layouts: readonly FarmDocsLayout[];
     params: Record<string, string>;
     renderServerTreeLayout?: (
@@ -92,16 +102,24 @@ export async function createFarmDocsLayoutTree(
   },
 ): Promise<unknown> {
   const layoutHydrates = options.layouts.some((layout) => layout.shouldHydrate === true);
-  let element = runtime.createElement("div", {
+  const { page } = options;
+  const boundaryProps = {
     id: "__farm_page__",
     "data-farm-segment": "page",
-    "data-farm-client": "false",
+    "data-farm-client": page?.hydrates ? "true" : "false",
     ...(layoutHydrates ? { "data-farm-layout-client": "true" } : {}),
     "data-farm-island": "page",
-    "data-farm-island-strategy": resolveFarmDocsLayoutIslandStrategy(options.layouts),
+    "data-farm-island-strategy":
+      page?.islandStrategy ?? resolveFarmDocsLayoutIslandStrategy(options.layouts),
     style: { display: "contents" },
-    dangerouslySetInnerHTML: { __html: options.pageHtml },
-  });
+  };
+  let element = page
+    ? runtime.createElement("div", boundaryProps, page.element)
+    : runtime.createElement("div", {
+        ...boundaryProps,
+        dangerouslySetInnerHTML: { __html: options.pageHtml ?? "" },
+      });
+  if (page?.mark && page.hydrates && !layoutHydrates) element = page.mark(element);
   for (let index = options.layouts.length - 1; index >= 0; index--) {
     const layout = options.layouts[index]!;
     if (!layout.Component) continue;
