@@ -58,4 +58,28 @@ test.describe("Route-level boundaries", () => {
         content.includes("Something went wrong"),
     ).toBe(true);
   });
+
+  test("an error page runs in the browser and tries the page again", async ({ page }) => {
+    test.skip(
+      process.env.FARM_E2E_MODE !== "prod",
+      "farm dev streams a page below loading.tsx, so it answers before the page fails",
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const response = await page.goto("/boundaries/recover");
+    expect(response?.status()).toBe(500);
+    // The page is client code inside a layout that is too: both hold state.
+    for (const id of ["recover-error-count", "recover-layout-count"]) {
+      const counter = page.getByTestId(id);
+      await expect(async () => {
+        if ((await counter.innerText()) === "0") await counter.click();
+        await expect(counter).toHaveText("1", { timeout: 250 });
+      }).toPass();
+    }
+    expect(errors).toEqual([]);
+
+    await page.context().addCookies([{ name: "boundary-recovered", value: "1", url: page.url() }]);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { name: "Recovered" })).toBeVisible();
+  });
 });

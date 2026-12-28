@@ -152,12 +152,22 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
 }
 ```
 
+The error page renders inside its folder's layouts and those above. Both run in the browser, as on
+any other page. `reset()` loads the page from the server again.
+
+In production, the browser gets `error.message` only when your error page shows it. Otherwise
+`error.message` is `Internal Server Error` there, so a detail from the server stays on the server.
+Log the error on the server to see it.
+
 ## Not found UI
 
 Add `not-found.tsx` at the root of `src/app` to replace Farm.js's built-in 404 page. It renders inside
 the root layout for `notFound()` calls and for URLs that match no route. Farm.js reads only the root
 file; a `not-found.tsx` inside a nested folder is ignored, and `farm dev` and `farm doctor` warn
 about it.
+
+The 404 page and its layout run in the browser as any other page does, so a `"use client"` search
+box or a menu in the layout works there too.
 
 **src/app/not-found.tsx**
 
