@@ -11,7 +11,7 @@ export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
 export { createFarmSearchParams, searchParamsToObject } from "../search-params";
 export { createFarmStatusPageProps, readFarmStatusRoute } from "./status-page";
-export { createFarmErrorPageWrapper } from "./error-page-boundary";
+export { createFarmPageBoundaryWrapper } from "./error-page-boundary";
 export { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
 export { getHashTargetElement } from "./hash-target";
@@ -22,7 +22,11 @@ export {
   readFarmLinkNavigateOptions,
   targetsCurrentContext,
 } from "./link-navigation";
-export { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
+export {
+  isFarmLocaleChangeHref,
+  localizeActiveFarmRedirect,
+  rememberFarmLinkLocale,
+} from "../i18n/client-state";
 export { _hydrateFarmTheme, readFarmDocumentTheme } from "../theme/navigation";
 export { createFarmMetadataHeadReconciler, reconcileFarmDocumentHead } from "./document-head";
 export {

@@ -2,7 +2,7 @@ import type IntlMessageFormat from "intl-messageformat";
 import { resolveFarmNavigationURL } from "../client/navigation-url";
 import { getActiveFarmI18nSnapshot } from "./bridge";
 import { createFarmLocaleCookie } from "./resolver";
-import { localizeFarmHref, resolveFarmLocalePath } from "./routing";
+import { localizeFarmHref, localizeFarmRedirectUrl, resolveFarmLocalePath } from "./routing";
 import type { FarmI18nClientSnapshot, FarmI18nLocale } from "./types";
 
 type Listener = () => void;
@@ -48,6 +48,12 @@ export function localizeActiveFarmHref(
       ? { ...snapshot, trailingSlash }
       : snapshot;
   return localizeFarmHref(href, locale || snapshot.locale, config);
+}
+
+/** The target of a redirect() in the browser, as the server localizes the ones it answers. */
+export function localizeActiveFarmRedirect(url: string): string {
+  const snapshot = getFarmI18nClientState();
+  return snapshot ? localizeFarmRedirectUrl(url, snapshot.locale, snapshot) : url;
 }
 
 export function isFarmLocaleChangeHref(href: string): boolean {

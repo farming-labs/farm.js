@@ -109,4 +109,23 @@ test.describe("Route-level boundaries", () => {
     await expect(page.getByRole("heading", { name: "The page failed" })).toBeVisible();
     await expect(layoutCount).toHaveText("1");
   });
+
+  test("redirect() in a page on screen opens its target in the layout they share", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/boundaries/recover/redirect");
+    const layoutCount = page.getByTestId("recover-layout-count");
+    await expect(async () => {
+      if ((await layoutCount.innerText()) === "0") await layoutCount.click();
+      await expect(layoutCount).toHaveText("1", { timeout: 250 });
+    }).toPass();
+
+    await page.getByRole("button", { name: "Leave", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Not failed yet" })).toBeVisible();
+    await expect(page).toHaveURL(/\/boundaries\/recover\/click$/);
+    await expect(layoutCount).toHaveText("1");
+    expect(errors).toEqual([]);
+  });
 });
