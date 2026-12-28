@@ -2,11 +2,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
+const { parse } = require("yaml");
 
 const {
   collectTestableProjects,
   listWorkspaceProjectDirs,
+  parseOptions,
   runProjectTests,
+  selectShard,
 } = require("./test-packages");
 
 const root = path.resolve(__dirname, "..");
@@ -50,22 +53,138 @@ test("every collected project actually declares a test script", () => {
   }
 });
 
-test("runs every project after a failing one and returns each failure", (t) => {
+test("runs every project after a failing one and returns each failure", async (t) => {
   // The sweep used to exit at the first failing project. When @farm.js/core failed, the 52
   // projects that sort after it never ran in CI, so their regressions stayed hidden until core
   // was fixed. A test process killed by a signal has a null status and counts as failed.
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "error", () => {});
   const ran = [];
-  const failed = runProjectTests(
+  const failed = await runProjectTests(
     ["a", "b", "c", "d"].map((name) => ({ name, dir: name })),
-    (project) => {
+    async (project) => {
       ran.push(project.name);
       const statuses = { b: 1, d: null };
-      return project.name in statuses ? statuses[project.name] : 0;
+      return { status: project.name in statuses ? statuses[project.name] : 0 };
     },
   );
 
   assert.deepEqual(ran, ["a", "b", "c", "d"]);
   assert.deepEqual(failed, ["b", "d"]);
+});
+
+test("the shards run every suite once and split only core by file", () => {
+  const projects = collectTestableProjects();
+  for (const count of [1, 2, 3, 4]) {
+    const shards = Array.from({ length: count }, (_, index) =>
+      selectShard(projects, { index: index + 1, count }),
+    );
+    const suites = shards.flat();
+
+    const split = suites.filter((suite) => suite.testArgs);
+    assert.deepEqual(
+      split.map((suite) => [suite.name, ...suite.testArgs]),
+      shards.map((_, index) => ["@farm.js/core", `--shard=${index + 1}/${count}`]),
+    );
+
+    const whole = suites.filter((suite) => !suite.testArgs);
+    const names = whole.map((suite) => suite.name);
+    assert.equal(new Set(names).size, names.length, "no suite may run in two shards");
+    assert.deepEqual(
+      [...new Set(suites.map((suite) => suite.dir))].sort(),
+      projects.map((project) => project.dir).sort(),
+      "every project must run in some shard",
+    );
+
+    // A project split into suites still runs each step of its test script.
+    for (const project of projects) {
+      const scripts = whole.filter((suite) => suite.dir === project.dir && suite.script);
+      if (scripts.length === 0) continue;
+      const steps = project.scripts.test.split("&&").map((step) => step.trim());
+      assert.deepEqual(scripts.map((suite) => `pnpm run ${suite.script}`).sort(), steps.sort());
+    }
+  }
+});
+
+test("core's test script takes --shard as its only Vitest run", () => {
+  // --shard is appended to the script, so a second step would run whole in every shard.
+  const core = collectTestableProjects().find((project) => project.name === "@farm.js/core");
+  assert.equal(core.scripts.test, "vitest run");
+});
+
+test("rejects a shard or job count that would skip or repeat suites", () => {
+  assert.deepEqual(parseOptions(["--skip-incompatible", "--shard=2/3", "--jobs=2"]), {
+    jobs: 2,
+    shard: { index: 2, count: 3 },
+  });
+  for (const arg of ["--shard", "--shard=0/3", "--shard=4/3", "--shard=1", "--shard=1/3/5"]) {
+    assert.throws(() => parseOptions([arg]), /Invalid --shard/, arg);
+  }
+  assert.throws(() => parseOptions(["--jobs=0"]), /Invalid --jobs/);
+});
+
+test("a shard that fails returns its failures, and so exits with an error", async (t) => {
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+  const projects = ["a", "b", "c", "d"].map((name) => ({ name, dir: name }));
+  const run = (index) =>
+    runProjectTests(projects, async ({ name }) => ({ status: name === "b" ? 1 : 0 }), {
+      shard: { index, count: 2 },
+    });
+
+  assert.deepEqual([await run(1), await run(2)].flat(), ["b"]);
+});
+
+test("--jobs runs only short suites that build nothing side by side", async (t) => {
+  t.mock.method(console, "log", () => {});
+  let active = 0;
+  const alone = [];
+  const together = [];
+  const suites = {
+    "short-a": "vitest run",
+    "short-b": "node --experimental-strip-types --test test/*.test.ts",
+    "short-c": "vitest run && vitest run --config vitest.client.config.ts",
+    builds: "tsdown && node --test test/*.test.mjs",
+    "@farm.js/cli": "vitest run",
+  };
+  await runProjectTests(
+    Object.entries(suites).map(([name, script]) => ({
+      name,
+      dir: name,
+      scripts: { test: script },
+    })),
+    async ({ name }, { buffer }) => {
+      active++;
+      (buffer ? together : alone).push(name);
+      if (!buffer) assert.equal(active, 1, `${name} must run alone`);
+      assert.ok(active <= 2);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return { status: 0, output: "" };
+    },
+    { jobs: 2 },
+  );
+
+  assert.deepEqual(alone, ["builds", "@farm.js/cli"]);
+  assert.deepEqual(together, ["short-a", "short-b", "short-c"]);
+});
+
+test("CI runs every shard of each Test leg", () => {
+  // A missing shard would leave its suites unrun while every job stays green.
+  const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const { include } = workflow.jobs.test.strategy.matrix;
+  const legs = Map.groupBy(include, (job) => `${job.os} ${job["node-version"]}`);
+  assert.equal(legs.size, 3);
+
+  for (const [leg, jobs] of legs) {
+    assert.deepEqual(
+      jobs.map((job) => job.shard),
+      jobs.map((_, index) => `${index + 1}/${jobs.length}`),
+      `${leg} must list shards 1/N to N/N`,
+    );
+    assert.equal(new Set(jobs.map((job) => job.test_args)).size, 1, `${leg} must share test_args`);
+  }
+
+  const run = workflow.jobs.test.steps.find((step) => step.name === "Run tests");
+  assert.match(run.run, /--shard=\$\{\{ matrix\.shard \}\}/);
 });
