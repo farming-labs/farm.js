@@ -5,20 +5,22 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 
-// Core is about half of the sweep, so every shard runs part of it with Vitest's own --shard.
-// Its vitest.config.ts decides which test files each shard gets.
-const SPLIT_BY_FILE = new Set(["@farm.js/core"]);
+// The suites that take minutes. Every shard runs part of each with Vitest's own --shard: a whole one
+// makes its shard the slowest of the leg. Core's vitest.config.ts decides which files a shard gets.
+const SPLIT_BY_FILE = new Set([
+  "@farm.js/core",
+  "@farm.js/react test:unit",
+  "@farm.js/react test:stress",
+]);
 
 // Seconds each suite over 5s takes on a CI runner. They balance the shards and keep these suites
 // from running next to another one. An outdated number makes a shard slower, it never skips a suite.
 const SUITE_SECONDS = {
-  "@farm.js/react test:unit": 180,
-  "@farm.js/plugin": 130,
-  "@farm.js/react test:stress": 115,
-  "@farm.js/cli": 60,
-  "@farm.js/mobile": 20,
-  "@farm.js/agent": 12,
-  "@farm.js/create-app": 10,
+  "@farm.js/plugin": 65,
+  "@farm.js/cli": 50,
+  "@farm.js/mobile": 15,
+  "@farm.js/create-app": 12,
+  "@farm.js/agent": 10,
   "@farm.js/auth": 9,
   "@farm.js/email": 9,
   "@farm.js/svelte": 9,
@@ -134,14 +136,15 @@ function listSuites(project) {
 /** The suites shard `index` of `count` runs. Together the shards run every suite once. */
 function selectShard(projects, { index, count }) {
   const seconds = (suite) => SUITE_SECONDS[suite.name] ?? DEFAULT_SUITE_SECONDS;
-  const isSplit = (project) => SPLIT_BY_FILE.has(project.name);
+  const isSplit = (suite) => SPLIT_BY_FILE.has(suite.name);
+  const suites = projects.flatMap(listSuites);
   const loads = Array.from({ length: count }, () => 0);
-  const selected = projects
+  const selected = suites
     .filter(isSplit)
-    .map((project) => ({ ...project, testArgs: [`--shard=${index}/${count}`] }));
+    .map((suite) => ({ ...suite, testArgs: [`--shard=${index}/${count}`] }));
 
   // The longest remaining suite goes to the shard with the least work.
-  const whole = projects.filter((project) => !isSplit(project)).flatMap(listSuites);
+  const whole = suites.filter((suite) => !isSplit(suite));
   whole.sort((a, b) => seconds(b) - seconds(a) || (a.name < b.name ? -1 : 1));
   for (const suite of whole) {
     const target = loads.indexOf(Math.min(...loads));
