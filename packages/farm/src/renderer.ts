@@ -570,7 +570,8 @@ export interface FarmRendererServerModule {
     callbacks: {
       onShellReady(): void;
       onShellError(error: unknown): void;
-      onError(error: unknown): void;
+      /** `errorInfo` is the renderer's own, such as React's with its `componentStack`. */
+      onError(error: unknown, errorInfo?: unknown): void;
       /**
        * React DOM option, passed only for React: called once every Suspense
        * boundary has finished. Buffered renders start piping here.

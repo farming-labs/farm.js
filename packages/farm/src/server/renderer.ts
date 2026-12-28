@@ -130,6 +130,7 @@ import {
   type FarmLocaleAlternateLinkOptions,
 } from "../i18n/alternates";
 import {
+  createLateErrorRecovery,
   createLateNotFoundRecovery,
   createLateRedirectRecovery,
 } from "../navigation/late-navigation-recovery";
@@ -770,6 +771,23 @@ function parseRouteModuleSchema(
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Invalid ${label} for route "${routePath}": ${message}`);
   }
+}
+
+/** The route's page inside its loading.tsx boundary, which marks its place in a component stack. */
+function FarmRoutePage({ children }: { children?: unknown }): any {
+  return children;
+}
+
+/**
+ * Whether what threw left nothing between it and the route's loading.tsx: no `<Suspense>` of the
+ * page's own keeps the rest of the page. React names the components from the failing one upwards;
+ * without a stack (React 18) the answer is no.
+ */
+function failedWholeRoutePage(errorInfo: unknown): boolean {
+  const stack = (errorInfo as { componentStack?: unknown } | undefined)?.componentStack;
+  if (typeof stack !== "string") return false;
+  const page = stack.indexOf(FarmRoutePage.name);
+  return page !== -1 && !/^\s*(?:at |in )?Suspense\b/m.test(stack.slice(0, page));
 }
 
 function createRouteStateProps(input: {
@@ -2685,7 +2703,9 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               pageElement = this.rendererRuntime.createElement(
                 this.rendererRuntime.Suspense,
                 { fallback: loadingFallback },
-                pageElement,
+                isReactRenderer(this.config.renderer)
+                  ? this.rendererRuntime.createElement(FarmRoutePage, null, pageElement)
+                  : pageElement,
               );
             }
 
@@ -2862,6 +2882,18 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                 _clearCurrentMiddlewareContext();
               },
               {
+                renderLateError: (error) =>
+                  _runWithMiddlewareData(middlewareDataForContext, () =>
+                    _runWithMiddlewareContext(middlewareContext, () =>
+                      this.renderLateErrorPage(req, error, errorBoundaries, {
+                        params,
+                        searchParamsObject,
+                        path: pathname,
+                        middlewareMap,
+                        pluginExposedContext,
+                      }),
+                    ),
+                  ),
                 responseHeaders: pprHeaders,
                 routeManifest,
                 clientRoutePattern: route.pattern,
@@ -4243,6 +4275,8 @@ window.__FARM_I18N__ = ${serializedI18n};
       captureStaticShell?: boolean;
       observabilityRoute?: string;
       onSuspenseHoleDetected?: () => void;
+      /** The error page's markup, for a page that failed below its loading.tsx after the shell. */
+      renderLateError?: (error: unknown) => Promise<string>;
     } = {},
   ): Promise<void> {
     const runtime = this.rendererRuntime;
@@ -4316,6 +4350,10 @@ window.__FARM_I18N__ = ${serializedI18n};
       let shellFlushed = false;
       let pendingNavigationError: unknown = null;
       let lateNavigationError: unknown = null;
+      // An error that takes the whole page with it, not only its loading.tsx: without that file it
+      // fails the shell. Production renders none, so there it always answers with the error page.
+      let pendingPageError: { error: unknown } | null = null;
+      let latePageError: { error: unknown } | null = null;
 
       // Get the page path for client-side hydration
       const pagePath = (req as any).__FARM_PAGE_PATH__;
@@ -4445,8 +4483,13 @@ window.__FARM_I18N__ = ${serializedI18n};
       const stampDocumentHTML = (html: string) => stampFarmCspNonce(html, cspNonce || "");
       const filterDocumentHTML = (html: string) =>
         cspNonce ? filterFarmCspNonces(html, cspNonce) : html;
-      const createLateNavigationRecovery = (navigationError: unknown) =>
-        this.createLateNavigationRecoveryHTML(req, navigationError);
+      const createLateRecovery = async () =>
+        latePageError
+          ? createLateErrorRecovery(
+              await options.renderLateError!(latePageError.error),
+              cspNonce || "",
+            )
+          : this.createLateNavigationRecoveryHTML(req, lateNavigationError);
       const earlyClient = this.islandValues();
       const earlyClientScript = bootClient
         ? createFarmDevBootScript(waitingRoot, rootStrategy)
@@ -4455,12 +4498,13 @@ window.__FARM_I18N__ = ${serializedI18n};
         nonce: cspNonce,
         formState: getFarmFormState(),
         onShellReady() {
-          if (pendingNavigationError) {
-            abort?.(pendingNavigationError);
+          const pendingError = pendingNavigationError ?? pendingPageError?.error;
+          if (pendingNavigationError || pendingPageError) {
+            abort?.(pendingError);
             if (clearMiddlewareData) {
               clearMiddlewareData();
             }
-            reject(pendingNavigationError);
+            reject(pendingError);
             return;
           }
           shellFlushed = true;
@@ -4693,10 +4737,11 @@ window.__FARM_I18N__ = ${serializedI18n};
                   res.write(body);
                 }
               }
-              if (lateNavigationError) {
-                const navigationError = lateNavigationError;
+              if (lateNavigationError || latePageError) {
+                const recovering = createLateRecovery();
                 lateNavigationError = null;
-                createLateNavigationRecovery(navigationError).then(
+                latePageError = null;
+                recovering.then(
                   (recovery: string) => {
                     const filtered = filterDocumentHTML(recovery);
                     const secured = documentTransform
@@ -4707,7 +4752,7 @@ window.__FARM_I18N__ = ${serializedI18n};
                     finishStream(callback);
                   },
                   (error: unknown) => {
-                    logger.error(`Could not recover from a late navigation error: ${error}`);
+                    logger.error(`Could not recover from a late error: ${error}`);
                     finishStream(callback);
                   },
                 );
@@ -4801,12 +4846,20 @@ window.__FARM_I18N__ = ${serializedI18n};
 
           reject(error);
         },
-        onError(error) {
+        onError(error, errorInfo) {
           didError = true;
           if (isFarmRedirectError(error) || isFarmNotFoundError(error)) {
             if (!shellFlushed) pendingNavigationError ??= error;
             else lateNavigationError ??= error;
             return;
+          }
+          if (options.renderLateError && failedWholeRoutePage(errorInfo)) {
+            // The page's own catch reports the error it answers with.
+            if (!shellFlushed) {
+              pendingPageError ??= { error };
+              return;
+            }
+            latePageError ??= { error };
           }
           if (!isWebResponse(error)) {
             logger.error(`SSR streaming error: ${error}`);
@@ -4945,6 +4998,36 @@ window.__FARM_I18N__ = ${serializedI18n};
     return createLateNotFoundRecovery(content, this.getCspNonce(req) || "");
   }
 
+  /**
+   * The error page for a page that failed after its loading state was sent: the nearest error.tsx
+   * that renders without its layouts, which are in the streamed shell, or the default error page.
+   */
+  private async renderLateErrorPage(
+    req: FarmRequest,
+    error: unknown,
+    boundaries: ReadonlyArray<{ modulePath: string }>,
+    routeState: Parameters<typeof createRouteStateProps>[0],
+  ): Promise<string> {
+    for (const boundary of boundaries) {
+      try {
+        const errorModule = await this.routeManager.loadRouteModule(boundary.modulePath);
+        if (!errorModule.default) continue;
+        return await this.renderElementToCompleteHTML(
+          await this.wrapWithIntegrationProviders(
+            this.rendererRuntime.createElement(errorModule.default, {
+              ...createRouteStateProps(routeState),
+              error,
+              reset: () => {},
+            }),
+          ),
+        );
+      } catch (renderError) {
+        logger.warn(`Failed to render route-level error boundary: ${renderError}`);
+      }
+    }
+    return this.createDefaultErrorContent(req, error, resolveDefaultErrorStatus(error));
+  }
+
   private async render404(req: FarmRequest, res: FarmResponse): Promise<void> {
     res.statusCode = 404;
 
@@ -5057,20 +5140,8 @@ window.__FARM_I18N__ = ${serializedI18n};
     res.end();
   }
 
-  private async renderError(
-    req: FarmRequest,
-    res: FarmResponse,
-    error: unknown,
-    statusCode = 500,
-  ): Promise<void> {
-    if (res.headersSent || (res as any).writableEnded) {
-      if (!(res as any).writableEnded) {
-        res.end();
-      }
-      return;
-    }
-
-    res.statusCode = statusCode;
+  /** Farm's own error page, with the error's details in development. */
+  private createDefaultErrorContent(req: FarmRequest, error: unknown, statusCode: number): string {
     const isDev = process.env.NODE_ENV === "development";
     const requestUrl = resolveFarmRequestURL(req, {
       trustProxy: this.config.server?.trustProxy,
@@ -5079,7 +5150,7 @@ window.__FARM_I18N__ = ${serializedI18n};
       ? createDefaultErrorDiagnostics(error, this.config.root || process.cwd())
       : undefined;
     const statusText = getDefaultErrorStatusText(statusCode);
-    const content = this.stampFarmScripts(
+    return this.stampFarmScripts(
       req,
       createDefaultErrorMarkup({
         statusCode,
@@ -5096,11 +5167,27 @@ window.__FARM_I18N__ = ${serializedI18n};
         mode: isDev ? "development" : "production",
       }),
     );
+  }
 
+  private async renderError(
+    req: FarmRequest,
+    res: FarmResponse,
+    error: unknown,
+    statusCode = 500,
+  ): Promise<void> {
+    if (res.headersSent || (res as any).writableEnded) {
+      if (!(res as any).writableEnded) {
+        res.end();
+      }
+      return;
+    }
+
+    res.statusCode = statusCode;
+    const statusText = getDefaultErrorStatusText(statusCode);
     const html = this.createFullHTML(
-      content,
+      this.createDefaultErrorContent(req, error, statusCode),
       false,
-      requestUrl.pathname,
+      resolveFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy }).pathname,
       `${renderFarmFallbackIconLink(this.config)}\n  <title>${statusCode} - ${statusText}</title>`,
       { req },
     );
