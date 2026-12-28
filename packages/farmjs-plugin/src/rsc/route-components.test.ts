@@ -60,8 +60,8 @@ it("names the pages and layouts that have no default export", async () => {
     .filter((message) => message.includes("no default export"));
   expect(messages).toHaveLength(1);
   expect(messages[0]!.split("\n").slice(1)).toEqual([
-    `  ${path.join("src", "app", "about", "page.tsx")}`,
     `  ${path.join("src", "app", "team", "layout.tsx")}`,
+    `  ${path.join("src", "app", "about", "page.tsx")}`,
   ]);
 
   const log = vi.spyOn(console, "error").mockImplementation(() => {});

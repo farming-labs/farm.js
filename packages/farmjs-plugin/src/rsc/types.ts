@@ -153,6 +153,9 @@ export interface EntryContext {
     glob: string;
   }>;
 
+  /** How many folders below its route root the app's deepest layout is; set by a build. */
+  layoutDepth?: number;
+
   /**
    * Route-relative keys of the layouts that render the `<html>` document themselves
    * (`/layout.tsx`). Below such a root layout the app owns the document, as in Next.js.
