@@ -747,7 +747,9 @@ export default defineConfig({
 ```
 
 The redirect uses status 308 and preserves the query string. The root URL remains `/`, and API,
-integration, image, and metadata routes keep their own URL contracts.
+integration, image, and metadata routes keep their own URL contracts. No `redirects()` entry is
+needed for it, and one that only adds or removes a trailing slash, such as `/:path*/` to `/:path*`,
+is ignored.
 
 A `<Link trailingSlash={false}>` or `<Link trailingSlash>` prop overrides the app default for that
 link.
@@ -1988,7 +1990,8 @@ syntax.
 
 - `:name` captures one path segment, while `:name*` and plain `*` capture the remaining
   characters.
-- All other source characters are matched literally.
+- All other source characters are matched literally, except that a trailing slash makes no
+  difference: `/old` and `/old/` both match requests for `/old` and `/old/`.
 - Sources must be pathname patterns beginning with `/`. Query strings and hashes belong in redirect
   or rewrite destinations and are rejected in sources because matching operates on the request
   pathname.

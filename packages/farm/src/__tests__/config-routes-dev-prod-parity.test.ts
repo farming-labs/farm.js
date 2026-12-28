@@ -77,9 +77,19 @@ const BASE_PATH_APP: Fixture = {
   basePath: "/console",
   images: { provider: "none" },
   telemetry: false,
-  redirects: () => [{ source: "/old-about", destination: "/about" }],
-  rewrites: () => [{ source: "/rw-about", destination: "/about" }],
-  headers: () => [{ source: "/about", headers: [{ key: "x-about", value: "on" }] }],
+  redirects: () => [
+    { source: "/:path*/", destination: "/:path*", permanent: true },
+    { source: "/old-about", destination: "/about" },
+    { source: "/slash/:name/", destination: "/:name" },
+  ],
+  rewrites: () => [
+    { source: "/rw-about", destination: "/about" },
+    { source: "/rw-slash/", destination: "/about" },
+  ],
+  headers: () => [
+    { source: "/about", headers: [{ key: "x-about", value: "on" }] },
+    { source: "/about/", headers: [{ key: "x-about-slash", value: "on" }] },
+  ],
 };`,
   "src/app/layout.tsx": `export default function Layout({ children }) { return <main>{children}</main>; }`,
   "src/app/page.tsx": `export default function Page() { return <h1>home page</h1>; }`,
@@ -277,9 +287,21 @@ const expectBasePathApp: Run = async (origin) => {
   expect(rewritten.response.status, "/console/rw-about").toBe(200);
   expect(rewritten.body).toContain("about page");
 
+  // The rule that only strips a trailing slash is skipped, so pages do not redirect to themselves.
   const about = await get(origin, "/console/about");
   expect(about.response.status).toBe(200);
   expect(about.response.headers.get("x-about")).toBe("on");
+  expect(about.response.headers.get("x-about-slash")).toBe("on");
+
+  // A source written with a trailing slash matches with and without it.
+  for (const slash of ["", "/"]) {
+    const slashed = await get(origin, `/console/slash/about${slash}`);
+    expect(slashed.response.status, `/console/slash/about${slash}`).toBe(307);
+    expect(slashed.response.headers.get("location")).toBe("/console/about");
+    const rewrittenSlash = await get(origin, `/console/rw-slash${slash}`);
+    expect(rewrittenSlash.response.status, `/console/rw-slash${slash}`).toBe(200);
+    expect(rewrittenSlash.body).toContain("about page");
+  }
 };
 
 const expectBackendApp: Run = async (origin) => {

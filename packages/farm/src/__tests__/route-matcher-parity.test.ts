@@ -48,6 +48,30 @@ const cases: Array<{ pattern: string; path: string; expected: boolean; why: stri
 
   // Trailing slashes are normalized away before matching.
   { pattern: "/old", path: "/old/", expected: true, why: "trailing slash on the request" },
+  { pattern: "/old/", path: "/old/", expected: true, why: "trailing slash on both" },
+  { pattern: "/old/", path: "/old", expected: true, why: "trailing slash on the source" },
+  { pattern: "/old/", path: "/old/a", expected: false, why: "the source's slash is no prefix" },
+  { pattern: "/old/", path: "/", expected: false, why: "the source's slash is not the root" },
+  { pattern: "/blog/:slug/", path: "/blog/hello/", expected: true, why: "param before the slash" },
+  {
+    pattern: "/blog/[slug]/",
+    path: "/blog/hello",
+    expected: true,
+    why: "bracket before the slash",
+  },
+  {
+    pattern: "/files/:path*/",
+    path: "/files/a/b/",
+    expected: true,
+    why: "catch-all, then a slash",
+  },
+  {
+    pattern: "/files/:path*/",
+    path: "/files",
+    expected: true,
+    why: "empty catch-all, then a slash",
+  },
+  { pattern: "/files/[...path]/", path: "/files", expected: false, why: "required catch-all" },
   { pattern: "/old", path: "/old", expected: true, why: "exact" },
   { pattern: "/old", path: "/older", expected: false, why: "not a prefix match" },
   { pattern: "/", path: "/", expected: true, why: "root" },

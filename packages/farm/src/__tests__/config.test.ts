@@ -1199,6 +1199,21 @@ describe("resolveConfig", () => {
     ]);
   });
 
+  it("drops a redirect that only adds or removes a trailing slash", async () => {
+    const config = await resolveConfig(
+      {
+        basePath: "/console",
+        redirects: [
+          { source: "/:path*/", destination: "/:path*", permanent: true },
+          { source: "/about", destination: "/console/about/" },
+          { source: "/old/", destination: "/new" },
+        ],
+      },
+      "production",
+    );
+    expect(config.redirects()).toEqual([{ source: "/old/", destination: "/new" }]);
+  });
+
   it("applies security.csp after ordinary and route-rule headers", async () => {
     const config = await resolveConfig(
       {

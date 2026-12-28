@@ -98,7 +98,7 @@ import {
   type ResolvedFarmMCPConfig,
 } from "./mcp-config";
 import { resolveFarmPerformanceConfig, type ResolvedFarmPerformanceConfig } from "./preload";
-import { validateConfigRouteSource } from "./plugins/route-pattern";
+import { isConfigRedirectToSamePath, validateConfigRouteSource } from "./plugins/route-pattern";
 import { compileMiddlewareConfig } from "./middleware/matcher";
 import {
   farmCspBlocksFrameworkInlineScripts,
@@ -1558,7 +1558,10 @@ export async function resolveConfig(
     ],
     integrations,
     trailingSlash: userConfig.trailingSlash ?? false,
-    redirects: () => [...redirects, ...routeRuleRedirects],
+    redirects: () => [
+      ...redirects.filter((redirect) => !isConfigRedirectToSamePath(redirect, basePath)),
+      ...routeRuleRedirects,
+    ],
     rewrites: () => rewrites,
     headers: () => [
       ...headers,

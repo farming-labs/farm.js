@@ -5,6 +5,7 @@ import { appendFarmRedirectQuery } from "../redirect-query";
 import {
   compileConfigRoutePattern,
   interpolateConfigRouteDestination,
+  isConfigRedirectToSamePath,
   localizeConfigRouteDestination,
   resolveConfigRedirectDestination,
   resolveConfigRoutePathname,
@@ -42,10 +43,9 @@ export function createConfigRedirectMatcher(
       );
     }
   }
-  const compiledRedirects = redirects.map((redirect) => ({
-    redirect,
-    pattern: compileConfigRoutePattern(redirect.source),
-  }));
+  const compiledRedirects = redirects
+    .map((redirect) => ({ redirect, pattern: compileConfigRoutePattern(redirect.source) }))
+    .filter(({ redirect }) => !isConfigRedirectToSamePath(redirect, basePath));
 
   return (url) => {
     if (compiledRedirects.length === 0) return null;
