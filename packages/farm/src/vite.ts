@@ -9643,6 +9643,8 @@ async function renderPage(pageData, info) {
         : "const shouldHydrate = route.shouldHydrate || pageShouldHydrate || layoutShouldHydrate;"
     }
 
+    rememberFarmRenderedPage(pageProps, path);
+
     // A React-owned layout can update in place. Rendering the same layout
     // component chain preserves its state while changing only the route child.
     if (activeLayoutShouldHydrate && layoutShouldHydrate && (appRoot || reactRoot)) {
@@ -9668,7 +9670,6 @@ async function renderPage(pageData, info) {
     } else {
       ${isolatedHydrationEnabled ? "let isolatedHydrationScope = container;" : ""}
       ${islandValues ? "const keepValues = keepFarmIslandValues(container);" : ""}
-      rememberFarmRenderedPage(pageProps, path);
       // A route whose layouts hydrate renders them for its own root (inline client components,
       // islands mode's layout trees), so the HTML of shared layouts is replaced too.
       if (activeLayoutShouldHydrate || layoutShouldHydrate) {

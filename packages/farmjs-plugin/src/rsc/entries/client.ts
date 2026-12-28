@@ -892,7 +892,8 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
     while (rootElForHydrate.nextElementSibling) rootElForHydrate.nextElementSibling.remove();
   }
   debug('Hydrating application');
-  // usePathname() and the hooks beside it start with what the server read.
+  // Only the initial document hydrates with the URL the server read. Later RSC navigations
+  // render new payloads in the same root, so the hooks read the address bar directly.
   rememberFarmRenderedUrl(initial.url);
   globalThis.__FARM_RSC_HYDRATED = true;
   // The server renders #root inside <html>{[<head>, <body>]}</html>. That two-child fork is part of

@@ -23,3 +23,35 @@ for (const [change, button, done, late] of [
     expect(errors).toEqual([]);
   });
 }
+
+test("a late island hydrates with the new page's URL when the layout updates in place", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/context/a?token=wheat");
+  const theme = page.getByTestId("theme-label");
+  await expect(async () => {
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await expect(theme).toHaveText("Theme: dark", { timeout: 250 });
+  }).toPass();
+
+  await page.getByRole("link", { name: "Next item" }).click();
+  await expect(page.locator("h1")).toHaveText("Item b");
+  await expect(theme).toHaveText("Theme: dark");
+
+  const address = page.getByTestId("late");
+  const serverButton = await address.evaluateHandle((button) => button);
+  const island = page.locator("f-island").filter({ has: address });
+  const islands = process.env.FARM_SERVER_COMPONENTS_MODE === "islands";
+  if (islands) {
+    await expect(island).toHaveAttribute("strategy", "visible");
+    await expect(island).not.toHaveAttribute("data-farm-hydrated", "true");
+  }
+  await address.scrollIntoViewIfNeeded();
+  if (islands) await expect(island).toHaveAttribute("data-farm-hydrated", "true");
+  expect(await serverButton.evaluate((button) => button.isConnected)).toBe(true);
+  await address.click();
+  await expect(address).toHaveText("none empty 1");
+  expect(errors).toEqual([]);
+});
