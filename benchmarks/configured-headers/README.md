@@ -12,7 +12,7 @@ From the repository root, with dependencies installed:
 ```sh
 pnpm --filter @farm.js/core exec vitest run src/__tests__/configured-header-runtime.test.ts src/__tests__/universal-build-router-runtime.test.ts src/__tests__/route-matcher-parity.test.ts src/__tests__/config-route-plugins.test.ts
 pnpm --filter @farm.js/core build:runtime
-pnpm --filter @farm.js/core exec vitest run src/__tests__/production-prebuilt-ssr.test.ts -t 'boots standalone Node output'
+pnpm --filter @farm.js/core exec vitest run src/__tests__/production-prebuilt-ssr-node-output.test.ts -t 'boots standalone Node output'
 node benchmarks/configured-headers/run.mjs > /tmp/configured-headers-first.json
 node benchmarks/configured-headers/run.mjs > /tmp/configured-headers-second.json
 ```

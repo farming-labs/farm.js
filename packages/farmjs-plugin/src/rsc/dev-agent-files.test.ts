@@ -18,7 +18,7 @@ import farmRsc from "./index.js";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 /**
- * The development half of the contracts core-external.test.ts checks in a production build: a
+ * The development half of the contracts core-external-config.test.ts checks in a production build: a
  * Vite dev server running the RSC entry under basePath "/console" with trailingSlash.
  */
 describe("RSC development server: trailingSlash and agent files", () => {

@@ -19,7 +19,7 @@ import { METADATA_TEST_PNG } from "./test-fixture-dependencies.js";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 /**
- * The development half of the metadata file contract core-external.test.ts checks in a production
+ * The development half of the metadata file contract core-external-pages.test.ts checks in a production
  * build: manifest.ts, static and generated opengraph-image/twitter-image files under basePath
  * "/console" with trailingSlash, served by a Vite dev server running the RSC entry.
  */

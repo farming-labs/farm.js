@@ -8,6 +8,14 @@ const root = path.resolve(__dirname, "..");
 const workflowPath = path.join(root, ".github", "workflows", "ci.yml");
 const requireBrowserEnv = 'FARM_REQUIRE_TEST_BROWSER: "1"';
 
+/** Reads FARM_REQUIRE_TEST_BROWSER for the test files that share production-prebuilt-ssr-fixture.ts. */
+const browserHelper = "resolveInstalledChromiumExecutable";
+
+function requiresTestBrowser(file) {
+  const source = fs.readFileSync(file, "utf8");
+  return source.includes("FARM_REQUIRE_TEST_BROWSER") || source.includes(browserHelper);
+}
+
 function listBrowserTests() {
   const found = [];
   const walk = (dir) => {
@@ -15,10 +23,7 @@ function listBrowserTests() {
       if (entry.name === "node_modules" || entry.name === "dist") continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (
-        /\.test\.tsx?$/.test(entry.name) &&
-        fs.readFileSync(full, "utf8").includes("FARM_REQUIRE_TEST_BROWSER")
-      ) {
+      else if (/\.test\.tsx?$/.test(entry.name) && requiresTestBrowser(full)) {
         found.push(path.relative(root, full).split(path.sep).join("/"));
       }
     }
@@ -44,6 +49,14 @@ test("finds the test files that opt into FARM_REQUIRE_TEST_BROWSER", () => {
     listBrowserTests().includes("packages/farm/src/__tests__/route-use-id.test.ts"),
     "the scan must find a known browser test",
   );
+});
+
+test("finds a test file that reads the variable only through the shared fixture", () => {
+  // The prebuilt SSR files import their fixtures from one module. Only the files that take the
+  // browser lookup from it have a browser half to run in CI.
+  const found = listBrowserTests();
+  assert.ok(found.includes("packages/farm/src/__tests__/production-prebuilt-ssr-browser.test.ts"));
+  assert.ok(!found.includes("packages/farm/src/__tests__/production-prebuilt-ssr-infra.test.ts"));
 });
 
 test("runs every browser test in a CI step that sets FARM_REQUIRE_TEST_BROWSER", () => {

@@ -51,10 +51,12 @@ async function rawGet(url: string, headers: Record<string, string> = {}) {
 }
 
 async function stopProcess(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
   child.kill("SIGTERM");
   await Promise.race([once(child, "exit"), delay(2_000)]);
-  if (child.exitCode === null) {
+  // A process that a signal ended has a signalCode and keeps a null exitCode. Reading only the
+  // exitCode here waited 5s for the exit event of a server that was already gone.
+  if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
     // Bounded: Windows maps both signals to TerminateProcess, and waiting forever
     // for an exit event that has already fired turns a failure into a hung run.
