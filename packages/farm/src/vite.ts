@@ -7989,7 +7989,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
 import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
-${isReactRenderer(renderer) ? "import { createFarmErrorPageWrapper } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
+${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
   createFarmDeploymentRequestHeaders,
@@ -8811,22 +8811,23 @@ async function loadLayoutComponents(layouts = [], params = {}, source) {
 ${FARM_LAYOUT_ELEMENT_CLIENT_SOURCE}
 function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages) {
   let wrapped = element;
-  const wrapWithErrorPages = createFarmPageErrorPages(errorPages, params, true);
+  const wrapWithBoundaries = createFarmPageBoundaries(errorPages, params, true);
   for (let index = loadedLayouts.length - 1; index >= 0; index--) {
     const layout = loadedLayouts[index];
-    wrapped = wrapWithErrorPages(wrapped, layout.pattern);
+    wrapped = wrapWithBoundaries(wrapped, layout.pattern);
     wrapped = createFarmLayoutElement(layout.Component, layout.pattern, wrapped, params);
   }
-  return wrapWithErrorPages(wrapped);
+  return wrapWithBoundaries(wrapped);
 }
 
 ${
   isReactRenderer(renderer)
-    ? `// What puts the page's error pages around it, for a page that fails in the browser
-// (client/error-page-boundary.ts). Below a layout the browser renders, an error page takes the
-// page's boundary element too.
-function createFarmPageErrorPages(errorPages, params, inLayouts) {
-  return createFarmErrorPageWrapper(React, {
+    ? `setFarmRedirectLocalizer(localizeActiveFarmRedirect);
+
+// What puts the page's error boundaries around it (client/error-page-boundary.ts). Below a layout
+// the browser renders, an error page takes the page's boundary element too.
+function createFarmPageBoundaries(errorPages, params, inLayouts) {
+  return createFarmPageBoundaryWrapper(React, {
     errorPages: (errorPages || []).map((page) => ({
       pattern: page.pattern,
       load: () =>
@@ -8852,7 +8853,7 @@ function FarmFailedPage({ children }) {
   return children;
 }`
     : `// A page that fails in the browser keeps its DOM under this renderer.
-function createFarmPageErrorPages() {
+function createFarmPageBoundaries() {
   return (element) => element;
 }`
 }
@@ -9083,7 +9084,7 @@ async function tryHydrateImportedPage(
       wrap: wrapFarmClientRouteGraph,
     };
   } else if (useHydrate && container?.id === '__farm_page__') {
-    wrappedElement = wrapFarmClientRouteGraph(${isReactRenderer(renderer) ? "createFarmPageErrorPages(errorPages, params, false)(restorePagePosition(React, container, pageElement))" : "pageElement"});
+    wrappedElement = wrapFarmClientRouteGraph(${isReactRenderer(renderer) ? "createFarmPageBoundaries(errorPages, params, false)(restorePagePosition(React, container, pageElement))" : "pageElement"});
   } else {
     wrappedElement = await buildWrappedHydrationElement(
       currentPageComponent,

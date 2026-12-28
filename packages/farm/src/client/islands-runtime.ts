@@ -27,6 +27,8 @@ import {
   type createServerTreeLayout,
 } from "@farm.js/islx/react/client";
 import type { FarmIslandStrategy } from "../island";
+import { getFarmRedirectError } from "../navigation-errors";
+import { followFarmRedirect } from "./client-redirect";
 import { reportFarmIslandError } from "./island-errors";
 import { FARM_ISLAND_ELEMENT, getFarmIslandValuesServer } from "./island-value-protocol";
 
@@ -59,11 +61,16 @@ type Router = {
  * server components) refresh through Farm's router.
  */
 export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOptions) {
+  const report =
+    options.report ??
+    ((message: string, error?: unknown) => console.error(`[islx] ${message}`, error));
   const runtime = createHydrationRuntime({
     load: options.load,
     schedule: options.schedule as Parameters<typeof createHydrationRuntime>[0]["schedule"],
     wrap: options.wrap,
-    report: options.report,
+    report(message, error) {
+      if (!getFarmRedirectError(error)) report(message, error);
+    },
   });
   const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
   // Server functions and queries on islx's calls: their cache entries, invalidations and errors,
@@ -90,7 +97,9 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
   document.addEventListener(hookEventName("islandError"), (event) => {
     const { element, error } = (event as CustomEvent<{ element: Element; error: unknown }>).detail;
     element.removeAttribute(HYDRATED_ATTRIBUTE);
-    reportFarmIslandError(error);
+    const redirect = getFarmRedirectError(error);
+    if (redirect) void followFarmRedirect(redirect.url);
+    else reportFarmIslandError(error);
   });
   return {
     hydrate: runtime.hydrate,

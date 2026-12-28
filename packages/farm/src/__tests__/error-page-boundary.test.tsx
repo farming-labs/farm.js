@@ -1,7 +1,9 @@
 import React, { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFarmErrorPageWrapper } from "../client/error-page-boundary";
+import { setFarmRedirectLocalizer } from "../client/client-redirect";
+import { createFarmPageBoundaryWrapper } from "../client/error-page-boundary";
+import { redirect } from "../navigation";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,7 +45,7 @@ function render(
     lazy?: string[];
   },
 ) {
-  const wrapWithErrorPages = createFarmErrorPageWrapper(React, {
+  const wrapWithErrorPages = createFarmPageBoundaryWrapper(React, {
     errorPages: Object.entries(options.errorPages).map(([pattern, value]) => ({
       pattern,
       load: options.lazy?.includes(pattern)
@@ -123,7 +125,7 @@ describe("the error pages around a page in the browser", () => {
     const BrokenLayout = () => {
       throw new Error("layout failed");
     };
-    const wrapWithErrorPages = createFarmErrorPageWrapper(React, {
+    const wrapWithErrorPages = createFarmPageBoundaryWrapper(React, {
       errorPages: [
         { pattern: "/shop", load: async () => namedErrorPage("shop") },
         { pattern: "/", load: async () => namedErrorPage("root") },
@@ -211,14 +213,79 @@ describe("the error pages around a page in the browser", () => {
     expect(container.textContent).toBe("/(page)");
   });
 
-  it("adds nothing without an error page", () => {
-    const element = <Page />;
-    const wrapWithErrorPages = createFarmErrorPageWrapper(React, {
-      errorPages: [],
-      path: "/",
-      params: {},
-      wrap: (errorPage) => errorPage,
+  it("follows a redirect() of the page or a layout, past the error pages", async () => {
+    const navigate = vi.fn(async (url: string, _options: unknown) => {
+      window.history.replaceState(null, "", url);
     });
-    expect(wrapWithErrorPages(wrapWithErrorPages(element, "/"))).toBe(element);
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { navigate });
+    window.history.replaceState(null, "", "/shop/cart#total");
+    const Redirects = ({ to, children }: { to: string; children?: ReactNode }) => {
+      const [leaves, setLeaves] = useState(false);
+      if (leaves && window.location.pathname === "/shop/cart") redirect(to);
+      return (
+        <button data-button="leave" onClick={() => setLeaves(true)}>
+          {children}
+        </button>
+      );
+    };
+    const options = {
+      layouts: ["/", "/shop"],
+      errorPages: { "/": namedErrorPage("root"), "/shop": namedErrorPage("shop") },
+    };
+    let opened!: () => void;
+    navigate.mockImplementationOnce(() => new Promise<void>((resolve) => (opened = resolve)));
+    await render(<Redirects to="/sign-in">page</Redirects>, options);
+    await click("leave");
+    // The layouts stay while the target opens, and no error page shows.
+    expect(container.innerHTML).toBe("<div>/(<div>/shop(<main></main>)</div>)</div>");
+    // As in a document load, the target keeps the requested fragment.
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/sign-in#total", { replace: true });
+    expect(reported).toEqual([]);
+    await act(async () => opened());
+    await render(<p>sign in</p>, { ...options, path: "/sign-in" });
+    expect(container.textContent).toBe("/(/shop(sign in))");
+
+    // A layout that leaves goes too, inside the ones above it. The last wrap is for the root layout.
+    const wrapWithBoundaries = createFarmPageBoundaryWrapper(React, {
+      path: "/shop/cart",
+      params: {},
+      wrap: () => <main />,
+    });
+    window.history.replaceState(null, "", "/shop/cart");
+    const page = wrapWithBoundaries(<p>cart</p>, "/shop");
+    const layout = wrapWithBoundaries(<Redirects to="/sign-in">{page}</Redirects>, "/");
+    await act(async () => root.render(wrapWithBoundaries(<Layout name="/">{layout}</Layout>)));
+    expect(container.textContent).toBe("/(cart)");
+    navigate.mockImplementationOnce(async () => {});
+    setFarmRedirectLocalizer((url) => `/fr${url}`);
+    await click("leave");
+    setFarmRedirectLocalizer((url) => url);
+    expect(container.innerHTML).toBe("<div>/(<main></main>)</div>");
+    expect(navigate).toHaveBeenLastCalledWith("/fr/sign-in", { replace: true });
+  });
+
+  it("shows the page again after a redirect() to another URL of it", async () => {
+    vi.stubGlobal("__FARM_SPA_ROUTER__", {
+      navigate: async (url: string) => window.history.replaceState(null, "", url),
+    });
+    window.history.replaceState(null, "", "/shop/cart");
+    const Tabs = () => {
+      if (!window.location.search) redirect("/shop/cart?tab=1#items");
+      return <p>tab {window.location.search}</p>;
+    };
+    await render(<Tabs />, { errorPages: {} });
+    expect(container.textContent).toBe("tab ?tab=1");
+    expect(window.location.hash).toBe("#items");
+  });
+
+  it("leaves an error to React without an error page", async () => {
+    const Broken = () => {
+      throw new Error("page failed");
+    };
+    // React reports what no boundary caught, and act() throws it.
+    await expect(render(<Broken />, { layouts: ["/"], errorPages: {} })).rejects.toThrow(
+      "page failed",
+    );
+    expect(container.innerHTML).toBe("");
   });
 });

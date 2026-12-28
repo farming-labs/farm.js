@@ -5400,15 +5400,17 @@ function requireFarmSameDocument(doc) {
     : `
 function requireFarmSameDocument() {}
 `;
+  // The browser follows a redirect() in the page's locale (client/client-redirect.ts).
+  const localizesRedirects = i18nConfig.enabled && isReactRenderer(renderer);
   const i18nClientRuntime = i18nConfig.enabled
     ? `
 import { stripFarmLocaleFromPathname } from "@farm.js/core/i18n";
 import { _setFarmI18nClientSnapshot } from "@farm.js/core/i18n/client";
-import { isFarmLocaleChangeHref } from "@farm.js/core/internal/client-runtime";
+import { isFarmLocaleChangeHref${localizesRedirects ? ", localizeActiveFarmRedirect, setFarmRedirectLocalizer" : ""} } from "@farm.js/core/internal/client-runtime";
 
 const farmI18nConfig = ${JSON.stringify(i18nRoutingConfig)};
 if (window.__FARM_I18N__) {
-  _setFarmI18nClientSnapshot(window.__FARM_I18N__);
+  _setFarmI18nClientSnapshot(window.__FARM_I18N__);${localizesRedirects ? "\n  setFarmRedirectLocalizer(localizeActiveFarmRedirect);" : ""}
 }
 
 function isFarmLocaleChange(url) {
@@ -5847,9 +5849,10 @@ installFarmLinkPrefetch();
       );
     }
   }
-  // The error pages that can take the place of a page React removes because it failed. The other
-  // renderers leave such a page's DOM as it was.
-  const errorPages = isReactRenderer(renderer)
+  // React removes a page that fails. The other renderers leave its DOM as it was.
+  const pageBoundaries = isReactRenderer(renderer);
+  // The error pages that can take its place.
+  const errorPages = pageBoundaries
     ? statusPages.flatMap((page) =>
         page.errorPattern !== undefined && page.pageShouldHydrate && page.modulePath
           ? [{ key: page.key, ...getFarmClientLayoutMatch(page.errorPattern) }]
@@ -6113,7 +6116,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${errorPages.length > 0 ? '\nimport { createFarmErrorPageWrapper } from "@farm.js/core/internal/client-runtime";' : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? '\nimport { createFarmPageBoundaryWrapper } from "@farm.js/core/internal/client-runtime";' : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -6212,29 +6215,30 @@ ${FARM_LAYOUT_ELEMENT_CLIENT_SOURCE}
 function wrapWithLayouts(pageElement, pathname, params) {
   const layouts = getApplicableLayouts(pathname);
   let wrapped = pageElement;${
-    errorPages.length > 0
-      ? "\n  const wrapWithErrorPages = createFarmPageErrorPages(pathname, params, true);"
+    pageBoundaries
+      ? "\n  const wrapWithBoundaries = createFarmPageBoundaries(pathname, params, true);"
       : ""
   }
   
   // Wrap from innermost to outermost (reverse order since layouts are root-first)
   for (let i = layouts.length - 1; i >= 0; i--) {
-    const layout = layouts[i];${errorPages.length > 0 ? "\n    wrapped = wrapWithErrorPages(wrapped, layout.pattern);" : ""}
-    if (layout.Component) {
+    const layout = layouts[i];
+    if (layout.Component) {${pageBoundaries ? "\n      wrapped = wrapWithBoundaries(wrapped, layout.pattern);" : ""}
       wrapped = createFarmLayoutElement(layout.Component, layout.pattern, wrapped, params);
     }
   }
   
-  return ${errorPages.length > 0 ? "wrapWithErrorPages(wrapped)" : "wrapped"};
+  return ${pageBoundaries ? "wrapWithBoundaries(wrapped)" : "wrapped"};
 }
 ${
-  errorPages.length > 0
+  pageBoundaries
     ? `
-// What puts the page's error pages around it (client/error-page-boundary.ts). Below a layout the
-// browser renders, an error page takes the page's boundary element too.
-function createFarmPageErrorPages(pathname, params, inLayouts) {
-  return createFarmErrorPageWrapper(React, {
-    errorPages: getApplicableErrorPages(pathname),
+// What puts the page's error boundaries around it (client/error-page-boundary.ts). Below a layout
+// the browser renders, an error page takes the page's boundary element too.
+function createFarmPageBoundaries(pathname, params, inLayouts) {
+  return createFarmPageBoundaryWrapper(React, {${
+    errorPages.length > 0 ? "\n    errorPages: getApplicableErrorPages(pathname)," : ""
+  }
     path: pathname,
     params: params || {},
     wrap: function(page) {
@@ -6433,7 +6437,7 @@ function createFarmRouteState(page, pathname, params, includeLayouts) {
     return wrapFarmRouteClientGraph(wrapWithIntegrationProviders(element));
   };
   return {
-    element: wrap(includeLayouts ? wrapWithLayouts(page, pathname, params) : ${errorPages.length > 0 ? "createFarmPageErrorPages(pathname, params, false)(page)" : "page"}),
+    element: wrap(includeLayouts ? wrapWithLayouts(page, pathname, params) : ${pageBoundaries ? "createFarmPageBoundaries(pathname, params, false)(page)" : "page"}),
     layouts,
     page,
     params,

@@ -1,5 +1,7 @@
 import type * as React from "react";
+import { getFarmRedirectError } from "../navigation-errors";
 import { createFarmSearchParams, searchParamsToObject } from "../search-params";
+import { followFarmRedirect } from "./client-redirect";
 
 type Runtime = Pick<typeof React, "Component" | "createElement">;
 
@@ -11,7 +13,8 @@ export interface FarmClientErrorPage {
 }
 
 interface BoundaryProps {
-  load: FarmClientErrorPage["load"];
+  /** Loads the error page this boundary shows. Without it, the boundary follows redirect(). */
+  load?: FarmClientErrorPage["load"];
   /** The page on screen. Another one starts without the error. */
   path: string;
   params: Record<string, string>;
@@ -31,10 +34,10 @@ interface BoundaryState {
 let boundary: { react: Runtime; Component: React.ComponentClass<BoundaryProps> } | undefined;
 
 // The renderer can load after this module (islands mode), so the class is made with it.
-function getErrorPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
+function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
   if (boundary?.react === react) return boundary.Component;
 
-  class FarmErrorPageBoundary extends react.Component<BoundaryProps, BoundaryState> {
+  class FarmPageBoundary extends react.Component<BoundaryProps, BoundaryState> {
     state: BoundaryState = { path: this.props.path, failure: null, Page: null, unavailable: false };
     shown: BoundaryState["failure"] = null;
 
@@ -52,10 +55,12 @@ function getErrorPageBoundary(react: Runtime): React.ComponentClass<BoundaryProp
     }
 
     componentDidCatch(error: unknown) {
+      const { load } = this.props;
+      if (!load) return void this.redirect(getFarmRedirectError(error)!.url);
       // For error monitoring and the error overlay, as an error no boundary caught.
       globalThis.reportError?.(error);
       if (this.state.Page) return;
-      this.props.load().then(
+      load().then(
         (Page) => this.setState({ Page: Page as BoundaryState["Page"], unavailable: !Page }),
         (reason) => {
           console.error("[Farm.js] The error page failed to load:", reason);
@@ -64,12 +69,25 @@ function getErrorPageBoundary(react: Runtime): React.ComponentClass<BoundaryProp
       );
     }
 
+    async redirect(url: string) {
+      const { href: from } = window.location;
+      await followFarmRedirect(url);
+      // The same page at another URL, which has no other path to start again for.
+      if (window.location.href !== from) this.setState({ failure: null });
+    }
+
     render() {
       const { failure, Page, unavailable } = this.state;
       if (!failure) return this.props.children;
-      // An error page that fails itself, or does not load, leaves the error to the next one above.
-      if (unavailable || (this.shown && this.shown !== failure)) throw failure.error;
-      const { params, path, wrap } = this.props;
+      const { load, params, path, wrap } = this.props;
+      if (
+        Boolean(getFarmRedirectError(failure.error)) === Boolean(load) ||
+        // An error page that fails itself, or does not load, leaves the error to the next one above.
+        unavailable ||
+        (this.shown && this.shown !== failure)
+      ) {
+        throw failure.error;
+      }
       if (!Page) return wrap(null);
       const search = searchParamsToObject(new URLSearchParams(window.location.search));
       return wrap(
@@ -85,37 +103,34 @@ function getErrorPageBoundary(react: Runtime): React.ComponentClass<BoundaryProp
     }
   }
 
-  boundary = { react, Component: FarmErrorPageBoundary };
-  return FarmErrorPageBoundary;
+  boundary = { react, Component: FarmPageBoundary };
+  return FarmPageBoundary;
 }
 
 const folderDepth = (pattern: string) => pattern.split("/").filter(Boolean).length;
 
 /**
- * Wraps a page in its error pages while its layouts are put around it, from the innermost out: call
- * it with each layout's pattern before that layout, then once without one. An error page renders
- * inside the layouts of its own folder and those above it, so it also replaces a deeper layout
- * that fails.
+ * Wraps a page in its error boundaries while its layouts are put around it, from the innermost out:
+ * call it with each layout's pattern before that layout, then once without one. An error page
+ * renders inside the layouts of its own folder and those above it, so it also replaces a deeper
+ * layout that fails. A redirect() keeps the layouts above what called it while its target opens.
  */
-export function createFarmErrorPageWrapper(
+export function createFarmPageBoundaryWrapper(
   react: Runtime,
-  options: Pick<BoundaryProps, "path" | "params" | "wrap"> & {
-    errorPages: readonly FarmClientErrorPage[];
+  options: Omit<BoundaryProps, "load" | "children"> & {
+    errorPages?: readonly FarmClientErrorPage[];
   },
 ): (element: React.ReactNode, layoutPattern?: string) => React.ReactNode {
-  const { errorPages, ...props } = options;
+  const { errorPages = [], ...props } = options;
+  const Boundary = getPageBoundary(react);
   // Nearest last.
   const pending = [...errorPages].sort((a, b) => folderDepth(a.pattern) - folderDepth(b.pattern));
   return (element, layoutPattern) => {
     const above = layoutPattern === undefined ? -1 : folderDepth(layoutPattern);
     while (pending.length > 0 && folderDepth(pending[pending.length - 1]!.pattern) >= above) {
       const { pattern, load } = pending.pop()!;
-      element = react.createElement(
-        getErrorPageBoundary(react),
-        { ...props, key: pattern, load },
-        element,
-      );
+      element = react.createElement(Boundary, { ...props, key: pattern, load }, element);
     }
-    return element;
+    return react.createElement(Boundary, { ...props, key: "redirect" }, element);
   };
 }
