@@ -5,9 +5,9 @@ const subscribeNever = () => () => {};
 const readNoRenderedUrl = () => null;
 
 /**
- * While a component hydrates, the URL the server rendered it with, if a rewrite shows the page at
- * another one. A hook starts with it, so the first render matches the HTML, and moves on to the
- * address bar's in its effect. Null in any other render.
+ * Returns the URL the server used to render the HTML if it differs from the address bar
+ * during hydration. This can happen after a rewrite or a URL change before an island
+ * hydrates. Returns null otherwise, so hooks read the current URL.
  */
 export function useRenderedUrl(): string | null {
   return useSyncExternalStore(subscribeNever, readNoRenderedUrl, readFarmRenderedUrl);

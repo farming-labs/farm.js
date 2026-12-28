@@ -72,7 +72,7 @@ describe("renderer-neutral client primitives", () => {
       null,
     ]);
     expect(read()).toEqual(["/shop/wheat", "", { slug: "wheat" }, { modal: "cart" }]);
-    rememberFarmRenderedUrl(null);
+    Reflect.deleteProperty(window, "__FARM_RENDERED_URL__");
   });
 
   it("uses the configured app base path for renderer-neutral routing", async () => {

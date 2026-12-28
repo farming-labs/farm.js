@@ -9643,6 +9643,8 @@ async function renderPage(pageData, info) {
         : "const shouldHydrate = route.shouldHydrate || pageShouldHydrate || layoutShouldHydrate;"
     }
 
+    rememberFarmRenderedPage(pageProps, path);
+
     // A React-owned layout can update in place. Rendering the same layout
     // component chain preserves its state while changing only the route child.
     if (activeLayoutShouldHydrate && layoutShouldHydrate && (appRoot || reactRoot)) {

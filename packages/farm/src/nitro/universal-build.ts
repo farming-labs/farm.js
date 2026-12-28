@@ -6129,12 +6129,12 @@ ${i18nClientRuntime}
 // A rewrite shows a page at another URL than its own. Each document's props name the path its page
 // rendered at, which finds the page's route while the address bar keeps the requested URL.
 let farmRewrittenPage = null;
-function setFarmRewrittenPage(props, pathname) {
+function setFarmRewrittenPage(props, { pathname, search }) {
   const path = props && !props.__farmCanonicalPath && props.path;
   farmRewrittenPage = typeof path === "string" && path !== pathname ? { pathname, path } : null;
-  rememberFarmRenderedPage(props);
+  rememberFarmRenderedPage(props, pathname + search);
 }
-setFarmRewrittenPage(window.__FARM_PROPS__, window.location.pathname);
+setFarmRewrittenPage(window.__FARM_PROPS__, window.location);
 
 function getFarmRoutePathname(pathname) {
   const path = farmRewrittenPage && farmRewrittenPage.pathname === pathname ? farmRewrittenPage.path : pathname;
@@ -7609,7 +7609,7 @@ ${
     }
     const targetUrl = new URL(targetPath || window.location.href, window.location.origin);
     const newPathname = targetUrl.pathname;
-    setFarmRewrittenPage(nextPageProps, newPathname);
+    setFarmRewrittenPage(nextPageProps, targetUrl);
     ${statusPages.length > 0 ? "setFarmStatusRoute(nextPageProps, newPathname);\n    " : ""}const matched = matchRoute(newPathname);
     const hydrateLayouts = hasHydratableLayout(newPathname);
     // A server form or a late island can be absent from the route table.
