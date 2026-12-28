@@ -153,21 +153,6 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=12288
 
       # These four run on the last shard, because the longest suite is on the first.
-      - name: Smoke-test packed integration artifacts
-        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
-        run: pnpm test:packed-integrations
-
-      - name: Smoke-test the default app from packed artifacts
-        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
-        run: pnpm test:packed-app
-
-      - name: Smoke-test the renderer starters from packed artifacts
-        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
-        run: |
-          for renderer in preact solid vue svelte; do
-            pnpm test:packed-app --renderer "$renderer"
-          done
-
       - name: Check committed generated types
         if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm --dir docs exec farm generate --check
@@ -536,7 +521,7 @@ jobs:
         run: pnpm --filter @farm.js/react test:runtime-size
 
   build-examples:
-    name: Build Examples
+    name: Build Examples and Packed Apps
     runs-on: ubuntu-latest
 
     steps:
@@ -562,7 +547,20 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
+      - name: Smoke-test packed integration artifacts
+        run: pnpm test:packed-integrations
+
+      - name: Smoke-test the default app from packed artifacts
+        run: pnpm test:packed-app
+
+      - name: Smoke-test the renderer starters from packed artifacts
+        run: |
+          for renderer in preact solid vue svelte; do
+            pnpm test:packed-app --renderer "$renderer"
+          done
+
       - name: Build examples
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: pnpm build:examples -- --skip-incompatible
 
       # The examples that declare a Node engine also build on Node 24, with the packages built

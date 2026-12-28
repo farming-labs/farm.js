@@ -73,7 +73,7 @@ test("runs every project after a failing one and returns each failure", async (t
   assert.deepEqual(failed, ["b", "d"]);
 });
 
-const splitSuites = ["@farm.js/core", "@farm.js/react test:stress", "@farm.js/react test:unit"];
+const splitSuites = ["@farm.js/core", "@farm.js/react test:unit"];
 
 test("the shards run every suite once and split only the longest by file", () => {
   const projects = collectTestableProjects();
