@@ -474,6 +474,7 @@ describe("the RSC browser entry and client plugins", () => {
     const scrollMemory = {
       move: vi.fn((_options?: object): { x: number; y: number } | undefined => undefined),
       restoreElements: vi.fn(),
+      isShown: vi.fn(() => false),
     };
     const farmRouter = {
       blocks: () => false,
@@ -531,6 +532,14 @@ describe("the RSC browser entry and client plugins", () => {
     expect(refetch).not.toHaveBeenCalled();
     // The browser has scrolled to the fragment: that isn't where the entry before it was.
     expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: false });
+    // A second click on that link stays on the entry. Back between two entries of one URL doesn't.
+    scrollMemory.isShown.mockReturnValueOnce(true);
+    await pop({ isTrusted: true });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: false });
+    await pop({ isTrusted: true });
+    expect(refetch).toHaveBeenCalledOnce();
+    farmRouter.blocksTraversal.mockClear();
     // A query state's own event leaves the page where it is.
     history.replaceState(null, "", "/notes/2#refresh");
     await pop({ isTrusted: false });

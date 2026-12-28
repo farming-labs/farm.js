@@ -554,8 +554,10 @@ ${withPlugins(`
         if (event.isTrusted && farmRouter.reverted()) return;
         const previous = lastHistoryHref;
         // Native fragment clicks and traversal emit popstate. Synthetic events can request a refresh.
-        const withinPage = event.isTrusted && previous !== location.href &&
-          previous.split('#', 1)[0] === location.href.split('#', 1)[0];
+        // So does a click on a link to the fragment the URL already has, on the same entry.
+        const withinPage = event.isTrusted &&
+          previous.split('#', 1)[0] === location.href.split('#', 1)[0] &&
+          (previous !== location.href || scrollMemory.isShown());
         const traversed = event.isTrusted && !withinPage;
         const { pathname, search } = new URL(previous);
         if (traversed) {

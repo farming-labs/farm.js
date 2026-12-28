@@ -8,7 +8,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
-import { getHashTargetElement } from "./hash-target";
+import { getHashTargetElement, scrollToFarmHash } from "./hash-target";
 import { createFarmViewportPrefetch } from "./viewport-prefetch";
 import { prefetchFarmLink } from "./link-prefetch";
 import {
@@ -415,20 +415,16 @@ export class SPARouter {
     // Same page navigation - update fragment history without fetching route data.
     if (!refresh && isFarmCurrentPage(url, window.location)) {
       this.cancelActiveNavigation();
-      if (url.hash === window.location.hash) return;
-
-      this.writePageState(
-        replace ? "replace" : "push",
-        state === undefined ? readPageState() : state,
-        url.toString(),
-      );
-      if (scroll) {
-        if (url.hash) {
-          getHashTargetElement(url.hash)?.scrollIntoView();
-        } else {
-          window.scrollTo(0, 0);
-        }
+      const moves = url.hash !== window.location.hash;
+      if (moves) {
+        this.writePageState(
+          replace ? "replace" : "push",
+          state === undefined ? readPageState() : state,
+          url.toString(),
+        );
       }
+      // The hash getter is empty for a trailing "#", which still scrolls to the top.
+      if (scroll && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
       return;
     }
 
@@ -751,14 +747,7 @@ export class SPARouter {
     }
 
     if (options.scroll) {
-      if (options.url.hash) {
-        const element = getHashTargetElement(options.url.hash);
-        if (element) {
-          element.scrollIntoView();
-        }
-      } else {
-        window.scrollTo(0, 0);
-      }
+      scrollToFarmHash(options.url.hash, true);
     } else if (this.options.scrollRestoration) {
       const restoreKey = this.currentScrollKey();
       this.restoreWindowScroll(restoreKey);

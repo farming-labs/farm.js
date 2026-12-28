@@ -65,6 +65,16 @@ describe("the RSC router's scroll memory", () => {
     expect(memory.move()).toBeUndefined();
   });
 
+  it("knows when a popstate stays on the entry it shows", () => {
+    const memory = createFarmScrollMemory();
+    expect(memory.isShown()).toBe(true);
+    // The same URL again, which Back can leave as well.
+    history.pushState(null, "", location.href);
+    expect(memory.isShown()).toBe(false);
+    memory.move();
+    expect(memory.isShown()).toBe(true);
+  });
+
   it("starts a page at the element its hash names, or at the top", () => {
     const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     const target = document.createElement("h2");

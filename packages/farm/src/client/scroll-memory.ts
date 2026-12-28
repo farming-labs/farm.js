@@ -1,6 +1,6 @@
 // The names the SPA routers use, so an app that changes modes keeps its positions.
 import { FARM_HISTORY_KEY, FARM_SCROLL_PREFIX } from "./early-traversal";
-import { getHashTargetElement } from "./hash-target";
+import { scrollToFarmHash } from "./hash-target";
 
 export interface FarmScrollPosition {
   x: number;
@@ -14,6 +14,11 @@ export interface FarmScrollMemory {
    * false`, a move within the page), and returns the position saved for the new entry.
    */
   move(options?: { save?: boolean }): FarmScrollPosition | undefined;
+  /**
+   * Whether `history` is still at the entry whose page is on screen. The browser fires `popstate`
+   * without leaving it for a click on a link to the fragment the URL already names.
+   */
+  isShown(): boolean;
   /**
    * Keeps where `element` is scrolled too, under `key`, and puts it where it was on this entry.
    * Returns a function that forgets the element.
@@ -78,6 +83,9 @@ export function createFarmScrollMemory(): FarmScrollMemory {
       shown = readEntryKey();
       return read(shown);
     },
+    isShown() {
+      return window.history.state?.[FARM_HISTORY_KEY] === shown;
+    },
     register(key, element) {
       // The browser brings back the window's position after a reload, but no element's.
       if (elements.size === 0) window.addEventListener("pagehide", saveElements);
@@ -97,7 +105,5 @@ export function createFarmScrollMemory(): FarmScrollMemory {
 
 /** @internal Scrolls to where a page starts: the element its URL's hash names, or the top. */
 export function scrollToFarmPageStart(): void {
-  const target = window.location.hash ? getHashTargetElement(window.location.hash) : null;
-  if (target) target.scrollIntoView();
-  else window.scrollTo(0, 0);
+  scrollToFarmHash(window.location.hash, true);
 }

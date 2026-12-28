@@ -153,6 +153,57 @@ describe("same-page hash navigation", () => {
     target.remove();
   });
 
+  it("scrolls again for a link to the fragment the URL already has", async () => {
+    const router = new SPARouter({ scrollRestoration: false });
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const target = document.createElement("h2");
+    target.id = "old";
+    target.scrollIntoView = vi.fn();
+    document.body.appendChild(target);
+    const historyLength = window.history.length;
+    try {
+      await router.navigate("#old");
+      await router.navigate("/guide#old");
+      expect(target.scrollIntoView).toHaveBeenCalledTimes(2);
+      await router.navigate("#old", { scroll: false });
+      expect(target.scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(window.history.length).toBe(historyLength);
+
+      // "#" is the top of the page, also when the URL has no fragment to clear.
+      await router.navigate("/guide", { replace: true });
+      scrollTo.mockClear();
+      await router.navigate("/guide");
+      expect(scrollTo).not.toHaveBeenCalled();
+      await router.navigate("#");
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      router.destroy();
+      target.remove();
+    }
+  });
+
+  it("opens a page at its top when nothing on it has the fragment's name", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        canonicalPath: "/reference",
+        props: {},
+        modulePath: "/src/app/reference/page.tsx",
+        metadata: {},
+      }),
+    );
+    const router = new SPARouter({ scrollRestoration: false });
+    router.setNavigationHandler(async () => undefined);
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    try {
+      await router.navigate("/reference#missing");
+      expect(window.location.hash).toBe("#missing");
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+    } finally {
+      router.destroy();
+    }
+  });
+
   it("preserves a fragment when navigating to another route", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json({
