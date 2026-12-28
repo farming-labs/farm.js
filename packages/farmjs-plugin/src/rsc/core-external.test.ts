@@ -683,7 +683,11 @@ export default function sitemap({ path }) {
           );
           writeRoute(
             "llms-full.ts",
-            `export default function llmsFull({ defaults }) { return { ...defaults, title: "Custom full" }; }`,
+            `export default async function llmsFull({ defaults, markdown }) {
+  // A path reads the page's Markdown, as its full URL does.
+  const about = await markdown("/console/about");
+  return { ...defaults, title: about?.includes("route file app") ? "Custom full" : "No page" };
+}`,
           );
           // manifest.ts, a static opengraph-image with its alt text, and a generated image in a
           // dynamic segment, which renders with the app's @vercel/og.
