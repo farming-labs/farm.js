@@ -156,7 +156,8 @@ The shared browser configuration uses Google Chrome; install it before running t
 `examples/server-components` app outside the checkout, type-checks it, and runs the same production
 browser contract. ISLX is installed through core's published dependency declaration. The command
 does not publish. It removes successful temporary installs and retains a failed install and its
-browser traces at the path printed in the error. Framework E2E also runs this gate in CI.
+browser traces at the path printed in the error. The Core Browser and Packed Islands E2E job also
+runs this gate in CI.
 
 These checks supplement `pnpm release:check` and the Node/Linux/Windows CI matrix. Passing them
 does not change the experimental status of islands mode or make it the default for
