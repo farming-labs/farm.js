@@ -73,7 +73,9 @@ test("runs every project after a failing one and returns each failure", async (t
   assert.deepEqual(failed, ["b", "d"]);
 });
 
-test("the shards run every suite once and split only core by file", () => {
+const splitSuites = ["@farm.js/core", "@farm.js/react test:stress", "@farm.js/react test:unit"];
+
+test("the shards run every suite once and split only the longest by file", () => {
   const projects = collectTestableProjects();
   for (const count of [1, 2, 3, 4]) {
     const shards = Array.from({ length: count }, (_, index) =>
@@ -81,11 +83,13 @@ test("the shards run every suite once and split only core by file", () => {
     );
     const suites = shards.flat();
 
-    const split = suites.filter((suite) => suite.testArgs);
-    assert.deepEqual(
-      split.map((suite) => [suite.name, ...suite.testArgs]),
-      shards.map((_, index) => ["@farm.js/core", `--shard=${index + 1}/${count}`]),
-    );
+    for (const [index, shard] of shards.entries()) {
+      const parts = shard.filter((suite) => suite.testArgs);
+      assert.deepEqual(parts.map((suite) => suite.name).sort(), splitSuites);
+      for (const part of parts) {
+        assert.deepEqual(part.testArgs, [`--shard=${index + 1}/${count}`], part.name);
+      }
+    }
 
     const whole = suites.filter((suite) => !suite.testArgs);
     const names = whole.map((suite) => suite.name);
@@ -98,18 +102,24 @@ test("the shards run every suite once and split only core by file", () => {
 
     // A project split into suites still runs each step of its test script.
     for (const project of projects) {
-      const scripts = whole.filter((suite) => suite.dir === project.dir && suite.script);
-      if (scripts.length === 0) continue;
+      const scripts = new Set(
+        suites.filter((suite) => suite.dir === project.dir).flatMap((suite) => suite.script ?? []),
+      );
+      if (scripts.size === 0) continue;
       const steps = project.scripts.test.split("&&").map((step) => step.trim());
-      assert.deepEqual(scripts.map((suite) => `pnpm run ${suite.script}`).sort(), steps.sort());
+      assert.deepEqual([...scripts].map((script) => `pnpm run ${script}`).sort(), steps.sort());
     }
   }
 });
 
-test("core's test script takes --shard as its only Vitest run", () => {
+test("the scripts of the split suites take --shard as their only Vitest run", () => {
   // --shard is appended to the script, so a second step would run whole in every shard.
-  const core = collectTestableProjects().find((project) => project.name === "@farm.js/core");
-  assert.equal(core.scripts.test, "vitest run");
+  const projects = collectTestableProjects();
+  for (const suite of splitSuites) {
+    const [name, script = "test"] = suite.split(" ");
+    const { scripts } = projects.find((project) => project.name === name);
+    assert.match(scripts[script], /^vitest run( --config \S+)?$/, suite);
+  }
 });
 
 test("rejects a shard or job count that would skip or repeat suites", () => {

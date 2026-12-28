@@ -226,6 +226,8 @@ jobs:
 
   postgres-storage:
     name: Postgres and MySQL Storage
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
 
     services:
@@ -284,6 +286,8 @@ jobs:
 
   deploy-runtimes:
     name: Deploy Runtimes (Node ${{ matrix.node-version }})
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -316,6 +320,8 @@ jobs:
   benchmark-harness:
     # The Lint job runs the same checks on Linux.
     name: Benchmark Harness (Windows)
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -334,6 +340,8 @@ jobs:
         run: pnpm test:benchmark-harness
 
   lint:
+    # The organization runs at most 20 jobs at once. The short jobs wait for this one, also when it
+    # fails, so that they do not take the runners the long jobs need to start with.
     name: Lint and Benchmark Harness
     runs-on: ubuntu-latest
 
@@ -407,6 +415,8 @@ jobs:
 
   react-compiler-browser:
     name: React Compiler Browser (${{ matrix.builder }})
+    needs: lint
+    if: ${{ !cancelled() }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -482,6 +492,8 @@ jobs:
 
   react-compiler-compat:
     name: React Compiler (React 18.3, 19.2, 19.3)
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
 
     steps:
