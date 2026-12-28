@@ -131,14 +131,20 @@ function matchWholeSegmentParameter(
   return undefined;
 }
 
+/**
+ * Compiles a source to match the pathname `resolveConfigRoutePathname` returns. That one never
+ * ends with a slash, so a source written with one, as `/old/`, matches with or without it, as
+ * production's matcher does by comparing segments.
+ */
 export function compileConfigRoutePattern(source: string): CompiledConfigRoutePattern {
   validateConfigRouteSource(source);
   const tokens: ConfigRoutePatternToken[] = [];
   let pattern = "";
   let captureIndex = 1;
 
-  for (let index = 0; index < source.length; ) {
-    const rest = source.slice(index);
+  const end = source.replace(/\/+$/, "").length || source.length;
+  for (let index = 0; index < end; ) {
+    const rest = source.slice(index, end);
     const segment = source[index - 1] === "/" ? rest.split("/", 1)[0] : undefined;
     const bracket = segment ? matchWholeSegmentParameter(segment) : undefined;
     if (segment && bracket) {
@@ -169,7 +175,7 @@ export function compileConfigRoutePattern(source: string): CompiledConfigRoutePa
       if (parameter[2]) {
         // Only a whole-segment catch-all can omit its slash. In /x/:path*.md
         // the suffix still needs its own segment, even when the capture is empty.
-        const hasSuffix = index < source.length && source[index] !== "/";
+        const hasSuffix = index < end && source[index] !== "/";
         pattern = hasSuffix ? `${pattern}(.*)` : appendCatchAll(pattern);
       } else {
         pattern += "([^/]+)";
@@ -190,12 +196,12 @@ export function compileConfigRoutePattern(source: string): CompiledConfigRoutePa
     index += 1;
   }
 
-  return { regex: new RegExp(`^${pattern}$`), tokens };
+  return { regex: new RegExp(`^${pattern}${end < source.length ? "/?" : ""}$`), tokens };
 }
 
 export function interpolateConfigRouteDestination(
   destination: string,
-  match: RegExpMatchArray,
+  match: readonly string[],
   tokens: readonly ConfigRoutePatternToken[],
 ): string {
   const namedCaptures = new Map<string, string>();
@@ -255,6 +261,24 @@ export function interpolateConfigRouteDestination(
   }
 
   return result;
+}
+
+/**
+ * Whether a redirect only adds or removes a trailing slash, as `/about/` to `/about` or the same
+ * rule for every path does. A source matches both spellings, so the browser would follow it
+ * forever. `trailingSlash` already sends pages to the one spelling they answer at.
+ */
+export function isConfigRedirectToSamePath(
+  { source, destination }: { source: string; destination: string },
+  basePath?: string,
+): boolean {
+  if (!destination.startsWith("/") || destination.startsWith("//")) return false;
+  const { tokens } = compileConfigRoutePattern(source);
+  const captures = Array.from({ length: tokens.length + 1 }, (_, index) => `capture-${index}`);
+  const fill = (path: string) =>
+    interpolateConfigRouteDestination(path, captures, tokens).replace(/\/+$/, "");
+  const [path] = destination.split(/[?#]/, 1);
+  return fill(basePath ? stripFarmBasePath(path, basePath) : path) === fill(source);
 }
 
 function normalizeConfigRouteCapture(value: string, catchAll: boolean): string {
