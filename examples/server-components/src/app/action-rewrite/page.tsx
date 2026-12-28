@@ -1,3 +1,4 @@
+import { Address } from "../../components/address";
 import { Counter } from "../../components/counter";
 import { listTodos } from "../../server/todos";
 import { addTodo } from "../action/actions";
@@ -9,6 +10,7 @@ export default function ActionRewritePage() {
   return (
     <section>
       <h1>Action rewrite</h1>
+      <Address />
       <Counter start={0} label="Rewritten" />
       <ul data-testid="todos">
         {listTodos().map((todo, index) => (

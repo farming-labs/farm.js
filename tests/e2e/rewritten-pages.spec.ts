@@ -2,8 +2,13 @@ import { expect, test } from "@playwright/test";
 
 test.describe("Pages behind a rewrite", () => {
   test("a page runs in the browser at the URL that was asked for", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/store-rewrite");
     await expect(page.getByTestId("hydrated")).toHaveText("yes");
+    // The server rendered the page's own path. React would report HTML that does not match.
+    await expect(page.getByTestId("pathname")).toHaveText("/store-rewrite");
+    expect(errors).toEqual([]);
     await page.getByTestId("toggle-sidebar").click();
     await expect(page.getByTestId("sidebar-value")).toHaveText("true");
     expect(new URL(page.url()).pathname).toBe("/store-rewrite");
