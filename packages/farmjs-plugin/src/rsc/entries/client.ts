@@ -706,8 +706,21 @@ ${ctx.actionsEnabled ? "  farmRefetchRef.current = refetch;\n" : ""}${withPlugin
     if (!notFound) crashedHref = href;`
         : ""
     }
-    // The page's payload URL, as refetch() requests it.
-    const payloadUrl = new URL(href);
+    // The page's payload URL, as refetch() requests it${
+      ctx.development
+        ? ""
+        : `, below a segment that names what is asked for: a
+    // prerendered page is a file, which answers with the page whatever the request's headers say`
+    }.
+    const payloadUrl = new URL(href);${
+      ctx.development
+        ? ""
+        : `
+    payloadUrl.pathname = payloadUrl.pathname.replace(
+      /\\/?$/,
+      (slash) => (notFound ? '/__farm_not_found' : '/__farm_error') + slash,
+    );`
+    }
     payloadUrl.pathname += payloadUrl.pathname.endsWith('/') ? 'index.rsc' : '.rsc';
     const res = await fetch(payloadUrl, {
       headers: createFarmDeploymentRequestHeaders(farmDeploymentId, {
