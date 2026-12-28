@@ -827,6 +827,21 @@ const farmDocumentLayoutModules = new Set(
     .filter(([key]) => farmDocumentLayoutKeys.has(key))
     .map(([, module]) => module),
 );
+const farmLayoutFiles = new Map(Object.entries(layouts).map(([key, module]) => [module, key]));
+
+// The browser gets what server components rendered, not which component rendered it. Without a key,
+// React takes the next page for the one on screen wherever the two have the same shape, and its
+// client components keep their state. So a page and its layouts carry their file as a key. The same
+// page with other params updates in place. The root document is the same on every page it renders.
+function keyFarmSegment(file, content) {
+  return React.createElement(React.Fragment, { key: file }, content);
+}
+
+function keyFarmLayout(module, index, content) {
+  return index === 0 && farmDocumentLayoutModules.has(module)
+    ? content
+    : keyFarmSegment(farmLayoutFiles.get(module), content);
+}
 
 const loadings = mergeRouteModules([${routeRoots
     .map((root, index) => `{ base: ${JSON.stringify(root.base)}, modules: loadings${index} }`)
@@ -1962,7 +1977,7 @@ ${
   }
 
   // Render layouts inside out so every ancestor wraps its descendants.
-  let layoutContent = pageContent;
+  let layoutContent = keyFarmSegment(pattern, pageContent);
   for (let index = LayoutModules.length - 1; index >= 0; index--) {
     const Layout = LayoutModules[index].default;
     const layoutProps = { params: pageProps.params, children: layoutContent };
@@ -1986,6 +2001,7 @@ ${
           : ""
       }h(Layout, layoutProps);
     }
+    layoutContent = keyFarmLayout(LayoutModules[index], index, layoutContent);
   }
   
   // A root layout that renders <html> owns the document, as in Next.js: the head elements below
@@ -2223,8 +2239,9 @@ const farmBuiltInNotFoundModule = {
  * A page Farm.js renders in place of the route's, inside these layouts (root first), as the
  * payload's document and what the browser hydrates of it.
  */
-function createFarmStandInDocument(content, layoutModules, { params, head }) {
+function createFarmStandInDocument(key, content, layoutModules, { params, head }) {
   const h = React.createElement;
+  content = keyFarmSegment(key, content);
   // A root layout that renders <html> owns the document, as on a page.
   const ownsDocument = layoutModules.length > 0 && farmDocumentLayoutModules.has(layoutModules[0]);
   for (let index = layoutModules.length - 1; index >= 0; index--) {
@@ -2237,6 +2254,7 @@ function createFarmStandInDocument(content, layoutModules, { params, head }) {
       : `
         : ""
     }h(Layout, layoutProps);
+    content = keyFarmLayout(layoutModules[index], index, content);
   }
   const rootInner = ownsDocument
     ? h(React.Fragment, null, h('meta', { charSet: 'utf-8' }), content)
@@ -2303,7 +2321,7 @@ async function renderFarmErrorPage(request, { ErrorComponent, layoutModules, err
     : h(ErrorComponent, { ...fallbackProps, error: new Error(message), reset: () => {} });
   const head = renderMetadataHead({ title: 'Error' }, { pathname });
   const payload = {
-    ...createFarmStandInDocument(errorElement, layoutModules, { params, head }),
+    ...createFarmStandInDocument('error', errorElement, layoutModules, { params, head }),
     metadataHead: '<title>' + head.title + '</title>' + head.viewport + head.tags,
     metadata: { title: 'Error' },
   };
@@ -2365,6 +2383,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
     const notFoundHead = renderMetadataHead(notFoundMetadata, { pathname });
     const payload = {
       ...createFarmStandInDocument(
+        'not-found',
         React.createElement(notFoundModule.default, { pathname }),
         layoutModule ? [layoutModule] : [],
         { params: {}, head: notFoundHead },

@@ -6143,7 +6143,11 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
       return null;
     }
     pageElement = serverTree
-      ? createLayoutPageBoundary(matched.route, serverTree)
+      ? // The tree names no component, so its page is the key: another page starts with its own state.
+        createLayoutPageBoundary(
+          matched.route,
+          React.createElement(React.Fragment, { key: matched.route.pattern }, serverTree),
+        )
       : createLayoutPageBoundary(matched.route, null, pageSource ? pageSource.innerHTML : "");
   }
 
