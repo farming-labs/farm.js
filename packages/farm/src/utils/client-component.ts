@@ -892,28 +892,32 @@ const STYLESHEET_SOURCE = /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)$/;
  * The stylesheets these server modules import, directly or through the server modules they
  * import, in import order. The client entry leaves server-only pages and layouts out (in islands
  * mode, every page and layout), so it imports these instead. A `"use client"` module's
- * stylesheets come with the module. `reactServer` reads a package's `react-server` build, which
- * islands mode renders.
+ * stylesheets come with the module, unless one of `hydratingModules` imports it: the client loads
+ * those whole. `reactServer` reads a package's `react-server` build, which islands mode renders.
  */
 export function collectFarmServerStylesheets(
   modulePaths: readonly string[],
   root?: string,
-  options: { reactServer: boolean } = { reactServer: false },
+  options: { reactServer: boolean; hydratingModules?: ReadonlySet<string> } = {
+    reactServer: false,
+  },
 ): string[] {
   const stylesheets = new Set<string>();
-  const visited = new Set<string>();
-  const visit = (file: string) => {
+  const visitedByServer = new Set<string>();
+  const visitedByClient = new Set<string>();
+  const visit = (file: string, hydrates: boolean) => {
+    const visited = hydrates ? visitedByClient : visitedByServer;
     if (visited.has(file) || !SERVER_MODULE_SOURCE.test(file)) return;
     visited.add(file);
     const content = readIfExists(file);
-    if (!content || hasUseClientDirective(content)) return;
+    if (!content || (!hydrates && hasUseClientDirective(content))) return;
     for (const specifier of getImportSpecifiers(content)) {
       // `?url`, `?inline` and `?raw` imports are values, not styles on the page.
       if (specifier.includes("?")) continue;
       const imported = resolveImportedModule(file, specifier, root);
       if (!imported.path) continue;
       if (STYLESHEET_SOURCE.test(imported.path)) stylesheets.add(imported.path);
-      else if (imported.local) visit(imported.path);
+      else if (imported.local) visit(imported.path, hydrates);
       else {
         for (const stylesheet of findFarmPackageStylesheets(content, file, specifier, options)) {
           stylesheets.add(stylesheet);
@@ -923,7 +927,7 @@ export function collectFarmServerStylesheets(
   };
   for (const modulePath of modulePaths) {
     const resolved = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
-    if (resolved) visit(resolved);
+    if (resolved) visit(resolved, options.hydratingModules?.has(modulePath) === true);
   }
   return [...stylesheets];
 }
