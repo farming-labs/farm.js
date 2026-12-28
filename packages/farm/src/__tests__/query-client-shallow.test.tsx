@@ -40,6 +40,7 @@ describe("useQueryState shallow routing", () => {
     spaRouter?.destroy();
     spaRouter = undefined;
     delete (window as any).__FARM_SPA_ROUTER__;
+    delete (window as any).__FARM_RSC_ROUTER__;
     vi.restoreAllMocks();
     vi.useRealTimers();
     delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
@@ -198,6 +199,27 @@ describe("useQueryState shallow routing", () => {
     });
     expect(window.location.search).toBe("?q=b");
     expect(container.textContent).toBe("b");
+  });
+
+  it("navigates through the RSC client's router when shallow is false", async () => {
+    const navigate = vi.fn(async (href: string) => window.history.pushState(null, "", href));
+    (window as any).__FARM_RSC_ROUTER__ = { navigate };
+    let setTab!: (value: string | null) => void;
+    function App() {
+      const [tab, set] = useQueryState("tab", asString, { shallow: false, scroll: true });
+      setTab = set;
+      return createElement("p", null, tab);
+    }
+    root = createRoot(container);
+    act(() => root?.render(createElement(App)));
+
+    await act(async () => setTab("reviews"));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/?tab=reviews", {
+      replace: false,
+      scroll: true,
+    });
+    expect(window.location.search).toBe("?tab=reviews");
+    expect(container.textContent).toBe("reviews");
   });
 
   it("returns to the URL's value when a non-shallow navigation does not happen", async () => {

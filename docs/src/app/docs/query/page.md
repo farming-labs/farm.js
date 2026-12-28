@@ -67,9 +67,9 @@ Repeated keys have the same meaning during server rendering and in client hooks.
 Writes are shallow by default: only the URL and the client hooks change, and the server does not
 render again.
 
-Pass `shallow: false` when server-rendered content depends on the query. Farm.js's SPA router
-then navigates to the new URL as a link to it would (`history: "replaceState"` replaces the entry
-and `scroll: true` scrolls to the top), so the page's `searchParams` and route data follow.
+Pass `shallow: false` when server-rendered content depends on the query. Farm.js then navigates to
+the new URL as a link to it would (`history: "replaceState"` replaces the entry and `scroll: true`
+scrolls to the top), so the page's `searchParams` and route data follow.
 
 The hook shows the new value right away. If the navigation is blocked or fails, it returns to the
 value in the URL.
