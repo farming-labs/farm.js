@@ -42,7 +42,7 @@ function BarRow({ bar, max }: { bar: Bar; max: number }) {
         <span
           className={
             "absolute inset-y-0 left-0 min-w-[2px] " +
-            (bar.farm ? "bg-(--farm-accent)" : "border border-dashed border-white/32")
+            (bar.farm ? "bg-white/90" : "border border-dashed border-white/32")
           }
           style={{ width: `${(bar.value / max) * 100}%` }}
         />
@@ -117,7 +117,7 @@ function IslandsFigure() {
           className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-normal text-white/46"
         >
           <span className="flex items-center gap-1.5 text-white">
-            <span className="h-2 w-4 bg-(--farm-accent)" />
+            <span className="h-2 w-4 bg-white/90" />
             Islands
           </span>
           <span className="flex items-center gap-1.5">

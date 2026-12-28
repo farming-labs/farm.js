@@ -390,11 +390,7 @@ export function StartupFigure() {
           near?.framework === framework ||
           (pointed === null && lift > 0.5 && (framework === FARM || framework === rival));
         return (
-          <g
-            data-farm={framework === FARM || undefined}
-            data-hot={hot || undefined}
-            key={framework.id}
-          >
+          <g data-hot={hot || undefined} key={framework.id}>
             <RoundBox
               r={0.12}
               x={[x - MARK_SIZE, x + MARK_SIZE]}
@@ -433,11 +429,7 @@ export function StartupFigure() {
         // wire lands while the mark is still rising, so slow marks get read too.
         const drawn = pointed === null ? lift / 0.6 : state.hand >= fraction ? 1 : 0;
         return (
-          <g
-            data-farm={framework === FARM || undefined}
-            data-hot={hot || undefined}
-            key={framework.id}
-          >
+          <g data-hot={hot || undefined} key={framework.id}>
             <Callout
               align={side < 0 ? "end" : "start"}
               drawn={clamp(drawn)}
@@ -603,11 +595,7 @@ export function BuildFigure() {
         const hot =
           picked === i || (picked === null && (framework === FARM || framework === rival));
         return (
-          <g
-            data-farm={framework === FARM || undefined}
-            data-hot={hot || undefined}
-            key={framework.id}
-          >
+          <g data-hot={hot || undefined} key={framework.id}>
             <Column farm={framework === FARM} top={state.height[i]!} x={x} />
           </g>
         );
@@ -619,11 +607,7 @@ export function BuildFigure() {
         const hot =
           picked === i || (picked === null && (framework === FARM || framework === rival));
         return (
-          <g
-            data-farm={framework === FARM || undefined}
-            data-hot={hot || undefined}
-            key={framework.id}
-          >
+          <g data-hot={hot || undefined} key={framework.id}>
             <Callout
               drawn={done || picked !== null ? clamp(height / full / 0.92) : 0}
               label={`${framework.label}  ${time(framework)}`}
@@ -737,11 +721,7 @@ export function BootFigure() {
           const hot =
             picked === row || (picked === null && (framework === FARM || framework === rival));
           return (
-            <g
-              data-farm={framework === FARM || undefined}
-              data-hot={hot || undefined}
-              key={framework.id}
-            >
+            <g data-hot={hot || undefined} key={framework.id}>
               <RoundBox r={0.1} x={UNIT_X} y={UNIT_Y} z={[z0, z0 + UNIT_H]}>
                 <Inset
                   r={0.07}
@@ -787,11 +767,7 @@ export function BootFigure() {
         const hot =
           picked === row || (picked === null && (framework === FARM || framework === rival));
         return (
-          <g
-            data-farm={framework === FARM || undefined}
-            data-hot={hot || undefined}
-            key={framework.id}
-          >
+          <g data-hot={hot || undefined} key={framework.id}>
             <Callout
               drawn={done || picked === row ? 1 : 0}
               label={`${framework.label}  ${time(framework)}`}
@@ -1046,7 +1022,7 @@ export function WeightFigure() {
                 [ax + 14, PRINT_LABEL_BOTTOM],
               ];
         return (
-          <g data-farm={framework === FARM || undefined} data-hot={hot || undefined} key={lane}>
+          <g data-hot={hot || undefined} key={lane}>
             <Paper kb={kb} lane={LANES[lane]!} />
             <Printer done={done} head={head} lane={LANES[lane]!} />
             {kb > 0.01 && (

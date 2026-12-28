@@ -632,17 +632,6 @@
   color: #ededed;
   font-weight: 400;
 }
-/* fumadocs-ui measures the contents marker's distance along the line from the top of the list, but
-   the line starts below the first link's 5px top padding. Past the first heading it re-syncs, so
-   only the first heading on its own (the starting position) is off: pull the marker back there. */
-#farm-docs-root
-  #nd-toc
-  div:has(> a:first-of-type[data-active="true"]):not(
-    :has(> a[data-active="true"] ~ a[data-active="true"])
-  )
-  .bg-fd-primary {
-  offset-distance: calc(var(--offset-distance, 0px) - 5px);
-}
 
 /* ---------- docs sidebar (desktop and phone drawer): mono section labels over light page links ----------
    Only navigation items are targeted (links carry data-active, sections and folders aria-expanded),

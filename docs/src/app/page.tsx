@@ -649,8 +649,7 @@ function ButtonLink({
         "farm-action-link font-mono",
         size === "default" && "h-11 gap-2 px-5 text-[11px]",
         size === "compact" && "h-9 gap-1.5 px-4 text-[10px]",
-        variant === "primary" &&
-          "border-(--farm-accent) bg-(--farm-accent) text-black hover:bg-(--farm-accent)/88",
+        variant === "primary" && "border-white bg-white text-black hover:bg-white/88",
         variant === "secondary" &&
           "border-white/18 bg-black text-white hover:border-white/42 hover:bg-white/[0.06]",
       )}
@@ -1823,7 +1822,7 @@ function FinalCta() {
 
 export default function HomePage(_props: PageProps) {
   return (
-    <div className="farm-home farm-landing min-h-screen overflow-x-hidden bg-black font-sans text-white selection:bg-white selection:text-black">
+    <div className="farm-home min-h-screen overflow-x-hidden bg-black font-sans text-white selection:bg-white selection:text-black">
       <AnnouncementBar />
       <div className="farm-page-grid">
         <div aria-hidden className="farm-page-rail" />
