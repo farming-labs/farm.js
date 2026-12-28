@@ -76,6 +76,18 @@ export default function ErrorPage({ error, reset }) {
     </main>
   );
 }`,
+  "src/app/crash/button.tsx": `"use client";
+import { useState } from "react";
+export function CrashButton() {
+  const [failed, setFailed] = useState(false);
+  if (failed) throw new Error("crashed in the browser");
+  return <button data-crash onClick={() => setFailed(true)}>crash</button>;
+}`,
+  "src/app/crash/page.tsx": `"use client";
+import { CrashButton } from "./button";
+export default function CrashPage() {
+  return <main>crash page <CrashButton /></main>;
+}`,
   "src/app/not-found.tsx": `import { Counter } from "./counter";
 export default function NotFound() {
   return <main>not found page<Counter name="page" /></main>;
@@ -154,6 +166,46 @@ describe("error and not-found pages in farm dev", () => {
         await expectLive(page, "page");
         await expectLive(page, "layout");
         expect(errors).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    }, 120_000);
+
+    it(`shows for a page that fails in the browser, until an edit, in ${name}`, async () => {
+      const executablePath = await resolveChromium();
+      if (!executablePath) return;
+      const origin = await startApp(config);
+      const root = [...temporaryRoots].at(-1)!;
+      const browser = await chromium.launch({ executablePath });
+      try {
+        const page = await browser.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.goto(`${origin}/crash`);
+        const main = page.locator("#root main");
+        // The error overlay covers a failed page, so its buttons take no pointer. A click before the
+        // page hydrates does nothing.
+        const crash = async () => {
+          const button = page.locator("[data-crash]");
+          if (await button.count()) await button.dispatchEvent("click");
+          return main.textContent();
+        };
+        const failed = "Error: crashed in the browser0Try again";
+        await expect.poll(crash, { timeout: 20_000 }).toBe(failed);
+        expect(await page.locator('[data-counter="layout"]').count()).toBe(1);
+        // Error monitoring sees it, as an error nothing caught.
+        expect(errors).toEqual(["crashed in the browser"]);
+
+        await page.locator("[data-reset]").dispatchEvent("click");
+        await expect.poll(() => main.textContent()).toBe("crash page crash");
+
+        await expect.poll(crash).toBe(failed);
+        const button = path.join(root, "src/app/crash/button.tsx");
+        await fs.writeFile(
+          button,
+          files["src/app/crash/button.tsx"]!.replace(">crash<", ">fixed<"),
+        );
+        await expect.poll(() => main.textContent(), { timeout: 20_000 }).toBe("crash page fixed");
       } finally {
         await browser.close();
       }

@@ -1239,6 +1239,8 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
         "users/[id]/error.tsx",
         "error.tsx",
       ]);
+      // Neither file is client code, so the browser has no error page to show.
+      expect(routeManager.getClientErrorPages("/users/42/profile", null)).toEqual([]);
     });
   });
 

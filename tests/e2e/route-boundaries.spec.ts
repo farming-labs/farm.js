@@ -82,4 +82,31 @@ test.describe("Route-level boundaries", () => {
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("heading", { name: "Recovered" })).toBeVisible();
   });
+
+  test("a page that fails after it has loaded shows its error page", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/boundaries/recover/click");
+    // The layout above the error page keeps its state.
+    const layoutCount = page.getByTestId("recover-layout-count");
+    await expect(async () => {
+      if ((await layoutCount.innerText()) === "0") await layoutCount.click();
+      await expect(layoutCount).toHaveText("1", { timeout: 250 });
+    }).toPass();
+    // farm dev covers a failed page with its error overlay, so the buttons take no pointer.
+    const press = (name: string) =>
+      page.getByRole("button", { name, exact: true }).dispatchEvent("click");
+
+    await press("Fail");
+    await expect(page.getByRole("heading", { name: "The page failed" })).toBeVisible();
+    await expect(layoutCount).toHaveText("1");
+    // Error monitoring sees it, as an error nothing caught.
+    expect(errors).toEqual(["Failed in the browser"]);
+
+    await press("Try again");
+    await expect(page.getByRole("heading", { name: "Not failed yet" })).toBeVisible();
+    await press("Fail");
+    await expect(page.getByRole("heading", { name: "The page failed" })).toBeVisible();
+    await expect(layoutCount).toHaveText("1");
+  });
 });

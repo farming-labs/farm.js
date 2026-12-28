@@ -192,16 +192,20 @@ test("an error in a layout renders the error.tsx above it", async ({ page }) => 
 for (const [name, path] of [
   ["a server component that throws after the shell has streamed", "/next/broken/late"],
   ["a client component that throws", "/next/broken/click"],
+  ["a client page that throws", "/next/broken/client-page"],
 ]) {
   test(`${name} shows error.tsx in place of the page`, async ({ page }) => {
-    test.skip(mode === "islands", "islands mode keeps the page around what failed");
+    test.skip(
+      mode === "islands" && !path.endsWith("/client-page"),
+      "islands mode keeps the page around what failed",
+    );
     const documents: string[] = [];
     page.on("request", (request) => {
       if (request.isNavigationRequest()) documents.push(request.url());
     });
     const errors = collectErrors(page);
     expect((await page.goto(path))?.status()).toBe(200);
-    if (path.endsWith("/click")) {
+    if (!path.endsWith("/late")) {
       await hydrated(page);
       await page.getByRole("button", { name: "Fail" }).click();
     }

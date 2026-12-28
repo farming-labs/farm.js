@@ -84,6 +84,39 @@ describe("client runtime error overlay", () => {
     overlay.destroy();
   });
 
+  it("names the line that threw for an error a boundary reported", async () => {
+    const request = vi.fn(async () => new Response("source\n".repeat(100)));
+    const show = async (error: unknown, line: number) => {
+      const overlay = createFarmRuntimeErrorOverlay({ window, fetch: request });
+      overlay.show(error, {
+        phase: "window",
+        location: createLocation(),
+        // reportError() gives its own line when something has read the stack before.
+        sourceEvent: new ErrorEvent("error", {
+          filename: `${window.location.origin}/src/boundary.ts`,
+          lineno: line,
+          colno: 7,
+        }),
+      });
+      await flushAsyncWork();
+      const path = getOverlay().shadow.querySelector(".farm-default-error__source-path");
+      overlay.destroy();
+      return path?.textContent;
+    };
+    const error = new Error("render failed");
+    error.stack = [
+      error.toString(),
+      `    at Page (${window.location.origin}/src/page.tsx:4:9)`,
+      `    at mount (${window.location.origin}/src/boundary.ts:12:3)`,
+    ].join("\n");
+
+    expect(await show(error, 80)).toBe("/src/page.tsx:4:9");
+    // The event names a line of the stack: where the error was thrown.
+    expect(await show(error, 12)).toBe("/src/boundary.ts:12:7");
+    // A thrown string has no stack.
+    expect(await show("render failed", 80)).toBe("/src/boundary.ts:80:7");
+  });
+
   it("maps transformed module positions back to clean original source", async () => {
     const originalSource = [
       "export function render() {",

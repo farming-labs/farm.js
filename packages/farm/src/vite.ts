@@ -5608,6 +5608,11 @@ export function farmPlugin(
                   canonicalPath: (routeProps as any).__farmCanonicalPath,
                   modulePath: toUrlPath(route.modulePath),
                   loadingModulePath: loadingBoundary ? toUrlPath(loadingBoundary.modulePath) : null,
+                  errorPages: routeManager.getClientErrorPages(
+                    targetRequestUrl.pathname,
+                    route,
+                    farmConfig.root,
+                  ),
                   isClientComponent: routeSlots.length > 0 ? false : isClientComponent,
                   pageShouldHydrate: shouldHydrate,
                   layoutShouldHydrate: shouldHydrateLayout,
@@ -7964,7 +7969,9 @@ function rerenderFarmTreeLayouts() {
   const route = farmLastRouteState;
   const root = appRoot || reactRoot;
   if (!route || !root) return;
-  root.render(route.wrap(wrapWithLoadedLayouts(route.page, route.layouts, route.params)));
+  root.render(
+    route.wrap(wrapWithLoadedLayouts(route.page, route.layouts, route.params, route.errorPages)),
+  );
 }`
     : "async function buildFarmTreeLayouts() { return true; }\nfunction getFarmTreeLayoutComponent() { return null; }\nlet farmLastRouteState = null;\nfunction rerenderFarmTreeLayouts() {}"
 }`
@@ -7982,7 +7989,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
 import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
-import { reviveDeferredData } from '@farm.js/core/deferred'
+${isReactRenderer(renderer) ? "import { createFarmErrorPageWrapper } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
   createFarmDeploymentRequestHeaders,
@@ -8528,6 +8535,7 @@ const layoutComponentCache = new Map();
 
 // Track if we've taken over rendering from SSR
 let hasClientTakenOver = false;
+let farmFailedPages = 0;
 const routeSlotRoots = new Map();
 const routeSlotDefinitions = new Map();
 let activeRouteInterception = null;
@@ -8801,13 +8809,52 @@ async function loadLayoutComponents(layouts = [], params = {}, source) {
 }
 
 ${FARM_LAYOUT_ELEMENT_CLIENT_SOURCE}
-function wrapWithLoadedLayouts(element, loadedLayouts, params) {
+function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages) {
   let wrapped = element;
+  const wrapWithErrorPages = createFarmPageErrorPages(errorPages, params, true);
   for (let index = loadedLayouts.length - 1; index >= 0; index--) {
     const layout = loadedLayouts[index];
+    wrapped = wrapWithErrorPages(wrapped, layout.pattern);
     wrapped = createFarmLayoutElement(layout.Component, layout.pattern, wrapped, params);
   }
-  return wrapped;
+  return wrapWithErrorPages(wrapped);
+}
+
+${
+  isReactRenderer(renderer)
+    ? `// What puts the page's error pages around it, for a page that fails in the browser
+// (client/error-page-boundary.ts). Below a layout the browser renders, an error page takes the
+// page's boundary element too.
+function createFarmPageErrorPages(errorPages, params, inLayouts) {
+  return createFarmErrorPageWrapper(React, {
+    errorPages: (errorPages || []).map((page) => ({
+      pattern: page.pattern,
+      load: () =>
+        import(/* @vite-ignore */ farmModuleUrl(page.modulePath)).then((module) => module.default),
+    })),
+    path: window.location.pathname,
+    params: params || {},
+    wrap: (page) => {
+      const failed = React.createElement(FarmFailedPage, null, page);
+      return inLayouts ? createLayoutPageBoundary(true, 'load', failed) : failed;
+    },
+  });
+}
+
+// Around an error page that stands in for a page: an update loads the page again.
+function FarmFailedPage({ children }) {
+  React.useEffect(() => {
+    farmFailedPages++;
+    return () => {
+      farmFailedPages--;
+    };
+  }, []);
+  return children;
+}`
+    : `// A page that fails in the browser keeps its DOM under this renderer.
+function createFarmPageErrorPages() {
+  return (element) => element;
+}`
 }
 
 function getCurrentSearchParams() {
@@ -8866,13 +8913,14 @@ async function buildRouteComponentProps(pageModule, params, searchParams, path, 
   };
 }
 
-async function buildWrappedHydrationElement(PageComponent, pageProps, layouts = []) {
+async function buildWrappedHydrationElement(PageComponent, pageProps, layouts = [], errorPages) {
   const loadedLayouts = (await loadLayoutComponents(layouts, pageProps?.params || {})) || [];
   const pageElement = await buildClientHydrationElement(PageComponent, pageProps);
   const wrappedTree = wrapWithLoadedLayouts(
     pageElement,
     loadedLayouts,
     pageProps?.params || {},
+    errorPages,
   );
   return wrapFarmClientRouteGraph(wrappedTree);
 }
@@ -8938,6 +8986,7 @@ async function tryHydrateImportedPage(
   }
 
   const islandStrategy = hydrationOptions.islandStrategy || route.islandStrategy || 'load';
+  const errorPages = hydrationOptions.errorPages || window.__FARM_ERROR_PAGES__;
   let pageElement = null;
   // Import layouts before the page, root first, so Vite injects their CSS in the same
   // layout-then-page order as the server's stylesheet links and the production bundle.
@@ -9023,22 +9072,24 @@ async function tryHydrateImportedPage(
     if (pageShouldHydrate) {
       pageElement = createLayoutPageBoundary(true, islandStrategy, pageElement);
     }
-    const wrappedTree = wrapWithLoadedLayouts(pageElement, loadedLayouts, params);
+    const wrappedTree = wrapWithLoadedLayouts(pageElement, loadedLayouts, params, errorPages);
     wrappedElement = wrapFarmClientRouteGraph(wrappedTree);
     routeState = {
       element: wrappedElement,
       layouts: loadedLayouts,
       page: pageElement,
       params,
+      errorPages,
       wrap: wrapFarmClientRouteGraph,
     };
   } else if (useHydrate && container?.id === '__farm_page__') {
-    wrappedElement = wrapFarmClientRouteGraph(${isReactRenderer(renderer) ? "restorePagePosition(React, container, pageElement)" : "pageElement"});
+    wrappedElement = wrapFarmClientRouteGraph(${isReactRenderer(renderer) ? "createFarmPageErrorPages(errorPages, params, false)(restorePagePosition(React, container, pageElement))" : "pageElement"});
   } else {
     wrappedElement = await buildWrappedHydrationElement(
       currentPageComponent,
       currentPageProps,
       layouts,
+      errorPages,
     );
   }
   if (signal?.aborted || !container?.isConnected) return false;
@@ -9510,6 +9561,7 @@ async function renderPage(pageData, info) {
     shouldHydrate: pageData.shouldHydrate === true,
     islandStrategy: renderPlan?.islandStrategy || pageData.islandStrategy || 'load',
     loadingModulePath: pageData.loadingModulePath,
+    errorPages: pageData.errorPages || [],
   };
   const params = pageData.props?.params || {};
   // Page data carries middleware data as JSON, the way a full load embeds it.
@@ -9597,6 +9649,7 @@ async function renderPage(pageData, info) {
           navigationPage: nextPage,
           layoutSource: fragment,
           loadingModulePath: route.loadingModulePath,
+          errorPages: route.errorPages,
         },
       );
       ${rendererIslands ? "await hydrateFarmLayoutPageIslands(container);" : ""}
@@ -9662,6 +9715,7 @@ async function renderPage(pageData, info) {
                 layoutShouldHydrate,
                 islandStrategy: route.islandStrategy,
                 loadingModulePath: route.loadingModulePath,
+                errorPages: route.errorPages,
               },
             );
           },
@@ -9690,6 +9744,7 @@ async function renderPage(pageData, info) {
     activeLayoutKeys = layoutKeys;
     activeLayoutShouldHydrate = layoutShouldHydrate;
     window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
+    window.__FARM_ERROR_PAGES__ = route.errorPages;
     ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}
     return true;
   };
@@ -10004,7 +10059,8 @@ if (import.meta.hot) {
 
   // An error no boundary catches takes the page's root down: React empties its container, and other
   // renderers and islands fail to hydrate. An update has nothing to render into then, so the page
-  // loads again.
+  // loads again. So does one whose error page shows: React does not try a failed page again after
+  // the first edit.
   let hasUncaughtError = false;
   window.addEventListener('error', () => {
     hasUncaughtError = true;
@@ -10013,6 +10069,7 @@ if (import.meta.hot) {
     const containers = document.querySelectorAll('#root, [data-farm-island="page"]');
     if (
       hasHydrationFailed ||
+      farmFailedPages > 0 ||
       (hasUncaughtError && Array.from(containers).some((container) => !container.firstElementChild))
     ) {
       window.location.reload();
