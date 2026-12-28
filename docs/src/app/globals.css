@@ -7,6 +7,7 @@
  * current theme runtime owns browser navigation and hydration behavior. */
 @import "@farming-labs/theme-production/pixel-border/css";
 @import "./docs-overrides.css";
+@import "./accent.css";
 @import "tailwindcss/theme.css";
 @import "tailwindcss/preflight.css" layer(preflight);
 @import "./tailwind-v3-preflight.css" layer(preflight);
@@ -46,8 +47,6 @@ samp {
   --farm-line: rgb(255 255 255 / 0.12);
   --farm-line-soft: rgb(255 255 255 / 0.055);
   --farm-rule: rgb(255 255 255 / 0.09);
-  /* The one accent: Farm.js itself and the main action. Text on it stays black. */
-  --farm-accent: #5fd68a;
   /* Keep theme utilities on the compiled layout font instead of ui-monospace. */
   --font-graft-mono: "Graft Mono", ui-monospace, monospace !important;
 }
@@ -1127,71 +1126,6 @@ svg.lucide:not([stroke]) {
   }
 }
 
-/* The landing page's accent (.farm-landing on its root). The cursor, the code
-   panels and the install command are shared with other pages, which stay
-   black and white. */
-.farm-landing .farm-sw-select {
-  border-color: var(--farm-accent);
-  background: color-mix(in srgb, var(--farm-accent) 8%, transparent);
-}
-
-.farm-landing .farm-sw-corner {
-  border-color: var(--farm-accent);
-}
-
-.farm-landing .farm-sw-wire {
-  stroke: var(--farm-accent);
-}
-
-.farm-landing .farm-sw-end,
-.farm-landing .farm-sw-cursor path {
-  fill: var(--farm-accent);
-}
-
-.farm-landing .farm-sw-ripple {
-  border-color: var(--farm-accent);
-}
-
-.farm-landing .farm-hero-tag:is([data-sw-state="target"], [data-sw-state="linked"]) {
-  border-color: var(--farm-accent);
-}
-
-.farm-landing .farm-hero-tag:is([data-sw-state="hover"], [data-sw-state="press"]) {
-  border-color: var(--farm-accent);
-  background: color-mix(in srgb, var(--farm-accent) 14%, transparent);
-}
-
-.farm-landing .farm-hero-tag[data-sw-state="on"] {
-  border-color: var(--farm-accent);
-  background: var(--farm-accent);
-}
-
-.farm-landing .farm-hero-tag[data-sw-state="on"]:hover {
-  border-color: color-mix(in srgb, var(--farm-accent) 84%, transparent);
-  background: color-mix(in srgb, var(--farm-accent) 84%, transparent);
-}
-
-.farm-landing .farm-install-tab[aria-selected="true"] {
-  background: var(--farm-accent);
-}
-
-.farm-landing .farm-code-tab[aria-selected="true"] {
-  box-shadow: inset 0 -1px 0 var(--farm-accent);
-}
-
-.farm-landing .farm-highlighted-code .sh__line--highlighted {
-  box-shadow: inset 2px 0 0 var(--farm-accent);
-}
-
-.farm-landing .farm-route-wire path,
-.farm-landing .farm-route-wire rect {
-  stroke: var(--farm-accent);
-}
-
-.farm-landing .farm-route-wire circle {
-  fill: var(--farm-accent);
-}
-
 /* The benchmark figures (benchmark-figures.tsx), in hairline: thin outlines
    on faces the colour of the panel, so solids hide what is behind them, a dim
    crease inside, and one bright edge for whatever matters right now. */
@@ -1266,30 +1200,6 @@ svg.lucide:not([stroke]) {
 
 .benchmark-hairline [data-hot] .iso-callout text {
   fill: rgb(255 255 255 / 0.92);
-}
-
-/* Farm.js's own shapes and callouts (data-farm) take the accent; the rival it
-   is compared with stays white. */
-.benchmark-hairline [data-farm] :is(polygon, path, ellipse) {
-  stroke: var(--farm-accent);
-}
-
-.benchmark-hairline [data-farm] :is(.iso-detail-line, .hl-crease, .hl-tick, .hl-sign) {
-  stroke: color-mix(in srgb, var(--farm-accent) 40%, transparent);
-}
-
-.benchmark-hairline [data-farm] .hl-led-on {
-  fill: var(--farm-accent);
-  stroke: none;
-}
-
-.benchmark-hairline [data-farm] .iso-callout path,
-.benchmark-hairline [data-farm] .iso-callout rect {
-  stroke: var(--farm-accent);
-}
-
-.benchmark-hairline [data-farm] .iso-callout :is(circle, text) {
-  fill: var(--farm-accent);
 }
 
 .benchmark-hairline .iso-callout :is(rect, text) {

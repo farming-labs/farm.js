@@ -15,7 +15,7 @@ Values come from the site source in [`docs/`](https://github.com/farming-labs/fa
 
 - **Structure first.** 1px hairlines, rails, grids, and separators carry the layout. Cards are for repeated items or framed tools, never nested.
 - **Proof over decoration.** Show the install command, the code, the terminal, real benchmark numbers, or a figure that explains a mechanism. No orbs, bokeh, or one-note gradients.
-- **Black, white, and greys, plus one green.** The site is dark-only. Contrast comes from opacity. The one accent, `--farm-accent`, marks Farm.js itself and the main action on the landing page; otherwise colour appears only for status.
+- **Black, white, and greys, plus one green.** The site is dark-only. Contrast comes from opacity. The one accent, `--farm-accent`, marks Farm.js itself and the main action on the landing page and in the docs; otherwise colour appears only for status.
 - **Mono as utility.** Graft Mono carries commands, routes, labels, indexes, and tags. Graft carries reading text.
 - **Motion with a job.** Feedback, state, continuity, or explanation. Every loop pauses off screen and has a still pose for reduced motion.
 - **Agent-ready.** Copyable commands, a markdown mirror of every page, `llms.txt`, and real states (loading, empty, error) are part of the design, not extras.
@@ -26,7 +26,7 @@ The site is dark-only: the docs theme toggle is off with `default: "dark"` (`doc
 
 ### Site tokens
 
-From `docs/src/app/globals.css`:
+From `docs/src/app/globals.css` (`--farm-accent` lives in `docs/src/app/accent.css`):
 
 | Token              | Value                      | Use                      |
 | ------------------ | -------------------------- | ------------------------ |
@@ -71,8 +71,9 @@ Opacity is the colour system: Tailwind's opacity scale is extended in `docs/tail
 - The selected install tab, the selected code tab, and the edge of a highlighted code line.
 - Farm.js's own shapes, lines, bars, and callouts in benchmark figures and charts. Competitors stay white or grey, even when they are lit for comparison.
 - The hero cursor animation and the landing page's diagram wires.
+- In the docs: the edge of a highlighted code line, the current page in the sidebar, the current heading in the contents, and the edge of the selected search result.
 
-Use the token, never the hex. Text on a green fill is black, and focus rings stay white. Grid lines, dividers, rails, and competitors stay grey. Inner creases and ticks on a Farm.js shape use the accent at about 40%, and the hero selection fill about 8%. Apart from the header's Docs button, the accent is scoped to the landing page with `.farm-landing` on its root; the agents, blog, and design pages stay black and white.
+Use the token, never the hex. Text on a green fill is black, and focus rings stay white. Grid lines, dividers, rails, and competitors stay grey. Inner creases and ticks on a Farm.js shape use the accent at about 40%, and the hero selection fill about 8%. Every accent rule lives in `docs/src/app/accent.css`, except the buttons, which use Tailwind classes such as `bg-(--farm-accent)`. On the landing page the rules are scoped with `.farm-landing` on its root, and in the docs with `#farm-docs-root`. The agents, blog, and design pages stay black and white apart from the header's Docs button.
 
 ### Status colours
 
@@ -135,7 +136,7 @@ Labels are uppercase Graft Mono with modest tracking:
 
 ### Elevation
 
-Almost none. Shadows appear only on floating surfaces: mock windows inside feature cells, the docs menu (`0 12px 32px rgb(0 0 0 / 0.6)`), and the search dialog (`0 24px 64px rgb(0 0 0 / 0.65)`). Highlighted code lines and notes get a bright left edge, `box-shadow: inset 2px 0 0 #ededed`, instead of a fill.
+Almost none. Shadows appear only on floating surfaces: mock windows inside feature cells, the docs menu (`0 12px 32px rgb(0 0 0 / 0.6)`), and the search dialog (`0 24px 64px rgb(0 0 0 / 0.65)`). Highlighted code lines and notes get a bright left edge, `box-shadow: inset 2px 0 0`, instead of a fill: the accent on code lines on the landing page and in the docs, `#ededed` on notes and elsewhere.
 
 ## Components
 

@@ -430,16 +430,6 @@
   fill: rgb(255 255 255 / 0.14);
   opacity: 0;
 }
-/* The landing page's figures take its accent; the blog and agents pages stay white. */
-.farm-landing .bf-wire {
-  stroke: var(--farm-accent);
-}
-.farm-landing :is(.bf-end:not(.bf-flash), .bf-pulse) {
-  fill: var(--farm-accent);
-}
-.farm-landing .bf-glow {
-  fill: color-mix(in srgb, var(--farm-accent) 14%, transparent);
-}
 
 /* controls */
 /* The verbatim source stays readable by screen readers; `.blog-prose pre` would otherwise outrank `.sr-only`. */
