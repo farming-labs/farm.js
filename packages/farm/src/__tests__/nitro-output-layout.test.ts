@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { loadOptions } from "nitro/builder";
 import path from "node:path";
-import { resolveCloudflareProcessEnvFlags } from "../deployment";
+import { resolveCloudflareNodeModuleFlags, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { resolveFarmNitroOutputConfig } from "../nitro/universal-build";
 
 describe("Farm Nitro output layout", () => {
@@ -90,5 +90,57 @@ describe("Cloudflare process.env flag", () => {
     expect(
       resolveCloudflareProcessEnvFlags({ compatibility_date: date, compatibility_flags: flags }),
     ).toBeUndefined();
+  });
+});
+
+describe("Cloudflare flags for packages written for Node.js", () => {
+  const resolve = (date: string, flags: string[]) =>
+    resolveCloudflareNodeModuleFlags({ compatibility_date: date, compatibility_flags: flags });
+
+  it("turn on what Workers do by default only after the compatibility date", () => {
+    const flags = resolve("2024-12-01", ["nodejs_compat"]);
+    expect(flags?.[0]).toBe("nodejs_compat");
+    expect(flags).toEqual(
+      expect.arrayContaining([
+        "enable_nodejs_fs_module",
+        "enable_nodejs_http_modules",
+        "enable_nodejs_process_v2",
+        "enable_nodejs_tty_module",
+        "require_returns_default_export",
+      ]),
+    );
+    expect(resolve("2025-12-04", ["nodejs_compat"])).toEqual([
+      "nodejs_compat",
+      "require_returns_default_export",
+      "enable_nodejs_dgram_module",
+      "enable_nodejs_inspector_module",
+      "enable_nodejs_child_process_module",
+      "enable_nodejs_perf_hooks_module",
+      "enable_nodejs_readline_module",
+      "enable_nodejs_repl_module",
+      "enable_nodejs_tty_module",
+      "enable_nodejs_v8_module",
+      "enable_nodejs_worker_threads_module",
+    ]);
+  });
+
+  it("leave what the app already turned on or off", () => {
+    const own = [
+      "nodejs_compat",
+      "disable_nodejs_fs_module",
+      "enable_nodejs_os_module",
+      "require_returns_namespace",
+    ];
+    const flags = resolve("2024-12-01", own);
+    expect(flags?.slice(0, own.length)).toEqual(own);
+    expect(flags?.slice(own.length)).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/nodejs_(fs|os)_module|require_returns/)]),
+    );
+    expect(new Set(flags).size).toBe(flags?.length);
+  });
+
+  it("change nothing for a date that has them all, or without Node.js compatibility", () => {
+    expect(resolve("2026-03-17", ["nodejs_compat"])).toBeUndefined();
+    expect(resolve("2024-12-01", [])).toBeUndefined();
   });
 });

@@ -1644,6 +1644,8 @@ describe("custom not-found rendering", () => {
       matchMetadataRoute: () => null,
       matchMetadataImage: () => null,
       matchRoute: () => ({ route: null, params: {}, layouts: [], slots: [] }),
+      generateClientManifest: () => ({ routes: [], layouts: [], slots: [] }),
+      getStatusPagePlan: () => undefined,
       async loadRouteModule(modulePath: string) {
         expect(modulePath).toBe(notFoundPath);
         return {
@@ -1693,6 +1695,8 @@ describe("custom not-found rendering", () => {
       matchMetadataRoute: () => null,
       matchMetadataImage: () => null,
       matchRoute: () => ({ route: null, params: {}, layouts: [], slots: [] }),
+      generateClientManifest: () => ({ routes: [], layouts: [], slots: [] }),
+      getStatusPagePlan: () => undefined,
       async loadRouteModule(modulePath: string) {
         expect(modulePath).toBe(notFoundPath);
         return {
@@ -1878,14 +1882,12 @@ function createRenderer(
           }
         : null;
     },
-    getMatchingError() {
+    getMatchingErrors() {
       return modules[errorModulePath]
-        ? {
-            pattern: "/dashboard",
-            modulePath: errorModulePath,
-          }
-        : null;
+        ? [{ pattern: "/dashboard", modulePath: errorModulePath }]
+        : [];
     },
+    getClientErrorPages: () => [],
     getMatchingMetadataImage(_pathname: string, kind: string) {
       if (!options.opengraphImage || kind !== "opengraph") {
         return null;
@@ -1922,6 +1924,7 @@ function createRenderer(
       if (!mod) throw new Error(`Unknown layout ${modulePath}`);
       return mod;
     },
+    getStatusPagePlan: () => undefined,
     generateClientManifest() {
       options.onGenerateClientManifest?.();
       const layouts = [

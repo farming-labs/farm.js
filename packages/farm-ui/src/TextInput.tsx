@@ -1,4 +1,4 @@
-import { boxStyle, type BoxStyleProps } from "./styles";
+import { boxStyle, type BoxStyleProps } from "./styles.js";
 
 export type TextInputType = "text" | "search" | "email" | "password" | "number" | "tel" | "url";
 

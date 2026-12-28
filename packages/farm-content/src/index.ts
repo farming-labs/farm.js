@@ -9,7 +9,8 @@ import { invalidateFileModules, type ContentModuleGraph } from "./module-graph.j
 import { registerContentWriteRuntime, setContentAfterWrite } from "./runtime.js";
 import type { ContentCollections, ContentOptions, ContentPlugin } from "./types.js";
 
-const CONTENT_SERVER_ID = "@farm.js/content/server";
+const CONTENT_PACKAGE = "@farm.js/content";
+const CONTENT_SERVER_ID = `${CONTENT_PACKAGE}/server`;
 
 export { asset, collection, files };
 export { remote } from "./config.js";
@@ -124,6 +125,12 @@ export function content<const TCollections extends ContentCollections>(
     return {
       name: "farm:content-runtime",
       enforce: "pre" as const,
+      // In development, Vite leaves an installed package's imports to Node without asking plugins to
+      // resolve them, so server code would load the package's placeholder instead of the generated
+      // module.
+      configEnvironment(name: string) {
+        return name === "client" ? undefined : { resolve: { noExternal: [CONTENT_PACKAGE] } };
+      },
       resolveId(id: string, importer: string | undefined, resolveOptions?: { ssr?: boolean }) {
         if (id !== CONTENT_SERVER_ID) return undefined;
         const environmentName = (this as { environment?: { name?: string } }).environment?.name;

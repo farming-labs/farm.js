@@ -18,6 +18,7 @@ import githubIconUrl from "simple-icons/icons/github.svg?url";
 import xIconUrl from "simple-icons/icons/x.svg?url";
 import farmingLabsLogoUrl from "../assets/farming-labs-logo-dark.svg?url";
 import { ANNOUNCED_POST_HREF } from "../lib/announcement";
+import { HolidayMark } from "./holiday";
 import { formatCount, NO_READING, useScrambledText, useSiteStats } from "./site-stats";
 
 // Matches .farm-nav-link, so the stars read as one more nav cell.
@@ -211,11 +212,12 @@ function FarmingLabsBrand() {
   );
 }
 
-function BrandLockup() {
+function BrandLockup({ holiday = false }: { holiday?: boolean }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
       <FarmingLabsBrand />
       <Wordmark className="text-[11px]" />
+      {holiday ? <HolidayMark /> : null}
     </div>
   );
 }
@@ -240,7 +242,7 @@ export function SiteHeader({ activePage }: { activePage?: "blog" | "agents" }) {
     <header className="farm-full-rule sticky top-0 z-50 bg-black/94 backdrop-blur-xl">
       <div className="flex h-11 w-full items-stretch">
         <div className="flex shrink-0 items-center px-4 sm:px-7">
-          <BrandLockup />
+          <BrandLockup holiday />
         </div>
 
         <nav

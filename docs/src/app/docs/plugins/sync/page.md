@@ -235,16 +235,23 @@ server's row filter.
 With an `updatedAt` cursor, a load after the first asks only for rows changed
 since the last one. A delta cannot describe a row that no longer exists, so the
 server also sends the key of every row the caller can still see, read with the
-same row filter as the list. The browser drops any row it holds whose key is
-missing. That covers rows deleted by another client, rows deleted straight in
-the database, and rows that left the caller's scope, for example a task moved
-to another organization.
+same row filter as the list.
 
-Rows written in the browser are safe from this: an insert the server has not
-confirmed yet is never dropped, and neither is a row confirmed while the load
-was in flight. The key list costs one extra key-only query per incremental
-load. Without an `updatedAt` field every load is a full snapshot, which already
-replaces the rows on the device.
+The browser drops any row it holds whose key is missing. That covers rows:
+
+- deleted by another client
+- deleted straight in the database
+- that left the caller's scope, for example a task moved to another
+  organization
+
+Rows written in the browser are safe from this:
+
+- An insert the server has not confirmed yet is never dropped.
+- A row confirmed while the load was in flight is never dropped either.
+
+The key list costs one extra key-only query per incremental load. Without an
+`updatedAt` field every load is a full snapshot, which already replaces the
+rows on the device.
 
 ## Write
 
@@ -424,12 +431,14 @@ setSyncPersistence(myIndexedDbStore);
 clearSyncedRows(); // whenever the session changes
 ```
 
-Call `clearSyncedRows()` whenever the session changes without a page reload
-(across a reload, the fingerprint covers it):
-sign-out, signing in as someone else, or switching organization. It clears
-what is on disk and in memory, including the incremental cursor, and drops any
-load or write still in flight for the previous session. Each model then
-reloads in full on its next use, scoped to whoever is signed in at that point.
+Call `clearSyncedRows()` whenever the session changes without a page reload:
+sign-out, signing in as someone else, or switching organization. Across a
+reload, the fingerprint covers it.
+
+It clears what is on disk and in memory, including the incremental cursor, and
+drops any load or write still in flight for the previous session. Each model
+then reloads in full on its next use, scoped to whoever is signed in at that
+point.
 
 ## Server-ruled transitions
 

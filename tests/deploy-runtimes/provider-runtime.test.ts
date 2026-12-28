@@ -425,7 +425,14 @@ async function createCloudflareEnvFixture(
   );
   await fs.writeFile(
     path.join(root, "src", "lib", "module-env.ts"),
-    `export const moduleScopeSecret = process.env.FARM_RUNTIME_SECRET ?? null;\n`,
+    // Packages import these without using them in a worker (Better Auth's telemetry does), and a
+    // module the worker does not have stops it from starting.
+    `import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import { Client } from "legacy-client";
+export const nodeModules = [typeof fs.existsSync, typeof http.request, typeof os.platform, new Client().name];
+export const moduleScopeSecret = process.env.FARM_RUNTIME_SECRET ?? null;\n`,
   );
   await fs.writeFile(
     path.join(root, "src", "app", "api", "runtime-env", "route.ts"),
@@ -433,7 +440,7 @@ async function createCloudflareEnvFixture(
 import { authorizeCronRequest } from "@farm.js/core/cron";
 import { getEnv } from "@farm.js/core/env";
 import { getStorage } from "@farm.js/core/storage";
-import { moduleScopeSecret } from "../../../lib/module-env";
+import { moduleScopeSecret, nodeModules } from "../../../lib/module-env";
 
 export async function GET(request: Request) {
   let storage: unknown;
@@ -447,17 +454,53 @@ export async function GET(request: Request) {
     getEnv: getEnv("FARM_RUNTIME_SECRET") ?? null,
     processEnv: process.env.FARM_RUNTIME_SECRET ?? null,
     moduleScope: moduleScopeSecret,
+    nodeModules,
     cronAuthorized: await authorizeCronRequest(request),
     storage,
   });
 }
 `.trim(),
   );
-  // The built server reads `storage` from farm.config.ts.
+  // A client as ws writes its own: a class that extends the one `require("events")` returns.
+  const clientRoot = path.join(root, "node_modules", "legacy-client");
+  await fs.mkdir(clientRoot);
+  await fs.writeFile(
+    path.join(clientRoot, "package.json"),
+    `{"name":"legacy-client","version":"1.0.0"}`,
+  );
+  await fs.writeFile(
+    path.join(clientRoot, "index.js"),
+    `const EventEmitter = require("events");
+const tty = require("tty");
+exports.Client = class Client extends EventEmitter {
+  constructor() {
+    super();
+    this.on("name", (name) => (this.name = name));
+    this.emit("name", "client " + tty.isatty(1));
+  }
+};
+`,
+  );
+  // An installed plugin package imports the core, as @farm.js/devtools does.
+  const pluginRoot = path.join(root, "node_modules", "@farm.js", "test-plugin");
+  await fs.mkdir(pluginRoot, { recursive: true });
+  await fs.writeFile(
+    path.join(pluginRoot, "package.json"),
+    JSON.stringify({ name: "@farm.js/test-plugin", type: "module", exports: "./index.js" }),
+  );
+  await fs.writeFile(
+    path.join(pluginRoot, "index.js"),
+    `import { definePlugin } from "@farm.js/core/plugin";
+export const testPlugin = () => definePlugin({ name: "test:plugin" });
+`,
+  );
+  // The built server reads `storage` from farm.config.ts, and loads the plugin with it.
   await fs.writeFile(
     path.join(root, "farm.config.ts"),
     `
+import { testPlugin } from "@farm.js/test-plugin";
 export default {
+  plugins: [testPlugin()],
   env: { server: { FARM_RUNTIME_SECRET: (value: string | undefined) => value } },
   storage: { mounts: { cache: { driver: "cloudflare-kv-binding", binding: "FARM_CACHE" } } },
 };
@@ -1013,6 +1056,7 @@ describe("first-class provider runtime output", () => {
           getEnv: "runtime-value",
           processEnv: "runtime-value",
           moduleScope: "runtime-value",
+          nodeModules: ["function", "function", "function", "client false"],
           cronAuthorized: true,
           storage: "stored",
         });

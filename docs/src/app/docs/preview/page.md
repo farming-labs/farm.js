@@ -254,6 +254,7 @@ farm preview --project storefront --name checkout-review
 farm preview --expires 2h
 farm preview --login
 farm preview --dry-run
+farm preview --mcp
 ```
 
 When no target is passed, Farm.js tries to detect a running app from the current project config
@@ -283,22 +284,63 @@ farm logout
 All three read the app's `.env` files the way `farm preview` does, and accept `--gateway` and
 `--root`.
 
+## From a coding agent
+
+`farm preview --mcp` serves Instant Preview to a coding agent as an MCP server, so you can ask the
+agent for a preview URL. Add it once, in the app's directory:
+
+```bash
+claude mcp add farm -- npx farm preview --mcp
+```
+
+For Cursor, Codex, and other clients, run the same command as a stdio server:
+
+```json
+{
+  "mcpServers": {
+    "farm": { "command": "npx", "args": ["farm", "preview", "--mcp"] }
+  }
+}
+```
+
+It has three tools:
+
+| Tool            | What it does                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `start_preview` | Opens a preview for the running app and returns its URL. Takes `port`, `url`, `name`, `expires`. |
+| `list_previews` | The previews this session has open.                                                              |
+| `stop_preview`  | Closes one preview by its URL, or all of them.                                                   |
+
+The server runs on your machine because the tunnel has to reach `localhost`. Nothing is built or
+deployed. A preview stays open until `stop_preview`, its expiry, or the end of the agent's session.
+Asking again for the same app returns the URL that's already open.
+
+The first time, with no saved key and no `FARMJS_API_KEY`, `start_preview` opens the Farm.js
+Infrastructure sign-in page in your browser and returns its URL and code to the agent. Approve
+it, then ask again: the next call waits for the approval and returns the preview URL. Approving
+saves the same API key `farm login` would, so later previews don't ask, and `farm logout`
+removes it. In CI, set `FARMJS_API_KEY` instead.
+
+`--root`, `--host`, `--gateway`, `--trust-gateway`, `--provider`, and `--project` apply to every
+preview the server opens. stdout carries only MCP messages; the preview's own log goes to stderr.
+
 ## Options
 
-| Option                  | Purpose                                                                             |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `--port <port>`         | Expose a specific local port.                                                       |
-| `--host <host>`         | Expose a specific local host. Defaults to `localhost`.                              |
-| `--url <url>`           | Expose a full local URL.                                                            |
-| `--name <name>`         | Request a readable preview URL name.                                                |
-| `--project <slug>`      | Group managed previews under an account-owned dashboard project.                    |
-| `--expires <duration>`  | Keep the URL live for a duration such as `30m`, `2h`, or `1d`.                      |
-| `--login`               | Sign in again instead of reusing the saved Farm.js Preview account.                 |
-| `--dry-run`             | Validate target detection and print the preview plan without opening a session.     |
-| `--no-probe`            | Skip the local reachability check when `--port` is provided.                        |
-| `--gateway <url>`       | Advanced: use a different Farm.js Preview gateway.                                  |
-| `--trust-gateway`       | Advanced: send your Farm.js Infrastructure API key to a `--gateway` you run.        |
-| `--provider <provider>` | Advanced: use `farm` for the hosted gateway or `local` for a custom local provider. |
+| Option                  | Purpose                                                                                            |
+| ----------------------- | -------------------------------------------------------------------------------------------------- |
+| `--port <port>`         | Expose a specific local port.                                                                      |
+| `--host <host>`         | Expose a specific local host. Defaults to `localhost`.                                             |
+| `--url <url>`           | Expose a full local URL.                                                                           |
+| `--name <name>`         | Request a readable preview URL name.                                                               |
+| `--project <slug>`      | Group managed previews under an account-owned dashboard project.                                   |
+| `--expires <duration>`  | Keep the URL live for a duration such as `30m`, `2h`, or `1d`.                                     |
+| `--login`               | Sign in again instead of reusing the saved Farm.js Preview account.                                |
+| `--dry-run`             | Validate target detection and print the preview plan without opening a session.                    |
+| `--no-probe`            | Skip the local reachability check when `--port` is provided.                                       |
+| `--mcp`                 | Serve Instant Preview to a coding agent over MCP. See [From a coding agent](#from-a-coding-agent). |
+| `--gateway <url>`       | Advanced: use a different Farm.js Preview gateway.                                                 |
+| `--trust-gateway`       | Advanced: send your Farm.js Infrastructure API key to a `--gateway` you run.                       |
+| `--provider <provider>` | Advanced: use `farm` for the hosted gateway or `local` for a custom local provider.                |
 
 ## Readable URLs
 

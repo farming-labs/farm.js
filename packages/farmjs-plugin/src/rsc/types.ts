@@ -1,9 +1,11 @@
 import type { FarmMarkdownResolvedConfig } from "@farm.js/core/markdown";
 import type {
+  FarmAgentJsonLd,
   ResolvedFarmAgentCrawlers,
   ResolvedFarmAgentSitemap,
   ResolvedFarmLlmsTxtConfig,
 } from "@farm.js/core/internal/production-runtime";
+import type { ResolvedFarmThemeConfig } from "@farm.js/core/theme";
 import type { FarmI18nCatalogs, ResolvedFarmI18nConfig } from "@farm.js/core/i18n";
 import type { createConfigRedirectMatcher } from "@farm.js/core/internal/production-runtime";
 import type { createConfigHeadersMatcher } from "@farm.js/core/internal/production-runtime";
@@ -135,6 +137,9 @@ export interface EntryContext {
   /** Resolved same-origin mount for canonical /api routes. */
   apiBasePath?: string;
 
+  /** The app's favicon in its public folder, for pages whose metadata names no icon. */
+  publicFavicon?: string;
+
   /** Route files subdirectory within srcDir */
   routesDir?: string;
 
@@ -199,6 +204,9 @@ export interface EntryContext {
    */
   i18nCatalogs?: FarmI18nCatalogs;
 
+  /** Core's resolved `theme` config: light, dark and system modes. Off when it is not enabled. */
+  theme?: ResolvedFarmThemeConfig;
+
   /**
    * The config `redirects()`, `rewrites()` and `headers()`, resolved once as core resolves them.
    * Set only when one of them has an entry, and applied by the production server; the dev server
@@ -243,6 +251,9 @@ export interface EntryContext {
 
   /** Resolved `agent.crawlers`: the generated `/robots.txt`, set only when it is on. */
   crawlers?: ResolvedFarmAgentCrawlers;
+
+  /** `agent.jsonLd`: the site-level JSON-LD in each page's head. */
+  jsonLd?: boolean | FarmAgentJsonLd;
 
   /**
    * Serve `sitemap.ts`, `robots.ts`, `manifest.ts`, `llms.ts` and `llms-full.ts` route files, as

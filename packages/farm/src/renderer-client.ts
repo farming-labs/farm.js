@@ -12,6 +12,7 @@ import {
 } from "./client/router-runtime";
 import type { FarmNavigationState, FarmNavigateOptions } from "./client/spa-router";
 import { notifyHistoryChange, subscribeHistoryChange } from "./client/history-sync";
+import { readFarmRenderedUrl } from "./client/rendered-url";
 import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
 import { attachRevalidationListeners } from "./client-revalidation";
@@ -23,7 +24,13 @@ import {
   isFarmServerQueryBrowserRuntime,
   type ServerQueryFetchOptions,
 } from "./server-query-runtime";
-import { getTheme, setTheme, subscribeTheme, toggleTheme } from "./theme/runtime";
+import {
+  getThemeHydrationSnapshot,
+  getTheme,
+  setTheme,
+  subscribeTheme,
+  toggleTheme,
+} from "./theme/runtime";
 import type { FarmThemePreference, FarmThemeSnapshot } from "./theme/types";
 import { createFarmLocaleCookie } from "./i18n/resolver";
 import { localizeFarmHref, stripFarmLocaleFromPathname } from "./i18n/routing";
@@ -71,6 +78,12 @@ import {
 export interface FarmClientStore<TSnapshot> {
   /** Returns the current snapshot. It must return the same value until the state changes. */
   getSnapshot(): TSnapshot;
+  /**
+   * Returns what the server rendered, when that can differ from `getSnapshot()` in the browser. A
+   * binding renders it while it hydrates the server's HTML. Once hydrated, it subscribes and moves
+   * on to `getSnapshot()`, as React's `useSyncExternalStore` does.
+   */
+  getServerSnapshot?(): TSnapshot;
   /** Calls `listener` after the snapshot changes. Returns a function that unsubscribes. */
   subscribe(listener: () => void): () => void;
 }
@@ -132,8 +145,24 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
     return snapshot;
   };
 
+  let serverSnapshot: FarmRendererRouterSnapshot | undefined;
+
   return {
     getSnapshot: () => snapshot,
+    // The server rendered a rewritten page at its own URL, and it never sees page state.
+    getServerSnapshot: () =>
+      (serverSnapshot ??=
+        typeof window === "undefined"
+          ? snapshot
+          : {
+              ...readRendererRouterSnapshot(
+                basePath,
+                matcher,
+                IDLE_NAVIGATION_STATE,
+                readFarmRenderedUrl(),
+              ),
+              pageState: null,
+            }),
     subscribe(listener) {
       if (typeof window === "undefined") return () => {};
       const notify = () => {
@@ -404,17 +433,17 @@ export function createRendererQuery<TInput, TData>(
   // Vue, Solid, and Svelte run setup (and subscribe) during server rendering.
   // Like React's server snapshot, a server render never reads or fills the
   // process-wide browser cache: it renders idle and the browser fetches.
+  const serverSnapshot: FarmRendererQuerySnapshot<TData> = {
+    data: undefined,
+    error: null,
+    status: "idle",
+    pending: false,
+    fetching: false,
+    stale: true,
+  };
   if (!isFarmServerQueryBrowserRuntime()) {
-    const snapshot: FarmRendererQuerySnapshot<TData> = {
-      data: undefined,
-      error: null,
-      status: "idle",
-      pending: false,
-      fetching: false,
-      stale: true,
-    };
     return {
-      getSnapshot: () => snapshot,
+      getSnapshot: () => serverSnapshot,
       subscribe: () => () => {},
       refetch: () => fetchServerQuery(query, input),
       dispose() {},
@@ -469,6 +498,7 @@ export function createRendererQuery<TInput, TData>(
         stale: cache.isStale(key),
       };
     },
+    getServerSnapshot: () => serverSnapshot,
     subscribe(listener) {
       listeners.add(listener);
       ensureStarted();
@@ -492,7 +522,9 @@ export interface FarmRendererTheme extends FarmClientStore<FarmThemeSnapshot> {
 
 export function createRendererTheme(): FarmRendererTheme {
   return {
-    getSnapshot: getTheme,
+    // On the server this is the request's theme, which the page's `<html>` has too.
+    getSnapshot: typeof window === "undefined" ? getThemeHydrationSnapshot : getTheme,
+    getServerSnapshot: getThemeHydrationSnapshot,
     subscribe: subscribeTheme,
     setTheme,
     toggleTheme,
@@ -527,8 +559,9 @@ function readRendererRouterSnapshot(
   basePath: string,
   matcher: FarmRouter | null,
   navigation: FarmNavigationState,
+  renderedUrl?: string | null,
 ): FarmRendererRouterSnapshot {
-  const url = readRendererCurrentUrl();
+  const url = readRendererCurrentUrl(renderedUrl);
   if (!url) {
     return {
       pathname: "/",
@@ -561,8 +594,10 @@ function readRendererRouterSnapshot(
  * React's `useRouter()`, so a component renders the same path there as in the browser instead of
  * the site root, which hydration would then disagree with.
  */
-function readRendererCurrentUrl(): URL | undefined {
-  if (typeof window !== "undefined") return new URL(window.location.href);
+function readRendererCurrentUrl(renderedUrl?: string | null): URL | undefined {
+  if (typeof window !== "undefined") {
+    return new URL(renderedUrl ?? window.location.href, window.location.href);
+  }
   return _peekCurrentRequestUrl();
 }
 

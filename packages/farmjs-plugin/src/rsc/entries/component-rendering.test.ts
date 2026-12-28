@@ -29,6 +29,9 @@ function render(kind: "Page" | "Layout", Component: unknown) {
     "h",
     "pageProps",
     "initialPageContent",
+    "pattern",
+    "keyFarmSegment",
+    "keyFarmLayout",
     `${isPage ? "" : "const pageContent = initialPageContent;"}${entry.slice(start, end)}; return ${isPage ? "pageContent" : "layoutContent"};`,
   )(
     Component,
@@ -37,6 +40,10 @@ function render(kind: "Page" | "Layout", Component: unknown) {
     React.createElement,
     { params: { id: "1" } },
     "child",
+    "/page.tsx",
+    // Keys are layout-composition.test.ts's.
+    (_file: string, content: unknown) => content,
+    (_module: unknown, _index: number, content: unknown) => content,
   );
 }
 

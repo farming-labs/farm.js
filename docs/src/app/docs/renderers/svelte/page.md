@@ -132,16 +132,23 @@ Use the Svelte-native bindings for router, theme, and i18n stores:
 module, which needs `experimental.serverActions`; see
 [callable actions](/docs/renderers#native-client-bindings).
 
-The returned values implement Svelte's readable-store contract. `createReadable(store)` wraps
-your own state, a store from `createStore` in `@farm.js/core/renderer-client`, the same way; see
-[Shared client state](/docs/renderers#shared-client-state). `Link` from `@farm.js/svelte/link`
-navigates and prefetches like the React one; see [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
-`<form use:action.enhance>` submits a form through an action; see
-[action forms](/docs/renderers#action-forms). Fetchers and integration providers remain
-React-oriented today. `withDocs()` from `@farming-labs/farmjs` builds docs pages with Svelte;
-see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer). Markdown and MDX pages and [programmatic UI routes](/docs/routing#programmatic-routes) render with
-Svelte, and an `opengraph-image.svelte` component draws a
-[generated metadata image](/docs/routing#generated-metadata-images).
+The returned values implement Svelte's readable-store contract. These also work with Svelte:
+
+- **Your own state.** `createReadable(store)` wraps your own state, a store from `createStore` in
+  `@farm.js/core/renderer-client`, in the same readable-store contract; see
+  [Shared client state](/docs/renderers#shared-client-state).
+- **Links.** `Link` from `@farm.js/svelte/link` navigates and prefetches like the React one; see
+  [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
+- **Action forms.** `<form use:action.enhance>` submits a form through an action; see
+  [action forms](/docs/renderers#action-forms).
+- **Docs pages.** `withDocs()` from `@farming-labs/farmjs` builds docs pages with Svelte; see
+  [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer).
+- **Content and programmatic routes.** Markdown and MDX pages and
+  [programmatic UI routes](/docs/routing#programmatic-routes) render with Svelte.
+- **Metadata images.** An `opengraph-image.svelte` component draws a
+  [generated metadata image](/docs/routing#generated-metadata-images).
+
+Fetchers and integration providers remain React-oriented today.
 
 The Better Auth starter includes native Svelte routes, runes, and forms:
 

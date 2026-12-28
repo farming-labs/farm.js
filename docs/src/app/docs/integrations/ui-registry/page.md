@@ -12,6 +12,8 @@ Opt into shadcn-style UI scaffolds for built-in integrations when you want worki
 
 Farm.js's CLI can install integration wiring only, or include UI with --ui. The UI registry is opt-in so teams that already have a design system can keep their app clean.
 
+The screens are React components. In a Solid, Svelte, or Vue app `--ui` stops with an error before it writes any file; run the command without it to add the integration. For Preact, see [React compatibility](/docs/renderers/preact#react-compatibility).
+
 **Terminal**
 
 ```bash

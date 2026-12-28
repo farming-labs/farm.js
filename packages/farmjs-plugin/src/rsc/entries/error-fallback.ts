@@ -10,3 +10,9 @@ export default function ServerErrorFallback({ Fallback, message, fallbackProps }
 }
 `;
 }
+
+/**
+ * In the head of the default error page, which has no router. A client navigation that crashed
+ * reloads into it, and Back from there only fires popstate: load the page it returns to.
+ */
+export const ERROR_PAGE_BACK_SCRIPT = `<script>addEventListener("popstate",function(){location.reload()})</script>`;

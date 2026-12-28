@@ -4,7 +4,11 @@ import {
   resolveFarmServerComponentsMode,
 } from "../server-components-mode";
 import { getFarmServerTreeLayoutPatterns } from "./layout-selector";
-import { getLoadedFarmDevModuleServer, loadFarmDevModule } from "../dev-module";
+import {
+  compileFarmDevModule,
+  getLoadedFarmDevModuleServer,
+  loadFarmDevModule,
+} from "../dev-module";
 import type {
   FarmConfig,
   ParsedRoute,
@@ -26,7 +30,11 @@ import {
   toRootRelativeUrlPath,
   toViteModuleId,
 } from "../utils";
-import { collectSSGPages, resolveRouteRenderingConfigFromFile } from "../ssg";
+import {
+  collectSSGPages,
+  resolveRouteRenderingConfigFromFile,
+  type PrerenderRuleSelection,
+} from "../ssg";
 import type {
   ProgrammaticPageRoute,
   ProgrammaticLayoutRoute,
@@ -91,7 +99,8 @@ import type { MetadataImageKind } from "../metadata";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRendererServerModule } from "../renderer";
 import { createFarmRouteRenderPlan, type FarmRouteRenderPlan } from "../navigation/render-plan";
-import { getFarmSourceRoots, type FarmSourceRoot } from "../layers";
+import { getFarmAppDirectories, getFarmSourceRoots, type FarmSourceRoot } from "../layers";
+import { resolveFarmNotFoundComponentPath } from "../not-found";
 import {
   inspectStaticMetadataImage,
   isStaticMetadataImageFile,
@@ -134,9 +143,10 @@ import {
   createRouteDirectoryPattern,
   formatRouteSegment,
   getRouteDirectoryDepth,
-  getRouteGroupScope,
-  isInRouteGroupScope,
+  getRouteFolderScope,
+  isInRouteFolderScope,
   routeBoundaryCoversDirectory,
+  type RouteFolderScope,
 } from "./route-groups";
 import {
   getFarmRendererComponentExtensions,
@@ -199,10 +209,10 @@ interface RouteEntry {
   sourceRoot: string;
 }
 
-/** A layout in nesting order, with the group directory that confines it, if any. */
+/** A layout in nesting order, with the folders that confine it, if any. */
 interface OrderedLayoutEntry {
   entry: RouteEntry;
-  groupScope: string | null;
+  scope: RouteFolderScope | null;
 }
 
 function getRouteEntryDirectory(entry: RouteEntry): string {
@@ -341,6 +351,9 @@ function realPathOutsideNodeModules(target: string): string | null {
   }
 }
 
+/** How many pages past the one that runs Vite compiles at once. */
+const COMPILE_AHEAD = 8;
+
 /**
  * Manages route discovery and matching for the Farm.js application
  */
@@ -382,6 +395,8 @@ export class RouteManager {
     projectRoot: string;
     manifest: FarmClientRouteManifest;
     isolatedClientBoundaryModules: ReadonlySet<string>;
+    /** The plans of the error and not-found files, which hydrate as pages do. */
+    statusPlans: ReadonlyMap<string, ClientModuleHydrationPlan>;
     islandsErrors: string[];
   };
   private reportedIslandsErrors = new Set<string>();
@@ -598,7 +613,7 @@ export class RouteManager {
         (left, right) =>
           getRouteDirectoryDepth(left.pattern) - getRouteDirectoryDepth(right.pattern),
       )
-      .map((entry) => ({ entry, groupScope: getRouteGroupScope(entry.pattern) }));
+      .map((entry) => ({ entry, scope: getRouteFolderScope(entry.pattern) }));
     for (const slot of this.routeSlots.values()) {
       if (!this.routeSlotOwnerSegments.has(slot.ownerPattern)) {
         this.routeSlotOwnerSegments.set(
@@ -782,32 +797,56 @@ export class RouteManager {
     options?: { kind?: "page" | "layout"; needStaticPaths?: boolean },
   ): Promise<{ module: RouteModule; source?: string }> {
     const kind = options?.kind ?? "page";
-    if (
-      this.staticRouteConfigExtraction &&
-      !this.programmaticPages.has(modulePath) &&
-      !this.programmaticLayouts.has(modulePath)
-    ) {
-      const source = await this.readRouteSourceForConfig(modulePath);
-      if (source !== undefined) {
-        let extracted = this.staticRouteConfigCache.get(modulePath);
-        if (!extracted) {
-          extracted = extractStaticRouteModuleConfig(modulePath, source);
-          this.staticRouteConfigCache.set(modulePath, extracted);
-        }
-        if (
-          extracted.status === "resolved" &&
-          !(options?.needStaticPaths && extracted.hasStaticPathsExport)
-        ) {
-          return { module: extracted.config as RouteModule, source };
-        }
-      }
-    }
+    const literal = await this.readLiteralRouteConfig(modulePath, options?.needStaticPaths);
+    if (literal) return literal;
 
     const loaded =
       kind === "layout"
         ? ((await this.loadLayoutModule(modulePath)) as unknown as RouteModule)
         : await this.loadRouteModule(modulePath);
     return { module: loaded };
+  }
+
+  /** The config a route file writes as literals, or `undefined` when its module has to run. */
+  private async readLiteralRouteConfig(
+    modulePath: string,
+    needStaticPaths?: boolean,
+  ): Promise<{ module: RouteModule; source?: string } | undefined> {
+    if (
+      !this.staticRouteConfigExtraction ||
+      this.programmaticPages.has(modulePath) ||
+      this.programmaticLayouts.has(modulePath)
+    ) {
+      return undefined;
+    }
+    const source = await this.readRouteSourceForConfig(modulePath);
+    if (source === undefined) return undefined;
+
+    let extracted = this.staticRouteConfigCache.get(modulePath);
+    if (!extracted) {
+      extracted = extractStaticRouteModuleConfig(modulePath, source);
+      this.staticRouteConfigCache.set(modulePath, extracted);
+    }
+    if (extracted.status !== "resolved" || (needStaticPaths && extracted.hasStaticPathsExport)) {
+      return undefined;
+    }
+    return { module: extracted.config as RouteModule, source };
+  }
+
+  /** Compiles a page that `loadRouteConfigModule` loads soon, unless its config is all literals. */
+  private async compileRouteConfigModule(
+    modulePath: string,
+    needStaticPaths: boolean,
+  ): Promise<void> {
+    if (
+      !this.viteServer ||
+      this.programmaticPages.has(modulePath) ||
+      isFarmMarkdownPageFile(modulePath) ||
+      (await this.readLiteralRouteConfig(modulePath, needStaticPaths))
+    ) {
+      return;
+    }
+    await compileFarmDevModule(this.viteServer, modulePath);
   }
 
   /** Resolve route rules, inherited layouts, and the page export in precedence order. */
@@ -930,7 +969,7 @@ export class RouteManager {
    * matched only if a boundary inside a route group needs it.
    */
   getMatchingLoading(pathname: string, route?: RouteEntry | null): RouteEntry | null {
-    return this.findNearestBoundary(this.toRoutePathname(pathname), this.loadings, route);
+    return this.findBoundaries(this.toRoutePathname(pathname), this.loadings, route)[0] ?? null;
   }
 
   /**
@@ -938,7 +977,12 @@ export class RouteManager {
    * does for `getMatchingLoading`.
    */
   getMatchingError(pathname: string, route?: RouteEntry | null): RouteEntry | null {
-    return this.findNearestBoundary(this.toRoutePathname(pathname), this.errors, route);
+    return this.getMatchingErrors(pathname, route)[0] ?? null;
+  }
+
+  /** Every matching error boundary, nearest first: one above renders when a nearer one fails. */
+  getMatchingErrors(pathname: string, route?: RouteEntry | null): RouteEntry[] {
+    return this.findBoundaries(this.toRoutePathname(pathname), this.errors, route);
   }
 
   matchMetadataImage(pathname: string): {
@@ -1460,7 +1504,7 @@ export class RouteManager {
       }
     }
     const {
-      result: { layoutEntries, routeEntries },
+      result: { layoutEntries, routeEntries, statusPlans },
       written: writtenClientReferences,
     } = trackFarmWrittenClientReferences(() => {
       const layoutPlanOptions = islandsMode
@@ -1510,29 +1554,34 @@ export class RouteManager {
         };
       };
       const pagePlanOptions = { ...planOptions, serverOwners: islandsMode };
+      const planPage = (modulePath: string) =>
+        this.planRouteModule(
+          `page:${modulePath}`,
+          edited,
+          () =>
+            getClientModuleHydrationPlan(
+              modulePath,
+              normalizedProjectRoot,
+              isolatedMode,
+              pagePlanOptions,
+            ),
+          getClientModuleHydrationPlanKey(
+            modulePath,
+            normalizedProjectRoot,
+            isolatedMode,
+            pagePlanOptions,
+          ),
+        );
       const plannedRoutes = Array.from(this.routes.values()).map((entry) => ({
         entry,
         metadata: isFarmMarkdownPageFile(entry.modulePath)
           ? markdownPagePlan()
-          : this.planRouteModule(
-              `page:${entry.modulePath}`,
-              edited,
-              () =>
-                getClientModuleHydrationPlan(
-                  entry.modulePath,
-                  normalizedProjectRoot,
-                  isolatedMode,
-                  pagePlanOptions,
-                ),
-              getClientModuleHydrationPlanKey(
-                entry.modulePath,
-                normalizedProjectRoot,
-                isolatedMode,
-                pagePlanOptions,
-              ),
-            ),
+          : planPage(entry.modulePath),
       }));
-      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes };
+      const statusPlans = new Map(
+        this.listStatusPageFiles().map((modulePath) => [modulePath, planPage(modulePath)]),
+      );
+      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes, statusPlans };
     });
     // Every Markdown page shares the components module, so one warning covers them all.
     const markdownFallback = routeEntries.find(
@@ -1695,7 +1744,13 @@ export class RouteManager {
         }))
       : [];
     const isolatedClientBoundaryModules = new Set<string>();
-    for (const { metadata } of [...layoutEntries, ...routeEntries, ...slotPlans]) {
+    const statusEntries = [...statusPlans.values()].map((metadata) => ({ metadata }));
+    for (const { metadata } of [
+      ...layoutEntries,
+      ...routeEntries,
+      ...slotPlans,
+      ...statusEntries,
+    ]) {
       // A server-tree layout's client components load from its tree, as islands do.
       if (!metadata.hasIsolatedClientBoundaries && !metadata.serverTreeLayout) continue;
       for (const boundary of metadata.isolatedBoundaries) {
@@ -1731,6 +1786,7 @@ export class RouteManager {
       projectRoot: normalizedProjectRoot,
       manifest,
       isolatedClientBoundaryModules,
+      statusPlans,
       islandsErrors,
     };
     return manifest;
@@ -1780,6 +1836,42 @@ export class RouteManager {
     const normalizedProjectRoot = path.resolve(projectRoot);
     this.generateClientManifest(normalizedProjectRoot);
     return this.clientManifestCache?.isolatedClientBoundaryModules ?? new Set();
+  }
+
+  /** The app's error and not-found files. */
+  private listStatusPageFiles(): string[] {
+    const notFoundPath = resolveFarmNotFoundComponentPath(
+      this.config,
+      getFarmAppDirectories(this.config),
+      this.getRendererNotFoundPath(),
+    );
+    return [
+      ...Array.from(this.errors.values(), (entry) => entry.modulePath),
+      ...(notFoundPath ? [notFoundPath] : []),
+    ];
+  }
+
+  /** @internal What the browser runs of an error or not-found file. */
+  getStatusPagePlan(
+    modulePath: string,
+    projectRoot: string = this.config.root,
+  ): ClientModuleHydrationPlan | undefined {
+    this.generateClientManifest(path.resolve(projectRoot));
+    return this.clientManifestCache?.statusPlans.get(modulePath);
+  }
+
+  /** @internal The error pages the browser can show when the page at `pathname` fails there. */
+  getClientErrorPages(
+    pathname: string,
+    route: RouteEntry | null,
+    projectRoot: string = this.config.root,
+  ): Array<{ pattern: string; modulePath: string }> {
+    return this.getMatchingErrors(pathname, route)
+      .filter((entry) => this.getStatusPagePlan(entry.modulePath, projectRoot)?.shouldHydrate)
+      .map((entry) => ({
+        pattern: entry.pattern,
+        modulePath: toViteModuleId(entry.modulePath, projectRoot),
+      }));
   }
 
   /**
@@ -2272,8 +2364,8 @@ export class RouteManager {
   }
 
   /**
-   * Find all layouts that should wrap a given path. A layout inside a route group
-   * wraps only the pages in that group, so it needs the selected page.
+   * Find all layouts that should wrap a given path. A layout inside a route group or a
+   * dynamic folder wraps only the pages in it, so it needs the selected page.
    */
   private findMatchingLayouts(
     pathnameParts: readonly string[],
@@ -2281,12 +2373,9 @@ export class RouteManager {
   ): RouteEntry[] {
     const matchingLayouts: RouteEntry[] = [];
 
-    for (const { entry, groupScope } of this.orderedLayouts) {
+    for (const { entry, scope } of this.orderedLayouts) {
       if (!matchRoutePrefixParts(pathnameParts, entry.route.segments)) continue;
-      if (
-        groupScope !== null &&
-        !isInRouteGroupScope(route && getRouteEntryDirectory(route), groupScope)
-      ) {
+      if (scope !== null && !isInRouteFolderScope(route && getRouteEntryDirectory(route), scope)) {
         continue;
       }
       matchingLayouts.push(entry);
@@ -2424,37 +2513,31 @@ export class RouteManager {
     return matchRoutePrefixParts(pathnameParts, patternSegments);
   }
 
-  private findNearestBoundary(
+  private findBoundaries(
     pathname: string,
     boundaries: Map<string, RouteEntry>,
     route?: RouteEntry | null,
-  ): RouteEntry | null {
+  ): RouteEntry[] {
     const normalizedPath = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
-    let bestMatch: RouteEntry | null = null;
+    const matches: RouteEntry[] = [];
     let page = route;
 
     for (const boundaryEntry of boundaries.values()) {
       if (!matchRoutePrefix(normalizedPath, boundaryEntry.route.segments)) continue;
-      const groupScope = getRouteGroupScope(boundaryEntry.pattern);
-      if (groupScope !== null) {
+      const scope = getRouteFolderScope(boundaryEntry.pattern);
+      if (scope !== null) {
         if (page === undefined) page = this.matchPageRoute(splitRoutePath(normalizedPath));
-        if (!isInRouteGroupScope(page && getRouteEntryDirectory(page), groupScope)) continue;
+        if (!isInRouteFolderScope(page && getRouteEntryDirectory(page), scope)) continue;
       }
-
-      // The deepest URL wins; a group boundary beats its parent at the same URL.
-      const depth = boundaryEntry.route.segments.length;
-      const bestDepth = bestMatch?.route.segments.length ?? -1;
-      if (
-        !bestMatch ||
-        depth > bestDepth ||
-        (depth === bestDepth &&
-          getRouteDirectoryDepth(boundaryEntry.pattern) > getRouteDirectoryDepth(bestMatch.pattern))
-      ) {
-        bestMatch = boundaryEntry;
-      }
+      matches.push(boundaryEntry);
     }
 
-    return bestMatch;
+    // The deepest URL wins; a group boundary beats its parent at the same URL.
+    return matches.sort(
+      (a, b) =>
+        b.route.segments.length - a.route.segments.length ||
+        getRouteDirectoryDepth(b.pattern) - getRouteDirectoryDepth(a.pattern),
+    );
   }
 
   /**
@@ -2500,8 +2583,8 @@ export class RouteManager {
    */
   async collectSSGPages(
     options: {
-      /** experimental.staticPages: also list pages the build may prerender. */
-      staticCandidates?: boolean;
+      /** Also list pages the build may prerender: all of them, or those a route rule names. */
+      staticCandidates?: boolean | PrerenderRuleSelection;
     } = {},
   ): Promise<SSGCollectionResult> {
     const routes = Array.from(this.routes.values()).map((entry) => ({
@@ -2513,20 +2596,30 @@ export class RouteManager {
 
     const i18n = this.getI18nConfig();
     const docsAdapterRoutes = this.getDocsAdapterRoutes();
+    let loaded = 0;
+    let next = 1;
     const result = await collectSSGPages(
       routes,
-      async (filePath, route) =>
-        (
-          await this.loadRouteConfigModule(filePath, {
-            needStaticPaths: route.isDynamic,
-          })
-        ).module,
+      async (filePath, route) => {
+        loaded++;
+        const { module } = await this.loadRouteConfigModule(filePath, {
+          needStaticPaths: route.isDynamic,
+        });
+        // Pages run one at a time, in order, while Vite compiles the ones that follow.
+        while (next < routes.length && next < loaded + COMPILE_AHEAD) {
+          const ahead = routes[next++]!;
+          void this.compileRouteConfigModule(ahead.filePath, ahead.isDynamic).catch(() => {});
+        }
+        return module;
+      },
       {
         suggestStaticRendering: shouldSuggestStaticRenderingForI18n(i18n),
         ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
         // A localized URL's render depends on the locale the request resolves, so i18n apps keep
         // every page that asks for nothing on the server.
-        ...(options.staticCandidates && !i18n ? { staticCandidates: true } : {}),
+        ...(options.staticCandidates && !i18n
+          ? { staticCandidates: options.staticCandidates }
+          : {}),
         ...(this.staticRouteConfigExtraction
           ? { readSource: (filePath) => this.readRouteSourceForConfig(filePath) }
           : {}),

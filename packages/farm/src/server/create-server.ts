@@ -7,9 +7,10 @@ import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/confi
 import type { FarmConfig } from "../types";
 import { readForProgrammaticRouteCache, type ProgrammaticRouteCache } from "../routes.server";
 import {
+  farmClientRootPlugin,
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
-  farmNavigationPlugin,
+  farmRendererNeutralEntriesPlugin,
   farmPlugin,
   farmServerOnlyEntriesPlugin,
 } from "../vite";
@@ -27,10 +28,12 @@ import { setEnv, type EnvParser } from "../env";
 import { DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT } from "../server-http";
 import { PluginManager } from "../plugin";
 import { createFarmDevLifecyclePlugin, createViteDevServer } from "./dev-lifecycle";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
 import { farmDevServerStylesheetsPlugin, getFarmAppGlobalStylesheetFile } from "./dev-styles";
+import { getFarmClientEntryDependencies } from "./client-entry-dependencies";
 import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
@@ -57,6 +60,7 @@ import type { FarmInstrumentationLifecycle, FarmInstrumentationModule } from "..
 import { isReactRenderer, loadFarmRendererVitePlugins, resolveFarmRenderer } from "../renderer";
 import { createFarmReactRefreshPlugins } from "../react-refresh";
 import { createFarmDevLoopbackPlugin } from "./dev-loopback";
+import { watchPathsOutsideRoot } from "./watch-paths";
 import type { FarmDeferredDevSetup } from "../dev/deferred-setup";
 
 export const DEFAULT_FARM_DEV_SERVER_PORT = 3000;
@@ -351,7 +355,12 @@ export async function createServer(
     if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(rscConfig))) {
       const { createFarmRscDevServer, farmAppUsesRscPipeline, resolveFarmRscCheckConfig } =
         await import("../rsc-pipeline");
-      await options.ensureServerComponentsPackages?.(rscConfig, root);
+      const { inspectFarmServerComponents } = await import("../server-components-status");
+      // The CLI's installer reads core through the CLI's own CommonJS copy. An app that misses no
+      // package has nothing to install, so it does not load core a second time to learn that.
+      if (inspectFarmServerComponents(rscConfig, root).missingPackages.length > 0) {
+        await options.ensureServerComponentsPackages?.(rscConfig, root);
+      }
       if (farmAppUsesRscPipeline(await resolveFarmRscCheckConfig(rscConfig, root, mode), root)) {
         const rscServer = await createFarmRscDevServer(rscConfig, {
           root,
@@ -519,6 +528,7 @@ export async function createServer(
 
     const programmaticRoutes: ProgrammaticRouteCache = new Map();
     const sourceDir = path.resolve(projectRoot, finalConfig.srcDir || "src") + path.sep;
+    const clientEntryDependencies = await getFarmClientEntryDependencies(finalConfig, projectRoot);
     server = await createViteDevServer(
       mergeFarmViteConfig(
         {
@@ -548,6 +558,7 @@ export async function createServer(
             createDevDependencyStubsPlugin(),
             farmDevServerStylesheetsPlugin(),
             farmI18nClientBridgePlugin(),
+            farmClientRootPlugin(),
             farmServerOnlyEntriesPlugin({
               prebundleServerPackages: true,
               distDir: resolvedConfig.distDir || ".farm",
@@ -556,7 +567,7 @@ export async function createServer(
                   ? readForProgrammaticRouteCache(programmaticRoutes, file, read)
                   : read(file),
             }),
-            farmNavigationPlugin(finalConfig.renderer),
+            farmRendererNeutralEntriesPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,
@@ -566,6 +577,7 @@ export async function createServer(
               },
             }),
             farmEnvironmentFunctionsPlugin(finalConfig),
+            farmCloudflareModulesPlugin("node", { devRoot: root }),
             createBrandingPlugin(),
             createFarmDevLoopbackPlugin(),
             createFarmDevLifecyclePlugin(pluginManager, instrumentation),
@@ -584,9 +596,17 @@ export async function createServer(
           },
           optimizeDeps: {
             ...createFarmClientOptimizeDepsConfig(
-              createFarmClientOptimizeDepsEntries(projectRoot, getFarmAppDirectories(finalConfig)),
+              [
+                ...createFarmClientOptimizeDepsEntries(
+                  projectRoot,
+                  getFarmAppDirectories(finalConfig),
+                  finalConfig.renderer.componentExtensions,
+                ),
+                ...clientEntryDependencies.entries,
+              ],
               finalConfig.renderer,
               projectRoot,
+              clientEntryDependencies.include,
             ),
             exclude: [
               "@farm.js/core/server",
@@ -767,6 +787,9 @@ export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
 
 type FarmDevServer = Awaited<ReturnType<typeof createServer>>;
 
+/** How long a restart waits for the text of a .env file that a save has just emptied. */
+const EMPTIED_ENV_FILE_WAIT_MS = 200;
+
 /**
  * Start the development server
  */
@@ -938,7 +961,7 @@ export async function startDevServer(
     const now = await snapshot();
     // The running server watched the files known when it was created. The modules its
     // instrumentation file imports are known only now, and Vite watches none outside the root.
-    if (current) watchFilesOutsideRoot(current, root, restartFiles);
+    if (current) watchPathsOutsideRoot(current, root, restartFiles);
     for (const file of before.keys()) if (!now.has(file)) before.delete(file);
     for (const [file, text] of now) if (!before.has(file)) before.set(file, text);
     loaded = before;
@@ -946,17 +969,20 @@ export async function startDevServer(
   };
 
   // With no server watching, waits for the next edit to a config file. An edit saved before the
-  // watch opened ends the wait too, as does a change reported meanwhile.
-  const waitForEdit = (seen: ConfigSnapshot) =>
-    new Promise<void>((resolve) => {
+  // watch opened ends the wait too, as does a change reported meanwhile. Resolves to false when
+  // `timeoutMs` passes without one.
+  const waitForEdit = (seen: ConfigSnapshot, timeoutMs?: number) =>
+    new Promise<boolean>((resolve) => {
       const watchers: fs.FSWatcher[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
       let done = false;
-      const finish = () => {
+      const finish = (edited = true) => {
         if (done) return;
         done = true;
         wake = null;
+        clearTimeout(timer);
         for (const watcher of watchers) watcher.close();
-        resolve();
+        resolve(edited);
       };
       if (dirty || stopped) return finish();
       wake = finish;
@@ -983,8 +1009,10 @@ export async function startDevServer(
       void snapshot().then((now) => {
         if (!sameConfigSnapshot(now, seen)) finish();
       });
-    }).then(() => {
-      dirty = true;
+      if (timeoutMs !== undefined) timer = setTimeout(() => finish(false), timeoutMs);
+    }).then((edited) => {
+      if (edited) dirty = true;
+      return edited;
     });
 
   // The file a restart names: the last one reported when its text changed, else the first that
@@ -1012,9 +1040,18 @@ export async function startDevServer(
       if (current && rejected && sameConfigSnapshot(before, rejected)) continue;
       // An editor that saves in place empties the file before it writes it. A watcher can report
       // the emptied file and drop the write as a second change within its throttle, so wait for
-      // the write here instead of starting a server with an empty config. A .env file may be empty.
-      if ([...before].some(([file, text]) => text === "" && !isEnvFile(file))) {
+      // the write here instead of starting a server with an empty config. A .env file may stay
+      // empty, so that wait ends: without it, a config that needs one of the variables would fail
+      // to load, and the dropped write would never apply.
+      const emptied = [...before.keys()].filter((file) => before.get(file) === "");
+      if (emptied.some((file) => !isEnvFile(file))) {
         await waitForEdit(before);
+        continue;
+      }
+      if (
+        emptied.some((file) => loaded.get(file) !== "") &&
+        (await waitForEdit(before, EMPTIED_ENV_FILE_WAIT_MS))
+      ) {
         continue;
       }
       let preloadedConfig: PreloadedFarmConfig;
@@ -1287,7 +1324,7 @@ function reportFarmRestartFileEdits(
   files: () => ReadonlySet<string>,
   onConfigChange: (file: string) => void,
 ): void {
-  watchFilesOutsideRoot(server, root, files());
+  watchPathsOutsideRoot(server, root, files());
   for (const event of ["add", "change", "unlink"] as const) {
     server.watcher.on(event, (file: string) => {
       const resolved = path.resolve(file);
@@ -1345,15 +1382,6 @@ function writeFarmRscTypeArtifacts(
     // The first write reports the failure.
     () => {},
   );
-}
-
-/** Vite watches the app root; a restart file outside it needs a watch of its own. */
-function watchFilesOutsideRoot(server: ViteDevServer, root: string, files: Iterable<string>): void {
-  const outside = [...files].filter((file) => {
-    const relative = path.relative(root, file);
-    return relative.startsWith("..") || path.isAbsolute(relative);
-  });
-  if (outside.length > 0) server.watcher.add(outside);
 }
 
 /** Reports .env and other restart file edits from every server Vite creates, a restarted one too. */

@@ -13,7 +13,16 @@ export default function NextBehaviors() {
           <Link href="/next/redirect">To redirect</Link>
         </li>
         <li>
+          <Link href="/next/redirect#details">To hash through redirect</Link>
+        </li>
+        <li>
           <Link href="/next/broken">To broken</Link>
+        </li>
+        <li>
+          <Link href="/next/broken/click">To failing button</Link>
+        </li>
+        <li>
+          <Link href="/next/recovers">To an error that recovers</Link>
         </li>
         <li>
           <Link href="/next/target">To target</Link>

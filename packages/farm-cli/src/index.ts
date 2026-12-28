@@ -39,6 +39,7 @@ export {
   type PreviewFarmGatewayPlan,
   type PreviewFarmGatewaySession,
   type PreviewFarmResult,
+  type PreviewReady,
   type PreviewTarget,
   type PreviewTunnelPlan,
 } from "./preview";
@@ -52,6 +53,12 @@ export {
   type PreviewGatewayResponse,
   type PreviewGatewaySession,
 } from "./preview-gateway";
+export {
+  createPreviewMcpServer,
+  runPreviewMcpServer,
+  type PreviewMcpOptions,
+  type PreviewMcpServerDeps,
+} from "./preview-mcp";
 export {
   runNativePreviewTunnel,
   type NativeTunnelRuntime,

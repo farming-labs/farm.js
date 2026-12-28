@@ -115,3 +115,45 @@ test.describe("route group layouts", () => {
     await expect(page.getByTestId("auth-layout-counter")).toHaveText("Layout clicks: 0");
   });
 });
+
+test("a dynamic folder's layout does not wrap the page beside it", async ({ page }) => {
+  // examples/basic: repos/trending/page.tsx sits beside repos/[owner]/layout.tsx.
+  const title = page.getByTestId("trending-title");
+  const layout = page.getByTestId("owner-layout");
+  await page.goto("/repos/trending");
+  await expect(title).toHaveText("Trending repositories");
+  await expect(layout).toHaveCount(0);
+
+  await page.getByTestId("trending-link").click();
+  await expect(page.getByTestId("repo-title")).toHaveText("kinfish/farm.js");
+  await expect(layout).toHaveCount(1);
+
+  await page.goBack();
+  await expect(title).toHaveText("Trending repositories");
+  await expect(layout).toHaveCount(0);
+});
+
+test("a layout renders again when its own params change", async ({ page }) => {
+  // examples/basic: repos/[owner]/layout.tsx is a server layout that shows the owner.
+  await page.goto("/repos/kinfish/farm.js");
+  const layout = page.getByTestId("owner-layout");
+  const owner = page.getByTestId("owner-layout-owner");
+  await expect(owner).toHaveText("Repositories of kinfish");
+  await markNode(rootNav(page), "root");
+  await markNode(layout, "kept");
+
+  // The same owner: the layout stays.
+  await page.getByTestId("owner-link-kinfish/docs").click();
+  await expect(page.getByTestId("repo-title")).toHaveText("kinfish/docs");
+  expect(await readMarker(layout)).toBe("kept");
+
+  await page.getByTestId("owner-link-octocat/hello").click();
+  await expect(page.getByTestId("repo-title")).toHaveText("octocat/hello");
+  await expect(owner).toHaveText("Repositories of octocat");
+
+  await page.goBack();
+  await expect(page.getByTestId("repo-title")).toHaveText("kinfish/docs");
+  await expect(owner).toHaveText("Repositories of kinfish");
+  // The layouts above it stay.
+  expect(await readMarker(rootNav(page))).toBe("root");
+});

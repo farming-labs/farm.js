@@ -12,7 +12,7 @@ From the repository root, with dependencies installed:
 ```sh
 pnpm --filter @farm.js/core exec vitest run src/__tests__/configured-header-runtime.test.ts src/__tests__/universal-build-router-runtime.test.ts src/__tests__/route-matcher-parity.test.ts src/__tests__/config-route-plugins.test.ts
 pnpm --filter @farm.js/core build:runtime
-pnpm --filter @farm.js/core exec vitest run src/__tests__/production-prebuilt-ssr.test.ts -t 'boots standalone Node output'
+pnpm --filter @farm.js/core exec vitest run src/__tests__/production-prebuilt-ssr-node-output.test.ts -t 'boots standalone Node output'
 node benchmarks/configured-headers/run.mjs > /tmp/configured-headers-first.json
 node benchmarks/configured-headers/run.mjs > /tmp/configured-headers-second.json
 ```
@@ -73,8 +73,8 @@ code control change, and host load. Outliers are not discarded. If same-code dif
 to the proposed gain/regression, the run is inconclusive; a successful run is not a performance
 approval. These checks do not measure network throughput, cold starts, or cross-framework scores.
 
-The existing `CI` workflow has an opt-in `configured-headers-benchmark` dispatch input. Its separate
+The `Benchmark Diagnostics` workflow has a `configured-headers-benchmark` dispatch input. Its
 runner builds and tests before measuring, then collects two helper and two full-response runs
-sequentially. Normal PR/push runs skip this job. Artifact `configured-headers-<commit>` retains all
+sequentially. Artifact `configured-headers-<commit>` retains all
 raw samples for 14 days. Dispatch on the candidate branch and inspect both the changed-code and
 same-code distributions before proposing the optimization for merge.

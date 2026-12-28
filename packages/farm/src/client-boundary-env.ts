@@ -78,10 +78,9 @@ function isIdentifierCode(code: number): boolean {
 
 /**
  * Whether the module could hold what `analyzeClientBoundary` reports: `process.env` outside
- * strings, comments and regular expressions, a string that starts with `node:` (an import or
- * require specifier), or a bare builtin such as `"fs"` in specifier position. The parse that
- * analysis needs is the expensive part, and a module that only mentions these inside a literal,
- * such as a compiled Markdown page's code samples, needs none.
+ * strings, comments and regular expressions, or a builtin such as `"node:fs"` or `"fs"` in
+ * specifier position. The parse that analysis needs is the expensive part, and a module that only
+ * mentions these inside a literal, such as a compiled Markdown page's code samples, needs none.
  */
 export function mayUseServerOnlyApis(code: string): boolean {
   if (
@@ -95,16 +94,25 @@ export function mayUseServerOnlyApis(code: string): boolean {
   // Brace depth inside each open template-literal `${` expression.
   const templateBraces: number[] = [];
   let index = 0;
-  // The last significant code character, and the identifier it ends, decide whether a slash
-  // starts a regular expression.
+  // Comments and whitespace can be arbitrarily long. Keep the last identifier across
+  // parentheses and optional calls, as in `import(("node:fs"))` or `require?.("node:fs")`.
   let previous = 0;
-  let previousWordStart = -1;
+  let lastWordStart = 0;
+  let lastWordEnd = 0;
+  let hasIdentifierEscape = false;
 
-  // A string token, opened by the quote at `quote`, that names a builtin: `node:` anything, or a
-  // bare builtin name, alone or with a subpath, right after `from`, `import` or `require(`.
+  // A string token, opened by the quote at `quote`, right after `from`, `import` or `require(`,
+  // that names a builtin: `node:` anything, or a bare builtin name, alone or with a subpath.
   const startsBuiltinSpecifier = (quote: number) => {
     const start = quote + 1;
-    if (code.startsWith("node:", start)) return true;
+    if (code.startsWith("node:", start)) {
+      const inCall = previous === 40 /* ( */;
+      if (!inCall && !isIdentifierCode(previous)) return false;
+      const word = code.slice(lastWordStart, lastWordEnd);
+      // The scanner groups non-ASCII whitespace with identifiers and doesn't decode escapes.
+      if (word === "import" || /\s/.test(word)) return true;
+      return inCall ? word === "require" || hasIdentifierEscape : word === "from";
+    }
     let end = start;
     while (end < code.length && isBuiltinNameCode(code.charCodeAt(end))) end += 1;
     const after = code.charCodeAt(end);
@@ -173,7 +181,7 @@ export function mayUseServerOnlyApis(code: string): boolean {
       continue;
     }
     if (character === 47) {
-      const word = previousWordStart === -1 ? "" : code.slice(previousWordStart, index).trim();
+      const word = isIdentifierCode(previous) ? code.slice(lastWordStart, index).trim() : "";
       const startsExpression =
         !(isIdentifierCode(previous) || previous === 41 /* ) */ || previous === 93) /* ] */ ||
         KEYWORDS_BEFORE_EXPRESSION.has(word);
@@ -190,10 +198,8 @@ export function mayUseServerOnlyApis(code: string): boolean {
           else if (inner === 47 && !inClass) break;
         }
         previous = 41;
-        previousWordStart = -1;
       } else {
         previous = 47;
-        previousWordStart = -1;
       }
       continue;
     }
@@ -221,13 +227,13 @@ export function mayUseServerOnlyApis(code: string): boolean {
       }
       while (index < code.length && isIdentifierCode(code.charCodeAt(index))) index += 1;
       previous = code.charCodeAt(index - 1);
-      previousWordStart = start;
+      lastWordStart = start;
+      lastWordEnd = index;
       continue;
     }
-    if (character > 32) {
-      previous = character;
-      previousWordStart = -1;
-    }
+    // A Unicode escape in an identifier can spell `require`.
+    if (character === 92 /* \\ */ && next === 117 /* u */) hasIdentifierEscape = true;
+    if (character > 32) previous = character;
     index += 1;
   }
   return false;

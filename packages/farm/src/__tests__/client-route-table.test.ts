@@ -30,7 +30,7 @@ const page = (
 });
 
 // Docs entries first, as buildClient puts them; a route group's page carries its directory.
-const table = createFarmClientRouteTable([
+const clientPages = [
   page("/docs", { docs: true }),
   page("/docs/[...slug]", { docs: true }),
   page("/", { hasIsolatedClientBoundaries: true }),
@@ -39,12 +39,14 @@ const table = createFarmClientRouteTable([
   page("/blog/featured"),
   page("/docs/[[...slug]]", { directory: "/(docs)/docs/[[...slug]]" }),
   page("/files/[...path]", { pageShouldHydrate: true }),
-]);
+];
+const table = createFarmClientRouteTable(clientPages, ["/blog/about", "/pricing"]);
 
 const PATHS = [
   "/",
   "/blog",
   "/blog/",
+  "/blog/about",
   "/blog/featured",
   "/blog/hello",
   "/blog/hello/extra",
@@ -132,6 +134,31 @@ describe("the client route table", () => {
     });
     const source = generateFarmClientRouteTableModule(table);
     expect(new Function(source.replace("export default", "return"))()).toEqual(table);
+  });
+
+  it("lists a server-only page only where a less specific client route takes its paths", () => {
+    const listed = (serverOnly: string[], patterns = clientPages.map(({ pattern }) => pattern)) =>
+      createFarmClientRouteTable(
+        patterns.map((pattern) => page(pattern)),
+        serverOnly,
+      )
+        .filter((entry) => entry.serverOnly)
+        .map((entry) => entry.pattern);
+
+    expect(table.at(-1)).toEqual({
+      pattern: "/blog/about",
+      serverOnly: true,
+      pageShouldHydrate: false,
+      islandStrategy: "load",
+    });
+    expect(
+      listed(["/pricing", "/blog/about/team", "/files", "/files/latest", "/files/[id]/info"]),
+    ).toEqual(["/files/latest", "/files/[id]/info"]);
+    expect(listed(["/", "/about", "/a/b"], ["/[[...slug]]"])).toEqual(["/", "/about", "/a/b"]);
+    // The client route is the more specific one, or has the page's own place in the table.
+    expect(listed(["/[lang]/about", "/[section]/[id]"], ["/en/[page]"])).toEqual([]);
+    expect(listed(["/docs/[...path]"])).toEqual([]);
+    expect(listed(["/blog/about"], ["/blog", "/about"])).toEqual([]);
   });
 
   it("names, for every path, the entries the client matches with the whole table", async () => {
@@ -256,6 +283,8 @@ describe("the client route table", () => {
           const isFarmExternalNavigationURL = (url, origin) => url.origin !== origin;
           const isFarmBlockedNavigationURL = () => false;
           const isFarmDocsPath = () => false;
+          const isFarmLocaleChange = () => false;
+          const toFarmPageNavigationURL = (url) => url;
           const runFarmNavigationDelegates = async () => false;
           const matchRoute = (pathname) => { order.push("match " + pathname); return null; };
           const cancelPendingPageHydration = () => {};
@@ -464,6 +493,7 @@ describe("the route matcher that loads with the table", () => {
   const layouts = [
     "/",
     "/blog",
+    "/blog/[slug]",
     "/(home)",
     "/(home)/blog",
     "/(docs)/docs",
@@ -472,6 +502,7 @@ describe("the route matcher that loads with the table", () => {
   ];
   const layoutRoutes = () =>
     layouts.map((pattern) => ({ ...getFarmClientLayoutMatch(pattern), shouldHydrate: false }));
+  const errorPages = ["/", "/(home)", "/blog/[slug]", "/files"].map(getFarmClientLayoutMatch);
   const matcher = { createFarmRouter, isFarmRouteActive, matchFarmRoute };
 
   function createMatchingClient(options: {
@@ -499,9 +530,11 @@ describe("the route matcher that loads with the table", () => {
       "farmClientRouteLoaders",
       "__importTable",
       "layoutRoutes",
+      "farmClientErrorPages",
       `${runtime}
 ${generateClientPageDirectorySource()}
-${generateFarmClientRouteMatchSource({ lazyMatcher: options.lazy })}
+const farmStatusRoute = null;
+${generateFarmClientRouteMatchSource({ lazyMatcher: options.lazy, dynamicLayouts: true, errorPages: true })}
 return {
   boot: farmClientRoutesBoot,
   load: loadFarmClientRouteTable,
@@ -512,6 +545,9 @@ return {
   layouts(pathname) {
     return getApplicableLayouts(pathname).map(function(layout) { return layout.pattern; });
   },
+  errorPages(pathname) {
+    return getApplicableErrorPages(pathname).map(function(page) { return page.pattern; });
+  },
 };`,
     )(
       ...Object.values(injected),
@@ -519,11 +555,13 @@ return {
       [],
       options.importTable,
       layoutRoutes(),
+      errorPages,
     ) as {
       boot: Promise<void> | null;
       load: () => Promise<void> | null;
       match: (pathname: string) => { pattern: string; params: Record<string, string> } | null;
       layouts: (pathname: string) => string[];
+      errorPages: (pathname: string) => string[];
     };
   }
 
@@ -534,6 +572,7 @@ return {
       `${generateFarmClientBootRoutesServerSource(
         JSON.stringify(JSON.stringify(table)),
         layouts.map(getFarmClientLayoutMatch),
+        errorPages,
       )}
 return getFarmClientBootRoutes;`,
     )(
@@ -562,10 +601,21 @@ return getFarmClientBootRoutes;`,
       expect(client.boot).toBeNull();
       expect(client.match(pathname), pathname).toEqual(full.match(pathname));
       expect(client.layouts(pathname), pathname).toEqual(full.layouts(pathname));
+      expect(client.errorPages(pathname), pathname).toEqual(full.errorPages(pathname));
     }
+    // The server's page, not `/blog/[slug]`.
+    expect(full.match("/blog/about")).toBeNull();
     // A grouped layout covers only the pages in its group directory.
     expect(full.layouts("/blog")).toEqual(["/", "/blog", "/(home)", "/(home)/blog"]);
-    expect(full.layouts("/blog/hello")).toEqual(["/", "/blog"]);
+    // A dynamic folder's layout covers only the pages in that folder.
+    expect(full.layouts("/blog/hello")).toEqual(["/", "/blog", "/blog/[slug]"]);
+    expect(full.layouts("/blog/featured")).toEqual(["/", "/blog"]);
+    expect(full.layouts("/blog/about")).toEqual(["/", "/blog"]);
+    // Error pages cover the same pages as a layout in their folder.
+    expect(full.errorPages("/blog")).toEqual(["/", "/(home)"]);
+    expect(full.errorPages("/blog/hello")).toEqual(["/", "/blog/[slug]"]);
+    expect(full.errorPages("/blog/featured")).toEqual(["/"]);
+    expect(full.errorPages("/files/a")).toEqual(["/", "/files"]);
   });
 
   it("matches another path only once the table and its matcher have loaded", async () => {

@@ -237,6 +237,8 @@ test("react-tweet's server Tweet renders, with client parts that import CSS modu
   const tweet = page.getByTestId("tweet");
   await expect(tweet).toContainText("A tweet rendered by a server component, from fixture data.");
   await expect(tweet).toContainText("@farmjs");
+  // The tweet's own styles come from CSS modules its server components import.
+  await expect(tweet.getByRole("article").locator("..")).toHaveCSS("border-radius", "12px");
   // "Copy link" is react-tweet's client component; its CSS module makes the button a flex row.
   const copy = tweet.getByRole("button", { name: "Copy link" });
   await expect(copy).toHaveCSS("display", "flex");

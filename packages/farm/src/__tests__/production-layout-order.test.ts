@@ -251,6 +251,24 @@ describe("production layout ordering", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
+  it("keeps a dynamic folder's layout to the pages inside it", () => {
+    const layouts = ["/", "/teams/[id]", "/teams/[id]/[tab]"].map((pattern, id) => ({
+      pattern,
+      id,
+    }));
+    const r = runtime(layouts, (pathname) =>
+      pathname === "/teams/1/members" ? "/teams/[id]/members" : "/teams/[id]/[tab]",
+    );
+    const ids = (pathname: string, directory?: string | null) =>
+      r.select(pathname, directory).map((layout) => layout.id);
+
+    expect(ids("/teams/1/activity")).toEqual([0, 1, 2]);
+    expect(ids("/teams/1/members")).toEqual([0, 1]);
+    expect(ids("/teams/1/members", "/teams/[id]/members")).toEqual([0, 1]);
+    // No page: the URL alone decides.
+    expect(ids("/teams/1/members", null)).toEqual([0, 1, 2]);
+  });
+
   it("looks up the page only when a grouped layout's URL matches", () => {
     const resolve = vi.fn(() => "/(app)/dashboard");
     const select = createFarmLayoutSelector(

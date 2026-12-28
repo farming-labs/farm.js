@@ -92,6 +92,14 @@ export function installChunkErrorRecovery(options: FarmChunkRecoveryOptions = {}
   };
 
   const onError = (event: Event | ErrorEvent) => {
+    // An import can handle its own failure. Reloading on its preload link would discard
+    // the page before that fallback runs. An unhandled rejection still reaches us below.
+    if (
+      event.target instanceof HTMLLinkElement &&
+      !/(?:^|\s)stylesheet(?:\s|$)/i.test(event.target.rel)
+    ) {
+      return;
+    }
     recover(getErrorEventPayload(event));
   };
   const onUnhandledRejection = (event: PromiseRejectionEvent) => {

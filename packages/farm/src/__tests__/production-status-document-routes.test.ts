@@ -9,12 +9,10 @@ import { loadConfig, resolveConfig } from "../config";
 import { startProductionServer } from "./production-server";
 
 /**
- * A page that calls notFound() or throws answers with the not-found or error page, rendered inside
- * the layouts but without the route's layout boundaries and page segment. The production client
- * hydrates the route the document names, so a document that named the route it failed on hydrated
- * that route's layout over the not-found or error page and wiped it (React error #418, then an
- * empty page). Development names no route to hydrate for these documents; production must not
- * either.
+ * A page that calls notFound() or throws answers with the not-found or error page. The production
+ * client hydrates the route the document names, so a document that named the route it failed on
+ * hydrated that route's page over the not-found or error page and wiped it (React error #418, then
+ * an empty page). It names the not-found or error page instead, in the page props.
  */
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -85,8 +83,14 @@ function readBootRoutes(html: string): { path: string; routes: Array<{ pattern: 
   return match ? JSON.parse(match[1]!) : null;
 }
 
+/** The props the client hydrates the document's page with: `window.__FARM_PROPS__`. */
+function readPageProps(html: string): Record<string, unknown> {
+  const match = /window\.__FARM_PROPS__=(\{.*?\});window\./.exec(html);
+  return JSON.parse(match![1]!);
+}
+
 describe("not-found and error documents in a production build", () => {
-  it("name no route for the client to hydrate over them", async () => {
+  it("name the page they show for the client to hydrate, not the route", async () => {
     const root = await createApp();
     const config = await resolveConfig(
       { ...(await loadConfig(root, undefined, "production")), root, srcDir: "src" },
@@ -104,10 +108,10 @@ describe("not-found and error documents in a production build", () => {
       routes: [expect.objectContaining({ pattern: "/crops/[name]" })],
     });
 
-    for (const [pathname, status, marker] of [
-      ["/crops/corn", 404, '<h1 id="not-found">not found page</h1>'],
-      ["/broken", 500, '<h1 id="error">error page</h1>'],
-      ["/no-such-page", 404, '<h1 id="not-found">not found page</h1>'],
+    for (const [pathname, status, marker, key] of [
+      ["/crops/corn", 404, '<h1 id="not-found">not found page</h1>', "not-found"],
+      ["/broken", 500, '<h1 id="error">error page</h1>', "error:/"],
+      ["/no-such-page", 404, '<h1 id="not-found">not found page</h1>', "not-found"],
     ] as const) {
       const response = await fetch(server.origin + pathname);
       const html = await response.text();
@@ -115,6 +119,15 @@ describe("not-found and error documents in a production build", () => {
       expect(html, pathname).toContain(marker);
       // Without entries for its URL the client would load the route table and match the route.
       expect(readBootRoutes(html), pathname).toEqual({ path: pathname, routes: [] });
+      // The layout is client code: it hydrates around the page, which stays server HTML.
+      expect(readPageProps(html).__farmStatus, pathname).toEqual({
+        key,
+        page: false,
+        islands: false,
+        strategy: "load",
+        layouts: ["/"],
+      });
+      expect(html, pathname).not.toContain("broken page");
     }
   }, 240_000);
 });

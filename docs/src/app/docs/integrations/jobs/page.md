@@ -6,7 +6,8 @@ section: "Integrations"
 
 # Jobs Integration
 
-The Jobs integration gives a Farm.js app typed trigger, batch, status, scheduling, cancellation, and metadata routes. One task map works with every runtime; the runtime decides who runs the work:
+The Jobs integration gives a Farm.js app typed trigger, batch, status, scheduling, cancellation,
+and metadata routes. One task map works with every runtime; the runtime decides who runs the work:
 
 | Runtime                  | Who runs the task                                                |
 | ------------------------ | ---------------------------------------------------------------- |
@@ -44,7 +45,9 @@ The object key, `id`, and `run` return type have different jobs:
 | `run` input                   | Infers the typed trigger payload.                                                     |
 | `run` return value            | Infers the typed `status().data.output` value.                                        |
 
-**Important:** Trigger.dev and Inngest run the code you deploy to them, not this `run` callback. With those runtimes, create matching provider-side code and keep its input and output in step with this definition. `local()`, and any runtime that calls `context.execute`, runs this callback.
+**Important:** Trigger.dev and Inngest run the code you deploy to them, not this `run` callback.
+With those runtimes, create matching provider-side code and keep its input and output in step with
+this definition. `local()`, and any runtime that calls `context.execute`, runs this callback.
 
 Provider identity is resolved as follows:
 
@@ -76,16 +79,21 @@ export const appIntegrations = {
 export type AppIntegrations = typeof appIntegrations;
 ```
 
-Swap `trigger(...)` for `inngest(...)` to keep the same caller namespace with the Inngest runtime. Runtime capabilities are not identical, so check the matrix below before sharing task defaults.
+Swap `trigger(...)` for `inngest(...)` to keep the same caller namespace with the Inngest runtime.
+Runtime capabilities are not identical, so check the matrix below before sharing task defaults.
 
 The runtime definition is the jobs integration's injection boundary. Farm.js does not construct a
 Trigger.dev or Inngest SDK instance in the application process; it calls the configured external
 runtime over HTTP.
 
-This means jobs have one clear ownership split: the application passes provider credentials and
-endpoint options to `trigger(...)` or `inngest(...)`, Farm.js constructs the HTTP runtime adapter, and
-the provider continues to own deployed tasks or functions. There is no in-process SDK `instance` to
-inject.
+This means jobs have one clear ownership split:
+
+- **The application** passes provider credentials and endpoint options to `trigger(...)` or
+  `inngest(...)`.
+- **Farm.js** constructs the HTTP runtime adapter.
+- **The provider** continues to own deployed tasks or functions.
+
+There is no in-process SDK `instance` to inject.
 
 ## Run tasks in the app with `local()`
 
@@ -110,8 +118,8 @@ A run starts right after the response that triggered it, through [`after()`](/do
 runs, scheduled runs, and retries start when the runtime next looks for due runs: every second while
 the server is up, and on every call to its tick route.
 
-Runs are kept in the `jobs` [storage](/docs/storage) namespace. Farm.js's default store is in memory,
-so a production build refuses to start a run until that namespace has a persistent driver:
+Runs are kept in the `jobs` [storage](/docs/storage) namespace. Farm.js's default store is in
+memory, so a production build refuses to start a run until that namespace has a persistent driver:
 
 **farm.config.ts**
 
@@ -167,36 +175,90 @@ returns what it did: `{ started, completed, failed, retried, expired, removed }`
 (about 24.8 days), the longest delay a JavaScript timer supports. A longer timer would fire after
 1 ms.
 
-If a claim or retry is interrupted between storage writes, a later tick can recover the schedule
-from the previous due entry. The existing lease and attempt limit still apply. If a trigger's
-storage write fails, the trigger removes what it already wrote before it answers with the error,
-so retrying it does not run the task twice. Removal is best effort: if a removal fails too, the
-trigger logs it, and a retry may then run the task twice.
+### Interrupted storage writes
+
+- **A claim or retry interrupted between storage writes.** A later tick can recover the schedule
+  from the previous due entry. The existing lease and attempt limit still apply.
+- **A trigger whose storage write fails.** The trigger removes what it already wrote before it
+  answers with the error, so retrying it does not run the task twice.
+
+Removal is best effort: if a removal fails too, the trigger logs it, and a retry may then run the
+task twice.
 
 ### What a task receives
 
-`run(input, context)` receives `context.run` (`{ id, attempt }`), a `context.signal` that aborts when
-the run is canceled, its lease ends, or the app shuts down, and `context.logger`. The return value
-is stored as JSON and returned by `status` as `output`. A thrown error is stored as
-`{ name, message }`; the stack is not kept.
+`run(input, context)` receives:
+
+- `context.run`: `{ id, attempt }`
+- `context.signal`, which aborts when the run is canceled, its lease ends, or the app shuts down
+- `context.logger`
+
+The return value is stored as JSON and returned by `status` as `output`. A thrown error is stored
+as `{ name, message }`; the stack is not kept.
 
 Task defaults map like this:
 
 - `retry: { attempts }` sets the number of attempts. The default is 3, and `retry: false` means 1.
-- `ttl` expires a run that has not started in time, counted from when it is due. A number is seconds, as on Trigger.dev.
+- `ttl` expires a run that has not started in time, counted from when it is due. A number is
+  seconds, as on Trigger.dev.
 - `idempotencyKey` returns the existing run for a repeated key while that run is kept.
 - `tags` are stored and returned by `status`.
 - `queue` and `concurrencyKey` fail at setup, and per-call `debounce` answers `400`.
 
 ### Limits
 
-- Delivery is at least once. If a process stops after a task finished but before its result was stored, the run is attempted again, so make tasks safe to repeat.
-- When the app shuts down or the dev server restarts, each running attempt's `signal` aborts and its run is handed back: the next process attempts it again at once, and the interrupted attempt does not count toward `retry`. Shutdown waits up to 5 seconds for the task to return and does not store what it returns. A task that ignores the signal keeps running until the process exits, so it can overlap with the next attempt.
-- In one process a run never executes twice at the same time. Storage has no atomic claim, so instances sharing storage can occasionally both start the same due run. For the same reason, a claim or result that another instance was already writing can overwrite a `cancel`, and a `cancel` aborts `signal` only on the instance that handled it, so an attempt running on another instance continues until it returns. Use a provider runtime for work that must run once across instances.
-- The runs one tick starts go one after another, so a slow task delays the rest of that tick, by at most `leaseMs` per run. Runs started by `after()` don't wait for each other.
-- A task must stop when `signal` aborts. One that ignores it keeps running after its lease ends and holds only its own run: later runs and ticks go on, and that process does not attempt the run again until the task returns. Another instance sharing the storage can attempt it once the lease has ended, if the run has attempts left.
-- There is no queue or concurrency limit.
-- On Cloudflare Workers, a run still starts after its response through `after()`, but nothing looks for due runs between requests, so delayed runs, scheduled runs, and retries wait for the tick route. Schedule it as above: `deploy.preset: "cloudflare-module"` installs it as a Cron Trigger, and Pages output installs none, so call the route from an external scheduler there (see [Cron production output](/docs/cron#production-output)). Mount `jobs` on a KV namespace with `{ driver: "cloudflare-kv-binding", binding: "JOBS_KV" }`; a worker refuses the in-memory default as a production build does.
+- **Delivery is at least once.** If a process stops after a task finished but before its result
+  was stored, the run is attempted again, so make tasks safe to repeat.
+- **One tick starts its runs one after another.** A slow task delays the rest of that tick, by at
+  most `leaseMs` per run. Runs started by `after()` don't wait for each other.
+- **There is no queue or concurrency limit.**
+
+#### Shutdown and dev-server restarts
+
+When the app shuts down or the dev server restarts, each running attempt's `signal` aborts and its
+run is handed back:
+
+- The next process attempts it again at once.
+- The interrupted attempt does not count toward `retry`.
+- Shutdown waits up to 5 seconds for the task to return and does not store what it returns.
+
+A task that ignores the signal keeps running until the process exits, so it can overlap with the
+next attempt.
+
+#### Tasks that ignore `signal`
+
+A task must stop when `signal` aborts. One that ignores it keeps running after its lease ends and
+holds only its own run:
+
+- Later runs and ticks go on.
+- That process does not attempt the run again until the task returns.
+- Another instance sharing the storage can attempt it once the lease has ended, if the run has
+  attempts left.
+
+#### Instances that share storage
+
+In one process a run never executes twice at the same time. Storage has no atomic claim, though, so
+across instances that share storage:
+
+- Two instances can occasionally both start the same due run.
+- A claim or result that another instance was already writing can overwrite a `cancel`.
+- A `cancel` aborts `signal` only on the instance that handled it, so an attempt running on another
+  instance continues until it returns.
+
+Use a provider runtime for work that must run once across instances.
+
+#### Cloudflare Workers
+
+On Cloudflare Workers, a run still starts after its response through `after()`. Nothing looks for
+due runs between requests, though, so delayed runs, scheduled runs, and retries wait for the tick
+route. Schedule it as above:
+
+- `deploy.preset: "cloudflare-module"` installs it as a Cron Trigger.
+- Pages output installs none, so call the route from an external scheduler there (see
+  [Cron production output](/docs/cron#production-output)).
+
+Mount `jobs` on a KV namespace with `{ driver: "cloudflare-kv-binding", binding: "JOBS_KV" }`. A
+worker refuses the in-memory default, as a production build does.
 
 ## Create callers
 
@@ -212,9 +274,12 @@ by default they answer only these in-process server calls: an HTTP request, incl
 in the browser, gets `403`.
 
 To let HTTP callers in, pass `authorize`. It receives a copy of the request, so it can read the
-body, plus the task key (`null` for the task list) and the operation. Return `true` to allow the
-request, `{ caller }` to allow it and name who sent it, `false` to answer `403`, or a `Response`
-to answer with:
+body, plus the task key (`null` for the task list) and the operation. Return:
+
+- `true` to allow the request
+- `{ caller }` to allow it and name who sent it
+- `false` to answer `403`
+- a `Response` to answer with
 
 ```ts
 import { getSession } from "./auth";
@@ -268,7 +333,10 @@ An option of the wrong type answers `400` before any run starts. `$options` must
 `tags` an array of strings, `idempotencyKey` a string, and `debounce` an object with a string
 `key`. The same applies to `$schedule` and to each batch item.
 
-When a task takes a scalar input rather than an object, wrap it in `$value` so it stays distinguishable from inline payload fields:
+### Scalar inputs and reserved keys
+
+When a task takes a scalar input rather than an object, wrap it in `$value` so it stays
+distinguishable from inline payload fields:
 
 ```ts
 const queued = await api.jobs.countTokens.trigger({
@@ -279,13 +347,23 @@ const queued = await api.jobs.countTokens.trigger({
 });
 ```
 
-Reserved keys are `$`-prefixed (`$value`, `$input`, `$options`, `$schedule`), so an object input is free to use ordinary field names such as `value` or `input` without colliding with the envelope. `$value` is read as the scalar wrapper only when it is the sole payload key; an object that carries other fields is delivered whole. An empty object body delivers `{}`, and a task whose input is an array can send the array as the whole body (or as a batch item).
+Reserved keys are `$`-prefixed (`$value`, `$input`, `$options`, `$schedule`). An object input is
+therefore free to use ordinary field names such as `value` or `input` without colliding with the
+envelope.
 
-The older `{ input, options }` body is still accepted but is **deprecated**. The inline shape above,
-with `$input` for collision-prone object inputs, is the canonical API.
+How other bodies are read:
 
-If the task input itself has an `input` field, use the explicit `$input` envelope so Farm.js does not
-confuse the payload with that legacy trigger format:
+- **`$value` next to other fields.** `$value` is read as the scalar wrapper only when it is the sole
+  payload key; an object that carries other fields is delivered whole.
+- **An empty object body** delivers `{}`.
+- **An array input.** A task whose input is an array can send the array as the whole body (or as a
+  batch item).
+
+The older `{ input, options }` body is still accepted but is **deprecated**. The inline shape
+above, with `$input` for collision-prone object inputs, is the canonical API.
+
+If the task input itself has an `input` field, use the explicit `$input` envelope so Farm.js does
+not confuse the payload with that legacy trigger format:
 
 ```ts
 await api.jobs.storeCount.trigger({
@@ -301,8 +379,8 @@ The same explicit form works for `schedule` (alongside `$schedule`) and for each
 
 The legacy envelope still works, and will keep working for the whole `0.x` line, but it cannot be
 made unambiguous. A body whose only keys are `input` and `options` is read as the envelope, so an
-object input that carries its own `input` field is unwrapped into that field's value instead of being
-delivered whole:
+object input that carries its own `input` field is unwrapped into that field's value instead of
+being delivered whole:
 
 ```ts
 // Deprecated. Read as the envelope, so the task receives "digest", not { input: "digest" }.
@@ -312,17 +390,17 @@ await api.jobs.sendDigest.trigger({ body: { input: "digest" } });
 await api.jobs.sendDigest.trigger({ body: { $input: { input: "digest" } } });
 ```
 
-A development build logs a one-time warning per operation when a request arrives in the legacy shape.
-The warning names the shape and the replacement and never includes any part of the body, because a job
-payload can carry user data. Production builds stay silent.
+A development build logs a one-time warning per operation when a request arrives in the legacy
+shape. The warning names the shape and the replacement and never includes any part of the body,
+because a job payload can carry user data. Production builds stay silent.
 
 `trigger`, `schedule`, and every item in a `batchTrigger` follow the same policy.
 
 ### Migrating during a rolling deploy
 
 `$input` is understood only by consumers running this version or later. An older consumer does not
-treat `$input` as reserved, so it delivers `{ $input: ... }` to the task as an ordinary payload field
-and the task sees the wrapper instead of its input.
+treat `$input` as reserved, so it delivers `{ $input: ... }` to the task as an ordinary payload
+field and the task sees the wrapper instead of its input.
 
 **Update every consumer before any producer starts sending `$input`.**
 
@@ -333,11 +411,11 @@ and the task sees the wrapper instead of its input.
 | Inline object with its own `input` field | Unwrapped as the envelope        | Unwrapped as the envelope, so use `$input` |
 | `{ $input, $options }`                   | **Delivered as a payload field** | Works                                      |
 
-The third row is the reason for the deprecation: it is wrong on both sides of the deploy, and `$input`
-is the only form that fixes it. The fourth row is the reason for the ordering rule.
+The third row is the reason for the deprecation: it is wrong on both sides of the deploy, and
+`$input` is the only form that fixes it. The fourth row is the reason for the ordering rule.
 
-Removal is not scheduled within `0.x`. The earliest candidate is the first release after `1.0`, which
-will be announced before it lands.
+Removal is not scheduled within `0.x`. The earliest candidate is the first release after `1.0`,
+which will be announced before it lands.
 
 ## Batch trigger
 
@@ -362,9 +440,12 @@ const batch = await api.jobs.sendWelcomeEmail.batchTrigger({
 });
 ```
 
-Each item takes the same shape as a trigger body, so a scalar input is sent as `{ $value: ... }`. An item that is a bare scalar or `null` answers `400` before any run starts, as a scalar trigger body does.
+Each item takes the same shape as a trigger body, so a scalar input is sent as `{ $value: ... }`.
+An item that is a bare scalar or `null` answers `400` before any run starts, as a scalar trigger
+body does.
 
-Each result contains an index, provider handle ID, and queue timestamp. Trigger.dev can also return a provider batch ID; Inngest returns `batchId: null`.
+Each result contains an index, provider handle ID, and queue timestamp. Trigger.dev can also return
+a provider batch ID; Inngest returns `batchId: null`.
 
 ## Read status
 
@@ -380,7 +461,9 @@ if (result.data?.status === "completed") {
 }
 ```
 
-Farm.js normalizes provider states to `queued`, `delayed`, `running`, `waiting`, `completed`, `failed`, `canceled`, `expired`, or `unknown`. The raw provider response remains available as `data.raw`.
+Farm.js normalizes provider states to `queued`, `delayed`, `running`, `waiting`, `completed`,
+`failed`, `canceled`, `expired`, or `unknown`. The raw provider response remains available as
+`data.raw`.
 
 ## Schedule and cancel
 
@@ -399,7 +482,9 @@ await api.jobs.sendWelcomeEmail.schedule({
 });
 ```
 
-`$options` launch options (`idempotencyKey`, `tags`, `debounce`) also apply to a schedule. Tags from both are combined, and a value set on `$schedule` wins over the same `$options` field. `$schedule` alone sets the timing.
+`$options` launch options (`idempotencyKey`, `tags`, `debounce`) also apply to a schedule. Tags
+from both are combined, and a value set on `$schedule` wins over the same `$options` field.
+`$schedule` alone sets the timing.
 
 ```ts
 await api.jobs.sendWelcomeEmail.cancel({
@@ -409,11 +494,33 @@ await api.jobs.sendWelcomeEmail.cancel({
 });
 ```
 
-These callers exist in the shared API for every runtime. Trigger.dev and `local()` support one-off scheduling and cancellation. Inngest supports one-off scheduling by mapping the requested time to the event `ts`, but cancellation remains unsupported and returns `501`.
+These callers exist in the shared API for every runtime. Trigger.dev and `local()` support one-off
+scheduling and cancellation. Inngest supports one-off scheduling by mapping the requested time to
+the event `ts`, but cancellation remains unsupported and returns `501`.
 
-For Inngest, `at` must be an ISO timestamp with an explicit `Z` or UTC offset. `after` accepts a positive number of milliseconds or a duration ending in `ms`, `s`, `m`, `h`, or `d`. The same formats apply to `$options.delay`: an ISO timestamp is absolute and a number or duration is relative. Farm.js rejects invalid or past absolute times before contacting Inngest.
+The `schedule` field on `task({...})`, including cron and timezone, is exposed as metadata only. It
+does not create a provider schedule.
 
-Inngest uses `idempotencyKey` as the event `id`. Per-call debounce cannot be represented by an event send; configure [debounce on the Inngest function](https://www.inngest.com/docs/guides/debounce) instead. Farm.js tags are also unsupported by Inngest event sends. Check `task.capabilities` or use the typed guard before exposing provider-dependent controls:
+### Scheduling on Inngest
+
+For Inngest:
+
+- `at` must be an ISO timestamp with an explicit `Z` or UTC offset.
+- `after` accepts a positive number of milliseconds or a duration ending in `ms`, `s`, `m`, `h`, or
+  `d`.
+- The same formats apply to `$options.delay`: an ISO timestamp is absolute and a number or duration
+  is relative.
+
+Farm.js rejects invalid or past absolute times before contacting Inngest.
+
+How Inngest event sends handle launch options:
+
+- Inngest uses `idempotencyKey` as the event `id`.
+- Per-call debounce cannot be represented by an event send; configure
+  [debounce on the Inngest function](https://www.inngest.com/docs/guides/debounce) instead.
+- Farm.js tags are also unsupported by Inngest event sends.
+
+Check `task.capabilities` or use the typed guard before exposing provider-dependent controls:
 
 ```ts
 import { supportsJobsRuntimeCapability } from "@farm.js/jobs";
@@ -423,9 +530,10 @@ if (supportsJobsRuntimeCapability(task.capabilities, "schedule")) {
 }
 ```
 
-Inngest documents future event timestamps as scheduling new matching function runs. A function already waiting for that event resumes immediately rather than waiting for the future timestamp. See the [event send reference](https://www.inngest.com/docs/reference/typescript/v3/events/send) for that provider behavior.
-
-The `schedule` field on `task({...})`, including cron and timezone, is exposed as metadata only. It does not create a provider schedule.
+Inngest documents future event timestamps as scheduling new matching function runs. A function
+already waiting for that event resumes immediately rather than waiting for the future timestamp.
+See the [event send reference](https://www.inngest.com/docs/reference/typescript/v3/events/send)
+for that provider behavior.
 
 ## Task defaults
 
@@ -454,7 +562,14 @@ task({
 });
 ```
 
-Trigger.dev maps all of these defaults into launch options. Inngest accepts `idempotencyKey`; one-off timing is supplied per call through `schedule` or `$options.delay`. `local()` honors `retry`, `ttl`, `tags`, and `idempotencyKey`. A default the selected runtime cannot honor causes integration setup to fail.
+Each runtime honors a different set of these defaults:
+
+- **Trigger.dev** maps all of these defaults into launch options.
+- **Inngest** accepts `idempotencyKey`; one-off timing is supplied per call through `schedule` or
+  `$options.delay`.
+- **`local()`** honors `retry`, `ttl`, `tags`, and `idempotencyKey`.
+
+A default the selected runtime cannot honor causes integration setup to fail.
 
 ## Runtime capabilities
 
@@ -534,13 +649,19 @@ export function myQueue(options: { url: string; token: string }) {
 
 Farm.js does the shared work, so a runtime does not repeat it:
 
-- It refuses any option whose capability is `false`: task defaults at setup, and per-call options with `400` (`501` for `schedule`, `batchTrigger`, and `cancel`). The error carries `details.code: "JOBS_RUNTIME_CAPABILITY_UNSUPPORTED"` and the capability.
-- It merges task defaults with call options, and namespaces an HTTP caller's idempotency key, before `trigger` sees them.
-- Without `batchTrigger`, a batch triggers each item in order. If one fails, the error's `details.runs` lists the runs that already started.
-- It fills `status` fields the runtime leaves out with `null` or `[]`, and reports a status it does not know as `unknown`.
+- It refuses any option whose capability is `false`: task defaults at setup, and per-call options
+  with `400` (`501` for `schedule`, `batchTrigger`, and `cancel`). The error carries
+  `details.code: "JOBS_RUNTIME_CAPABILITY_UNSUPPORTED"` and the capability.
+- It merges task defaults with call options, and namespaces an HTTP caller's idempotency key,
+  before `trigger` sees them.
+- Without `batchTrigger`, a batch triggers each item in order. If one fails, the error's
+  `details.runs` lists the runs that already started.
+- It fills `status` fields the runtime leaves out with `null` or `[]`, and reports a status it does
+  not know as `unknown`.
 
-A runtime that runs tasks itself calls `context.execute({ task, input, run, signal })`. Farm.js calls
-the task's `run` with its context and returns `{ ok: true, output }` or `{ ok: false, error }`.
+A runtime that runs tasks itself calls `context.execute({ task, input, run, signal })`. Farm.js
+calls the task's `run` with its context and returns `{ ok: true, output }` or
+`{ ok: false, error }`.
 
 A runtime can mount its own routes, such as a tick or a provider webhook. They live at
 `<basePath>/_runtime/<kind>/<path>`, and every route needs `verify`, because schedulers and
@@ -605,7 +726,8 @@ Change the route prefix with `jobs({ basePath: "/api/automation", ... })`.
 ## Production checklist
 
 - With Trigger.dev or Inngest, implement and deploy the matching provider task or event function.
-- With `local()`, give the `jobs` storage namespace a persistent driver, make tasks safe to repeat, and schedule the tick route on serverless hosts.
+- With `local()`, give the `jobs` storage namespace a persistent driver, make tasks safe to repeat,
+  and schedule the tick route on serverless hosts.
 - Keep object keys and provider IDs stable.
 - Keep job routes server-only, or allow HTTP callers with `authorize` and check who they are.
 - Use idempotency keys for user-retriable actions.

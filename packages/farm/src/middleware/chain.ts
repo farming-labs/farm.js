@@ -17,6 +17,7 @@ import type {
 import { getFarmMiddlewareClientAddress } from "./client-address";
 import { getFarmMiddlewareRequestOrigin } from "./request-body";
 import { matchesMiddlewarePredicate } from "./matcher";
+import { canonicalizeRequestPathname } from "../utils/decode";
 
 const DEFAULT_MEMORY_RATE_LIMIT_ENTRIES = 100_000;
 
@@ -134,7 +135,7 @@ function createRateLimitMiddleware(config: RateLimitConfig): MiddlewareFunction 
   return async (ctx: MiddlewareContext, next) => {
     const key = config.keyGenerator
       ? config.keyGenerator(ctx)
-      : `${defaultKeyPrefix}:${requireRateLimitClientAddress(ctx)}:${rateLimitRoutePathname(ctx)}`;
+      : `${defaultKeyPrefix}:${requireRateLimitClientAddress(ctx)}:${routeMatchPathname(ctx)}`;
 
     // Two limits with the same policy on one request share a bucket: count the request once.
     const counted = getCountedRateLimitKeys(ctx);
@@ -167,14 +168,69 @@ function createRateLimitMiddleware(config: RateLimitConfig): MiddlewareFunction 
   };
 }
 
-/**
- * The path a default rate-limit bucket names: the pathname the router matches (decoded once,
- * without basePath or locale), without a trailing slash, so `/api/login/`, `/api/%6Cogin` and
- * `/%61pi/login` count against the same bucket as `/api/login`, as middleware guards match them.
- */
-function rateLimitRoutePathname(ctx: MiddlewareContext): string {
-  const pathname = ctx.routePathname ?? ctx.pathname;
+/** `pathname` without trailing slashes, keeping the root `/`. */
+function withoutTrailingSlash(pathname: string): string {
   return pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
+}
+
+/**
+ * The path default rate-limit buckets and `redirect()` sources compare: the pathname the router
+ * matches (decoded once, without basePath or locale), without a trailing slash, so `/api/login/`,
+ * `/api/%6Cogin` and `/%61pi/login` name the same route as `/api/login`, as middleware guards
+ * match them.
+ */
+function routeMatchPathname(ctx: MiddlewareContext): string {
+  return withoutTrailingSlash(ctx.routePathname ?? ctx.pathname);
+}
+
+/**
+ * Whether following `destination` from this request lands on a URL that `source` matches again
+ * by its route path. `redirect()` used to compare the raw request path only, so a rule such as
+ * `.redirect("/old", "/old/")` or `.redirect("/old", "/fr/old")` stopped after one hop. Its
+ * route-path matches skip such a landing, so they never turn a terminating redirect into a loop.
+ * A landing on another hostname never reaches this middleware again, so it is never a loop. The
+ * scheme and port are ignored: behind a TLS-terminating proxy `ctx.url` may say `http:` while
+ * the client used `https:`, and both reach the same app.
+ *
+ * The context does not carry the basePath or locale the router stripped, so the prefix is
+ * recovered as the canonical request path minus its route-path suffix. When the two do not line
+ * up (for example a dot segment the router resolved), no prefix is stripped and the landing is
+ * compared by its raw and canonical paths only.
+ */
+function redirectLandsOnSource(
+  source: string,
+  destination: string,
+  ctx: MiddlewareContext,
+): boolean {
+  let landing: URL;
+  try {
+    landing = new URL(destination, ctx.url);
+  } catch {
+    return false;
+  }
+  if (landing.hostname !== ctx.url.hostname) return false;
+  const landingPathname = withoutTrailingSlash(canonicalizeRequestPathname(landing.pathname));
+  // Strip the prefix the router stripped from this request (basePath and locale) from the
+  // landing too, so the landing is compared as the route it would be served as.
+  const requestPathname = withoutTrailingSlash(canonicalizeRequestPathname(ctx.pathname));
+  const routePathname = routeMatchPathname(ctx);
+  const prefix =
+    routePathname === "/"
+      ? requestPathname === "/"
+        ? ""
+        : requestPathname
+      : requestPathname.endsWith(routePathname)
+        ? requestPathname.slice(0, -routePathname.length)
+        : "";
+  const landingRoutePathname =
+    prefix && (landingPathname === prefix || landingPathname.startsWith(`${prefix}/`))
+      ? landingPathname.slice(prefix.length) || "/"
+      : landingPathname;
+  return (
+    matchPattern(source, landing.pathname) ||
+    matchPattern(source, landingPathname) ||
+    matchPattern(source, landingRoutePathname)
+  );
 }
 
 const countedRateLimitKeys = new WeakMap<object, Map<string, RateLimitIncrementResult>>();
@@ -372,11 +428,20 @@ class MiddlewareChainImpl implements MiddlewareChain {
     return this;
   }
 
+  /**
+   * Redirect requests whose path matches `source` to `destination`. The source is app-relative:
+   * it is matched without basePath or locale, decoded once and without a trailing slash, as the
+   * router sees the path. A source that spells out the raw request path still matches.
+   */
   redirect(source: string, destination: string, permanent = false): MiddlewareChain {
     const redirectMiddleware: MiddlewareFunction = async (ctx, next) => {
       // Auto-scope source pattern to the middleware route
       const normalizedSource = this.normalizePattern(source);
-      if (matchPattern(normalizedSource, ctx.pathname)) {
+      if (
+        matchPattern(normalizedSource, ctx.pathname) ||
+        (matchPattern(normalizedSource, routeMatchPathname(ctx)) &&
+          !redirectLandsOnSource(normalizedSource, destination, ctx))
+      ) {
         ctx.redirect(destination, permanent ? 308 : 307);
         return;
       }

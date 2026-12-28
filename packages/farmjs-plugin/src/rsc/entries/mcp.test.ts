@@ -27,7 +27,7 @@ type Route = {
 function mountMcp(apiRouteMap: Map<string, Route>, mcpConfigs: unknown[]) {
   const entry = generateRscEntry({ ...context, mcpConfigPaths: MCP_PATHS });
   const start = entry.indexOf("const farmNativeMCPPlugin = (() => {");
-  const end = entry.indexOf("async function handleAPIRequest(request)", start);
+  const end = entry.indexOf("async function handleAPIRequest(request, match)", start);
   const createPlugin = vi.fn((config: { path?: string; name?: string }) => ({
     name: "farm:api-mcp",
     config,

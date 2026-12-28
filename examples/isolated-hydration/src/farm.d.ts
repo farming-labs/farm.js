@@ -23,7 +23,8 @@ export type RoutePath =
   | "/slots"
   | "/stream"
   | "/svg"
-  | "/table";
+  | "/table"
+  | `/theme/${string}`;
 export type RoutePattern =
   | "/"
   | "/about"
@@ -35,7 +36,8 @@ export type RoutePattern =
   | "/slots"
   | "/stream"
   | "/svg"
-  | "/table";
+  | "/table"
+  | "/theme/[page]";
 export type RouteModulePattern =
   | "/"
   | "/about"
@@ -47,7 +49,8 @@ export type RouteModulePattern =
   | "/slots"
   | "/stream"
   | "/svg"
-  | "/table";
+  | "/table"
+  | "/theme/[page]";
 declare module "@farm.js/core/client" {
   interface LinkDefaultRoute {
     _: import("./farm").RoutePath;

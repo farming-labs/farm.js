@@ -41,6 +41,9 @@ describe("mergeFarmViteConfig", () => {
       "web/app/**/{page,layout,loading,error,not-found,default}.{js,jsx,ts,tsx}",
     ]);
     expect(createFarmClientOptimizeDepsConfig(entries)?.entries).toEqual(entries);
+    expect(
+      createFarmClientOptimizeDepsEntries("/workspace/app", ["/workspace/app/src/app"], [".vue"]),
+    ).toEqual(["src/app/**/{page,layout,loading,error,not-found,default}.{js,jsx,ts,tsx,vue}"]);
   });
 
   it("maps @ to the configured application source directory", () => {

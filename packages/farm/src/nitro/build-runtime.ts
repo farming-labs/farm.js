@@ -1,6 +1,10 @@
 export { loadConfig, resolveConfig, resolveDeployConfig } from "../config";
 export { logger } from "../utils";
-export { farmAppUsesRscPipeline, resolveFarmRscCheckConfig } from "../server-components-status";
+export {
+  farmAppUsesRscPipeline,
+  inspectFarmServerComponents,
+  resolveFarmRscCheckConfig,
+} from "../server-components-status";
 
 export async function build(
   ...args: Parameters<(typeof import("../build/index"))["build"]>

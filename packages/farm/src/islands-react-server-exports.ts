@@ -198,6 +198,8 @@ function parseLang(file: string): "ts" | "tsx" {
 interface ParsedModule {
   size: number;
   mtimeMs: number;
+  /** As stat gave it before the read, so a persisted trace can stamp the version it parsed. */
+  ctimeMs: number;
   /** Null when the file could not be read or parsed, as `parseAst` would throw. */
   parse: ReturnType<typeof parseSync> | null;
   /** Whether the text holds `"use client"` anywhere, so only the program can tell a client module. */
@@ -230,7 +232,13 @@ function readParsedModule(file: string, knownStat?: fs.Stats): ParsedModule | nu
   } catch {
     parse = null;
   }
-  const parsed: ParsedModule = { size: stat.size, mtimeMs: stat.mtimeMs, parse, mayBeClient };
+  const parsed: ParsedModule = {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    parse,
+    mayBeClient,
+  };
   parsedModules.set(file, parsed);
   return parsed;
 }
@@ -395,9 +403,13 @@ interface TracedExport {
   file: string;
 }
 
+/** The modules the running `traceFarmExport` has read, with what each read gave. */
+let exportTraceReads: Map<string, ParsedModule | null> | undefined;
+
 function traceExport(file: string, name: string, depth: number): TracedExport | undefined {
   if (depth > 8) return undefined;
   const parsed = readParsedModule(file);
+  exportTraceReads?.set(file, parsed);
   if (!parsed) return undefined;
   const follow = (source: string, imported: string) => {
     const target = resolveSource(file, source);
@@ -493,7 +505,24 @@ export function traceFarmExport(file: string, name: string): "client" | "server"
   return memoizeInFarmSourceSnapshot(
     "export-kind",
     `${farmSourceSnapshotPathKey(file)}\0${name}`,
-    () => traceExport(file, name, 0)?.kind,
+    () => {
+      // A trace that read only installed files is kept with the client-only scans: the next dev
+      // server or build reads it back instead of parsing the barrel again.
+      const key = `${file}\0${name}`;
+      const restored = restorePersistedExportTrace(key);
+      if (restored) return restored.kind ?? undefined;
+      const outer = exportTraceReads;
+      const reads = new Map<string, ParsedModule | null>();
+      exportTraceReads = reads;
+      let kind: "client" | "server" | undefined;
+      try {
+        kind = traceExport(file, name, 0)?.kind;
+      } finally {
+        exportTraceReads = outer;
+      }
+      recordExportTrace(key, kind, reads);
+      return kind;
+    },
   );
 }
 
@@ -930,6 +959,11 @@ interface StoredClientOnlyScanEntry {
   directories: number[];
 }
 
+/** A `traceFarmExport` answer, by `<file>\0<name>`, and the paths it read (indexes). */
+interface StoredExportTrace extends StoredClientOnlyScanEntry {
+  kind: "client" | "server" | null;
+}
+
 interface StoredClientOnlyScanCache {
   schema: number;
   farm: string;
@@ -937,9 +971,10 @@ interface StoredClientOnlyScanCache {
   env?: string;
   paths: ClientOnlyPathStamp[];
   entries: Record<string, StoredClientOnlyScanEntry>;
+  exports?: Record<string, StoredExportTrace>;
 }
 
-const CLIENT_ONLY_SCAN_CACHE_SCHEMA = 1;
+const CLIENT_ONLY_SCAN_CACHE_SCHEMA = 2;
 
 let clientOnlyScanCacheFile: string | undefined;
 let clientOnlyScanCacheEnv: string | undefined;
@@ -952,6 +987,16 @@ const verifiedClientOnlyEntries = new Map<
   { files: ClientOnlyPathStamp[]; directories: ClientOnlyPathStamp[] }
 >();
 const unchangedClientOnlyPaths = new Map<number, boolean>();
+let storedExportTraces = new Map<string, StoredExportTrace>();
+const verifiedExportTraces = new Map<
+  string,
+  {
+    kind: StoredExportTrace["kind"];
+    files: ClientOnlyPathStamp[];
+    directories: ClientOnlyPathStamp[];
+  }
+>();
+let exportTracePersistTimer: ReturnType<typeof setTimeout> | undefined;
 
 function stampClientOnlyPath(
   target: string,
@@ -993,6 +1038,10 @@ export function useFarmClientOnlyScanCacheFile(
   storedClientOnlyEntries = new Map();
   verifiedClientOnlyEntries.clear();
   unchangedClientOnlyPaths.clear();
+  storedExportTraces = new Map();
+  verifiedExportTraces.clear();
+  if (exportTracePersistTimer) clearTimeout(exportTracePersistTimer);
+  exportTracePersistTimer = undefined;
   try {
     const raw = JSON.parse(fs.readFileSync(resolved, "utf8")) as unknown;
     if (
@@ -1004,7 +1053,7 @@ export function useFarmClientOnlyScanCacheFile(
     ) {
       return;
     }
-    const { paths, entries } = raw as StoredClientOnlyScanCache;
+    const { paths, entries, exports } = raw as StoredClientOnlyScanCache;
     if (!Array.isArray(paths) || !paths.every(isClientOnlyPathStamp)) return;
     if (!entries || typeof entries !== "object") return;
     // A file edited by hand can hold entries of any shape. Those are scanned again.
@@ -1025,6 +1074,23 @@ export function useFarmClientOnlyScanCacheFile(
         },
       ),
     );
+    if (exports && typeof exports === "object") {
+      storedExportTraces = new Map(
+        Object.entries(exports as Record<string, unknown>).filter(
+          (pair): pair is [string, StoredExportTrace] => {
+            const entry = pair[1] as Partial<StoredExportTrace> | null;
+            return (
+              typeof entry === "object" &&
+              entry !== null &&
+              (entry.kind === "client" || entry.kind === "server" || entry.kind === null) &&
+              isIndexList(entry.files) &&
+              entry.files.length > 0 &&
+              isIndexList(entry.directories)
+            );
+          },
+        ),
+      );
+    }
   } catch {
     // Missing or unreadable cache simply falls back to scanning.
   }
@@ -1110,6 +1176,55 @@ function recordClientOnlyFreeEntry(entry: string, seen: ReadonlySet<string>): vo
   }
 }
 
+function restorePersistedExportTrace(key: string): { kind: StoredExportTrace["kind"] } | null {
+  if (!clientOnlyScanCacheFile) return null;
+  const stored = storedExportTraces.get(key);
+  if (!stored) return null;
+  storedExportTraces.delete(key);
+  const files = restoreClientOnlyStamps(stored.files, "file");
+  const directories = restoreClientOnlyStamps(stored.directories, "directory");
+  if (!files || !directories) {
+    clientOnlyScanCacheDirty = true;
+    return null;
+  }
+  verifiedExportTraces.set(key, { kind: stored.kind, files, directories });
+  // As the trace would have, so a dev plan that asked is replanned when one of them changes.
+  for (const [file] of files) noteFarmSourceRead(file);
+  return { kind: stored.kind };
+}
+
+function recordExportTrace(
+  key: string,
+  kind: "client" | "server" | undefined,
+  reads: ReadonlyMap<string, ParsedModule | null>,
+): void {
+  if (!clientOnlyScanCacheFile || reads.size === 0) return;
+  const files: ClientOnlyPathStamp[] = [];
+  const directories = new Set<string>();
+  for (const [file, parsed] of reads) {
+    // A file that could not be read (or one outside `node_modules`) is read again each time.
+    if (!parsed || !isInstalledFile(file)) return;
+    files.push([file, parsed.size, parsed.mtimeMs, parsed.ctimeMs]);
+    directories.add(path.dirname(file));
+  }
+  const directoryStamps: ClientOnlyPathStamp[] = [];
+  for (const directory of directories) {
+    const stamped = stampClientOnlyPath(directory, "directory");
+    if (!stamped) return;
+    directoryStamps.push(stamped);
+  }
+  verifiedExportTraces.set(key, { kind: kind ?? null, files, directories: directoryStamps });
+  clientOnlyScanCacheDirty = true;
+  // A route imports many names at once: the dev server writes them together once it is quiet.
+  if (clientOnlyScanCacheAutoPersist && !exportTracePersistTimer) {
+    exportTracePersistTimer = setTimeout(() => {
+      exportTracePersistTimer = undefined;
+      persistFarmClientOnlyScanCacheSync();
+    }, 1000);
+    exportTracePersistTimer.unref?.();
+  }
+}
+
 function serializeClientOnlyScanCache(): { file: string; contents: string } | null {
   if (!clientOnlyScanCacheFile || !clientOnlyScanCacheDirty) return null;
   const paths: ClientOnlyPathStamp[] = [];
@@ -1139,6 +1254,25 @@ function serializeClientOnlyScanCache(): { file: string; contents: string } | nu
       directories: verified.directories.map(indexOf),
     };
   }
+  const exports: Record<string, StoredExportTrace> = {};
+  for (const [key, stored] of storedExportTraces) {
+    const files = stored.files.map((idx) => storedClientOnlyPaths[idx]).filter(Boolean);
+    const dirs = stored.directories.map((idx) => storedClientOnlyPaths[idx]).filter(Boolean);
+    if (files.length === stored.files.length && dirs.length === stored.directories.length) {
+      exports[key] = {
+        kind: stored.kind,
+        files: files.map(indexOf),
+        directories: dirs.map(indexOf),
+      };
+    }
+  }
+  for (const [key, verified] of verifiedExportTraces) {
+    exports[key] = {
+      kind: verified.kind,
+      files: verified.files.map(indexOf),
+      directories: verified.directories.map(indexOf),
+    };
+  }
   return {
     file: clientOnlyScanCacheFile,
     contents: JSON.stringify({
@@ -1147,6 +1281,7 @@ function serializeClientOnlyScanCache(): { file: string; contents: string } | nu
       env: clientOnlyScanCacheEnv,
       paths,
       entries,
+      exports,
     } satisfies StoredClientOnlyScanCache),
   };
 }
@@ -1204,11 +1339,12 @@ export function invalidateFarmClientOnlyScan(
     serverEntryCache.clear();
     cache.clear();
   }
+  // A stored export trace restored later checks its files again: any of them may be this one.
+  unchangedClientOnlyPaths.clear();
   if (!isStructuralChange && !isClientOnlyScanned(file)) {
     return;
   }
   clientOnlyFreeFiles.clear();
-  unchangedClientOnlyPaths.clear();
   verifiedClientOnlyEntries.clear();
 }
 
@@ -1607,6 +1743,140 @@ export function findFarmServerBundledPackage(
   if (scan.imports.has(FARM_FONT_MODULE))
     return { name: parsed.name, prebundle: false, fonts: true };
   return scan.stylesheets ? { name: parsed.name, prebundle: false } : null;
+}
+
+const STYLESHEET_FILE = /\.(?:css|scss|sass|less|styl)$/;
+
+/** The names a statement takes from its source, or null when it can take every one. */
+function statementNames(node: AstNode): string[] | null {
+  if (node.type === "ExportAllDeclaration") return null;
+  const specifiers: AstNode[] = node.specifiers ?? [];
+  if (specifiers.length === 0) return null;
+  const names: string[] = [];
+  for (const specifier of specifiers) {
+    if (specifier.importKind === "type" || specifier.exportKind === "type") continue;
+    if (specifier.type === "ImportNamespaceSpecifier") return null;
+    const name =
+      specifier.type === "ImportDefaultSpecifier"
+        ? "default"
+        : exportedName(specifier.type === "ExportSpecifier" ? specifier.local : specifier.imported);
+    if (!name) return null;
+    names.push(name);
+  }
+  return names;
+}
+
+/** The directory of the package `specifier` names when its modules may import stylesheets. */
+function findStyledPackage(importer: string, specifier: string): string | null {
+  const parsed = packageNameOf(specifier);
+  if (!parsed || REACT_PACKAGES.has(parsed.name) || parsed.name.startsWith("@farm.js/")) {
+    return null;
+  }
+  const directory = findPackageDirectory(importer, parsed.name);
+  if (!directory) return null;
+  // A linked workspace package is source, often TypeScript, which the scan does not read.
+  if (!`${directory}${path.sep}`.includes(NODE_MODULES_SEGMENT)) return directory;
+  // Most packages were scanned for `findFarmServerBundledPackage`. One that was not (an icon
+  // library of thousands of modules) is only listed, and read when it ships a stylesheet.
+  if (!packageScans.has(directory) && !shipsStylesheet(directory)) return null;
+  return scanPackage(directory).stylesheets ? directory : null;
+}
+
+const stylesheetPackages = new Map<string, boolean>();
+
+/** Whether an installed package has a stylesheet file, skipping nested packages. */
+function shipsStylesheet(directory: string): boolean {
+  const cached = stylesheetPackages.get(directory);
+  if (cached !== undefined) return cached;
+  const pending = [directory];
+  let found = false;
+  while (pending.length > 0 && !found) {
+    const current = pending.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      if (entry.isDirectory()) pending.push(path.join(current, entry.name));
+      else if (STYLESHEET_FILE.test(entry.name)) found = true;
+    }
+  }
+  stylesheetPackages.set(directory, found);
+  return found;
+}
+
+/**
+ * The stylesheets that the server components `file` imports from the package `specifier` import
+ * (react-tweet's CSS modules), in import order. They are nowhere in the client's module graph, so
+ * the client entry imports them. A package's `"use client"` modules bring their own.
+ *
+ * Only a package whose scan found a stylesheet import, or a linked one, is read. When it declares
+ * `sideEffects`, only the modules behind the imported names count, as for the bundler; otherwise
+ * it is followed from its entry.
+ */
+export function findFarmPackageStylesheets(
+  code: string,
+  file: string,
+  specifier: string,
+  options: { reactServer: boolean },
+): string[] {
+  if (!findStyledPackage(file, specifier)) return [];
+  const stylesheets = new Set<string>();
+  const seen = new Set<string>();
+
+  const followPackage = (importer: string, source: string, names: string[] | null) => {
+    const directory = findStyledPackage(importer, source);
+    if (!directory) return;
+    const entry =
+      (options.reactServer ? resolveFarmReactServerExport(importer, source) : null) ??
+      resolveFarmPackageDefaultEntry(importer, source, DEFAULT_CONDITIONS);
+    if (!entry) return;
+    const { sideEffects } = readCachedPackageManifest(path.join(directory, "package.json")) ?? {};
+    const pruned = sideEffects !== undefined && sideEffects !== true;
+
+    const followNames = (target: string, wanted: string[] | null) => {
+      if (!pruned || !wanted) return follow(target);
+      for (const name of wanted) {
+        const traced = traceExport(target, name, 0);
+        if (!traced) follow(target);
+        else if (traced.kind === "server") follow(traced.file);
+      }
+    };
+    const follow = (current: string) => {
+      if (seen.has(current)) return;
+      seen.add(current);
+      const program = readModule(current);
+      if (!program || isClientModule(program)) return;
+      for (const node of program.body ?? []) {
+        const child = node.source?.value;
+        if (typeof child !== "string") continue;
+        if (node.importKind === "type" || node.exportKind === "type") continue;
+        if (STYLESHEET_FILE.test(child) && child.startsWith(".")) {
+          stylesheets.add(path.resolve(path.dirname(current), child));
+        } else if (child.startsWith(".")) {
+          const target = resolveRelative(current, child);
+          if (target) followNames(target, statementNames(node));
+        } else {
+          followPackage(current, child, statementNames(node));
+        }
+      }
+    };
+    followNames(entry, names);
+  };
+
+  let described = false;
+  for (const node of parseCode(code, file)?.body ?? []) {
+    if (node.source?.value !== specifier) continue;
+    described = true;
+    if (node.importKind === "type" || node.exportKind === "type") continue;
+    followPackage(file, specifier, statementNames(node));
+  }
+  // A file that does not parse.
+  if (!described) followPackage(file, specifier, null);
+  return [...stylesheets];
 }
 
 /**

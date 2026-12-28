@@ -290,22 +290,26 @@ test("builds islands mode on Farm's own pipeline, without the RSC packages", asy
     await writeFile(
       path.join(root, "farm.config.mjs"),
       [
+        'import { createRequire } from "node:module";',
         "export default {",
         '  experimental: { serverComponents: { mode: "islands" } },',
         "  generateBuildId() {",
-        '    throw new Error("normal-pipeline-reached");',
+        "    const files = Object.keys(createRequire(import.meta.url).cache);",
+        "    const copies = files.filter((file) => /[\\\\/]internal[\\\\/]cli-runtime\\.cjs$/.test(file));",
+        "    throw new Error(`normal-pipeline-reached with ${copies.length} CommonJS cores`);",
         "  },",
         "};",
         "",
       ].join("\n"),
       "utf8",
     );
-    // Islands mode never installs or loads the RSC packages; the probe stops the normal pipeline.
+    // Islands mode never installs or loads the RSC packages, nor the installer, which would load a
+    // CommonJS copy of core beside the build's own; the probe stops the normal pipeline.
     await assert.rejects(
       execFileAsync(process.execPath, [cliBin, "build", "--root", root]),
       (error) => {
         const output = `${error.stdout || ""}\n${error.stderr || ""}`;
-        assert.match(output, /normal-pipeline-reached/);
+        assert.match(output, /normal-pipeline-reached with 0 CommonJS cores/);
         assert.doesNotMatch(output, /Installing React Server Components packages/);
         return true;
       },

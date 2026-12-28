@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { boxStyle, type BoxStyleProps } from "./styles";
+import { boxStyle, type BoxStyleProps } from "./styles.js";
 
 /** The HTML element `View` renders as on the web. Defaults to `div`. */
 export type ViewElement =

@@ -133,13 +133,20 @@ export async function explainFarmRoute(
   const matchingRules = Object.entries(config.routeRules)
     .filter(([pattern]) => farmRouteRuleMatches(pattern, normalizedPathname))
     .sort(([left], [right]) => routeSpecificity(left) - routeSpecificity(right));
-  const rendering = resolveRendering(pageSource, matchingRules, config.experimental?.ppr === true);
+  const preset = String(config.deploy.preset || config.preset || "node-server");
+  const presetRuntime = getFarmPresetRuntime(preset);
+  const rendering = resolveRendering(
+    pageSource,
+    matchingRules,
+    config.experimental?.ppr === true,
+    /\.mdx?$/i.test(page.filePath)
+      ? resolveDocsRendering(config, normalizedPathname, presetRuntime === "edge")
+      : undefined,
+  );
   const cache = resolveCaching(pageSource, matchingRules);
   const metadataSources = [...layoutSources, { filePath: page.filePath, source: pageSource }];
   const openGraphImage = findNearestSocialImage(config, normalizedPathname, "opengraph-image");
   const twitterImage = findNearestSocialImage(config, normalizedPathname, "twitter-image");
-  const preset = String(config.deploy.preset || config.preset || "node-server");
-  const presetRuntime = getFarmPresetRuntime(preset);
   const compatible =
     rendering.mode === "static" ||
     rendering.mode === "client" ||
@@ -491,6 +498,7 @@ function resolveRendering(
   pageSource: string,
   matchingRules: Array<[string, FarmRouteRule]>,
   experimentalPPR: boolean,
+  docsRendering?: FarmRouteExplanation["rendering"],
 ): FarmRouteExplanation["rendering"] {
   const pageModule = {
     ...(readBooleanExport(pageSource, "ssg") !== undefined
@@ -527,6 +535,7 @@ function resolveRendering(
           ? "page PPR declaration ignored (experimental.ppr disabled)"
           : "default server rendering";
   let ppr = pageRendering.ppr;
+  if (docsRendering) ({ mode, reason, ppr } = docsRendering);
 
   for (const [pattern, rule] of matchingRules) {
     if (rule.prerender === true || rule.render === "static") {
@@ -544,6 +553,29 @@ function resolveRendering(
     }
   }
   return { mode, reason, ppr };
+}
+
+/** How a page the docs engine answers renders: `docs.prerender` decides it, not the page file. */
+function resolveDocsRendering(
+  config: Awaited<ReturnType<typeof resolveConfig>>,
+  pathname: string,
+  edge: boolean,
+): FarmRouteExplanation["rendering"] | undefined {
+  const { docs } = config;
+  if (!docs?.enabled) return undefined;
+  // A docs adapter answers at the origin root. The built-in renderer answers below basePath.
+  const basePath = docs.adapter?.server ? splitPath(config.basePath || "") : [];
+  const segments = [...basePath, ...splitPath(pathname)];
+  const answered = [docs, ...(docs.roots ?? [])].some(({ entry }) =>
+    splitPath(entry).every((segment, index) => segment === segments[index]),
+  );
+  if (!answered) return undefined;
+  if (!docs.prerender) {
+    return { mode: "dynamic", reason: "docs pages render on request", ppr: false };
+  }
+  return edge
+    ? { mode: "dynamic", reason: "docs.prerender writes no files on an edge target", ppr: false }
+    : { mode: "static", reason: "docs.prerender", ppr: false };
 }
 
 function resolveCaching(

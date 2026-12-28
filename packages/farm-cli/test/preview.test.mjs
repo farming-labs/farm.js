@@ -553,6 +553,62 @@ test("keeps relay credentials out of native preview results", { skip: !nativeTun
   }
 });
 
+test(
+  "reports a native preview once it is live and closes it on abort",
+  { skip: !nativeTunnel },
+  async () => {
+    const gateway = await createPreviewGatewayTestServer();
+    const previousRelay = process.env.FARM_PREVIEW_RELAY_URL;
+    process.env.FARM_PREVIEW_RELAY_URL = "ws://native.preview.test/agent";
+    let resolveExit;
+    const exit = new Promise((resolve) => {
+      resolveExit = resolve;
+    });
+    const calls = [];
+    nativeTunnelRuntimeOverride = {
+      async startPreviewAgent() {
+        return { sessionId: "ready-session", publicUrl: "https://ready.preview.farmjs.dev" };
+      },
+      async stopPreviewAgent(sessionId) {
+        calls.push(["stop", sessionId]);
+        resolveExit(null);
+        return true;
+      },
+      async waitPreviewAgentExit() {
+        return await exit;
+      },
+    };
+    const controller = new AbortController();
+    const ready = [];
+
+    try {
+      const running = previewFarm({
+        provider: "farm",
+        port: 3000,
+        noProbe: true,
+        gatewayUrl: gateway.url,
+        name: "ready",
+        signal: controller.signal,
+        onReady: (preview) => ready.push(preview),
+      });
+      while (!ready.length) await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(ready, [
+        { publicUrl: "https://ready.preview.farmjs.dev", localUrl: "http://localhost:3000" },
+      ]);
+      assert.deepEqual(calls, []);
+
+      controller.abort();
+      const result = await running;
+      assert.equal(result.publicUrl, "https://ready.preview.farmjs.dev");
+      assert.deepEqual(calls[0], ["stop", "ready-session"]);
+    } finally {
+      nativeTunnelRuntimeOverride = undefined;
+      restoreEnv("FARM_PREVIEW_RELAY_URL", previousRelay);
+      await gateway.close();
+    }
+  },
+);
+
 test("runs the managed preview through the native tunnel lifecycle", async () => {
   let resolveWait;
   const wait = new Promise((resolve) => {
@@ -1005,6 +1061,40 @@ test("forwards local redirects without following them", async () => {
 
     assert.equal(response.status, 302);
     assert.equal(response.headers.location, "/destination");
+  } finally {
+    await server.close();
+  }
+});
+
+test("asks the local target for a body fetch can read, whatever the visitor accepts", async () => {
+  // Chrome accepts zstd, which the fetch of Node.js 22 does not decode. Node.js 22.13 cannot
+  // compress it either, so this is "readable page" in zstd.
+  const zstd = Buffer.from("KLUv/SANaQAAcmVhZGFibGUgcGFnZQ==", "base64");
+  const accepted = [];
+  const server = await createTestServer((req, res) => {
+    accepted.push(req.headers["accept-encoding"]);
+    if (!/zstd/.test(req.headers["accept-encoding"])) return res.end("readable page");
+    res.setHeader("content-encoding", "zstd");
+    res.end(zstd);
+  });
+
+  try {
+    const response = await forwardGatewayRequest(
+      {
+        localUrl: `http://localhost:${server.port}`,
+        host: "localhost",
+        port: server.port,
+        source: "port",
+      },
+      {
+        id: "req_zstd",
+        method: "GET",
+        path: "/",
+        headers: { "accept-encoding": "gzip, deflate, br, zstd" },
+      },
+    );
+    assert.equal(Buffer.from(response.body, "base64").toString(), "readable page");
+    assert.deepEqual(accepted, ["identity"]);
   } finally {
     await server.close();
   }

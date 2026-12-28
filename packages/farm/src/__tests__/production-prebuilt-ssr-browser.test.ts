@@ -1,0 +1,644 @@
+// @vitest-environment node
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "@playwright/test";
+import { describe, expect, it } from "vitest";
+import { build } from "../build";
+import { resolveConfig } from "../config";
+import { reviveDeferredData, type DeferredSettlements } from "../deferred";
+import { startProductionServer } from "./production-server";
+import {
+  createProductionFixture,
+  linkReact18,
+  resolveInstalledChromiumExecutable,
+  runProductionRequest,
+} from "./production-prebuilt-ssr-fixture";
+
+// Every test here has a browser half that runs only where Chromium is installed. CI's Test job has no
+// Chromium, so ci.yml runs this file again in a job that does. Keep a test without a browser half in
+// another production-prebuilt-ssr file: here it would run twice.
+describe("production prebuilt SSR output", () => {
+  it("runs Farm's scripts and blocks injected ones in the browser under a nonce CSP", async () => {
+    const executablePath = await resolveInstalledChromiumExecutable();
+    if (!executablePath) return;
+    const root = await createProductionFixture();
+    try {
+      await fs.mkdir(path.join(root, "src", "components"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "components", "counter.tsx"),
+        `
+"use client";
+import { useEffect, useState } from "react";
+export default function Counter() {
+  const [count, setCount] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount((value) => value + 1)}>count:{count}</button>;
+}`,
+      );
+      await fs.writeFile(
+        path.join(root, "src", "app", "content.tsx"),
+        `export default function Content() { return <p id="nonce-reveal">revealed</p>; }`,
+      );
+      // A revalidated page: shared caches may keep it, so every response must
+      // still carry its own nonce on Farm's scripts.
+      await fs.mkdir(path.join(root, "src", "app", "isr"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "isr", "page.tsx"),
+        `
+import Counter from "../../components/counter";
+export const revalidate = 60;
+export default function Page() {
+  return (
+    <main>
+      <div dangerouslySetInnerHTML={{ __html: '<script>window.pwned="isr"</script>' }} />
+      <Counter />
+    </main>
+  );
+}`,
+      );
+      await fs.writeFile(
+        path.join(root, "src", "app", "page.tsx"),
+        `
+import React, { lazy, Suspense } from "react";
+import { getCspNonce } from "@farm.js/core";
+import Counter from "../components/counter";
+export const dynamic = "force-dynamic";
+const Content = lazy(() => import("./content"));
+export default async function Page({ searchParams }) {
+  const { bio = "" } = await searchParams;
+  return (
+    <main>
+      <script nonce={getCspNonce()} dangerouslySetInnerHTML={{ __html: "window.appReady=true" }} />
+      <div dangerouslySetInnerHTML={{ __html: bio }} />
+      <Counter />
+      <Suspense fallback={<p id="nonce-loading">loading</p>}><Content /></Suspense>
+    </main>
+  );
+}`,
+      );
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          generateBuildId: () => "production-csp-nonce-browser-test",
+          security: { csp: { nonce: true, policy: "default-src 'self'; script-src 'self'" } },
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      await runProductionRequest(
+        path.join(root, ".farm", ".output", "server"),
+        async (response) => {
+          expect(response.status).toBe(200);
+          const browser = await chromium.launch({ headless: true, executablePath });
+          try {
+            const page = await browser.newPage();
+            const violations: string[] = [];
+            page.on("console", (message) => {
+              if (/Content Security Policy/.test(message.text())) violations.push(message.text());
+            });
+            // The server HTML shows the counter and the streamed content before React hydrates
+            // the page, and a click before then is lost. Click once the counter has mounted.
+            const counter = page.locator("[data-counter]");
+            const clickCounter = async () => {
+              await expect
+                .poll(() => counter.getAttribute("data-hydrated"), { timeout: 15_000 })
+                .toBe("true");
+              await counter.click();
+              await expect.poll(() => counter.textContent()).toBe("count:1");
+            };
+            const bio = encodeURIComponent(
+              '<script>window.pwned="script"</script>' +
+                '<script nonce="guess">window.pwned="guessed"</script>',
+            );
+            await page.goto(new URL(`/?bio=${bio}`, response.url).toString());
+            await page.locator("#nonce-reveal").waitFor({ state: "visible" });
+            await clickCounter();
+            expect(await page.evaluate(() => (window as any).appReady)).toBe(true);
+            expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
+            expect(violations.length).toBeGreaterThanOrEqual(2);
+
+            const isrNonces: string[] = [];
+            for (let visit = 0; visit < 2; visit++) {
+              const isr = await page.goto(new URL("/isr", response.url).toString());
+              const policy = isr!.headers()["content-security-policy"] ?? "";
+              const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
+              const isrHtml = await isr!.text();
+              // Farm's executable scripts; the injected one is checked below.
+              const tags = Array.from(
+                isrHtml.matchAll(/<script\b[^>]*>(?!window\.pwned)/gi),
+                ([tag]) => tag,
+              );
+              expect(nonce).toBeTruthy();
+              expect(isr!.headers()["cache-control"]).toContain("s-maxage=60");
+              isrNonces.push(nonce!);
+              for (const tag of tags) {
+                if (tag.includes("application/json")) continue;
+                expect(tag).toContain(`nonce="${nonce}"`);
+              }
+              expect(tags.length).toBeGreaterThanOrEqual(2);
+              expect(isrHtml).toContain('<script>window.pwned="isr"</script>');
+              await clickCounter();
+              expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
+            }
+            expect(isrNonces[1]).not.toBe(isrNonces[0]);
+          } finally {
+            await browser.close();
+          }
+        },
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.each([
+    { label: "React 18", useReact18: true },
+    { label: "React 19", useReact18: false },
+  ])(
+    "preserves Unicode full-document Suspense output with $label",
+    async ({ useReact18 }) => {
+      const root = await createProductionFixture();
+      try {
+        if (useReact18) await linkReact18(root);
+        await fs.writeFile(
+          path.join(root, "src", "app", "content.tsx"),
+          `
+export default function Content() { return <p id="unicode-reveal">stream complete</p>; }
+`,
+        );
+        await fs.writeFile(
+          path.join(root, "src", "app", "page.tsx"),
+          `
+import React, { lazy, Suspense } from "react";
+export const dynamic = "force-dynamic";
+const Content = lazy(() => import("./content"));
+export default function Page() {
+  return <main><p>İstanbul 🌱</p><Suspense fallback={<p id="unicode-loading">loading</p>}><Content /></Suspense></main>;
+}`,
+        );
+        const config = await resolveConfig(
+          {
+            root,
+            srcDir: "src",
+            images: { provider: "none" },
+            telemetry: false,
+            generateBuildId: () => "production-unicode-document-test",
+          },
+          "production",
+        );
+        await build(config, { root, preset: "node-server" });
+        await runProductionRequest(
+          path.join(root, ".farm", ".output", "server"),
+          async (response) => {
+            expect(response.status).toBe(200);
+            const html = await response.text();
+            expect(html).toContain("İstanbul 🌱");
+            expect(html).toContain('id="unicode-loading"');
+            expect(html).toContain('id="unicode-reveal"');
+            expect(html).toContain("$RC");
+            expect(html.match(/<html\b/gi)).toHaveLength(1);
+            expect(html.slice(html.lastIndexOf("</html>") + 7).trim()).toBe("");
+            expect(html.indexOf('id="unicode-reveal"')).toBeLessThan(html.lastIndexOf("</body>"));
+            const executablePath = await resolveInstalledChromiumExecutable();
+            if (executablePath) {
+              const browser = await chromium.launch({ headless: true, executablePath });
+              try {
+                const page = await browser.newPage();
+                const errors: string[] = [];
+                page.on("pageerror", (error) => errors.push(error.message));
+                const headers = Object.fromEntries(response.headers);
+                delete headers["content-encoding"];
+                delete headers["content-length"];
+                // Inspect this first, suspended response, not a second render with
+                // an already-resolved lazy import. Assets still use the real server.
+                await page.route(
+                  response.url,
+                  (route) =>
+                    route.fulfill({
+                      status: response.status,
+                      headers,
+                      body: html,
+                    }),
+                  { times: 1 },
+                );
+                await page.goto(response.url);
+                await page.locator("#unicode-reveal").waitFor({ state: "visible" });
+                expect(await page.locator("#unicode-loading").count()).toBe(0);
+                expect(await page.locator("#unicode-reveal").textContent()).toBe("stream complete");
+                expect(errors).toEqual([]);
+              } finally {
+                await browser.close();
+              }
+            }
+          },
+        );
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+
+  it("holds a submit made before a production page hydrates and stops holding once it has", async () => {
+    const root = await createProductionFixture();
+    try {
+      await fs.mkdir(path.join(root, "src", "app", "hold"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldPage() {
+  const [submitted, setSubmitted] = useState("");
+  return (
+    <main>
+      <form
+        id="hold-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted(String(new FormData(event.currentTarget).get("name")));
+        }}
+      >
+        <input name="name" defaultValue="wheat" />
+        <button id="hold-submit" type="submit">Save</button>
+      </form>
+      <p id="hold-result">{submitted}</p>
+      <a id="hold-next-link" href="/hold-next">Next</a>
+    </main>
+  );
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "hold-next"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold-next", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldNextPage() {
+  const [count, setCount] = useState(0);
+  return <button id="hold-next-count" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "static-form"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "static-form", "page.tsx"),
+        `export default function Page() { return <form><input name="q" /></form>; }`,
+      );
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The hold runs from the head, before the page's markup can be clicked. A page nothing
+        // hydrates over has nothing to replay a held submit, so it holds none.
+        const hydrating = await (await fetch(`${production.origin}/hold`)).text();
+        const head = hydrating.slice(0, hydrating.indexOf("</head>"));
+        expect(head).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+        const serverOnly = await (await fetch(`${production.origin}/static-form`)).text();
+        expect(serverOnly).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const navigations: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) navigations.push(request.url());
+          });
+          // Keep every script waiting until the submit is made, so the page cannot hydrate first.
+          let releaseScripts!: () => void;
+          const scriptsReleased = new Promise<void>((resolve) => {
+            releaseScripts = resolve;
+          });
+          await page.route("**/*", async (route) => {
+            if (route.request().resourceType() === "script") await scriptsReleased;
+            await route.continue();
+          });
+          await page.goto(`${production.origin}/hold`, { waitUntil: "commit" });
+          await page.locator("#hold-submit").click({ noWaitAfter: true });
+          releaseScripts();
+
+          await expect
+            .poll(() => page.locator("#hold-result").textContent(), { timeout: 15_000 })
+            .toBe("wheat");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+          expect(page.url()).toBe(`${production.origin}/hold`);
+          expect(await page.evaluate(() => document.documentElement.dataset.farmHydrated)).toBe(
+            "true",
+          );
+
+          // The page a client navigation renders is live at once: none of its clicks are held.
+          await page.locator("#hold-next-link").click();
+          await page.locator("#hold-next-count").waitFor();
+          await page.locator("#hold-next-count").click();
+          await expect
+            .poll(() => page.locator("#hold-next-count").textContent(), { timeout: 5_000 })
+            .toBe("1");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
+    const root = await createProductionFixture();
+    try {
+      const app = path.join(root, "src", "app");
+      await fs.writeFile(path.join(app, "globals.css"), ".global-rule { color: rgb(1, 1, 1); }\n");
+      await fs.writeFile(path.join(app, "shared.css"), ".shared-rule { color: rgb(2, 2, 2); }\n");
+      // Hydrating pages and root layout, whose stylesheets reach the client build.
+      await fs.writeFile(
+        path.join(app, "layout.tsx"),
+        `
+"use client";
+import "./shared.css";
+export default function RootLayout({ children }) {
+  return <html><body><a id="to-styled" href="/styled">styled</a><div style={{ height: 360 }}>{children}</div></body></html>;
+}`,
+      );
+      await fs.writeFile(
+        path.join(app, "page.tsx"),
+        `"use client";\nexport default function Page() { return <main id="home">home</main>; }`,
+      );
+      await fs.mkdir(path.join(app, "styled"), { recursive: true });
+      await fs.writeFile(
+        path.join(app, "styled", "styled.css"),
+        ".styled-rule { color: rgb(3, 3, 3); margin: 0; height: 100%; }\n",
+      );
+      await fs.writeFile(
+        path.join(app, "styled", "page.tsx"),
+        `
+"use client";
+import "../shared.css";
+import "./styled.css";
+export default function Page() { return <p id="styled" className="styled-rule">styled</p>; }`,
+      );
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      // The app's stylesheet holds globals.css and what the root layout imports, shared or not.
+      const client = path.join(root, ".farm", "client");
+      const appCss = await fs.readFile(path.join(client, "farm-client.css"), "utf8");
+      expect(appCss).toContain(".global-rule");
+      expect(appCss).toContain(".shared-rule");
+      expect(appCss).not.toContain(".styled-rule");
+      const stylesheets = (html: string) =>
+        [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((match) => match[1]!);
+
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const home = stylesheets(await (await fetch(`${production.origin}/`)).text());
+        expect(home).toHaveLength(1);
+        expect(home[0]).toMatch(/^\/assets\/farm-client-h[0-9a-f]+\.css$/);
+        const styled = stylesheets(await (await fetch(`${production.origin}/styled`)).text());
+        expect(styled).toHaveLength(2);
+        expect(styled[0]).toBe(home[0]);
+        const pageCss = await fs.readFile(path.join(client, styled[1]!), "utf8");
+        expect(pageCss).toContain(".styled-rule");
+        expect(pageCss).not.toContain(".shared-rule");
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          // Styled by the HTML alone, before any script runs.
+          const noScript = await browser.newPage({ javaScriptEnabled: false });
+          await noScript.goto(`${production.origin}/styled`);
+          expect(
+            await noScript.locator("#styled").evaluate((el) => getComputedStyle(el).color),
+          ).toBe("rgb(3, 3, 3)");
+          // Percentage height resolves against the layout, both in HTML and after navigation.
+          expect(await noScript.locator("#styled").evaluate((el) => el.clientHeight)).toBe(360);
+
+          // A client navigation adds the page's stylesheet once, and the app's not again.
+          const page = await browser.newPage();
+          const documents: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) documents.push(request.url());
+          });
+          await page.goto(`${production.origin}/`, { waitUntil: "networkidle" });
+          await page.locator("#to-styled").click();
+          await expect
+            .poll(() =>
+              page
+                .locator("#styled")
+                .evaluate((el) => getComputedStyle(el).color)
+                .catch(() => null),
+            )
+            .toBe("rgb(3, 3, 3)");
+          expect(await page.locator("#styled").evaluate((el) => el.clientHeight)).toBe(360);
+          expect(documents).toEqual([`${production.origin}/`]);
+          const linked = await page.evaluate(() =>
+            [...document.querySelectorAll('link[rel="stylesheet"]')].map(
+              (link) => new URL((link as HTMLLinkElement).href).pathname,
+            ),
+          );
+          expect(linked).toEqual(styled);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("hydrates defer() route data from the first document's settled snapshot", async () => {
+    // Both document shapes stream through different tails: a root layout that
+    // renders <html> itself, and one that leaves the document to Farm.
+    for (const layout of [
+      "export default function Layout({ children }) { return <html><body>{children}</body></html>; }",
+      'export default function Layout({ children }) { return <div id="app">{children}</div>; }',
+    ]) {
+      const root = await createProductionFixture();
+      try {
+        await fs.writeFile(path.join(root, "src", "app", "layout.tsx"), layout);
+        await fs.mkdir(path.join(root, "src", "components"), { recursive: true });
+        await fs.writeFile(
+          path.join(root, "src", "components", "deferred-page.tsx"),
+          `
+"use client";
+import { Component, Suspense, use, useEffect, useState } from "react";
+
+function Value({ label, value }) {
+  return <li data-deferred={label}>{label}:{String(use(value))}</li>;
+}
+
+class Failure extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <li data-deferred-failed={this.props.label}>{this.props.label}:failed</li> : this.props.children;
+  }
+}
+
+export function DeferredPage({ data }) {
+  const [hydrated, setHydrated] = useState(false);
+  const [count, setCount] = useState(0);
+  useEffect(() => setHydrated(true), []);
+  return (
+    <main data-hydrated={String(hydrated)}>
+      <h1>{data.title}</h1>
+      <button data-count onClick={() => setCount((value) => value + 1)}>count:{count}</button>
+      <ul>
+        <Suspense fallback={<li>ready-loading</li>}><Value label="ready" value={data.ready} /></Suspense>
+        <Suspense fallback={<li>late-loading</li>}><Value label="late" value={data.nested.late} /></Suspense>
+        <Failure label="failed">
+          <Suspense fallback={<li>failed-loading</li>}><Value label="failed" value={data.failed} /></Suspense>
+        </Failure>
+      </ul>
+    </main>
+  );
+}
+`.trim(),
+        );
+        await fs.writeFile(
+          path.join(root, "src", "farm.routes.tsx"),
+          `
+import { createRoute, defer, defineRoutes } from "@farm.js/core";
+import { DeferredPage } from "./components/deferred-page";
+
+export const DeferredRoute = createRoute("/deferred", {
+  data: {
+    async main() {
+      return {
+        title: "deferred-title",
+        ready: defer(Promise.resolve("ready-value")),
+        nested: {
+          late: defer(new Promise((resolve) => setTimeout(() => resolve("late-value"), 150))),
+        },
+        failed: defer(Promise.reject(new Error("deferred-private-failure"))),
+      };
+    },
+  },
+  component: DeferredPage,
+});
+
+export default defineRoutes(() => [DeferredRoute]);
+`.trim(),
+        );
+        const config = await resolveConfig(
+          {
+            root,
+            srcDir: "src",
+            images: { provider: "none" },
+            telemetry: false,
+            generateBuildId: () => "production-deferred-hydration-test",
+          },
+          "production",
+        );
+        await build(config, { root, preset: "node-server" });
+
+        await runProductionRequest(
+          path.join(root, ".farm", ".output", "server"),
+          async (response) => {
+            expect(response.status).toBe(200);
+            const html = await response.text();
+            expect(html).toContain("deferred-title");
+
+            // The props carry references, not the promise's JSON shape ({} or
+            // React's {status,value}), and the snapshot settles each of them.
+            const props = JSON.parse(
+              html.match(
+                /window\.__FARM_PROPS__=(.*?);window\.__FARM_INTEGRATION_API_MANIFEST__=/,
+              )?.[1] ?? "null",
+            );
+            expect(props?.data).toEqual({
+              title: "deferred-title",
+              ready: { $farmDeferred: "d0" },
+              nested: { late: { $farmDeferred: "d1" } },
+              failed: { $farmDeferred: "d2" },
+            });
+            const snapshotScript = html.match(
+              /<script[^>]*>window\.__FARM_DEFERRED_DATA__=(.*?);<\/script>/,
+            );
+            expect(snapshotScript).not.toBeNull();
+            const settlements = JSON.parse(snapshotScript![1]!) as DeferredSettlements;
+            expect(settlements).toEqual({
+              d0: { status: "fulfilled", value: "ready-value" },
+              d1: { status: "fulfilled", value: "late-value" },
+              d2: {
+                status: "rejected",
+                error: {
+                  code: "FARM_DEFERRED_DATA_ERROR",
+                  message: "Deferred route data failed to load",
+                },
+              },
+            });
+            expect(html).not.toContain("deferred-private-failure");
+            // Emitted once the stream has settled, ahead of the client entry.
+            expect(html.indexOf("late:")).toBeLessThan(html.indexOf("__FARM_DEFERRED_DATA__"));
+            expect(html.indexOf("__FARM_DEFERRED_DATA__")).toBeLessThan(
+              html.lastIndexOf('<script type="module"'),
+            );
+
+            // What the browser does with them: use() receives settled promises.
+            const revived = reviveDeferredData(props, settlements) as any;
+            expect(revived.data.ready).toBeInstanceOf(Promise);
+            await expect(revived.data.ready).resolves.toBe("ready-value");
+            await expect(revived.data.nested.late).resolves.toBe("late-value");
+            await expect(revived.data.failed).rejects.toThrow("Deferred route data failed to load");
+
+            const executablePath = await resolveInstalledChromiumExecutable();
+            if (!executablePath) return;
+            const browser = await chromium.launch({ headless: true, executablePath });
+            try {
+              const page = await browser.newPage();
+              const errors: string[] = [];
+              page.on("pageerror", (error) => errors.push(error.message));
+              page.on("console", (message) => {
+                if (message.type() === "error") errors.push(message.text());
+              });
+              await page.goto(response.url);
+              // Scoped to the page: React's hidden streamed segments hold copies until revealed.
+              const main = page.locator('main[data-hydrated="true"]');
+              await main.waitFor();
+              await main.locator('[data-deferred="late"]').waitFor();
+              expect(await main.locator('[data-deferred="ready"]').textContent()).toBe(
+                "ready:ready-value",
+              );
+              expect(await main.locator('[data-deferred="late"]').textContent()).toBe(
+                "late:late-value",
+              );
+              await main.locator('[data-deferred-failed="failed"]').waitFor();
+              await main.locator("[data-count]").click();
+              expect(await main.locator("[data-count]").textContent()).toBe("count:1");
+              // React reports the rejected value it rethrows to the error boundary.
+              expect(
+                errors.filter((message) => !message.includes("Deferred route data failed to load")),
+              ).toEqual([]);
+            } finally {
+              await browser.close();
+            }
+          },
+          "/deferred",
+        );
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    }
+  }, 240_000);
+});

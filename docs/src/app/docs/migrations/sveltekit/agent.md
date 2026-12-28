@@ -49,8 +49,9 @@ separately configured extensions.
 2. **Routes do not hydrate by default.** SvelteKit hydrates every page (`csr = true`). In Farm.js a
    `.svelte` route is server-rendered HTML with no client JavaScript until its module script exports
    `hydrate = true`. A layout that exports it hydrates every route below it.
-3. **Plain `<a>` links do a full document load.** Farm.js does not intercept anchors. For client-side
-   navigation call `router.push()` from `createRouter()` in `@farm.js/svelte/bindings`.
+3. **Plain `<a>` links do a full document load.** Farm.js does not intercept plain anchors. For
+   client-side navigation in hydrated routes, use `Link` from `@farm.js/svelte/link`, or call
+   `router.push()` from `createRouter()` in `@farm.js/svelte/bindings`.
 4. **Svelte routes have no `load` function.** Pages receive `params`, `search`, `path`, and
    `middleware` props only. Server data reaches the first render through route middleware
    (`ctx.data.set`), and everything else is fetched from API routes with the typed API client.
@@ -482,35 +483,23 @@ Create one router store per component: `const router = createRouter()` from
 | `onNavigate` (view transitions)               | `router.push(url, { viewTransition: true })`                                                                                                                                                                                                     | `different` |
 | `disableScrollHandling`                       | `router.push(url, { scroll: false })`                                                                                                                                                                                                            | `different` |
 | `pushState`, `replaceState` (shallow routing) | `router.pushState(state, href?)`, `router.replaceState(state, href?)`; read `$router.pageState`. Argument order is state first.                                                                                                                  | `rename`    |
-| `data-sveltekit-preload-data`                 | `onmouseenter={() => router.prefetch(href)}`                                                                                                                                                                                                     | `different` |
+| `data-sveltekit-preload-data`                 | `<Link prefetch="intent">`, or `onmouseenter={() => router.prefetch(href)}`                                                                                                                                                                      | `different` |
 | `data-sveltekit-reload`                       | plain `<a>` (already a document load)                                                                                                                                                                                                            | `same`      |
-| automatic link interception                   | none; use a link component                                                                                                                                                                                                                       | `none`      |
+| automatic link interception                   | none; use `Link` from `@farm.js/svelte/link`                                                                                                                                                                                                     | `different` |
 
 ```svelte
-<!-- src/lib/components/link.svelte -->
+<!-- inside a route whose module script exports hydrate = true -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
-  import type { HTMLAnchorAttributes } from "svelte/elements";
-  import { createRouter } from "@farm.js/svelte/bindings";
-
-  let { href, children, ...rest }: HTMLAnchorAttributes & { href: string; children?: Snippet } =
-    $props();
-  const router = createRouter();
-
-  function onclick(event: MouseEvent) {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey) return;
-    if (event.shiftKey || event.altKey || rest.target || !href.startsWith("/")) return;
-    event.preventDefault();
-    void router.push(href);
-  }
+  import Link from "@farm.js/svelte/link";
 </script>
 
-<a {href} {...rest} {onclick} onmouseenter={() => void router.prefetch(href)}>
-  {@render children?.()}
-</a>
+<Link href="/about" prefetch="intent">About</Link>
 ```
 
-With `basePath` set, the `href` attribute needs the prefix even though `router.push` adds it.
+`Link` takes `href` or a route pattern with `params`, plus `query`, `hash`, `prefetch`,
+`prefetchDelay`, `replace`, `scroll`, `viewTransition`, `locale`, and `trailingSlash`. It applies
+`basePath` and renders an ordinary `<a href>`. See
+[Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
 
 ## Feature parity: `$app/state` and `$app/stores`
 
@@ -626,7 +615,7 @@ script are not covered by Farm.js's Svelte renderer tests.
 ## Final verification checklist
 
 1. `pnpm dev`: every baseline URL returns its baseline status; interactive routes hydrate without
-   console errors; layout state survives client navigation through the link component.
+   console errors; layout state survives client navigation through `Link`.
 2. Forms work with JavaScript disabled and enabled, including validation errors and redirects.
 3. `pnpm build` succeeds and `pnpm start` serves the same statuses, headers, and cookies.
 4. `pnpm type-check` (`svelte-check`) passes and `pnpm exec farm generate` leaves no diff.

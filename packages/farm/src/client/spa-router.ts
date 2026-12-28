@@ -20,6 +20,7 @@ import {
 import { applyFarmMetadataToDocument, type NavigationMetadata } from "./metadata-reconciler";
 import type { FarmClientNavigationSession, FarmClientPluginManager } from "./plugin";
 import { _hydrateFarmI18n, isFarmLocaleChangeHref } from "../i18n/client-state";
+import { _hydrateFarmTheme } from "../theme/navigation";
 import type { FarmI18nClientSnapshot } from "../i18n/types";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRouteRenderPlan } from "../navigation/render-plan";
@@ -65,6 +66,10 @@ interface PageData {
   fragment?: {
     html: string;
     layoutPatterns: string[];
+    /** The key each layout's boundary carries in `html`: its pattern with the params in it. */
+    layoutKeys?: string[];
+    /** Whether `html` starts with the `<html>` of a root layout the page does not show. */
+    opensDocument?: boolean;
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];
@@ -74,6 +79,8 @@ interface PageData {
     slots: string[];
   };
   i18n?: FarmI18nClientSnapshot;
+  /** The theme the fragment was rendered with, in an app with the `theme` config. */
+  theme?: string;
 }
 
 interface RouteSlotPageData {
@@ -199,24 +206,22 @@ const IDLE_NAVIGATION_STATE: FarmNavigationState = {
 
 function getActiveLayoutChainHeader(): string | undefined {
   if (typeof document === "undefined") return undefined;
-  const patterns = [
+  const keys = [
     // A layout that renders the document itself has no boundary element: the document names it.
-    ...readDocumentLayoutPatterns(),
+    ...readDocumentLayoutKeys(),
     ...Array.from(document.querySelectorAll<HTMLElement>('[data-farm-layout-boundary="true"]'))
-      .map((element) => element.dataset.farmLayoutPattern)
-      .filter((pattern): pattern is string => Boolean(pattern)),
+      .map((element) => element.dataset.farmLayoutKey || element.dataset.farmLayoutPattern)
+      .filter((key): key is string => Boolean(key)),
   ];
-  return patterns.length > 0 ? JSON.stringify(patterns) : undefined;
+  return keys.length > 0 ? JSON.stringify(keys) : undefined;
 }
 
-function readDocumentLayoutPatterns(): string[] {
+function readDocumentLayoutKeys(): string[] {
   try {
-    const patterns: unknown = JSON.parse(
+    const keys: unknown = JSON.parse(
       document.documentElement.getAttribute("data-farm-document-layouts") || "[]",
     );
-    return Array.isArray(patterns)
-      ? patterns.filter((pattern): pattern is string => typeof pattern === "string")
-      : [];
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [];
   } catch {
     return [];
   }
@@ -739,6 +744,7 @@ export class SPARouter {
     this.updateDocumentMetadata(options.pageData.metadata);
 
     _hydrateFarmI18n(options.pageData.i18n);
+    _hydrateFarmTheme(options.pageData.theme);
 
     if (this.onNavigate) {
       await this.onNavigate(options.pageData, { refresh: options.refresh === true });
@@ -794,25 +800,25 @@ export class SPARouter {
     signal?: AbortSignal,
     readDocument = false,
   ): Promise<PageData> {
-    const cacheKey = getPageDataCacheKey(path, interceptFrom);
+    // The active layout chain lets the server omit shared shell HTML from the fragment without
+    // inspecting component source. The fragment then fits only pages that show those layouts.
+    const activeLayoutChain = getActiveLayoutChainHeader();
+    const cacheKey = getPageDataCacheKey(path, interceptFrom, activeLayoutChain);
     // Check cache first
     const cached = fresh ? undefined : this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.options.cacheMaxAge) {
       return cached.data;
     }
 
-    // Fetch from server. The active layout chain lets the server omit shared
-    // shell HTML from the fragment without inspecting component source.
-    const activeLayoutChain = getActiveLayoutChainHeader();
-    const prefetchKey = JSON.stringify([path, interceptFrom, activeLayoutChain]);
+    // Fetch from server.
     let generation = this.cacheGeneration;
-    const pending = this.pendingPrefetches.get(prefetchKey);
+    const pending = this.pendingPrefetches.get(cacheKey);
     if (pending && recover) {
       if (fresh) {
         // An explicit refresh must not reuse, or later be overwritten by, old work.
         pending.cacheable = false;
         pending.resolve(undefined);
-        this.pendingPrefetches.delete(prefetchKey);
+        this.pendingPrefetches.delete(cacheKey);
       } else {
         // Cancelling this navigation must not cancel the background prefetch.
         const cancellation = createClientCancellation(signal);
@@ -835,7 +841,7 @@ export class SPARouter {
         resolve = done;
       });
       prefetch = { data, resolve, cacheable: true };
-      this.pendingPrefetches.set(prefetchKey, prefetch);
+      this.pendingPrefetches.set(cacheKey, prefetch);
     }
     const cacheData = (data: PageData) => {
       if (!this.destroyed && generation === this.cacheGeneration && prefetch?.cacheable !== false) {
@@ -869,8 +875,8 @@ export class SPARouter {
     } finally {
       // Release joiners on failure too: navigation retries through its own recovery path.
       prefetch?.resolve(undefined);
-      if (prefetch && this.pendingPrefetches.get(prefetchKey) === prefetch) {
-        this.pendingPrefetches.delete(prefetchKey);
+      if (prefetch && this.pendingPrefetches.get(cacheKey) === prefetch) {
+        this.pendingPrefetches.delete(cacheKey);
       }
     }
   }
@@ -1088,6 +1094,7 @@ export class SPARouter {
       this.updateDocumentMetadata(pageData.metadata);
 
       _hydrateFarmI18n(pageData.i18n);
+      _hydrateFarmTheme(pageData.theme);
 
       // Call the navigation handler to update React
       if (this.onNavigate) {
@@ -1148,7 +1155,9 @@ export class SPARouter {
    * Check if URL is cached
    */
   private isCached(path: string, interceptFrom?: string): boolean {
-    const cached = this.cache.get(getPageDataCacheKey(path, interceptFrom));
+    const cached = this.cache.get(
+      getPageDataCacheKey(path, interceptFrom, getActiveLayoutChainHeader()),
+    );
     return cached !== undefined && Date.now() - cached.timestamp < this.options.cacheMaxAge;
   }
 
@@ -1497,8 +1506,15 @@ function resolvePageDataRedirectTarget(location: string, from: URL): URL | null 
   return target;
 }
 
-function getPageDataCacheKey(path: string, interceptFrom?: string): string {
-  return interceptFrom ? `${path}\nintercept:${interceptFrom}` : path;
+function getPageDataCacheKey(
+  path: string,
+  interceptFrom: string | undefined,
+  activeLayoutChain: string | undefined,
+): string {
+  let key = path;
+  if (interceptFrom) key += `\nintercept:${interceptFrom}`;
+  if (activeLayoutChain) key += `\nlayouts:${activeLayoutChain}`;
+  return key;
 }
 
 function createNavigationLocation(url: URL): FarmNavigationLocation {

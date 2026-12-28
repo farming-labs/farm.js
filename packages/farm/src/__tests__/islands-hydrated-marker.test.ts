@@ -1,9 +1,10 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hookEventName } from "@farm.js/islx/client";
 import { createFarmIsolatedHydrationRuntime } from "../client/islands-runtime";
+import { redirect } from "../navigation-errors";
 
 describe("the islands-mode hydrated marker", () => {
   it("marks an island as isolated hydration does, and clears it on failure and disposal", () => {
@@ -17,13 +18,30 @@ describe("the islands-mode hydrated marker", () => {
     section.append(island);
     document.body.append(section);
 
-    const emit = (name: string) =>
-      document.dispatchEvent(new CustomEvent(hookEventName(name), { detail: { element: island } }));
+    const emit = (name: string, detail?: object) =>
+      document.dispatchEvent(
+        new CustomEvent(hookEventName(name), { detail: { element: island, ...detail } }),
+      );
 
     emit("hydrate");
     expect(island.getAttribute("data-farm-hydrated")).toBe("true");
-    emit("islandError");
+    const error = new Error("render failed");
+    const reportError = vi.fn();
+    vi.stubGlobal("__FARM_CLIENT_RUNTIME__", { reportError });
+    emit("islandError", { error });
+    // A redirect() is no failure: its target opens.
+    const navigate = vi.fn(async () => {});
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { navigate });
+    try {
+      redirect("/sign-in");
+    } catch (error) {
+      emit("islandError", { error });
+    }
+    expect(navigate.mock.calls).toEqual([["/sign-in", { replace: true }]]);
+    vi.unstubAllGlobals();
     expect(island.hasAttribute("data-farm-hydrated")).toBe(false);
+    // The client plugins' error hook and the dev error overlay hear of the failure.
+    expect(reportError.mock.calls).toEqual([[error, "hydration"]]);
 
     emit("hydrate");
     runtime.dispose(section);

@@ -14,6 +14,7 @@ import {
   traceFarmExport,
 } from "../islands-react-server-exports";
 import { inferFarmRouteRootStrategy } from "../island-inference";
+import { ensureFarmPackageClientReference } from "../islands-package-references";
 import { readRouteRenderingDirectiveFromFile } from "../ssg";
 import {
   collectFarmServerBundledPackageInfo,
@@ -186,6 +187,45 @@ describe("build source snapshot shared scans and source reads", () => {
     // The dev server's files can be deleted between plans, so each plan resolves them again.
     const dev = new FarmSourceSnapshotStore();
     expect(stats((operation) => withFarmSourceSnapshot(operation, dev))).toBeGreaterThan(0);
+  });
+
+  it("checks a package client reference once per build, and once per dev plan", () => {
+    const root = createTempProject({
+      "node_modules/kit/package.json": '{"name":"kit","main":"./index.js"}',
+      "node_modules/kit/index.js": "export function Button() {}",
+    });
+    const reads = (plan: (operation: () => string) => string) => {
+      const ensure = () => ensureFarmPackageClientReference(root, "kit", "Button");
+      const file = plan(ensure);
+      const source = fs.readFileSync(file, "utf8");
+      expect(source).toContain('"use client";');
+      const read = vi.spyOn(fs, "readFileSync");
+      const write = vi.spyOn(fs, "writeFileSync");
+      // Each later plan or transform that imports the export asks for its reference again.
+      expect(plan(ensure)).toBe(file);
+      expect(plan(ensure)).toBe(file);
+      const count = read.mock.calls.filter(([target]) => target === file).length;
+      expect(write).not.toHaveBeenCalled();
+      read.mockRestore();
+      write.mockRestore();
+      expect(fs.readFileSync(file, "utf8")).toBe(source);
+      fs.rmSync(path.join(root, ".farm"), { recursive: true, force: true });
+      return count;
+    };
+
+    const build = new FarmSourceSnapshotStore(false);
+    expect(reads((operation) => withFarmSourceSnapshotOf(build, operation))).toBe(0);
+    // A build still writes a reference that was removed since an earlier plan wrote it.
+    const file = withFarmSourceSnapshotOf(build, () =>
+      ensureFarmPackageClientReference(root, "kit", "Button"),
+    );
+    fs.rmSync(file);
+    withFarmSourceSnapshotOf(build, () => ensureFarmPackageClientReference(root, "kit", "Button"));
+    expect(fs.readFileSync(file, "utf8")).toContain('"use client";');
+    fs.rmSync(path.join(root, ".farm"), { recursive: true, force: true });
+    // The dev server's references can change between plans, so each plan checks the file.
+    const dev = new FarmSourceSnapshotStore();
+    expect(reads((operation) => withFarmSourceSnapshot(operation, dev))).toBe(2);
   });
 
   it("keeps looking for a nearer package even when the outer manifest is known", () => {
@@ -388,6 +428,44 @@ describe("build source snapshot shared scans and source reads", () => {
 
     const after = withFarmSourceSnapshot(() => readFarmDirectoryEntries(appDir), store);
     expect(after?.map((entry) => entry.name).sort()).toEqual(["about", "page.tsx"]);
+  });
+
+  it("reuses a dev listing while its folder is unchanged, and lists a changed or recent one again", () => {
+    const root = createTempProject({
+      "src/app/page.tsx": "export default function Home() { return null; }",
+    });
+    const appDir = path.join(root, "src", "app");
+    const listings = () => {
+      const readdir = vi.spyOn(fs, "readdirSync");
+      // A dev plan, and a scan outside one (middleware, server packages).
+      const names = [
+        withFarmSourceSnapshot(
+          () => readFarmDirectoryEntries(appDir),
+          new FarmSourceSnapshotStore(),
+        ),
+        readFarmDirectoryEntries(appDir),
+      ].map((entries) => entries?.map((entry) => entry.name).sort());
+      const count = readdir.mock.calls.filter(([dir]) => dir === appDir).length;
+      readdir.mockRestore();
+      return { names, count };
+    };
+
+    // A folder changed within the last two seconds may share its mtime with a later change.
+    expect(listings()).toEqual({ names: [["page.tsx"], ["page.tsx"]], count: 2 });
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(appDir, old, old);
+    readFarmDirectoryEntries(appDir);
+    expect(listings()).toEqual({ names: [["page.tsx"], ["page.tsx"]], count: 0 });
+
+    // A new entry changes the folder's stamp.
+    fs.writeFileSync(path.join(appDir, "layout.tsx"), "export default function L() {}");
+    fs.utimesSync(appDir, old, new Date(Date.now() - 30_000));
+    expect(listings().names).toEqual([
+      ["layout.tsx", "page.tsx"],
+      ["layout.tsx", "page.tsx"],
+    ]);
+    fs.rmSync(appDir, { recursive: true });
+    expect(readFarmDirectoryEntries(appDir)).toBeNull();
   });
 
   it("reuses snapshot source text in readRouteRenderingDirectiveFromFile without rereading disk", () => {

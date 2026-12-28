@@ -403,6 +403,8 @@ test("generates a buildable starter application", async () => {
     assert.match(generatedPnpmWorkspace, /^packages:\n  - "\."$/m);
     assert.match(generatedPnpmWorkspace, /^allowBuilds:$/m);
     assert.match(generatedPnpmWorkspace, /^  "@prisma\/client": true$/m);
+    // `farm add integration better-auth` installs this driver, whose binding a script fetches.
+    assert.match(generatedPnpmWorkspace, /^  better-sqlite3: true$/m);
     assert.match(generatedPnpmWorkspace, /^  esbuild: true$/m);
     assert.match(generatedPnpmWorkspace, /^  sharp: true$/m);
     assert.match(generatedPnpmWorkspace, /^  vue-demi: true$/m);
@@ -524,6 +526,7 @@ test("generates the React Compiler starter with the shared dark starter UI", asy
       path.join(generatedDir, "pnpm-workspace.yaml"),
       "utf8",
     );
+    assert.match(generatedWorkspace, /^  better-sqlite3: true$/m);
     assert.match(generatedWorkspace, /^minimumReleaseAgeExclude:$/m);
     assert.match(generatedWorkspace, /^  - "@farm\.js\/\*"$/m);
 
@@ -1766,6 +1769,68 @@ test("basic starters ship what agents read: server-rendered copy and an Open Gra
   }
 });
 
+test("every starter links a site icon and ships its file", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-icon-"));
+  const layouts = {
+    react: "layout.tsx",
+    preact: "layout.tsx",
+    solid: "layout.tsx",
+    vue: "layout.vue",
+    svelte: "layout.svelte",
+  };
+  const starters = [
+    ...Object.keys(layouts).flatMap((renderer) => [
+      ["basic", renderer],
+      ["better-auth", renderer],
+    ]),
+    ["auth", "react"],
+    ["react-compiler", "react"],
+  ];
+
+  try {
+    for (const [template, renderer] of starters) {
+      const projectName = `icon-${template}-${renderer}-app`;
+      execFileSync(
+        process.execPath,
+        [
+          path.join(packageDir, "bin/create-farm-app.js"),
+          projectName,
+          "--template",
+          template,
+          ...(renderer === "react" ? [] : ["--renderer", renderer]),
+          "--skip-install",
+        ],
+        { cwd: tempDir, stdio: "pipe" },
+      );
+      const generatedDir = path.join(tempDir, projectName);
+      const layout = await readFile(path.join(generatedDir, "src/app", layouts[renderer]), "utf8");
+      // Without a linked icon, browsers ask for /favicon.ico, which no starter has.
+      const icon = layout.match(/icon: \[\{ url: "([^"]+)"/)?.[1];
+      assert.ok(icon, `${projectName} links no icon`);
+      const file = await readFile(path.join(generatedDir, "public", icon), "utf8");
+      assert.match(file, /^<svg /, projectName);
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("auth starters keep server error messages off the production error page", async () => {
+  for (const template of ["auth", "better-auth"]) {
+    const source = await readFile(
+      path.join(packageDir, "templates", template, "src/app/error.tsx"),
+      "utf8",
+    );
+    const messages = source.match(/error\.message/g) ?? [];
+    assert.equal(messages.length, 1, template);
+    assert.match(
+      source,
+      /process\.env\.NODE_ENV !== "production" && error instanceof Error\s*\? error\.message/,
+      template,
+    );
+  }
+});
+
 test("React starters leave the /docs pages to the docs theme", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-docs-styles-"));
 
@@ -1870,7 +1935,7 @@ test("starter templates pin the @farming-labs/* versions the docs app runs", asy
   assert.ok(pins.length > 0, "expected at least one template to pin @farming-labs/*");
 });
 
-test("starters prerender the pages that read no request state", async () => {
+test("starters prerender the pages that read no request state and list them all in the sitemap", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-prerender-"));
   const starters = [
     // The basic homepage is static. The auth homepages read the session, so they render per request.
@@ -1905,6 +1970,8 @@ test("starters prerender the pages that read no request state", async () => {
         /docs: \{\n\s+enabled: true,\n(?:\s+\/\/.*\n)*\s+prerender: true,/,
         template,
       );
+      // With docs on, only `agent.sitemap` puts the app's own pages in /sitemap.xml.
+      assert.match(farmConfig, /^ {2}agent: \{\n {4}sitemap: true,\n {2}\},$/m, template);
     }
   } finally {
     await rm(tempDir, { recursive: true, force: true });

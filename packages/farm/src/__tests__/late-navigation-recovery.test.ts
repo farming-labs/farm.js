@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createLateErrorRecovery,
   createLateNotFoundRecovery,
   createLateRedirectRecovery,
   isLateRedirectTarget,
@@ -42,5 +43,13 @@ describe("late navigation recovery", () => {
     );
     expect(html).toContain('m.content="noindex"');
     expect(html).toContain('document.documentElement.dataset.farmLateNotFound="true"');
+  });
+
+  it("swaps in the error page of a page that failed late, without marking it noindex", () => {
+    const html = createLateErrorRecovery("<h1>failed</h1>", "abc");
+    expect(html).toContain('<template id="__farm_late_not_found__"><h1>failed</h1></template>');
+    expect(html).toContain('<script nonce="abc">');
+    expect(html).toContain('document.documentElement.dataset.farmLateNotFound="true"');
+    expect(html).not.toContain("noindex");
   });
 });

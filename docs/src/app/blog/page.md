@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
+## [Infra, from your agent. Deploy, debug, and preview from any MCP client.](/blog/infra-from-your-agent)
+
+Farm.js Infra has an MCP server. Connect Claude Code, Cursor, or any MCP client, approve once, and your agent can deploy, roll back, read logs, change settings, and manage previews.
+
 ## [Bring your own cloud. Push to deploy to your own server.](/blog/bring-your-own-cloud)
 
 Farm.js Infra now deploys to servers you own. Run one command on the server, and every push builds there and goes live over HTTPS, with a preview for each branch and your own domain.

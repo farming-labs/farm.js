@@ -55,13 +55,18 @@ The Farm.js React fixture reaches the first dev page about 8.8× sooner and buil
 Nuxt has the lower production-response p95 in this run. Neither result tells you the speedup of
 keeping Vue and moving the same app to Farm.js; measure that path separately.
 
-The workload is one fresh SSR page with 120 list items and shared CSS. The run used an Apple M1,
-16 GB RAM, macOS 26.2, Node 24.21.0, one discarded burn-in, and seven position-balanced measured
-rounds. Each server received 30 warmup and 30 measured requests per round over local HTTP/1.1,
-requesting identity encoding. Generated framework caches were removed for dev and build; OS and
-product-enabled Node compile caches stayed warm. Farm.js package preparation and dependency installs
-are outside the build timer. See the
-[method and raw samples](https://github.com/farming-labs/farm.js/tree/5ff3c9fb20319c9344c1cc1fe918b7eab71b3877/benchmarks/frameworks).
+The workload is one fresh SSR page with 120 list items and shared CSS, measured with this setup:
+
+- **Hardware:** an Apple M1 with 16 GB RAM.
+- **Runtime:** macOS 26.2 and Node 24.21.0.
+- **Runs:** one discarded burn-in, then seven position-balanced measured rounds.
+- **Requests:** each server received 30 warmup and 30 measured requests per round over local
+  HTTP/1.1, requesting identity encoding.
+- **Caches:** generated framework caches were removed for dev and build. OS and product-enabled
+  Node compile caches stayed warm.
+- **Build timer:** Farm.js package preparation and dependency installs are outside it.
+
+See the [method and raw samples](https://github.com/farming-labs/farm.js/tree/5ff3c9fb20319c9344c1cc1fe918b7eab71b3877/benchmarks/frameworks).
 This measures neither browser hydration nor the cost of Nuxt modules in your application.
 
 ### Developer experience after the move
@@ -200,9 +205,9 @@ See [Vue Renderer](/docs/renderers/vue) for the complete SFC conventions.
 
 | Nuxt API                 | Farm.js Vue equivalent                                  |
 | ------------------------ | ------------------------------------------------------- |
-| `<NuxtLink to="/about">` | `<a href="/about">`                                     |
+| `<NuxtLink to="/about">` | `<Link href="/about">` from `@farm.js/vue/bindings`     |
 | `navigateTo("/sign-in")` | `redirect("/sign-in")` in server code                   |
-| client `navigateTo()`    | assign `window.location` or use an ordinary anchor      |
+| client `navigateTo()`    | `useRouter().push()` from `@farm.js/vue/bindings`       |
 | `useRoute().params`      | typed page props declared with `defineProps`            |
 | `useRoute().query`       | typed page props or `URLSearchParams` in client code    |
 | `definePageMeta()`       | named `metadata`, `generateMetadata`, and route exports |

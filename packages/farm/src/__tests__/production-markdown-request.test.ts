@@ -31,7 +31,7 @@ function runtime(config = resolveMarkdownConfig(undefined)) {
     "createMarkdownMirrorResponse",
     "matchPageRoute",
     "getFarmRoutePathname",
-    "fetchFarmInnerRequest",
+    "fetchFarmMarkdownPage",
     "applyProductionMiddlewareHeaders",
     "farmRequestWantsMarkdown",
     `return async function(request) {

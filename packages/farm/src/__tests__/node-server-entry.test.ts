@@ -15,7 +15,11 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   FARM_SERVER_MODULE_FILE,
 } from "../nitro/node-server-entry";
-import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/universal-build";
+import {
+  installFarmCompileCacheLauncher,
+  prewarmFarmCompileCache,
+  startFarmCompileCacheWarmer,
+} from "../nitro/compile-cache";
 import { resolveFarmServerConfig } from "../server-http";
 
 describe("Farm production Node entry", () => {
@@ -336,6 +340,58 @@ describe("Farm production compile-cache launcher", () => {
     }
   });
 
+  it("prints the error of a server that cannot start, not a minified line of its bundle", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "farm-launcher-"));
+    const run = (args: string[]) =>
+      new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) => {
+        execFile(process.execPath, args, { cwd: dir }, (error, stdout, stderr) =>
+          resolve({ code: error?.code ?? 0, stdout, stderr }),
+        );
+      });
+    try {
+      // A bundle's longest line can be over 100 KB, and a pipe takes 64 KB of it before Node exits.
+      const minified = `const app = "${"x".repeat(200_000)}"; `;
+      const start = "if (globalThis.beforeStart) globalThis.beforeStart(); ";
+      const crash = 'throw new Error("STRIPE_SECRET_KEY is missing");\n';
+      await writeFile(path.join(dir, "index.mjs"), minified + start + crash);
+      expect(await installFarmCompileCacheLauncher(dir, fs)).toBe(true);
+
+      const crashed = await run(["index.mjs"]);
+      expect(crashed.code).toBe(1);
+      expect(crashed.stderr).toContain("Error: STRIPE_SECRET_KEY is missing");
+      expect(crashed.stderr).toContain("farm-server.mjs:1:");
+      expect(crashed.stderr.length).toBeLessThan(5_000);
+
+      // Error reporters listen for uncaught errors. Theirs is the only handler that runs.
+      await writeFile(
+        path.join(dir, "reporter.mjs"),
+        `globalThis.beforeStart = () => process.on("uncaughtException", (error) => {
+          console.log("reported " + error.message);
+          process.exit(7);
+        });\n`,
+      );
+      const reported = await run(["--import", "./reporter.mjs", "index.mjs"]);
+      expect(reported).toEqual({
+        code: 7,
+        stdout: "reported STRIPE_SECRET_KEY is missing\n",
+        stderr: "",
+      });
+
+      // `farm start` imports the entry and reports a failure itself.
+      await writeFile(
+        path.join(dir, "importer.mjs"),
+        'await import("./index.mjs").catch((error) => console.log("caught " + error.message));\n',
+      );
+      expect(await run(["importer.mjs"])).toEqual({
+        code: 0,
+        stdout: "caught STRIPE_SECRET_KEY is missing\n",
+        stderr: "",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("reports nothing to do when a preset emitted no index.mjs", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "farm-launcher-"));
     try {
@@ -418,6 +474,30 @@ describe("Farm production compile-cache prewarm", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
       await rm(copy, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("starts before there is a server and compiles the one it is given", async () => {
+    const warmer = startFarmCompileCacheWarmer();
+    const dir = await makeBuiltServer();
+    try {
+      expect(await warmer.warm(dir, fs)).toMatchObject({ status: "compiled", modules: 3 });
+      expect(await readdir(path.join(dir, ".compile-cache"))).not.toEqual([]);
+    } finally {
+      warmer.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("leaves the folder empty when its process ended early", async () => {
+    const warmer = startFarmCompileCacheWarmer();
+    const dir = await makeBuiltServer();
+    try {
+      warmer.stop();
+      expect(await warmer.warm(dir, fs)).toMatchObject({ status: "failed" });
+      expect(await readdir(path.join(dir, ".compile-cache"))).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
 

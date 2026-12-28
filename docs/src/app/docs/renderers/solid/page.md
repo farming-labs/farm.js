@@ -109,15 +109,23 @@ theme.toggleTheme();
 module, which needs `experimental.serverActions`; see
 [callable actions](/docs/renderers#native-client-bindings).
 
-The binding properties are backed by Solid signals. `useStore(store)` binds your own state, a
-store from `createStore` in `@farm.js/core/renderer-client`, to an accessor; see
-[Shared client state](/docs/renderers#shared-client-state). `Link` from `@farm.js/solid/bindings`
-navigates and prefetches like the React one; see [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
-`useAction(fn).Form` renders a form that submits through the action; see
-[action forms](/docs/renderers#action-forms). Fetchers and integration providers remain
-React-oriented today. `withDocs()` from `@farming-labs/farmjs` builds docs pages with Solid;
-see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer). Markdown and MDX pages and [programmatic UI routes](/docs/routing#programmatic-routes) render with Solid, and so
-do [generated metadata images](/docs/routing#generated-metadata-images) written in Solid JSX.
+The binding properties are backed by Solid signals. These also work with Solid:
+
+- **Your own state.** `useStore(store)` binds your own state, a store from `createStore` in
+  `@farm.js/core/renderer-client`, to an accessor; see
+  [Shared client state](/docs/renderers#shared-client-state).
+- **Links.** `Link` from `@farm.js/solid/bindings` navigates and prefetches like the React one; see
+  [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
+- **Action forms.** `useAction(fn).Form` renders a form that submits through the action; see
+  [action forms](/docs/renderers#action-forms).
+- **Docs pages.** `withDocs()` from `@farming-labs/farmjs` builds docs pages with Solid; see
+  [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer).
+- **Content and programmatic routes.** Markdown and MDX pages and
+  [programmatic UI routes](/docs/routing#programmatic-routes) render with Solid.
+- **Metadata images.** [Generated metadata images](/docs/routing#generated-metadata-images) written
+  in Solid JSX render with Solid too.
+
+Fetchers and integration providers remain React-oriented today.
 
 The Better Auth starter includes native Solid routes, signals, and forms:
 

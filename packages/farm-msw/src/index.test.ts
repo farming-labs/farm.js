@@ -61,6 +61,11 @@ describe("msw Farm plugin", () => {
       `import * as handlerModule from ${JSON.stringify(handlersFile)}`,
     );
 
+    // Vite's dependency scan reads the handlers too, so the first page loads once.
+    expect(vitePlugin.config()).toEqual({
+      optimizeDeps: { entries: ["src/mocks/handlers.ts"] },
+    });
+
     let middleware: Function | undefined;
     vitePlugin.configureServer({
       middlewares: {

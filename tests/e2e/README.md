@@ -6,8 +6,10 @@ Run the complete framework end-to-end suite with:
 pnpm test:e2e:framework
 ```
 
-This is the single CI entry point for framework behavior. It builds the required packages and
-verifies:
+It runs `pnpm test:e2e:apps` and then `pnpm test:e2e:server-components:run`. CI splits the suites of
+both scripts between parallel jobs, so add a new suite to `.github/workflows/ci.yml` as well;
+`scripts/browser-tests-in-ci.test.js` fails when one is missing. Together they build the required
+packages and verify:
 
 - development and production rendering, routing, hydration, navigation, route boundaries,
   prefetch controls, and global state
@@ -23,6 +25,7 @@ pnpm test:e2e:production
 pnpm test:e2e:production:sites
 pnpm test:e2e:i18n
 pnpm test:e2e:rsc
+pnpm test:e2e:server-components
 ```
 
 For example, run only the production internationalization coverage with:

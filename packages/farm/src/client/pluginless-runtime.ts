@@ -1,3 +1,4 @@
+import { leaveFarmNotFoundPage } from "./navigation-control";
 import type { FarmClientNavigationSession } from "./plugin";
 import { createFarmRouteAnnouncer } from "./route-announcer";
 
@@ -26,6 +27,7 @@ export function createPluginlessClientRuntime() {
     getPlugins: () => [],
 
     async beginNavigation(): Promise<FarmClientNavigationSession> {
+      leaveFarmNotFoundPage();
       current?.controller.abort("superseded");
       const controller = new AbortController();
       // Nothing reads the rest of a session without plugins.

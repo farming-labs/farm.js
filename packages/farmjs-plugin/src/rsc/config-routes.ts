@@ -9,6 +9,13 @@ import type { HeaderConfig, RedirectConfig, RewriteConfig } from "./types.js";
 
 const require_ = createRequire(import.meta.url);
 
+const rewrittenRequests = new WeakSet<IncomingMessage>();
+
+/** Whether a config `rewrites()` entry gave this `farm dev` request its URL. */
+export function isRscConfigRewritten(req: IncomingMessage): boolean {
+  return rewrittenRequests.has(req);
+}
+
 /** A config `redirects`, `rewrites` or `headers` value: an array, or a function returning one. */
 export type RscConfigRouteList<T> = readonly T[] | (() => readonly T[] | Promise<readonly T[]>);
 
@@ -193,6 +200,7 @@ export function createRscConfigRoutesMiddleware(
           req.url =
             (payloadRequested ? toPayloadPath(destination.pathname) : destination.pathname) +
             destination.search;
+          rewrittenRequests.add(req);
         }
       }
     } catch (error) {

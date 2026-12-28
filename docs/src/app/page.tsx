@@ -75,6 +75,7 @@ import type {
 import { InstallCommand } from "../components/home/install-command";
 import { FileTree } from "../components/ui/file-tree";
 import { RouteExplorer } from "../components/home/route-explorer";
+import { HolidayHero } from "../components/holiday";
 import type { FileTreeNode } from "../components/ui/file-tree";
 import { FlickeringGrid } from "../components/ui/flickering-grid";
 import { farmBenchmark, formatBenchmarkDuration } from "../lib/framework-benchmark";
@@ -671,7 +672,7 @@ function ButtonLink({
 
 function Hero() {
   return (
-    <section className="farm-full-rule farm-hero-rule relative w-full overflow-hidden">
+    <section className="farm-full-rule farm-hero-rule farm-first-screen relative w-full overflow-hidden">
       <span
         aria-hidden
         className="pointer-events-none absolute -left-px -top-px z-30 size-[9px] border-l border-t border-white/28"
@@ -709,7 +710,7 @@ function Hero() {
             Agents
           </ButtonLink>
         </div>
-        <div className="mt-6 w-[calc(100%-3rem)] max-w-[34rem] text-left">
+        <div className="farm-hero-install mt-6 w-[calc(100%-3rem)] max-w-[34rem] text-left">
           <InstallCommand />
         </div>
       </div>
@@ -727,6 +728,10 @@ function Hero() {
           squareSize={2}
         />
       </div>
+      <HolidayHero
+        avoid="h1, p, .farm-action-link, .farm-hero-install"
+        ledges=".farm-action-link, .farm-hero-install"
+      />
     </section>
   );
 }

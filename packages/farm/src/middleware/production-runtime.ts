@@ -611,6 +611,12 @@ function normalizeFileMiddleware(
   return entries;
 }
 
+function hasFunctionMatcher({ matcher }: MiddlewareConfig): boolean {
+  return Array.isArray(matcher)
+    ? matcher.some((entry) => typeof entry === "function")
+    : typeof matcher === "function";
+}
+
 async function executeHandlers(
   handlers: MiddlewareFunction[],
   ctx: MiddlewareContext,
@@ -653,8 +659,83 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
   const globalConfig = configMiddleware.globalConfig;
   if (globalConfig) compileMiddlewareConfig(globalConfig);
   const toMiddlewarePathnames = createFarmAPIMiddlewarePathnames(options.apiBasePath);
+  const guards = entries.filter((entry) => entry.config?.cache !== "public");
 
-  return async function runProductionMiddleware(
+  // Match the app path page routing sees: without basePath (the locale step
+  // strips it too), so file and config middleware run beneath a basePath.
+  const toRoutePathname = (pathname: string) =>
+    options.i18n?.enabled
+      ? stripFarmLocaleFromPathname(pathname, options.i18n)
+      : stripFarmBasePath(pathname, options.i18n?.basePath ?? "/");
+  // Middleware guards every path a page can match: with raw-path routing that includes the
+  // request path itself, so a guard under app/<basePath>/ or app/[lang]/ runs for its page.
+  const matchPathnames = (pathname: string, requestPathname: string) =>
+    options.rawPathRouting && requestPathname !== pathname
+      ? [
+          ...new Set([
+            ...toMiddlewarePathnames(pathname),
+            ...toMiddlewarePathnames(requestPathname),
+          ]),
+        ]
+      : toMiddlewarePathnames(pathname);
+
+  /**
+   * Whether middleware that may be a guard (any without `cache: "public"`) meets the request path,
+   * without running it. Only a function matcher needs the request, so it is asked for then. A
+   * `ctx.rewrite()` can still lead the request to another guard.
+   */
+  function meetsGuard(
+    pathname: string,
+    getRequest: () => ProductionMiddlewareRequestOptions & { request: Request },
+  ): boolean {
+    if (guards.length === 0) return false;
+    const pathnames = matchPathnames(toRoutePathname(pathname), pathname);
+    let ctx: MiddlewareContext | undefined;
+    const meets = (config: MiddlewareConfig | undefined) => {
+      if (!config) return true;
+      if (!ctx && hasFunctionMatcher(config)) {
+        const { request, clientAddress } = getRequest();
+        ctx = createWebMiddlewareContext(
+          request,
+          undefined,
+          options.server?.trustProxy === true,
+          clientAddress,
+          toRoutePathname,
+        ).ctx;
+      }
+      return matchesMiddlewareConfigAt(pathnames, config, ctx as MiddlewareContext).matched;
+    };
+    return (
+      meets(globalConfig) &&
+      guards.some(
+        (entry) =>
+          (entry.source === "config" || matchesMiddlewareRouteAt(pathnames, entry).matched) &&
+          meets(entry.config),
+      )
+    );
+  }
+
+  /**
+   * Whether the path alone shows that no middleware runs. Most pages of an app meet none of it (a
+   * guard in app/admin on every other page), and making a context costs more than matching. A
+   * function matcher reads the context, so it always counts as one that may match.
+   */
+  function meetsNone(pathnames: readonly string[]): boolean {
+    const mayMatch = (config: MiddlewareConfig | undefined) =>
+      !config ||
+      hasFunctionMatcher(config) ||
+      matchesMiddlewareConfigAt(pathnames, config, undefined as never).matched;
+    return (
+      !mayMatch(globalConfig) ||
+      !entries.some(
+        (entry) =>
+          (entry.source === "config" || matchesMiddlewareRouteAt(pathnames, entry).matched) &&
+          mayMatch(entry.config),
+      )
+    );
+  }
+
+  async function runProductionMiddleware(
     request: Request,
     requestOptions: ProductionMiddlewareRequestOptions = {},
   ): Promise<ProductionMiddlewareResult> {
@@ -662,42 +743,29 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
       return emptyResult(request);
     }
 
-    // Match the app path page routing sees: without basePath (the locale step
-    // strips it too), so file and config middleware run beneath a basePath.
-    const toRoutePathname = (pathname: string) =>
-      options.i18n?.enabled
-        ? stripFarmLocaleFromPathname(pathname, options.i18n)
-        : stripFarmBasePath(pathname, options.i18n?.basePath ?? "/");
+    const trustProxy = options.server?.trustProxy === true;
+    const initialRequestPathname = new URL(request.url).pathname;
+    const initialPathname = toRoutePathname(initialRequestPathname);
+    const initialPathnames = matchPathnames(initialPathname, initialRequestPathname);
+    if (meetsNone(initialPathnames)) {
+      return emptyResult(
+        withFarmRequestClientAddress(request, trustProxy, requestOptions.clientAddress),
+      );
+    }
+
     let contextState = createWebMiddlewareContext(
       request,
       undefined,
-      options.server?.trustProxy === true,
+      trustProxy,
       requestOptions.clientAddress,
       toRoutePathname,
     );
     let ctx = contextState.ctx;
     let currentRequest = contextState.getRequest();
-    const initialRequestPathname = ctx.pathname;
-    const initialPathname = toRoutePathname(initialRequestPathname);
-    // Middleware guards every path a page can match: with raw-path routing that includes the
-    // request path itself, so a guard under app/<basePath>/ or app/[lang]/ runs for its page.
-    const matchPathnames = (pathname: string, requestPathname: string) =>
-      options.rawPathRouting && requestPathname !== pathname
-        ? [
-            ...new Set([
-              ...toMiddlewarePathnames(pathname),
-              ...toMiddlewarePathnames(requestPathname),
-            ]),
-          ]
-        : toMiddlewarePathnames(pathname);
     let parentData: MiddlewareContext["parent"] | undefined;
 
     if (globalConfig) {
-      const globalMatch = matchesMiddlewareConfigAt(
-        matchPathnames(initialPathname, initialRequestPathname),
-        globalConfig,
-        ctx,
-      );
+      const globalMatch = matchesMiddlewareConfigAt(initialPathnames, globalConfig, ctx);
       if (!globalMatch.matched) {
         return emptyResult(request);
       }
@@ -752,7 +820,7 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
         contextState = createWebMiddlewareContext(
           currentRequest,
           parentData,
-          options.server?.trustProxy === true,
+          trustProxy,
           requestOptions.clientAddress,
           toRoutePathname,
         );
@@ -885,7 +953,9 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
       handled: false,
       guarded,
     };
-  };
+  }
+
+  return Object.assign(runProductionMiddleware, { meetsGuard });
 }
 
 export function applyProductionMiddlewareHeaders(

@@ -204,6 +204,27 @@ describe("whole-build disk cache", () => {
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
   });
 
+  it("lists an unchanged input folder once per build, and sees an entry added while it runs", async () => {
+    const { root, context, pageFile } = await makeTempProject();
+    const appDir = path.dirname(pageFile);
+    startBuildsLater();
+    const readdir = vi.spyOn(fsSync, "readdirSync");
+    await recordBuild(context);
+    // The walk as the build ends reuses the listings of the walk as it started.
+    expect(readdir.mock.calls.filter(([dir]) => dir === appDir)).toHaveLength(1);
+    readdir.mockRestore();
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+
+    const fresh = await makeTempProject();
+    const freshAppDir = path.dirname(fresh.pageFile);
+    startBuildsLater();
+    await recordBuild(fresh.context, async () => {
+      await fs.writeFile(path.join(freshAppDir, "about.tsx"), "export const about = 1;\n");
+    });
+    expect(existsSync(resolveFarmBuildCacheFile(fresh.root))).toBe(false);
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(true);
+  });
+
   it("records no manifest for builds that overlapped in one process", async () => {
     const first = await makeTempProject();
     const second = await makeTempProject();

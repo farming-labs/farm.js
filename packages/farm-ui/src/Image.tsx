@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-import { radius, type RadiusToken } from "./tokens";
+import { radius, type RadiusToken } from "./tokens.js";
 
 export interface ImageProps {
   src: string;

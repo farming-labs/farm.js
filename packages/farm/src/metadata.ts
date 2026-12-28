@@ -318,13 +318,10 @@ export function renderMetadataHead(
   appendMetaName(tags, "keywords", normalizeKeywords(resolvedMetadata.keywords));
   appendMetaName(tags, "author", (resolvedMetadata as any).author);
 
-  if (Array.isArray(resolvedMetadata.authors)) {
-    for (const author of resolvedMetadata.authors) {
-      appendMetaName(tags, "author", author?.name);
-      if (author?.url) {
-        appendLink(tags, "author", resolveMetadataUrl(author.url, metadataBase));
-      }
-    }
+  for (const author of normalizeArray(resolvedMetadata.authors)) {
+    if (!isRecord(author)) continue;
+    appendMetaName(tags, "author", author.name);
+    appendLink(tags, "author", resolveMetadataUrl(author.url, metadataBase));
   }
 
   appendMetaName(tags, "creator", resolvedMetadata.creator);
@@ -354,13 +351,16 @@ export function renderMetadataHead(
   }
 
   if (isRecord(alternates) && isRecord(alternates.languages)) {
-    for (const [language, href] of Object.entries(alternates.languages)) {
-      appendLink(
-        tags,
-        "alternate",
-        resolveMetadataUrl(resolvePageRelativeUrl(href, options.pathname), metadataBase),
-        { hreflang: language },
-      );
+    for (const [language, value] of Object.entries(alternates.languages)) {
+      for (const entry of normalizeArray(value)) {
+        const link = isRecord(entry) ? entry : { url: entry };
+        appendLink(
+          tags,
+          "alternate",
+          resolveMetadataUrl(resolvePageRelativeUrl(link.url, options.pathname), metadataBase),
+          { hreflang: language, title: link.title },
+        );
+      }
     }
   }
 
@@ -534,37 +534,39 @@ function appendNamedMetaRecord(tags: string[], record: unknown) {
 }
 
 function appendIcons(tags: string[], icons: unknown, metadataBase?: string): boolean {
-  if (!icons) return false;
-
-  if (typeof icons === "string") {
-    const initialTagCount = tags.length;
-    appendLink(tags, "icon", resolveMetadataUrl(icons, metadataBase));
-    return tags.length > initialTagCount;
-  }
-
-  if (!isRecord(icons)) return false;
-
-  const initialTagCount = tags.length;
-  appendIconList(tags, "icon", icons.icon, metadataBase);
-  appendIconList(tags, "shortcut icon", icons.shortcut, metadataBase);
-  const hasFavicon = tags.length > initialTagCount;
-  appendIconList(tags, "apple-touch-icon", icons.apple, metadataBase);
-  return hasFavicon;
+  // Icons that are not grouped by kind name their own `rel`, like those in `other`.
+  const groups = isRecord(icons) ? icons : { other: icons };
+  const favicons = [
+    appendIconList(tags, "icon", groups.icon, metadataBase),
+    appendIconList(tags, "shortcut icon", groups.shortcut, metadataBase),
+    appendIconList(tags, "apple-touch-icon", groups.apple, metadataBase),
+    appendIconList(tags, undefined, groups.other, metadataBase),
+  ];
+  return favicons.includes(true);
 }
 
-function appendIconList(tags: string[], rel: string, value: unknown, metadataBase?: string) {
-  for (const icon of normalizeArray(value)) {
-    if (typeof icon === "string") {
-      appendLink(tags, rel, resolveMetadataUrl(icon, metadataBase));
-      continue;
-    }
-
-    if (!isRecord(icon)) continue;
-    appendLink(tags, rel, resolveMetadataUrl(icon.url, metadataBase), {
+/** Without a `rel`, each icon names its own. Returns whether one of the links is a favicon. */
+function appendIconList(
+  tags: string[],
+  rel: string | undefined,
+  value: unknown,
+  metadataBase?: string,
+): boolean {
+  let hasFavicon = false;
+  for (const entry of normalizeArray(value)) {
+    const icon = isRecord(entry) ? entry : { url: entry };
+    const href = resolveMetadataUrl(icon.url, metadataBase);
+    if (!href) continue;
+    const iconRel = rel ?? normalizeContent(icon.rel) ?? "icon";
+    hasFavicon ||= iconRel === "icon" || iconRel === "shortcut icon";
+    appendLink(tags, iconRel, href, {
       sizes: icon.sizes,
       type: icon.type,
+      media: icon.media,
+      color: icon.color,
     });
   }
+  return hasFavicon;
 }
 
 function appendMetaName(tags: string[], name: string, content: unknown, marked = false) {
@@ -634,8 +636,8 @@ function normalizeMetadataImages(
 }> {
   return normalizeArray(value)
     .map((item) => {
-      if (typeof item === "string") {
-        return { url: resolveMetadataUrl(item, metadataBase) || item };
+      if (typeof item === "string" || item instanceof URL) {
+        return { url: resolveMetadataUrl(item, metadataBase) || String(item) };
       }
 
       if (!isRecord(item)) return null;
@@ -666,8 +668,8 @@ function normalizeMetadataVideos(
 }> {
   return normalizeArray(value)
     .map((item) => {
-      if (typeof item === "string") {
-        return { url: resolveMetadataUrl(item, metadataBase) || item };
+      if (typeof item === "string" || item instanceof URL) {
+        return { url: resolveMetadataUrl(item, metadataBase) || String(item) };
       }
 
       if (!isRecord(item)) return null;
@@ -894,7 +896,7 @@ function normalizeContent(value: unknown): string | undefined {
 }
 
 function isRecord(value: unknown): value is Record<string, any> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
+  return !!value && typeof value === "object" && !Array.isArray(value) && !(value instanceof URL);
 }
 
 function escapeText(value: string): string {

@@ -51,6 +51,7 @@
 
 import { readFileSync } from "fs";
 import { readFile } from "fs/promises";
+import { matchFarmRoute } from "./router";
 import { isFarmMarkdownPageFile } from "./app-markdown-runtime";
 import { hasActiveFarmSourceSnapshot, readFarmSnapshotSource } from "./utils/source-snapshot";
 import {
@@ -683,11 +684,12 @@ export async function collectSSGPages(
      */
     docsAdapterRoutes?: { owns: (routePath: string) => boolean; prerender: boolean };
     /**
-     * experimental.staticPages: also list the pages that set no rendering mode and pass
-     * {@link analyzeStaticRouteCandidate}, one entry per URL. The build renders each once and
-     * writes only those whose render read no request state. They take the hint's place.
+     * Also list the pages that set no rendering mode and pass {@link analyzeStaticRouteCandidate},
+     * one entry per URL: all of them (experimental.staticPages), or those a route rule prerenders.
+     * The build renders each once and writes only those whose render read no request state. They
+     * take the hint's place.
      */
-    staticCandidates?: boolean;
+    staticCandidates?: boolean | PrerenderRuleSelection;
     /** Optional cached source reader to avoid re-reading route files from disk. */
     readSource?: (filePath: string) => Promise<string | undefined>;
   } = {},
@@ -784,12 +786,19 @@ export async function collectSSGPages(
         if (
           options.staticCandidates &&
           !options.docsAdapterRoutes?.owns(route.path) &&
+          ruleMayPrerenderRoute(options.staticCandidates, route.path) &&
           analyzeStaticRouteCandidate(mod, source, {
             isDynamic: route.isDynamic,
             dynamicAutoIsUnset: true,
           }).candidate
         ) {
-          staticCandidates.push(...(await listStaticCandidatePages(route, mod)));
+          const pages = await listStaticCandidatePages(route, mod);
+          const { staticCandidates: selection } = options;
+          staticCandidates.push(
+            ...(selection === true
+              ? pages
+              : pages.filter((page) => selection.includes(page.urlPath))),
+          );
         } else if (
           options.suggestStaticRendering !== false &&
           analyzeStaticRouteCandidate(mod, source, { isDynamic: route.isDynamic }).candidate
@@ -840,6 +849,22 @@ export async function collectSSGPages(
  * list that fails keeps the route server-handled with a warning instead of failing the build: the
  * page asked for nothing.
  */
+/** The pages route rules prerender, for a build that doesn't try every page. */
+export interface PrerenderRuleSelection {
+  /** Whether the rules for this page path prerender it. */
+  includes: (urlPath: string) => boolean;
+  /** The rules' own paths that name a single page. */
+  paths: readonly string[];
+}
+
+function ruleMayPrerenderRoute(
+  selection: true | PrerenderRuleSelection,
+  routePath: string,
+): boolean {
+  if (selection === true || selection.includes(routePath)) return true;
+  return selection.paths.some((pathname) => matchFarmRoute(routePath, pathname) !== null);
+}
+
 async function listStaticCandidatePages(
   route: { path: string; filePath: string; isDynamic?: boolean },
   mod: RouteModule,
@@ -856,7 +881,7 @@ async function listStaticCandidatePages(
     }));
   } catch (error) {
     console.warn(
-      `[Farm.js] experimental.staticPages: keeping "${route.path}" server-handled because ` +
+      `[Farm.js] Keeping "${route.path}" server-handled because ` +
         `listing its params failed: ${error instanceof Error ? error.message : String(error)}`,
     );
     return [];

@@ -1,3 +1,4 @@
+import { FARM_NATIVE_TREE_CONTENT_TYPE } from "../mobile/native-tree-type";
 import {
   FARM_IMMUTABLE_ASSET_CACHE_CONTROL,
   FARM_IMMUTABLE_ASSET_PATH_SOURCE,
@@ -43,6 +44,8 @@ export interface FarmVercelRoute {
   headers?: Record<string, string>;
   continue?: boolean;
   caseSensitive?: boolean;
+  /** The request methods the route matches: all of them when left out. */
+  methods?: string[];
   /** Request conditions the route also needs to match. */
   has?: Array<{ type: "header"; key: string; value?: string }>;
   /** The Edge function Vercel runs as routing middleware for a matching request. */
@@ -69,12 +72,12 @@ export interface FarmVercelRoute {
  * creates. Routes after the `filesystem` handler (ISR invocations, observability,
  * the preset's own `/__fallback` catch-all) are intentionally not carried over:
  * Farm keeps ISR routes server-handled, and the preset's catch-all targets a
- * function name Farm does not emit.
+ * function name Farm does not emit. The preset's header routes of prerendered pages are grouped.
  *
  * A matching route without `continue` ends Vercel's routing, and the preset
  * gives each prerendered page a header route without it, so a later route for
  * the same URL is never reached. Routes that send a prerendered page's Markdown
- * requests to the server follow the cookie route. Routing middleware (`runtime: "edge"`
+ * requests and server actions to the server follow the cookie route. Routing middleware (`runtime: "edge"`
  * middleware in front of the pages it guards) comes next, ahead of the page's
  * header route and its static file, so it decides every request for the page.
  * Routes that send a prerendered page's other trailing-slash spelling to the
@@ -83,9 +86,12 @@ export interface FarmVercelRoute {
  */
 export function buildFarmVercelRoutes(options: {
   presetRoutes: FarmVercelRoute[];
+  /** The URLs of the prerendered pages, whose header routes are grouped. */
+  prerenderedPages?: readonly string[];
   runtimeRoutes: FarmVercelRoute[];
   middlewareRoutes?: FarmVercelRoute[];
   canonicalSlashRoutes?: FarmVercelRoute[];
+  /** Routes for the requests that a page's file can't answer: its Markdown and server actions. */
   markdownRoutes?: FarmVercelRoute[];
   /**
    * experimental.staticNotFound: routes that send the paths the server answers to it and serve
@@ -97,6 +103,7 @@ export function buildFarmVercelRoutes(options: {
 }): FarmVercelRoute[] {
   const {
     presetRoutes,
+    prerenderedPages = [],
     runtimeRoutes,
     middlewareRoutes = [],
     canonicalSlashRoutes = [],
@@ -106,24 +113,15 @@ export function buildFarmVercelRoutes(options: {
   } = options;
   const filesystemIndex = presetRoutes.findIndex((route) => route.handle === "filesystem");
   const sourceRoutes = filesystemIndex >= 0 ? presetRoutes.slice(0, filesystemIndex) : [];
-  // Nitro emits the document cookie after route rules that can end routing. Move only that
-  // cookie ahead of them, leaving other rules in their original order.
-  const cookieRoutes: FarmVercelRoute[] = [];
-  const preservedSourceRoutes: FarmVercelRoute[] = [];
-  for (const route of sourceRoutes) {
-    if (route.continue && route.headers?.["Set-Cookie"]?.startsWith("__vdpl=")) {
-      cookieRoutes.push(route);
-    } else if (!isNitroPublicAssetCacheRoute(route)) {
-      preservedSourceRoutes.push(route);
-    }
-  }
 
   return [
-    ...cookieRoutes,
-    ...markdownRoutes,
-    ...middlewareRoutes,
-    ...preservedSourceRoutes,
-    ...canonicalSlashRoutes,
+    ...orderFarmVercelSourceRoutes({
+      sourceRoutes: sourceRoutes.filter((route) => !isNitroPublicAssetCacheRoute(route)),
+      prerenderedPages,
+      markdownRoutes,
+      middlewareRoutes,
+      canonicalSlashRoutes,
+    }),
     createFarmVercelImmutableAssetRoute(),
     // After the immutable route, whose `continue` gives a copy the file's Cache-Control.
     ...brotliRoutes,
@@ -135,6 +133,35 @@ export function buildFarmVercelRoutes(options: {
         dest: "/__nitro",
       },
     ]),
+  ];
+}
+
+/**
+ * The routes ahead of the static files, in the order `buildFarmVercelRoutes` describes. The RSC
+ * build, which keeps the preset's other routes, orders its own the same way.
+ */
+export function orderFarmVercelSourceRoutes(options: {
+  /** The preset's routes before its `filesystem` handler. */
+  sourceRoutes: readonly FarmVercelRoute[];
+  prerenderedPages: readonly string[];
+  markdownRoutes: readonly FarmVercelRoute[];
+  middlewareRoutes?: readonly FarmVercelRoute[];
+  canonicalSlashRoutes: readonly FarmVercelRoute[];
+}): FarmVercelRoute[] {
+  // Nitro emits the document cookie after route rules that can end routing. Move only that
+  // cookie ahead of them, leaving other rules in their original order.
+  const cookieRoutes: FarmVercelRoute[] = [];
+  const otherRoutes: FarmVercelRoute[] = [];
+  for (const route of options.sourceRoutes) {
+    const isCookieRoute = route.continue && route.headers?.["Set-Cookie"]?.startsWith("__vdpl=");
+    (isCookieRoute ? cookieRoutes : otherRoutes).push(route);
+  }
+  return [
+    ...cookieRoutes,
+    ...options.markdownRoutes,
+    ...(options.middlewareRoutes ?? []),
+    ...groupFarmVercelPageHeaderRoutes(otherRoutes, options.prerenderedPages),
+    ...options.canonicalSlashRoutes,
   ];
 }
 
@@ -178,6 +205,76 @@ export function groupFarmVercelRouteAlternatives<T>(
   return groups;
 }
 
+/** The most routes Vercel accepts in a deployment. */
+export const FARM_VERCEL_ROUTE_LIMIT = 2048;
+
+/**
+ * Nitro gives each prerendered page a header route of its own, and Vercel refuses a deployment
+ * with more than 2,048 routes. This puts neighbors that send the same headers in one route. A page's
+ * `Link` names its own Markdown URL, which the grouped route builds from the URL it matched.
+ *
+ * Only neighbors: a matching route ends Vercel's routing, so a page's route never passes one that
+ * another rule put before it.
+ */
+export function groupFarmVercelPageHeaderRoutes(
+  routes: readonly FarmVercelRoute[],
+  pages: readonly string[],
+): FarmVercelRoute[] {
+  const pageSet = new Set(pages);
+  const grouped: FarmVercelRoute[] = [];
+  let neighbors = new Map<string, FarmVercelRoute[]>();
+  const flush = () => {
+    for (const [key, members] of neighbors) {
+      if (members.length === 1) {
+        grouped.push(members[0]!);
+        continue;
+      }
+      const { slash, headers } = JSON.parse(key) as {
+        slash: string;
+        headers: Record<string, string>;
+      };
+      const paths = members.map(({ src }) => (slash ? src!.slice(0, -1) : src!));
+      for (const { src } of groupFarmVercelRouteAlternatives(paths, escapeRegExp)) {
+        // The path becomes `$1`: `^(?:a|b)$` turns into `^(a|b)$`.
+        grouped.push({ src: src.replace(/^\^\(\?:/, "^(").replace(/\$$/, `${slash}$`), headers });
+      }
+    }
+    neighbors = new Map();
+  };
+  for (const route of routes) {
+    const { src, headers, ...rest } = route;
+    const values = Object.values(headers ?? {});
+    if (
+      !src ||
+      !headers ||
+      !pageSet.has(src) ||
+      Object.keys(rest).length > 0 ||
+      // Vercel would read it as a reference to what the route matched.
+      values.some((value) => value.includes("$"))
+    ) {
+      flush();
+      grouped.push(route);
+      continue;
+    }
+    const slash = src.length > 1 && src.endsWith("/") ? "/" : "";
+    const markdown = `<${slash ? src.slice(0, -1) : src}.md>`;
+    const key = JSON.stringify({
+      slash,
+      headers: Object.fromEntries(
+        Object.entries(headers).map(([name, value]) => [
+          name,
+          value.split(markdown).join("<$1.md>"),
+        ]),
+      ),
+    });
+    const members = neighbors.get(key);
+    if (members) members.push(route);
+    else neighbors.set(key, [route]);
+  }
+  flush();
+  return grouped;
+}
+
 /**
  * The route that sends the other trailing-slash spelling of each prerendered page to Farm's
  * server. Vercel can answer either spelling with the page's `index.html`, so without it a static
@@ -209,19 +306,27 @@ export function createFarmVercelCanonicalSlashRoutes(
  * (`q=0`, HTML preferred), and the server weighs the header and answers those with HTML.
  */
 export const FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN = ".*text/(?:markdown|plain).*";
+const NATIVE_SCREEN_ACCEPT_PATTERN = `.*${escapeRegExp(FARM_NATIVE_TREE_CONTENT_TYPE)}.*`;
 
 /**
  * The routes that send a request asking for Markdown at a prerendered page's URL to Farm's
  * server. A static file cannot read `Accept`, so without them an agent asking for
  * `text/markdown` gets the HTML file, where the same page rendered on request answers with its
- * Markdown. The server runs every middleware, `runtime: "edge"` included, so a page that routing
+ * Markdown. With `nativeScreens`, a mobile app that asks for the page's native views reaches the
+ * server too. The server runs every middleware, `runtime: "edge"` included, so a page that routing
  * middleware guards stays guarded. Many pages take several routes: Vercel limits the length of
  * each.
  */
-export function createFarmVercelMarkdownRoutes(publicPaths: readonly string[]): FarmVercelRoute[] {
+export function createFarmVercelMarkdownRoutes(
+  publicPaths: readonly string[],
+  { nativeScreens = false }: { nativeScreens?: boolean } = {},
+): FarmVercelRoute[] {
+  const accept = nativeScreens
+    ? `(?:${FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN}|${NATIVE_SCREEN_ACCEPT_PATTERN})`
+    : FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN;
   return groupFarmVercelRouteAlternatives([...new Set(publicPaths)], escapeRegExp).map((group) => ({
     src: group.src,
-    has: [{ type: "header", key: "accept", value: FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN }],
+    has: [{ type: "header", key: "accept", value: accept }],
     dest: "/__nitro",
   }));
 }
@@ -275,4 +380,17 @@ function isNitroPublicAssetCacheRoute(route: FarmVercelRoute): boolean {
     headers[0]![0].toLowerCase() === "cache-control" &&
     /^public,\s*max-age=\d+,\s*immutable$/i.test(headers[0]![1])
   );
+}
+
+/**
+ * The routes that send the server actions of prerendered pages to Farm's server. The browser posts
+ * an action to its page's URL, and Vercel refuses a POST to a static file (405). As for Markdown,
+ * the server runs every middleware, and many pages take several routes.
+ */
+export function createFarmVercelActionRoutes(publicPaths: readonly string[]): FarmVercelRoute[] {
+  return groupFarmVercelRouteAlternatives([...new Set(publicPaths)], escapeRegExp).map((group) => ({
+    src: group.src,
+    methods: ["POST"],
+    dest: "/__nitro",
+  }));
 }

@@ -112,6 +112,42 @@ describe("APIRouteManager", () => {
     expect(manager.getRoutes().size).toBe(0);
   });
 
+  it("discovers route.blood only when the Polyroute Vite plugin is active", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-polyroute-blood-"));
+    tempDirs.push(root);
+    const dir = path.join(root, "api", "greet");
+    fs.mkdirSync(path.join(dir, ".blood"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "route.blood"), "pub fn handle() {}\n");
+    // A Blood route is its own package and may span several files; only route.blood is the entry.
+    fs.writeFileSync(path.join(dir, "package.blood"), 'Package { name: "greet" }\n');
+    fs.writeFileSync(path.join(dir, "greeting.blood"), "pub fn greeting() {}\n");
+    const imported: string[] = [];
+    const plugins: { name: string }[] = [];
+    const manager = new APIRouteManager(root, {
+      config: { plugins },
+      environments: {
+        ssr: {
+          runner: {
+            import: async (file: string) => {
+              imported.push(path.basename(file));
+              return { GET: () => new Response() };
+            },
+          },
+        },
+      },
+    } as any);
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+    plugins.push({ name: "polyroute" });
+    await manager.discoverRoutes();
+    expect([...manager.getRoutes().keys()]).toEqual(["/api/greet"]);
+    expect(manager.getRoutes().get("/api/greet")?.methods).toEqual(["GET"]);
+    expect(imported).toEqual(["route.blood"]);
+    fs.unlinkSync(path.join(dir, "route.blood"));
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+  });
+
   it("discovers JSX route files", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-api-route-"));
     tempDirs.push(root);

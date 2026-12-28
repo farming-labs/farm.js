@@ -1058,6 +1058,10 @@
   aspect-ratio: 1100 / 954;
   background-image: url("/blog-art/bring-your-own-cloud.png");
 }
+.blog-post-still--infra-mcp {
+  aspect-ratio: 1100 / 954;
+  background-image: url("/blog-art/infra-from-your-agent.png");
+}
 .blog-release-art--full-bleed .blog-art-label,
 .blog-release-art--full-bleed .blog-art-caption {
   left: 32px;

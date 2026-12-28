@@ -2023,7 +2023,9 @@ export function Chart() {}
       "async function loadLayoutComponents(layouts = [], params = {}, source)",
     );
     expect(source).toContain("for (const layout of layouts)");
-    expect(source).toContain("function wrapWithLoadedLayouts(element, loadedLayouts, params)");
+    expect(source).toContain(
+      "function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages)",
+    );
     expect(source).toContain("for (let index = loadedLayouts.length - 1; index >= 0; index--)");
     expect(source).toContain("const layouts = Array.isArray(window.__FARM_LAYOUTS__)");
     expect(source).toContain("? window.__FARM_LAYOUTS__");
@@ -2372,7 +2374,7 @@ export function Chart() {}
     expect(source).toContain("MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION");
     expect(source).toContain("pageData.fragment?.html");
     expect(source).toContain("replaceNavigationBoundary(");
-    expect(source).toContain("activeLayoutPatterns");
+    expect(source).toContain("activeLayoutKeys");
     expect(source).not.toContain("async function moduleLooksClient(");
     expect(source).toContain(
       "if (document.documentElement.dataset.farmDocsRuntime === 'true') return;",

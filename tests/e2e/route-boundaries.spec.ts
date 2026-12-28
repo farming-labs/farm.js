@@ -58,4 +58,96 @@ test.describe("Route-level boundaries", () => {
         content.includes("Something went wrong"),
     ).toBe(true);
   });
+
+  test("an error page runs in the browser and tries the page again", async ({ page }) => {
+    test.skip(
+      process.env.FARM_E2E_MODE !== "prod",
+      "farm dev streams a page below loading.tsx, so it answers before the page fails",
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const response = await page.goto("/boundaries/recover");
+    expect(response?.status()).toBe(500);
+    // The page is client code inside a layout that is too: both hold state.
+    for (const id of ["recover-error-count", "recover-layout-count"]) {
+      const counter = page.getByTestId(id);
+      await expect(async () => {
+        if ((await counter.innerText()) === "0") await counter.click();
+        await expect(counter).toHaveText("1", { timeout: 250 });
+      }).toPass();
+    }
+    expect(errors).toEqual([]);
+
+    await page.context().addCookies([{ name: "boundary-recovered", value: "1", url: page.url() }]);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { name: "Recovered" })).toBeVisible();
+  });
+
+  test("a page that fails after it has loaded shows its error page", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/boundaries/recover/click");
+    // The layout above the error page keeps its state.
+    const layoutCount = page.getByTestId("recover-layout-count");
+    await expect(async () => {
+      if ((await layoutCount.innerText()) === "0") await layoutCount.click();
+      await expect(layoutCount).toHaveText("1", { timeout: 250 });
+    }).toPass();
+    // farm dev covers a failed page with its error overlay, so the buttons take no pointer.
+    const press = (name: string) =>
+      page.getByRole("button", { name, exact: true }).dispatchEvent("click");
+
+    await press("Fail");
+    await expect(page.getByRole("heading", { name: "The page failed" })).toBeVisible();
+    await expect(layoutCount).toHaveText("1");
+    // Error monitoring sees it, as an error nothing caught.
+    expect(errors).toEqual(["Failed in the browser"]);
+
+    await press("Try again");
+    await expect(page.getByRole("heading", { name: "Not failed yet" })).toBeVisible();
+    await press("Fail");
+    await expect(page.getByRole("heading", { name: "The page failed" })).toBeVisible();
+    await expect(layoutCount).toHaveText("1");
+  });
+
+  test("redirect() in a page on screen opens its target in the layout they share", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/boundaries/recover/redirect");
+    const layoutCount = page.getByTestId("recover-layout-count");
+    await expect(async () => {
+      if ((await layoutCount.innerText()) === "0") await layoutCount.click();
+      await expect(layoutCount).toHaveText("1", { timeout: 250 });
+    }).toPass();
+
+    await page.getByRole("button", { name: "Leave", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Not failed yet" })).toBeVisible();
+    await expect(page).toHaveURL(/\/boundaries\/recover\/click$/);
+    await expect(layoutCount).toHaveText("1");
+    expect(errors).toEqual([]);
+  });
+
+  test("notFound() in a page on screen shows the 404 page at its URL", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/boundaries/recover/click");
+    await page.goto("/boundaries/recover/gone?from=mail#top");
+    const layoutCount = page.getByTestId("recover-layout-count");
+    await expect(async () => {
+      if ((await layoutCount.innerText()) === "0") await layoutCount.click();
+      await expect(layoutCount).toHaveText("1", { timeout: 250 });
+    }).toPass();
+
+    const answered = page.waitForResponse((response) => response.status() === 404);
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    expect((await answered).request().isNavigationRequest()).toBe(true);
+    await expect(page.getByRole("heading", { name: "Lost in the Fields" })).toBeVisible();
+    await expect(page.locator("code")).toHaveText("/boundaries/recover/gone");
+    await expect(page).toHaveURL(/\/boundaries\/recover\/gone\?from=mail#top$/);
+    expect(errors).toEqual([]);
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Not failed yet" })).toBeVisible();
+  });
 });

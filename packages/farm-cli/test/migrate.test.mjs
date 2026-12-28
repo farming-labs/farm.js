@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -302,6 +303,111 @@ export default function AboutPage() {
   }
 });
 
+test("copies a Next app's icons to public and its images and fonts to src/app", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  // Not valid UTF-8, so a copy through text would change it.
+  const bytes = Buffer.from([0x89, 0x50, 0xff, 0xfe, 0x00, 0xc3, 0x28]);
+
+  try {
+    await mkdir(path.join(root, "app", "fonts"), { recursive: true });
+    await mkdir(path.join(root, "app", "blog"), { recursive: true });
+    await writeFile(
+      path.join(root, "app", "page.tsx"),
+      `import hero from "./hero.png";\n\nexport default () => <img src={hero.src} />;\n`,
+    );
+    const binaryFiles = {
+      "app/favicon.ico": "public/favicon.ico",
+      "app/icon.svg": "public/icon.svg",
+      "app/apple-icon.png": "public/apple-icon.png",
+      "app/hero.png": "src/app/hero.png",
+      "app/opengraph-image.png": "src/app/opengraph-image.png",
+      "app/fonts/geist.woff2": "src/app/fonts/geist.woff2",
+      // Next.js reads icon.png here as the icon of /blog only.
+      "app/blog/icon.png": "src/app/blog/icon.png",
+    };
+    for (const file of Object.keys(binaryFiles)) await writeFile(path.join(root, file), bytes);
+    await writeFile(path.join(root, "app", ".DS_Store"), bytes);
+    await writeFile(path.join(root, "app", "robots.txt"), "User-agent: *\n");
+    await writeFile(path.join(root, "app", "manifest.json"), "{}\n");
+    await mkdir(path.join(root, "public"));
+    await writeFile(path.join(root, "public", "robots.txt"), "User-agent: mine\n");
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(
+      plan.manual.filter((note) => /favicon|icon|hero|geist/.test(note)),
+      [
+        'Add icons: { icon: ["/favicon.ico","/icon.svg"], apple: "/apple-icon.png" } and manifest: "/manifest.json" to the metadata in src/app/layout; Farm.js serves these files from public/ but does not link them by itself.',
+        "Review app/blog/icon.png; Farm.js does not read this file name in a route folder. Move it to public/ and name it in that route's metadata.",
+      ],
+    );
+
+    await migrateFarm({ root, source: "next", write: true });
+
+    for (const target of Object.values(binaryFiles)) {
+      assert.deepEqual(await readFile(path.join(root, target)), bytes, target);
+    }
+    assert.equal(await readFile(path.join(root, "public", "manifest.json"), "utf8"), "{}\n");
+    // A file that public/ already has stays as it is.
+    assert.equal(
+      await readFile(path.join(root, "public", "robots.txt"), "utf8"),
+      "User-agent: mine\n",
+    );
+    for (const file of ["favicon.ico", "icon.svg", "robots.txt", "manifest.json", ".DS_Store"]) {
+      assert.equal(existsSync(path.join(root, "src", "app", file)), false, file);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("points shadcn/ui at the stylesheet that a Next migration moves", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  const config = `{
+  "style": "new-york",
+  "tailwind": { "css": "app/globals.css", "baseColor": "neutral" },
+  "aliases": { "components": "@/components", "utils": "@/lib/utils" }
+}
+`;
+
+  try {
+    await mkdir(path.join(root, "app"));
+    await writeFile(path.join(root, "app", "page.tsx"), "export default () => null;\n");
+    await writeFile(path.join(root, "components.json"), config);
+
+    await migrateFarm({ root, source: "next", write: true });
+
+    assert.equal(
+      await readFile(path.join(root, "components.json"), "utf8"),
+      config.replace("app/globals.css", "src/app/globals.css"),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("copies only the icons of a Next app that already uses src/app", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+
+  try {
+    await mkdir(path.join(root, "src", "app"), { recursive: true });
+    await writeFile(path.join(root, "src", "app", "favicon.ico"), "icon");
+    await writeFile(path.join(root, "src", "app", "hero.png"), "hero");
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(
+      plan.operations.filter(({ kind }) => kind === "copy-file").map((item) => item.description),
+      ["Copy src/app/favicon.ico to public/favicon.ico"],
+    );
+    // Farm.js links public/favicon.ico by itself, and hero.png is in its place.
+    assert.deepEqual(
+      plan.manual.filter((note) => /favicon|hero/.test(note)),
+      [],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("rewrites Next imports in shared code outside the App Router", async () => {
   const root = await createTempProject({
     scripts: { dev: "next dev", build: "next build" },
@@ -319,7 +425,7 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
     );
     await writeFile(
       path.join(root, "components", "nav.tsx"),
-      `import Link from "next/link";\nimport Image from "next/image";\nimport { usePathname } from "next/navigation";\n\nexport function Nav() {\n  usePathname();\n  return <Link href="/"><Image alt="" src="/a.png" width={1} height={1} /></Link>;\n}\n`,
+      `import Link from "next/link";\nimport Image from "next/image";\nimport { usePathname } from "next/navigation";\n\nexport function Nav() {\n  usePathname();\n  return <Link href="/"><Image alt="" src="/a.png" width={1} height={1} priority /></Link>;\n}\n`,
       "utf8",
     );
     // A docs page that shows Next.js code stays as written.
@@ -335,9 +441,10 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
 
     const plan = await createFrameworkMigrationPlan(root, "next");
     assert.ok(
-      plan.manual.some((note) => note.includes("components/nav.tsx; it still imports next/image")),
+      plan.manual.some((note) => note.includes("components/nav.tsx; rename the priority prop")),
     );
-    assert.ok(plan.manual.some((note) => note.includes("maps @/* to ./*")));
+    const config = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+    assert.match(config.content, /alias: \{\s+"@": import\.meta\.dirname,\s+\},/);
     assert.ok(plan.manual.some((note) => note.includes("next.config.*")));
 
     await migrateFarm({ root, source: "next", write: true });
@@ -345,8 +452,95 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
     const nav = await readFile(path.join(root, "components", "nav.tsx"), "utf8");
     assert.match(nav, /import \{ Link \} from "@farm.js\/core\/client";/);
     assert.match(nav, /from "@farm.js\/core\/navigation";/);
-    assert.match(nav, /from "next\/image";/);
+    assert.match(nav, /import Image from "@farm.js\/core\/image";/);
     assert.equal(await readFile(path.join(root, "content", "guide.mdx"), "utf8"), guide);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rewrites next/font/local to Farm.js's localFont", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  const kept = `import localFont from "next/font/local";
+
+export const old = localFont({ src: "./old.woff2", adjustFontFallback: "Times New Roman" });
+`;
+
+  try {
+    await mkdir(path.join(root, "app"));
+    await mkdir(path.join(root, "lib"));
+    await writeFile(
+      path.join(root, "app", "layout.tsx"),
+      `import localFont from "next/font/local";
+
+const geistSans = localFont({
+  src: "./fonts/geist.woff2",
+  variable: "--font-geist-sans",
+  weight: "100 900",
+});
+const brand = localFont({ src: "../public/brand.woff2", adjustFontFallback: false });
+
+export default function Layout({ children }) {
+  return <html className={geistSans.variable + brand.className}>{children}</html>;
+}
+`,
+    );
+    await writeFile(
+      path.join(root, "lib", "fonts.ts"),
+      `import loadFont from 'next/font/local'
+
+export const serif = loadFont({
+  src: [
+    { path: 'serif/regular.woff2', weight: '400', style: 'normal' },
+    { path: '../app/fonts/bold.woff2', weight: '700' },
+  ],
+  adjustFontFallback: false,
+  display: 'swap',
+})
+`,
+    );
+    await writeFile(path.join(root, "lib", "old.ts"), kept);
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(
+      plan.manual.filter((note) => note.includes("next/font")),
+      ["Review lib/old.ts; it still imports next/font/local."],
+    );
+    await migrateFarm({ root, source: "next", write: true });
+
+    assert.equal(
+      await readFile(path.join(root, "src", "app", "layout.tsx"), "utf8"),
+      `import { localFont } from "@farm.js/core/font";
+
+const geistSans = localFont({
+  family: "geistSans",
+  src: "./fonts/geist.woff2",
+  variable: "--font-geist-sans",
+  weight: "100 900",
+});
+const brand = localFont({ family: "brand", src: "../../public/brand.woff2" });
+
+export default function Layout({ children }) {
+  return <html className={geistSans.variable + brand.className}>{children}</html>;
+}
+`,
+    );
+    // Next.js reads a src without a leading dot from the folder of the file.
+    assert.equal(
+      await readFile(path.join(root, "lib", "fonts.ts"), "utf8"),
+      `import { localFont as loadFont } from "@farm.js/core/font"
+
+export const serif = loadFont({
+  family: "serif",
+  src: [
+    { path: './serif/regular.woff2', weight: '400', style: 'normal' },
+    { path: '../src/app/fonts/bold.woff2', weight: '700' },
+  ],
+  display: 'swap',
+})
+`,
+    );
+    assert.equal(await readFile(path.join(root, "lib", "old.ts"), "utf8"), kept);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -422,6 +616,368 @@ export default function Page() {
     ]) {
       assert.ok(migrated.includes(statement), `missing: ${statement}\n${migrated}`);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rewrites the next, next/cache, and next/image names that core shares", async () => {
+  const ts = require("typescript");
+  const sourceDir = path.resolve(testDir, "../../farm/src");
+  // The names a module exports, through `export * from "./x"` as well.
+  const exportedNames = async (entry) => {
+    const file = ts.createSourceFile(
+      entry,
+      await readFile(path.join(sourceDir, entry), "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    const names = [];
+    for (const statement of file.statements) {
+      if (ts.isExportAssignment(statement)) names.push("default");
+      else if (ts.isExportDeclaration(statement) && statement.exportClause) {
+        names.push(...statement.exportClause.elements.map((element) => element.name.text));
+      } else if (ts.isExportDeclaration(statement)) {
+        const target = statement.moduleSpecifier.text.replace("./", "");
+        if (existsSync(path.join(sourceDir, `${target}.ts`))) {
+          names.push(...(await exportedNames(`${target}.ts`)));
+        }
+      } else if (
+        statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) &&
+        statement.name
+      ) {
+        names.push(statement.name.text);
+      }
+    }
+    return names;
+  };
+
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await mkdir(path.join(root, "app"), { recursive: true });
+    await writeFile(
+      path.join(root, "next.config.ts"),
+      `import type { NextConfig } from "next";\nexport default {} satisfies NextConfig;\n`,
+      "utf8",
+    );
+    const imports = [
+      ["next", "@farm.js/core", "index.ts", ["Metadata", "MetadataRoute", "Viewport"]],
+      [
+        "next/cache",
+        "@farm.js/core/cache",
+        "cache.ts",
+        ["revalidatePath", "revalidateTag", "unstable_cache", "updateTag"],
+      ],
+      [
+        "next/image",
+        "@farm.js/core/image",
+        "image.tsx",
+        ["default", "ImageProps", "StaticImageData", "getImageProps"],
+      ],
+    ];
+    const page = (rewritten) =>
+      [
+        ...imports.map(([from, to, , names]) => {
+          const named = names.filter((name) => name !== "default").join(", ");
+          return `import ${names.includes("default") ? "Image, " : ""}{ ${named} } from "${rewritten ? to : from}";`;
+        }),
+        // Names only Next.js has keep their import, and the plan names them.
+        `import type { Metadata as M, ResolvingMetadata } from "next";`,
+        `import { revalidateTag as tag, cacheLife } from "next/cache";`,
+        `import NextAuth from "next-auth";`,
+        `export default () => <Image fill src="/a.png" alt="a priority image" />;`,
+        "",
+      ].join("\n");
+    await writeFile(path.join(root, "app", "page.tsx"), page(false), "utf8");
+
+    for (const [, target, entry, names] of imports) {
+      const exported = await exportedNames(entry);
+      for (const name of names) assert.ok(exported.includes(name), `${target} exports ${name}`);
+    }
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(plan.manual, [
+      "Review page.tsx; it still imports next because @farm.js/core does not export ResolvingMetadata.",
+      "Review page.tsx; it still imports next/cache because @farm.js/core/cache does not export cacheLife.",
+      "Review next.config.* and move equivalent settings into farm.config.ts or Vite config.",
+    ]);
+
+    await migrateFarm({ root, source: "next", write: true });
+    assert.equal(await readFile(path.join(root, "src", "app", "page.tsx"), "utf8"), page(true));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function writeProject(root, files) {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(root, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content, "utf8");
+  }
+}
+
+async function createNextProject(files) {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  await writeProject(root, files);
+  return root;
+}
+
+test("keeps relative paths working in the files a Next migration moves", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await writeProject(root, {
+      "app/layout.tsx": `import "./globals.css";
+import { Nav } from "../components/nav";
+export { metadata } from '../lib/metadata';
+const chart = () => import("../components/chart");
+const data = require("../data.json");
+const font = new URL("../fonts/inter.woff2?url", import.meta.url);
+const api = new URL("../v1", base);
+`,
+      "app/(shop)/cart/page.tsx": `import { Provider } from "../../provider";
+import { Button } from "../../../components";
+import * as root from "../../..";
+`,
+      "app/globals.css": `@import "tailwindcss";
+@import "../styles/base.css";
+@source not "../legacy/**/*.tsx";
+body { background: url(../public/bg.png); mask: url("./mask.svg"); }
+`,
+      "app/guide/page.mdx": `import { Note } from "../../components/note"
+
+\`\`\`tsx
+import { Nav } from "../components/nav";
+\`\`\`
+`,
+      "components/nav.tsx": `import { useCart } from "../app/provider";
+import { cn } from "./cn";
+`,
+      "middleware.ts": `import { auth } from "./lib/auth";
+import { rules } from "./app/rules";
+export function middleware() { return auth(rules); }
+`,
+    });
+    await migrateFarm({ root, source: "next", write: true });
+
+    const read = (name) => readFile(path.join(root, name), "utf8");
+    assert.equal(
+      await read("src/app/layout.tsx"),
+      `import "./globals.css";
+import { Nav } from "../../components/nav";
+export { metadata } from '../../lib/metadata';
+const chart = () => import("../../components/chart");
+const data = require("../../data.json");
+const font = new URL("../../fonts/inter.woff2?url", import.meta.url);
+const api = new URL("../v1", base);
+`,
+    );
+    assert.equal(
+      await read("src/app/(shop)/cart/page.tsx"),
+      `import { Provider } from "../../provider";
+import { Button } from "../../../../components";
+import * as root from "../../../..";
+`,
+    );
+    assert.equal(
+      await read("src/app/globals.css"),
+      `@import "tailwindcss";
+@import "../../styles/base.css";
+@source not "../../legacy/**/*.tsx";
+body { background: url(../../public/bg.png); mask: url("./mask.svg"); }
+`,
+    );
+    assert.equal(
+      await read("src/app/guide/page.mdx"),
+      `import { Note } from "../../../components/note"
+
+\`\`\`tsx
+import { Nav } from "../components/nav";
+\`\`\`
+`,
+    );
+    // A shared file and the pages have to load the same copy of a module, or its state splits.
+    assert.equal(
+      await read("components/nav.tsx"),
+      `import { useCart } from "../src/app/provider";
+import { cn } from "./cn";
+`,
+    );
+    assert.match(
+      await read("src/app/middleware.ts"),
+      /from "\.\.\/\.\.\/lib\/auth";\nimport \{ rules \} from "\.\/rules";/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("leaves relative paths alone in a Next app that already uses src/app", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  const page = `import Link from "next/link";\nimport { Nav } from "../components/nav";\n`;
+  try {
+    await writeProject(root, {
+      "src/app/page.tsx": page,
+      "src/components/nav.tsx": `import { useCart } from "../app/provider";\n`,
+    });
+    await migrateFarm({ root, source: "next", write: true });
+    assert.match(
+      await readFile(path.join(root, "src/app/page.tsx"), "utf8"),
+      /from "\.\.\/components\/nav";/,
+    );
+    assert.equal(
+      await readFile(path.join(root, "src/components/nav.tsx"), "utf8"),
+      `import { useCart } from "../app/provider";\n`,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps relative imports working in TanStack pages and names what needs its router", async () => {
+  const root = await createTempProject({ dependencies: { "@tanstack/react-router": "latest" } });
+  try {
+    await writeProject(root, {
+      "src/routes/index.tsx": `import { createFileRoute } from "@tanstack/react-router";
+import type { LinkProps } from "@tanstack/react-router";
+import { Card } from "../components/card";
+export const Route = createFileRoute("/")({ component: Home });
+function Home() { return <Card />; }
+`,
+      "src/routes/posts.$postId.tsx": `import { createFileRoute, Link as A, useNavigate, type LinkProps } from "@tanstack/react-router";
+import { getPost } from "../lib/posts";
+import { Table } from "./posts/-components/table";
+export const Route = createFileRoute("/posts/$postId")({ component: Post });
+function Post() { return <Table />; }
+`,
+      "src/routes/posts/-components/table.tsx": `import { Link } from "@tanstack/react-router";\n`,
+      "src/components/card.tsx": `import * as Router from "@tanstack/react-router";\n`,
+      "src/lib/posts.ts": `import { createServerFn } from "@tanstack/react-start";\n`,
+      "src/router.tsx": `import { createRouter } from "@tanstack/react-router";\n`,
+    });
+    const plan = await createFrameworkMigrationPlan(root, "tanstack");
+    assert.deepEqual(
+      plan.manual
+        .map((note) => note.match(/^Review (\S+); it uses (.+ from @tanstack\/[\w-]+)/))
+        .filter(Boolean)
+        .map(([, file, names]) => `${file}: ${names}`)
+        .sort(),
+      [
+        "src/components/card.tsx: every name (*) from @tanstack/react-router",
+        "src/lib/posts.ts: createServerFn from @tanstack/react-start",
+        "src/routes/posts.$postId.tsx: Link, useNavigate from @tanstack/react-router",
+        "src/routes/posts/-components/table.tsx: Link from @tanstack/react-router",
+      ],
+    );
+
+    await migrateFarm({ root, source: "tanstack", write: true });
+    const read = (name) => readFile(path.join(root, "src/app", name), "utf8");
+    assert.match(await read("page.tsx"), /from "\.\.\/components\/card";/);
+    const post = await read("posts/[postId]/page.tsx");
+    assert.match(post, /from "\.\.\/\.\.\/\.\.\/lib\/posts";/);
+    assert.match(post, /from "\.\.\/\.\.\/\.\.\/routes\/posts\/-components\/table";/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("notes what Farm.js ignores behind a rewritten next/image or next/cache import", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await mkdir(path.join(root, "app"), { recursive: true });
+    const cases = {
+      "image.tsx": [
+        `import Img from "next/image";`,
+        `<Img src="/a.png" onLoad={() => 1} priority />`,
+      ],
+      "image-expression.tsx": [`import Img from "next/image";`, `<Img\n  priority={first}\n/>`],
+      "image-fine.tsx": [
+        `import Img from "next/image";`,
+        `<><Img src="/a.png" alt="a priority image" /> priority <Row priority /></>`,
+      ],
+      "pattern.ts": [
+        `import { revalidatePath } from "next/cache";`,
+        `revalidatePath("/blog/[slug]")`,
+      ],
+      "layout-type.ts": [
+        `import { revalidatePath } from "next/cache";`,
+        "revalidatePath(`/blog/${slug}`, 'layout')",
+      ],
+      "path-fine.ts": [
+        `import { revalidatePath } from "next/cache";`,
+        "revalidatePath(`/blog/${slug}`)",
+      ],
+    };
+    for (const [name, [statement, code]] of Object.entries(cases)) {
+      await writeFile(
+        path.join(root, "app", name),
+        `${statement}\nexport const value = () => ${code};\n`,
+        "utf8",
+      );
+    }
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(plan.manual.map((note) => note.replace(/( to preload| takes).*/, "")).sort(), [
+      "Review image-expression.tsx; rename the priority prop of <Img>",
+      "Review image.tsx; rename the priority prop of <Img>",
+      "Review layout-type.ts; revalidatePath() in Farm.js",
+      "Review pattern.ts; revalidatePath() in Farm.js",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("names the files that set or delete cookies with cookies()", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await mkdir(path.join(root, "app"), { recursive: true });
+    const cases = {
+      "direct.ts": ["cookies", `cookies().set("theme", "dark");`],
+      "awaited.ts": ["cookies", `(await cookies()).delete("theme");`],
+      "variable.ts": [
+        "cookies",
+        `const store = await cookies();\n  for (const name of store.getAll()) store.set(name);`,
+      ],
+      "promise.ts": [
+        "cookies",
+        `const jar = cookies();\n  (await jar)\n    .set("theme", "dark");`,
+      ],
+      "renamed.ts": ["headers, cookies as nextCookies", `nextCookies().set("theme", "dark");`],
+      // The import stays on next/headers because of draftMode.
+      "kept-import.ts": ["cookies, draftMode", `(await cookies()).set("theme", "dark");`],
+      "read-fine.ts": [
+        "cookies",
+        `const theme = (await cookies()).get("theme");\n  const seen = new Map();\n  seen.set(theme?.value, theme);`,
+      ],
+      "value-fine.ts": [
+        "cookies",
+        `const items = cookies().getAll();\n  const store = new Set(items);\n  store.delete(items[0]);`,
+      ],
+      "headers-fine.ts": [
+        "headers",
+        `const cookies = () => new Map();\n  cookies().set("a", "b");`,
+      ],
+    };
+    for (const [name, [names, code]] of Object.entries(cases)) {
+      await writeFile(
+        path.join(root, "app", name),
+        `import { ${names} } from "next/headers";\n\nexport async function run() {\n  ${code}\n}\n`,
+        "utf8",
+      );
+    }
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    const notes = plan.manual.filter((note) => note.includes("sets or deletes a cookie"));
+    assert.deepEqual(notes.map((note) => note.split(";")[0]).sort(), [
+      "Review awaited.ts",
+      "Review direct.ts",
+      "Review kept-import.ts",
+      "Review promise.ts",
+      "Review renamed.ts",
+      "Review variable.ts",
+    ]);
+    assert.match(
+      notes[0],
+      /cookies\(\) in Farm\.js only reads.*Set-Cookie.*context\.cookies\.set\(\)/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -513,32 +1069,211 @@ test("walks shared code without following symlinks or skipping nested build fold
   }
 });
 
-test("resolves the tsconfig @/* alias against baseUrl", async () => {
-  for (const [baseUrl, note] of [
-    ["./src", null],
-    ["src/", null],
-    ["./lib", "maps @/* to ./lib/*"],
+test("keeps the import paths of tsconfig.json working in the config it creates", async () => {
+  const at = (target) => ({ "@/*": [target] });
+  const dirname = "import.meta.dirname";
+  for (const [compilerOptions, resolve] of [
+    [{ paths: at("./src/*") }, ""],
+    [{ paths: at("./*") }, `alias: { "@": ${dirname}, },`],
+    [{ paths: { "~/*": ["./src/*"] } }, "tsconfigPaths: true,"],
+    [
+      { paths: { ...at("./*"), "@/ui/*": ["../ui/src/*"], "#lib": ["./lib/index.ts"] } },
+      `alias: { "@/ui": path.resolve(${dirname}, "../ui/src"), "@": ${dirname}, }, tsconfigPaths: true,`,
+    ],
+    // `paths` start at baseUrl, which also resolves bare imports such as "components/nav".
+    [{ baseUrl: "./src", paths: at("./*") }, "tsconfigPaths: true,"],
+    [
+      { baseUrl: "lib", paths: at("./*") },
+      `alias: { "@": path.resolve(${dirname}, "lib"), }, tsconfigPaths: true,`,
+    ],
   ]) {
-    const root = await createTempProject({ dependencies: { next: "latest" } });
+    const root = await createNextProject({
+      "app/page.tsx": "export default () => null;\n",
+      "tsconfig.json": JSON.stringify({ compilerOptions }),
+    });
     try {
-      await mkdir(path.join(root, "app"), { recursive: true });
-      await writeFile(path.join(root, "app", "page.tsx"), "export default () => null;\n", "utf8");
-      await writeFile(
-        path.join(root, "tsconfig.json"),
-        JSON.stringify({ compilerOptions: { baseUrl, paths: { "@/*": ["./*"] } } }),
-        "utf8",
-      );
       const plan = await createFrameworkMigrationPlan(root, "next");
-      const aliasNotes = plan.manual.filter((entry) => entry.includes("maps @/* to"));
-      if (note)
-        assert.ok(
-          aliasNotes.some((entry) => entry.includes(note)),
-          baseUrl,
-        );
-      else assert.deepEqual(aliasNotes, [], baseUrl);
+      const { content } = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+      const written = /resolve: \{\n([\s\S]*?)\n {4}\},/.exec(content)?.[1] ?? "";
+      assert.equal(written.trim().replace(/\s+/g, " "), resolve);
+      assert.equal(content.includes('import path from "node:path"'), resolve.includes("path.res"));
+      assert.deepEqual(plan.manual, []);
+
+      // A config that exists is not edited.
+      await writeFile(path.join(root, "farm.config.ts"), "export default {};\n", "utf8");
+      const { manual } = await createFrameworkMigrationPlan(root, "next");
+      assert.equal(manual.length, resolve ? 1 : 0);
+      if (resolve) assert.ok(manual[0].endsWith(resolve), manual[0]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  }
+});
+
+test("turns server components on for a Next app that has server actions", async () => {
+  const page = "export default () => null;\n";
+  const actions = '"use server";\nexport async function add() {}\n';
+  const inline = "export default () => <form action={async () => {\n  'use server'\n}} />;\n";
+  for (const [files, actionFile] of [
+    [{ "app/page.tsx": page, "app/todos/actions.ts": actions }, "src/app/todos/actions.ts"],
+    [{ "src/app/page.tsx": page, "src/lib/actions.ts": actions }, "src/lib/actions.ts"],
+    [{ "app/page.tsx": inline }, "src/app/page.tsx"],
+    // The words alone, in a string or a comment, are no server action.
+    [{ "app/page.tsx": `// "use server"\nexport default () => <p>{"use server"}</p>;\n` }, null],
+  ]) {
+    const root = await createNextProject(files);
+    try {
+      const plan = await createFrameworkMigrationPlan(root, "next");
+      const config = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+      assert.equal(config.content.includes("  serverComponents: true,\n"), Boolean(actionFile));
+      assert.equal(config.description.includes("serverComponents"), Boolean(actionFile));
+      assert.deepEqual(plan.manual, []);
+
+      // A config that exists is not edited.
+      const configPath = path.join(root, "farm.config.ts");
+      await writeFile(configPath, "export default {};\n", "utf8");
+      const { manual } = await createFrameworkMigrationPlan(root, "next");
+      assert.equal(manual.length, actionFile ? 1 : 0);
+      if (actionFile) assert.ok(manual[0].includes(`farm.config.ts; ${actionFile} has`), manual[0]);
+
+      await writeFile(
+        configPath,
+        'export default { serverComponents: { mode: "rsc" } };\n',
+        "utf8",
+      );
+      assert.deepEqual((await createFrameworkMigrationPlan(root, "next")).manual, []);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("adds Tailwind's Vite plugin when a project has none that Farm.js can load", async () => {
+  const added = async (devDependencies, files = {}) => {
+    const root = await createTempProject({ dependencies: { next: "latest" }, devDependencies });
+    try {
+      await writeProject(root, { "app/page.tsx": "export default () => null;\n", ...files });
+      const { operations, manual } = await createFrameworkMigrationPlan(root, "next");
+      const { content } = operations.find(({ kind }) => kind === "update-package");
+      return { version: JSON.parse(content).devDependencies["@tailwindcss/vite"], manual };
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  // What create-next-app 16.5 writes.
+  const starter = { tailwindcss: "4.3.3", "@tailwindcss/turbopack": "4.3.3" };
+  assert.equal((await added(starter)).version, "4.3.3");
+  assert.equal(
+    (await added({ tailwindcss: "^4", "@tailwindcss/postcss": "^4" })).version,
+    undefined,
+  );
+  assert.equal(
+    (await added({ tailwindcss: "^4", "@tailwindcss/vite": "^4.1.0" })).version,
+    "^4.1.0",
+  );
+  assert.equal((await added({ tailwindcss: "catalog:" })).version, undefined);
+  assert.equal((await added({})).version, undefined);
+
+  const { version, manual } = await added(
+    { tailwindcss: "^3.4.1" },
+    { "tailwind.config.ts": 'export default { content: ["./app/**/*.tsx"] };\n' },
+  );
+  assert.equal(version, undefined);
+  assert.equal(manual.length, 1);
+  assert.match(manual[0], /^Add \.\/src\/app\/\*\* to content in tailwind\.config\.ts/);
+});
+
+test("lists every path of a jsconfig.json, which Vite does not read", async () => {
+  const root = await createNextProject({
+    "app/page.jsx": "export default () => null;\n",
+    "jsconfig.json": JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./*"], "lib/*": ["./lib/*"] } },
+    }),
+  });
+  try {
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    const { content } = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+    assert.match(content, /"lib": path\.resolve\(import\.meta\.dirname, "lib"\)/);
+    assert.match(content, /"@": import\.meta\.dirname/);
+    assert.doesNotMatch(content, /tsconfigPaths/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("migrates a JavaScript Next app, whose .js files contain JSX", async () => {
+  const layout = "export default ({ children }) => <html><body>{children}</body></html>;\n";
+  const root = await createNextProject({
+    "app/layout.js": layout,
+    "app/page.js": "export default () => <main>hi</main>;\n",
+    "app/api/size/route.js": "export const GET = (request) => Response.json(1 < 2);\n",
+    "components/nav.js": "export const Nav = () => <nav />;\n",
+    "lib/math.js": "export const less = (a, b) => a < b && b > a;\n",
+  });
+  try {
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    const written = plan.operations.map(({ path: file }) =>
+      path.relative(root, file).replaceAll("\\", "/"),
+    );
+    assert.deepEqual(written.filter((file) => file.startsWith("src/app/")).sort(), [
+      "src/app/api/size/route.js",
+      "src/app/layout.jsx",
+      "src/app/page.jsx",
+    ]);
+    assert.deepEqual(plan.manual, [
+      'Rename the .js files that contain JSX to .jsx, which Farm.js needs to compile it: git mv "components/nav.js" "components/nav.jsx"',
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+
+  // Next also reads src/app. A rename there would leave two files for one route.
+  const inPlace = await createNextProject({ "src/app/layout.js": layout });
+  try {
+    const plan = await createFrameworkMigrationPlan(inPlace, "next");
+    assert.ok(!plan.operations.some(({ path: file }) => /layout\.[jt]sx$/.test(file)));
+    assert.match(plan.manual[0], /git mv "src\/app\/layout\.js" "src\/app\/layout\.jsx"/);
+  } finally {
+    await rm(inPlace, { recursive: true, force: true });
+  }
+});
+
+test("points aliases into Next's app folder at the copy in src/app", async () => {
+  const root = await createNextProject({
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./*"], "routes/*": ["./app/*"] } },
+    }),
+    "app/globals.css": '@import "@/app/theme.css";\n@import "@/styles/base.css";\n',
+    "app/theme.css": "",
+    "app/layout.tsx":
+      'import { Provider } from "@/app/provider";\nimport { Nav } from "@/components/nav";\nexport default ({ children }) => <Provider><Nav />{children}</Provider>;\n',
+    "app/provider.tsx": "export const Provider = ({ children }) => children;\n",
+    "app/page.tsx":
+      'import { Provider } from "routes/provider";\nimport appRoot from "@/application";\nexport default () => <Provider>{appRoot}</Provider>;\n',
+    "components/nav.tsx":
+      'import { Provider } from "@/app/provider";\nexport const Nav = () => <Provider />;\n',
+    "middleware.ts":
+      'import { matcher } from "@/app/matcher";\nexport function middleware() { return matcher; }\n',
+    "app/matcher.ts": "export const matcher = undefined;\n",
+  });
+  try {
+    await migrateFarm({ root, source: "next", write: true });
+    const read = (file) => readFile(path.join(root, file), "utf8");
+    assert.equal(
+      await read("src/app/globals.css"),
+      '@import "@/src/app/theme.css";\n@import "@/styles/base.css";\n',
+    );
+    const layout = await read("src/app/layout.tsx");
+    assert.match(layout, /from "@\/src\/app\/provider"/);
+    assert.match(layout, /from "@\/components\/nav"/);
+    const page = await read("src/app/page.tsx");
+    // The alias names the old folder, so the copy is reached by its relative path.
+    assert.match(page, /from "\.\/provider"/);
+    assert.match(page, /from "@\/application"/);
+    assert.match(await read("components/nav.tsx"), /from "@\/src\/app\/provider"/);
+    assert.match(await read("src/app/middleware.ts"), /from "@\/src\/app\/matcher"/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -618,6 +1353,92 @@ function PostPage() {
     assert.equal(packageJson.scripts.build, "farm build");
     // TanStack starters have no start script; add the one new Farm projects use.
     assert.equal(packageJson.scripts.start, "node .farm/.output/server/index.mjs");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("puts each TanStack route file where its URL is", async () => {
+  const root = await createTempProject({ dependencies: { "@tanstack/react-router": "latest" } });
+  const page = (name = "Page") =>
+    `import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/")({ component: ${name} });
+function ${name}() { return null; }
+`;
+  const layout = page("Layout").replace("return null", "return <Outlet />");
+  const server = `export const Route = createFileRoute("/")({
+  server: { handlers: { GET: async () => Response.json([]) } },
+});
+`;
+  // The file names of TanStack Start's own starter, and the other names its docs define.
+  const routes = {
+    "index.tsx": page(),
+    "posts.tsx": layout,
+    "posts.index.tsx": page("Posts"),
+    "posts.$postId.tsx": page(),
+    "posts_.$postId.deep.tsx": page(),
+    "posts/-components/table.tsx": "export function Table() { return null; }",
+    "_shell.tsx": layout,
+    "_shell/_nested.tsx": layout,
+    "_shell/_nested/route-a.tsx": page(),
+    "_guard.tsx": "export const Route = createFileRoute('/_guard')({ loader: () => 1 });",
+    "_guard/account.tsx": page(),
+    "dashboard/route.tsx": page(),
+    "settings.lazy.tsx": page("Settings"),
+    "settings.tsx": "export const Route = createFileRoute('/settings')({ loader: () => 1 });",
+    "files.$.tsx": page(),
+    "api/users.ts": server,
+    "api/users.$userId.ts": "createServerFileRoute().methods({ GET: () => new Response() });",
+    "script[.]js.ts": server,
+    // It answers requests and renders a page, so the page is kept.
+    "search.tsx": server.replace("server:", "component: Search,\n  server:"),
+  };
+  try {
+    for (const [name, content] of Object.entries(routes)) {
+      const file = path.join(root, "src", "routes", name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, content, "utf8");
+    }
+
+    const plan = await createFrameworkMigrationPlan(root, "tanstack");
+    const converted = plan.operations
+      .map((operation) => operation.description.match(/^Convert TanStack route to (.+)$/)?.[1])
+      .filter(Boolean);
+    assert.deepEqual(converted.sort(), [
+      "src/app/account/page.tsx",
+      "src/app/dashboard/page.tsx",
+      "src/app/files/[...splat]/page.tsx",
+      "src/app/page.tsx",
+      "src/app/posts/[postId]/deep/page.tsx",
+      "src/app/posts/[postId]/page.tsx",
+      "src/app/posts/page.tsx",
+      "src/app/route-a/page.tsx",
+      "src/app/search/page.tsx",
+      "src/app/settings/page.tsx",
+    ]);
+
+    const notes = plan.manual.filter((note) => note.startsWith("Review src/routes/"));
+    for (const expected of [
+      "posts.tsx; it is the layout of the routes under it. Move its component to src/app/posts/layout.tsx",
+      "_shell.tsx; it is the layout of the routes under it. Move its component to src/app/(shell)/layout.tsx",
+      "_shell/_nested.tsx; it is the layout of the routes under it. Move its component to src/app/(shell)/(nested)/layout.tsx",
+      "_guard.tsx; it has no URL and no layout of its own.",
+      "settings.tsx; src/routes/settings.lazy.tsx already became src/app/settings/page.tsx.",
+      "api/users.ts; it is a server route. Export its handlers from src/app/api/users/route.ts.",
+      "api/users.$userId.ts; it is a server route. Export its handlers from src/app/api/users/[userId]/route.ts.",
+      "script[.]js.ts; it is a server route. Register its handlers with defineRoutes",
+    ]) {
+      assert.equal(
+        notes.filter((note) => note.startsWith(`Review src/routes/${expected}`)).length,
+        1,
+        `${expected}\n${notes.join("\n")}`,
+      );
+    }
+
+    // posts.tsx and posts.index.tsx used to land in the same file, and one was lost.
+    await migrateFarm({ root, source: "tanstack", write: true });
+    const posts = await readFile(path.join(root, "src", "app", "posts", "page.tsx"), "utf8");
+    assert.match(posts, /export default Posts;/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

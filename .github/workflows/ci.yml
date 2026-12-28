@@ -3,55 +3,6 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
-      compression-benchmark:
-        description: Compare buffered and streamed response compression on the maintained fixture
-        type: boolean
-        default: false
-      preload-owned-html-benchmark:
-        description: Compare renderer-owned buffered HTML on the maintained fixture
-        type: boolean
-        default: false
-      preload-scanning-benchmark:
-        description: Compare preload tag scanning against main on an isolated runner
-        type: boolean
-        default: false
-      response-pathname-benchmark:
-        description: Compare production response pathname work on an isolated runner
-        type: boolean
-        default: false
-      preload-warning-history-benchmark:
-        description: Compare preload warning history work on an isolated runner
-        type: boolean
-        default: false
-      markdown-request-url-benchmark:
-        description: Compare Markdown request URL reuse on an isolated runner
-        type: boolean
-        default: false
-      hydration-planning-benchmark:
-        description: Collect hydration-planning diagnostic samples on an isolated runner
-        type: boolean
-        default: false
-      preload-response-benchmark:
-        description: Collect buffered-response diagnostic samples on an isolated runner
-        type: boolean
-        default: false
-      layout-order-benchmark:
-        description: Collect production layout-order diagnostic samples on an isolated runner
-        type: boolean
-        default: false
-      page-route-inputs-benchmark:
-        description: Collect production page-route input diagnostic samples on an isolated runner
-        type: boolean
-        default: false
-      page-route-baseline:
-        description: Optimization isolated by the page-route diagnostic
-        type: choice
-        options: [inputs, segments]
-        default: inputs
-      configured-headers-benchmark:
-        description: Compare configured header matching with same-code SSR controls
-        type: boolean
-        default: false
       app-scale-benchmark:
         description: Time dev startup and builds of a generated 120-route app
         type: boolean
@@ -69,306 +20,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compression-benchmark:
-    name: Compression Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.compression-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build local framework packages
-        run: |
-          pnpm --filter @farm.js/core build
-          pnpm --filter @farm.js/cli build
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Install and build the maintained fixture
-        run: |
-          pnpm --dir benchmarks/frameworks --filter farm-framework-benchmark install --frozen-lockfile
-          pnpm --dir benchmarks/frameworks/apps/farm exec farm build --preset node-server
-      - name: Collect two independent comparisons
-        run: |
-          node benchmarks/frameworks/compression.mjs > "${{ runner.temp }}/compression-first.json"
-          node benchmarks/frameworks/compression.mjs > "${{ runner.temp }}/compression-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: compression-${{ github.sha }}
-          path: ${{ runner.temp }}/compression-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  preload-owned-html-benchmark:
-    name: Preload Owned HTML Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.preload-owned-html-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build local framework packages
-        run: |
-          pnpm --filter @farm.js/core build
-          pnpm --filter @farm.js/cli build
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Install and build the maintained fixture
-        run: |
-          pnpm --dir benchmarks/frameworks --filter farm-framework-benchmark install --frozen-lockfile
-          pnpm --dir benchmarks/frameworks/apps/farm exec farm build --preset node-server
-      - name: Collect two independent alternating comparisons
-        run: |
-          node benchmarks/frameworks/preload-owned-html.mjs > "${{ runner.temp }}/preload-owned-html-first.json"
-          node benchmarks/frameworks/preload-owned-html.mjs > "${{ runner.temp }}/preload-owned-html-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: preload-owned-html-${{ github.sha }}
-          path: ${{ runner.temp }}/preload-owned-html-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  preload-scanning-benchmark:
-    name: Preload Scanning Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.preload-scanning-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - name: Verify output equivalence and collect two comparisons
-        run: |
-          baseline="$(git merge-base HEAD origin/main)"
-          node benchmarks/preload-scanning/verify.mjs "$baseline"
-          node benchmarks/preload-scanning/run.mjs "$baseline" > "${{ runner.temp }}/preload-scanning-first.json"
-          node benchmarks/preload-scanning/run.mjs "$baseline" > "${{ runner.temp }}/preload-scanning-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: preload-scanning-${{ github.sha }}
-          path: ${{ runner.temp }}/preload-scanning-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  response-pathname-benchmark:
-    name: Response Pathname Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.response-pathname-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - name: Collect two alternating comparisons
-        run: |
-          node benchmarks/response-pathname/run.mjs > "${{ runner.temp }}/response-pathname-first.json"
-          node benchmarks/response-pathname/run.mjs > "${{ runner.temp }}/response-pathname-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: response-pathname-${{ github.sha }}
-          path: ${{ runner.temp }}/response-pathname-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  preload-warning-history-benchmark:
-    name: Preload Warning History Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.preload-warning-history-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - name: Collect two alternating comparisons
-        run: |
-          node benchmarks/preload-warning-history/run.mjs > "${{ runner.temp }}/preload-warning-history-first.json"
-          node benchmarks/preload-warning-history/run.mjs > "${{ runner.temp }}/preload-warning-history-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: preload-warning-history-${{ github.sha }}
-          path: ${{ runner.temp }}/preload-warning-history-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  configured-headers-benchmark:
-    name: Configured Headers Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.configured-headers-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build local framework packages
-        run: |
-          pnpm --filter @farm.js/core build
-          pnpm --filter @farm.js/cli build
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Verify matching and diagnostic controls
-        run: |
-          pnpm --filter @farm.js/core exec vitest run src/__tests__/configured-header-runtime.test.ts src/__tests__/universal-build-router-runtime.test.ts src/__tests__/route-matcher-parity.test.ts src/__tests__/config-route-plugins.test.ts
-          node --test benchmarks/configured-headers/production.test.mjs
-      - name: Install and build the maintained fixture
-        run: |
-          pnpm --dir benchmarks/frameworks --filter farm-framework-benchmark install --frozen-lockfile
-          pnpm --dir benchmarks/frameworks/apps/farm exec farm build --preset node-server
-      - name: Collect independent comparisons sequentially
-        run: |
-          node benchmarks/configured-headers/run.mjs > "${{ runner.temp }}/configured-headers-helper-first.json"
-          node benchmarks/configured-headers/run.mjs > "${{ runner.temp }}/configured-headers-helper-second.json"
-          node benchmarks/configured-headers/production.mjs > "${{ runner.temp }}/configured-headers-ssr-first.json"
-          node benchmarks/configured-headers/production.mjs > "${{ runner.temp }}/configured-headers-ssr-second.json"
-      - name: Retain every sample for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: configured-headers-${{ github.sha }}
-          path: ${{ runner.temp }}/configured-headers-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  markdown-request-url-benchmark:
-    name: Markdown Request URL Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.markdown-request-url-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build local framework packages
-        run: |
-          pnpm --filter @farm.js/core build
-          pnpm --filter @farm.js/cli build
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Install and build the maintained fixture
-        run: |
-          pnpm --dir benchmarks/frameworks --filter farm-framework-benchmark install --frozen-lockfile
-          pnpm --dir benchmarks/frameworks/apps/farm exec farm build --preset node-server
-      - name: Collect two independent alternating comparisons
-        run: |
-          node benchmarks/frameworks/markdown-request-url.mjs > "${{ runner.temp }}/markdown-request-url-first.json"
-          node benchmarks/frameworks/markdown-request-url.mjs > "${{ runner.temp }}/markdown-request-url-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: markdown-request-url-${{ github.sha }}
-          path: ${{ runner.temp }}/markdown-request-url-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  hydration-planning-benchmark:
-    name: Hydration Planning Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.hydration-planning-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build the local framework runtime
-        run: pnpm --filter @farm.js/core build:runtime
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Collect two independent alternating comparisons
-        run: |
-          node benchmarks/hydration-planning/run.mjs > "${{ runner.temp }}/hydration-planning-first.json"
-          node benchmarks/hydration-planning/run.mjs > "${{ runner.temp }}/hydration-planning-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: hydration-planning-${{ github.sha }}
-          path: ${{ runner.temp }}/hydration-planning-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  preload-response-benchmark:
-    name: Preload Response Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.preload-response-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build local framework packages
-        run: |
-          pnpm --filter @farm.js/core build
-          pnpm --filter @farm.js/cli build
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Install and build the maintained fixture
-        run: |
-          pnpm --dir benchmarks/frameworks --filter farm-framework-benchmark install --frozen-lockfile
-          pnpm --dir benchmarks/frameworks/apps/farm exec farm build --preset node-server
-      - name: Collect two independent alternating comparisons
-        run: |
-          node benchmarks/frameworks/preload-response.mjs > "${{ runner.temp }}/preload-response-first.json"
-          node benchmarks/frameworks/preload-response.mjs > "${{ runner.temp }}/preload-response-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: preload-response-${{ github.sha }}
-          path: ${{ runner.temp }}/preload-response-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
   app-scale-benchmark:
     name: App Scale Diagnostic
     if: github.event_name == 'workflow_dispatch' && inputs.app-scale-benchmark
@@ -402,112 +53,57 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  layout-order-benchmark:
-    name: Layout Order Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.layout-order-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Build current router and verify layout selection
-        run: |
-          pnpm --filter @farm.js/core build:runtime
-          pnpm --filter @farm.js/core exec vitest run src/__tests__/production-layout-order.test.ts
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-      - name: Collect two independent alternating comparisons
-        run: |
-          node benchmarks/layout-order/run.mjs > "${{ runner.temp }}/layout-order-first.json"
-          node benchmarks/layout-order/run.mjs > "${{ runner.temp }}/layout-order-second.json"
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: layout-order-${{ github.sha }}
-          path: ${{ runner.temp }}/layout-order-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  page-route-inputs-benchmark:
-    name: Page Route Inputs Diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.page-route-inputs-benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      FARM_PAGE_ROUTE_BASELINE: ${{ inputs.page-route-baseline || 'inputs' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - name: Verify generated route matching
-        run: pnpm --filter @farm.js/core exec vitest run src/__tests__/production-page-route-inputs.test.ts src/__tests__/universal-build-router-runtime.test.ts src/__tests__/route-matcher-parity.test.ts src/__tests__/guard-pathname-canonicalization.test.ts
-      - name: Collect two independent alternating comparisons
-        run: |
-          node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-first.json"
-          node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-second.json"
-      - name: Isolate catch-all measurements from preceding scenarios
-        env:
-          FARM_PAGE_ROUTE_SCENARIO: catchAll
-        run: |
-          node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-catchall-short-first.json"
-          node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-catchall-short-second.json"
-      - name: Measure warmed catch-all matching separately
-        env:
-          FARM_PAGE_ROUTE_SCENARIO: catchAll
-          FARM_PAGE_ROUTE_WARMUPS: "100000"
-          FARM_PAGE_ROUTE_ITERATIONS: "1000000"
-        run: |
-          node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-catchall-long-first.json"
-          node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-catchall-long-second.json"
-      - name: Measure warmed unchanged-path controls separately
-        env:
-          FARM_PAGE_ROUTE_WARMUPS: "100000"
-          FARM_PAGE_ROUTE_ITERATIONS: "1000000"
-        run: |
-          for scenario in staticHit genericControl; do
-            for repetition in first second; do
-              FARM_PAGE_ROUTE_SCENARIO="$scenario" node benchmarks/page-route-inputs/run.mjs > "${{ runner.temp }}/page-route-inputs-$scenario-long-$repetition.json"
-            done
-          done
-      - name: Retain raw samples for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: page-route-inputs-${{ github.sha }}
-          path: ${{ runner.temp }}/page-route-inputs-*.json
-          if-no-files-found: warn
-          retention-days: 14
-
   test:
-    name: Test (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node-version }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
+        # Every package runs on Linux and on Windows. The Node 22.13 leg adds
+        # only the packages that declare a Node engine.
+        # scripts/test-packages.js divides a leg's suites between its shards, so
+        # each leg lists shards 1/N to N/N.
         include:
           - os: ubuntu-latest
             node-version: "22.13"
+            shard: "1/3"
             test_args: --skip-incompatible --only-with-node-engine
-          # Every package runs on Linux and on Windows. The Node 22.13 leg adds
-          # only the packages that declare a Node engine.
+          - os: ubuntu-latest
+            node-version: "22.13"
+            shard: "2/3"
+            test_args: --skip-incompatible --only-with-node-engine
+          - os: ubuntu-latest
+            node-version: "22.13"
+            shard: "3/3"
+            test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "24"
+            shard: "1/3"
+            test_args: --skip-incompatible
+          - os: ubuntu-latest
+            node-version: "24"
+            shard: "2/3"
+            test_args: --skip-incompatible
+          - os: ubuntu-latest
+            node-version: "24"
+            shard: "3/3"
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
+            shard: "1/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "2/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "3/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "4/4"
             test_args: --skip-incompatible
 
     steps:
@@ -540,19 +136,8 @@ jobs:
         with:
           deno-version: "2.4.0"
 
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - name: Setup pnpm cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
+      # No pnpm store cache: on Linux the cache steps and the install took 54s,
+      # and installing without a cache takes about 30s.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -567,27 +152,36 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
+      # These four run on the last shard, because the longest suite is on the first.
       - name: Smoke-test packed integration artifacts
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm test:packed-integrations
 
       - name: Smoke-test the default app from packed artifacts
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm test:packed-app
 
       - name: Smoke-test the renderer starters from packed artifacts
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: |
           for renderer in preact solid vue svelte; do
             pnpm test:packed-app --renderer "$renderer"
           done
 
       - name: Check committed generated types
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm --dir docs exec farm generate --check
 
+      - name: Run script tests
+        if: startsWith(matrix.shard, '1/')
+        run: pnpm test:scripts
+        env:
+          # As for the workspace tests below.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+
       - name: Run tests
-        run: pnpm test -- ${{ matrix.test_args }}
+        run: node scripts/test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }} --jobs=2
         env:
           # The Windows runner points TEMP at the short name C:\Users\RUNNER~1, and
           # Vite cannot resolve a dynamic import whose path it percent-encodes.
@@ -632,6 +226,8 @@ jobs:
 
   postgres-storage:
     name: Postgres and MySQL Storage
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
 
     services:
@@ -690,6 +286,8 @@ jobs:
 
   deploy-runtimes:
     name: Deploy Runtimes (Node ${{ matrix.node-version }})
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -720,12 +318,11 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=12288
 
   benchmark-harness:
-    name: Benchmark Harness (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    # The Lint job runs the same checks on Linux.
+    name: Benchmark Harness (Windows)
+    needs: lint
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -737,16 +334,15 @@ jobs:
       - name: Install harness-only dependencies
         run: pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
         env:
-          # Hard links on Windows for the reason given in the test job.
-          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'hardlink' || 'auto' }}
+          # Hard links for the reason given in the test job.
+          npm_config_package_import_method: hardlink
       - name: Verify benchmark correctness and reporting guards
-        run: |
-          node benchmarks/frameworks/run.mjs --self-check
-          node --test benchmarks/compiler-analysis/run.test.mjs
-          node --test examples/react-compiler-js-framework-benchmark/scripts/prepare-metadata.test.mjs examples/react-compiler-js-framework-benchmark/scripts/summarize-official.test.mjs
+        run: pnpm test:benchmark-harness
 
   lint:
-    name: Lint
+    # The organization runs at most 20 jobs at once. The short jobs wait for this one, also when it
+    # fails, so that they do not take the runners the long jobs need to start with.
+    name: Lint and Benchmark Harness
     runs-on: ubuntu-latest
 
     steps:
@@ -773,6 +369,19 @@ jobs:
         run: |
           pnpm lint
           pnpm format:check
+
+      # The Benchmark Harness job runs these checks on Windows.
+      - name: Setup Node.js 24
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+
+      - name: Verify benchmark correctness and reporting guards
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+          pnpm test:benchmark-harness
 
   commit-attribution:
     name: Commit Attribution
@@ -806,6 +415,8 @@ jobs:
 
   react-compiler-browser:
     name: React Compiler Browser (${{ matrix.builder }})
+    needs: lint
+    if: ${{ !cancelled() }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -880,12 +491,10 @@ jobs:
           retention-days: 7
 
   react-compiler-compat:
-    name: React Compiler (React ${{ matrix.react-version }})
+    name: React Compiler (React 18.3, 19.2, 19.3)
+    needs: lint
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        react-version: [18.3.1, 19.2.8, 19.3.1]
 
     steps:
       - name: Checkout
@@ -905,26 +514,30 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build React renderer
+        id: build
         run: pnpm --filter @farm.js/react build
 
-      - name: Verify compiler runtime size budget
-        if: matrix.react-version == '19.2.8'
-        run: pnpm --filter @farm.js/react test:runtime-size
+      # The versions share one build. Each has its own step, and a failure does not skip the
+      # steps after it, so a run names every version that fails.
+      - name: Verify packaged renderer on React 18.3.1
+        run: node packages/farm-react/scripts/test-react-version.mjs 18.3.1
 
-      - name: Verify packaged renderer
-        run: node packages/farm-react/scripts/test-react-version.mjs ${{ matrix.react-version }}
+      - name: Verify packaged renderer on React 19.2.8
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/farm-react/scripts/test-react-version.mjs 19.2.8
+
+      - name: Verify packaged renderer on React 19.3.1
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/farm-react/scripts/test-react-version.mjs 19.3.1
+
+      # Last, because it builds the package again.
+      - name: Verify compiler runtime size budget
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @farm.js/react test:runtime-size
 
   build-examples:
     name: Build Examples
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - node-version: "22.13"
-            build_args: --skip-incompatible
-          - node-version: "24"
-            build_args: --skip-incompatible --only-with-node-engine
 
     steps:
       - name: Checkout
@@ -935,7 +548,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: "22.13"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
@@ -944,84 +557,258 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build packages
+        id: packages
         run: pnpm build
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Build examples
-        run: pnpm build:examples -- ${{ matrix.build_args }}
+        run: pnpm build:examples -- --skip-incompatible
 
-  wasm-e2e:
-    name: WebAssembly E2E (${{ matrix.builder }})
-    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        builder: [rolldown]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The examples that declare a Node engine also build on Node 24, with the packages built
+      # above.
+      - name: Setup Node.js 24
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "22.13"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e:wasm
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: ${{ matrix.builder }}
-      - name: Upload browser failure artifacts
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: wasm-e2e-${{ matrix.builder }}
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
+          node-version: "24"
 
-  devtools-e2e:
-    name: DevTools E2E (${{ matrix.builder }})
-    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        builder: [rolldown]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "22.13"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e:devtools
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: ${{ matrix.builder }}
-      - name: Upload browser failure artifacts
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: devtools-e2e-${{ matrix.builder }}
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
+      # Removes the first build's output, which could hide a Node 24 failure. The patterns keep
+      # only installed dependencies: a server output can hold a node_modules of its own.
+      - name: Build examples with a Node engine on Node 24
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: |
+          git clean -ffdxq -e '/examples/*/node_modules' -e '/examples/*/*/node_modules' examples
+          pnpm build:examples -- --only-with-node-engine
 
+  # `pnpm test:e2e:apps` runs these suites one after another. CI splits them between this job and
+  # renderer-e2e, and scripts/browser-tests-in-ci.test.js checks that every one is in ci.yml.
   framework-e2e:
     name: Framework E2E
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.13"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build framework packages
+        run: pnpm --filter @farm.js/core --filter @farm.js/cli build
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the basic app in development
+        run: pnpm test:e2e
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the basic app in production
+        run: pnpm test:e2e:production:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the docs and SSR/SSG production sites
+        run: pnpm test:e2e:production:sites:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: framework-e2e-playwright
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  renderer-e2e:
+    name: Renderer and DevTools E2E
+    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.13"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build framework packages
+        id: build
+        run: >-
+          pnpm --filter @farm.js/core --filter @farm.js/cli --filter @farm.js/plugin
+          --filter @farm.js/hints --filter @farm.js/devtools --filter @farm.js/wasm build
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      # First, because it builds the renderer packages that the DevTools suite also uses.
+      - name: Verify renderer plugins
+        run: pnpm test:e2e:renderer-plugins:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      # DevTools and WebAssembly also run after another suite fails, as they did in jobs of their own.
+      # Their own output directories keep that suite's traces: Playwright empties its directory first.
+      - name: Verify DevTools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm test:e2e:devtools:run --output test-results/devtools
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          FARM_VITE_BUILDER: rolldown
+
+      - name: Verify WebAssembly
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm test:e2e:wasm:run --output test-results/wasm
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          FARM_VITE_BUILDER: rolldown
+
+      - name: Verify internationalization
+        run: pnpm test:e2e:i18n:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify React Server Components
+        run: pnpm test:e2e:rsc:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify isolated hydration
+        run: pnpm test:e2e:isolated-hydration:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the custom renderer
+        run: pnpm test:e2e:custom-renderer:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: renderer-e2e-playwright
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  core-browser-e2e:
+    name: Core Browser and Packed Islands E2E
+    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.13"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build framework packages
+        run: pnpm test:e2e:build
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      # The Test job has no Chromium (it does not install on ubuntu-latest yet),
+      # so these tests skip their browser halves there. Run them here, where it is.
+      - name: Verify prebuilt SSR output and route IDs in the browser
+        run: pnpm --dir packages/farm exec vitest run src/__tests__/production-prebuilt-ssr-browser.test.ts src/__tests__/production-prebuilt-ssr-docs-browser.test.ts src/__tests__/production-prebuilt-ssr-islands-browser.test.ts src/__tests__/route-use-id.test.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          FARM_REQUIRE_TEST_BROWSER: "1"
+
+      - name: Verify core layout and navigation tests in the browser
+        run: pnpm --dir packages/farm exec vitest run src/__tests__/dev-docs-layout-hydration.test.ts src/__tests__/dev-status-page-hydration.test.ts src/__tests__/dev-document-layout-navigation.test.ts src/__tests__/link-search-preserve.test.ts src/__tests__/production-navigation-canonical-search.test.ts src/__tests__/dev-server-page-css-modules.test.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          FARM_REQUIRE_TEST_BROWSER: "1"
+
+      - name: Verify islands from packed artifacts
+        run: pnpm test:packed-islands
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          TMPDIR: ${{ runner.temp }}
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: core-browser-e2e-playwright
+          path: |
+            playwright-report/
+            test-results/
+            ${{ runner.temp }}/farm-packed-islands-*/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  server-components-e2e:
+    name: Server Components E2E (${{ matrix.name }})
+    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The contract suite runs once per mode, server and target: about 22 minutes in one job.
+        # The suites are paired so that the jobs take about the same time. Together they are the
+        # suites of `pnpm test:e2e:server-components:run`; scripts/browser-tests-in-ci.test.js
+        # checks that none is missing.
+        include:
+          - name: islands dev, RSC production
+            artifact: islands-dev-rsc
+            suites: islands:dev rsc
+          - name: RSC dev, islands production
+            artifact: rsc-dev-islands
+            suites: rsc:dev islands
+          - name: deploy targets, variants
+            artifact: targets-variants
+            suites: targets variants
 
     steps:
       - name: Checkout
@@ -1043,39 +830,26 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Verify framework features
-        run: pnpm test:e2e:framework
+      - name: Build framework packages
+        run: pnpm test:e2e:build
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # The Test job has no Chromium (it does not install on ubuntu-latest yet),
-      # so these tests skip their browser halves there. Run them here, where it is.
-      - name: Verify prebuilt SSR output and route IDs in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/production-prebuilt-ssr.test.ts src/__tests__/route-use-id.test.ts
+      - name: Verify server components and islands
+        run: |
+          for suite in ${{ matrix.suites }}; do
+            pnpm "test:e2e:server-components:$suite"
+          done
         env:
           NODE_OPTIONS: --max-old-space-size=12288
-          FARM_REQUIRE_TEST_BROWSER: "1"
-
-      - name: Verify core layout and navigation tests in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/dev-docs-layout-hydration.test.ts src/__tests__/dev-document-layout-navigation.test.ts src/__tests__/link-search-preserve.test.ts src/__tests__/production-navigation-canonical-search.test.ts src/__tests__/dev-server-page-css-modules.test.ts
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_REQUIRE_TEST_BROWSER: "1"
-
-      - name: Verify islands from packed artifacts
-        run: pnpm test:packed-islands
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          TMPDIR: ${{ runner.temp }}
 
       - name: Upload Playwright failure artifacts
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: framework-e2e-playwright
+          name: server-components-e2e-${{ matrix.artifact }}
           path: |
             playwright-report/
             test-results/
-            ${{ runner.temp }}/farm-packed-islands-*/test-results/
           if-no-files-found: ignore
           retention-days: 7
