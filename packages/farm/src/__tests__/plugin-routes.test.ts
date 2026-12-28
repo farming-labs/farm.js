@@ -7,6 +7,7 @@ import { emitAPIRouteDiscovery } from "../plugin-route-discovery";
 import { defineConfig } from "../config-entry";
 import { APIRouteManager } from "../api/route-manager";
 import { createAPIClient } from "../api/client";
+import { loadMergePluginAPIRoutes } from "../api/merge-routes";
 import { mergePluginAPIRoutes } from "../api/plugin-route-runtime";
 import { invokeAPIRouteEndpoint, matchAPIRoute } from "../api/runtime";
 
@@ -163,6 +164,21 @@ describe("plugin API routes", () => {
     });
     expect(middleware).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("merges the same routes without the route factory when no plugin declares routes", async () => {
+    const existing = [
+      { path: "/api/items", methods: ["GET"], endpoints: { GET: () => null } },
+      { path: "/api/items/[id]", filePath: "route.ts", methods: ["POST"], endpoints: {} },
+    ];
+    const plain = [definePlugin({ name: "test:plain" })];
+    const merge = await loadMergePluginAPIRoutes(plain);
+    expect(merge).not.toBe(mergePluginAPIRoutes);
+    expect(merge(existing, plain)).toEqual(mergePluginAPIRoutes(existing, plain));
+
+    const conflicting = [...existing, { ...existing[1]!, path: "/api/items/[slug]" }];
+    expect(() => merge(conflicting, plain)).toThrow();
+    expect(await loadMergePluginAPIRoutes([...plain, uploads])).toBe(mergePluginAPIRoutes);
   });
 
   it("uses an unavailable local API during type-only plugin route discovery", () => {
