@@ -343,7 +343,12 @@ stay `unknown`. Any client can send these headers. Never use them to grant acces
 works without an exporter. `getFarmTrafficSummary()` from `@farm.js/core/observability`
 returns a copy of the counts and up to 100 recent requests. It returns an empty summary
 when no DevTools server is active or when more than one shares the process. Each server
-shows only its own requests. The labels and history omit raw headers and query strings.
+shows only its own requests. A record can include a recognized `client` name such as `curl` or
+`GPTBot`. The labels and history omit raw headers and query strings.
+
+To [explore production requests in Farm.js Infra](/docs/infra-analytics#explore-production-traffic),
+configure a Site analytics key separately. Turning on `classifyTraffic` alone sends nothing to
+Farm.js Infra.
 
 ## Middleware event payloads
 

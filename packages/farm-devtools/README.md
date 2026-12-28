@@ -19,6 +19,14 @@ Options: `launcher?: boolean`, `shortcut?: string | false`, `inspect?: boolean`.
 is the opt-in; there is no `enabled` option. Without the plugin, apps fall back to the
 deprecated built-in dashboard. Do not combine it with `devtools: false`.
 
+Set `observability.tracing.classifyTraffic` to `true` for **Traffic**. Use **Refresh** after
+visiting a route. Filter the last 100 local requests by purpose, client, route, error or duration,
+then open a request for its path and trace ID when available. **Crawler pages** groups AI
+crawler requests by exact path and name. Select a count to inspect those requests.
+**This session** keeps the full
+counts until tracing restarts. [Production analytics](https://farmjs.dev/docs/infra-analytics#explore-production-traffic)
+is configured independently.
+
 Plugins lists active Farm plugins in the plugin manager's execution order (pre, normal, post),
 with versions and declared server/client hook names. It includes legacy hook names as declared.
 This is registration metadata, not a call trace; parallel hooks can finish in a different order.

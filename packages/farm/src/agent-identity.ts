@@ -306,8 +306,16 @@ export interface FarmTrafficClassification {
 export function classifyFarmTraffic(
   input: Request | string | null | undefined,
 ): FarmTrafficClassification {
-  const { category, name } =
-    typeof input === "object" && input !== null ? classifyFarmClient(input) : classifyClient(input);
+  return trafficForClient(
+    typeof input === "object" && input !== null ? classifyFarmClient(input) : classifyClient(input),
+  );
+}
+
+/** @internal Tracing also uses the recognized client name in local request history. */
+export function trafficForClient({
+  category,
+  name,
+}: FarmClientIdentity): FarmTrafficClassification {
   if (!name || !AI_CATEGORIES.has(category)) return { category };
   if (category === "crawler") {
     if (FARM_AI_CRAWLERS.training.some((token) => token === name))

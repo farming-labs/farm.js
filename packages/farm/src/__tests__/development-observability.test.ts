@@ -210,6 +210,7 @@ process.send?.("farm:test:ready");
             pathname: "/api/failure",
             route: "/api/failure",
             status: 500,
+            client: "curl",
             traffic: { category: "script" },
           },
           {

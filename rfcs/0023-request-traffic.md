@@ -20,6 +20,11 @@ Attach the category and, for AI traffic, the known name to request spans in both
 Each development server with DevTools enabled collects its own history. Keep counts and the
 last 100 completed requests, excluding DevTools and ignored paths. Discard the history
 on reconfiguration, reset or shutdown, including requests still running at that point.
+Keep the recognized client name alongside each local record so a developer can
+distinguish scripts and browsers without storing the raw User-Agent. A name is a
+claim. It cannot establish the sender's identity or how the response was used.
+Filtering and ranking use only these recent records. The session counter stays
+independent of the filters. This adds no fields to production spans or analytics.
 The public summary is empty when there is no single active server to report on.
 
 ## Alternatives and consequences

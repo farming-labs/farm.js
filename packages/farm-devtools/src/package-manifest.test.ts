@@ -23,7 +23,15 @@ describe("package manifest", () => {
   it("never imports core's main entry, which loads React", async () => {
     // A Preact, Solid, Vue, or Svelte app has no React installed, and every starter's config
     // loads this plugin; importing "@farm.js/core" from here failed their config load.
-    for (const file of ["index.ts", "server.ts", "modules.ts", "panel.ts", "client.ts", "ui.ts"]) {
+    for (const file of [
+      "index.ts",
+      "server.ts",
+      "modules.ts",
+      "panel.ts",
+      "traffic.ts",
+      "client.ts",
+      "ui.ts",
+    ]) {
       const source = await readFile(new URL(`./${file}`, import.meta.url), "utf8");
       // Type-only imports are erased, so they are fine.
       expect(source, file).not.toMatch(/^import (?!type\b)[^;]*from ["']@farm\.js\/core["']/m);
