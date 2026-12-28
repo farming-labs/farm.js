@@ -55,8 +55,8 @@ describe("RSC route module loading", () => {
     const globs = globLines(entry(true));
     const isolated = globs.filter((line) => line.includes("loadFarmDevRouteModules("));
     expect(isolated.map((line) => line.match(/^const (\w+?)\d+ =/)?.[1])).toEqual([
-      "pages",
       "layouts",
+      "pages",
       "loadings",
       "errors",
       "notFounds",

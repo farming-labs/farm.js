@@ -731,6 +731,18 @@ function findFarmRouteLoadError(matched) {
 });`;
   }
 
+  // Layouts come before pages, and a build imports them from the root down: its stylesheet has
+  // their CSS in that order, so a page can override its layouts, as development's links let it.
+  // One glob would sort `/blog/layout.tsx` before `/layout.tsx`.
+  const layoutGlobs = (glob: string) => {
+    const layoutFile = "layout.{tsx,jsx,ts,js}";
+    if (ctx.development || !ctx.layoutDepth) return uiRouteGlob(`${glob}/**/${layoutFile}`);
+    const depths = Array.from({ length: ctx.layoutDepth + 1 }, (_, depth) =>
+      uiRouteGlob(`${glob}/${"*/".repeat(depth)}${layoutFile}`),
+    );
+    return `{ ...${depths.join(", ...")} }`;
+  };
+
   // Auto-discover pages, layouts, and middleware using Vite's glob import
   code += `
 // Debug logging helper
@@ -772,10 +784,10 @@ function applyActionResponseHeaders(headers, request, pageCacheControl) {
 
 // Auto-discover all route modules. Every glob remains a literal so Vite can analyze it.
 ${farmGlobalStyles}
+${routeSourceRoots.map((root, index) => `const layouts${index} = ${layoutGlobs(root.glob)};`).join("\n")}
 ${routeSourceRoots
   .map(
     (root, index) => `const pages${index} = ${uiRouteGlob(`${root.glob}/**/page.{tsx,jsx,ts,js}`)};
-const layouts${index} = ${uiRouteGlob(`${root.glob}/**/layout.{tsx,jsx,ts,js}`)};
 const loadings${index} = ${uiRouteGlob(`${root.glob}/**/loading.{tsx,jsx,ts,js}`)};
 const errors${index} = ${uiRouteGlob(`${root.glob}/**/error.{tsx,jsx,ts,js}`)};
 const notFounds${index} = ${uiRouteGlob(`${root.glob}/not-found.{tsx,jsx,ts,js}`)};

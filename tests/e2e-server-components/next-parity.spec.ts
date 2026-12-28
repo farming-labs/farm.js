@@ -103,6 +103,13 @@ test("a page's stylesheet overrides globals.css, which the page loads once", asy
   expect(copies).toBe(1);
 });
 
+test("a page's stylesheet overrides its layout's", async ({ page }) => {
+  await page.goto("/next/styled");
+  const text = page.getByTestId("styled-over-layout");
+  await expect(text).toHaveCSS("color", "rgb(160, 170, 180)");
+  await expect(text).toHaveCSS("letter-spacing", "2px");
+});
+
 // navigation: "should trigger not-found in a server component"; not-found/basic.
 test("notFound() in a page answers 404 with the app's not-found page", async ({ page }) => {
   const response = await page.goto("/next/not-found-page");

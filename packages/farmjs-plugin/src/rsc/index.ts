@@ -189,6 +189,7 @@ export { default as nitro } from "./vite-plugin-nitro.js";
 export type { NitroPluginOptions } from "./vite-plugin-nitro.js";
 
 const PAGE_FILE = /^page\.(tsx|jsx|ts|js)$/;
+const LAYOUT_FILE = /^layout\.(tsx|jsx|ts|js)$/;
 /** Core's metadata route files. */
 const METADATA_ROUTE_FILE = /^(sitemap|robots|manifest|llms|llms-full)\.(ts|js)$/;
 /** Core's metadata image files: a generated module or a static image. */
@@ -1461,8 +1462,16 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         const jsonLd = c.agent?.jsonLd ?? { type: "WebSite" };
         // Each page file's last change, for the sitemap's lastmod, as core's build reads it.
         const pageLastModified: Record<string, string> = {};
+        let layoutDepth = 0;
         for (const source of getFarmSourceRoots(c)) {
           const routesRoot = path.resolve(root, source.srcDir, configuredRoutesDir);
+          if (env.command === "build") {
+            for (const { key } of await findRouteFiles(routesRoot, (name) =>
+              LAYOUT_FILE.test(name),
+            )) {
+              layoutDepth = Math.max(layoutDepth, key.split("/").filter(Boolean).length - 1);
+            }
+          }
           for (const { key, file } of await findRouteFiles(routesRoot, (name) =>
             PAGE_FILE.test(name),
           )) {
@@ -1621,6 +1630,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         // Build context for entry generators
         entryContext = {
           documentLayouts,
+          ...(layoutDepth > 0 ? { layoutDepth } : {}),
           pageRenderingDirectives,
           ...(workersBuild ? { workers: true } : {}),
           images: {
