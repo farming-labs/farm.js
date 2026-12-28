@@ -88,6 +88,21 @@ test("stylesheets a server page and its server components import style the page"
   await expect(page.getByTestId("styled-badge")).toHaveCSS("color", "rgb(40, 50, 60)");
 });
 
+// globals.css comes before a page's own CSS, as in Next.js apps whose root layout imports it.
+test("a page's stylesheet overrides globals.css, which the page loads once", async ({ page }) => {
+  await page.goto("/next/styled");
+  const text = page.getByTestId("styled-over-global");
+  await expect(text).toHaveCSS("color", "rgb(100, 110, 120)");
+  await expect(text).toHaveCSS("letter-spacing", "1px");
+  const copies = await page.evaluate(
+    () =>
+      [...document.styleSheets].filter((sheet) =>
+        [...sheet.cssRules].some((rule) => rule.cssText.includes("letter-spacing: 1px")),
+      ).length,
+  );
+  expect(copies).toBe(1);
+});
+
 // navigation: "should trigger not-found in a server component"; not-found/basic.
 test("notFound() in a page answers 404 with the app's not-found page", async ({ page }) => {
   const response = await page.goto("/next/not-found-page");

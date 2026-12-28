@@ -62,8 +62,10 @@ export const serverFnTransportErrorClientRuntime = `function createFarmServerFnT
  */
 export function generateClientEntry(ctx: EntryContext): string {
   const debugLog = `// Debug disabled`;
-  const globalStylesheetImport = ctx.globalCssPath
-    ? `const farmGlobalStylesheets = import.meta.glob(${JSON.stringify(ctx.globalCssPath)}, {
+  // Development only: a build has it in the stylesheet the RSC entry links.
+  const globalStylesheetImport =
+    ctx.development && ctx.globalCssPath
+      ? `const farmGlobalStylesheets = import.meta.glob(${JSON.stringify(ctx.globalCssPath)}, {
   eager: true,
   import: 'default',
   query: '?url',
@@ -75,7 +77,7 @@ if (import.meta.hot) {
   import.meta.hot.accept(${JSON.stringify(`${ctx.globalCssPath}?url`)}, () => {});
 }
 `
-    : "";
+      : "";
   let imports = `${globalStylesheetImport}
 import React from 'react';
 import { hydrateRoot } from 'react-dom/client';

@@ -3,3 +3,9 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* The page's own styled.css sets another color: it comes later, so it wins. */
+.next-styled-over-global {
+  color: rgb(70, 80, 90);
+  letter-spacing: 1px;
+}

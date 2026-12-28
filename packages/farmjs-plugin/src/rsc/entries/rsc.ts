@@ -712,6 +712,25 @@ function findFarmRouteLoadError(matched) {
 `;
   }
 
+  // The stylesheet every page gets, linked before any other, so a layout, page or component can
+  // override it. A build puts what the server modules import into one stylesheet, in import order:
+  // globals.css comes first, and importing it here gives it to pages whose layouts don't. In
+  // development each file has its own link, and this one is the one Vite's client updates.
+  const globalCssPath = ctx.globalCssPath && JSON.stringify(ctx.globalCssPath);
+  let farmGlobalStyles = "const farmGlobalStyles = null;";
+  if (!ctx.development) {
+    farmGlobalStyles = `${
+      globalCssPath ? `import.meta.glob(${globalCssPath}, { eager: true });\n` : ""
+    }const farmGlobalStyles = import.meta.viteRsc.loadCss();`;
+  } else if (globalCssPath) {
+    farmGlobalStyles = `const farmGlobalStyles = React.createElement('link', {
+  key: 'farm-global-styles',
+  rel: 'stylesheet',
+  href: ${globalCssPath},
+  precedence: 'vite-rsc/importer-resources',
+});`;
+  }
+
   // Auto-discover pages, layouts, and middleware using Vite's glob import
   code += `
 // Debug logging helper
@@ -752,6 +771,7 @@ function applyActionResponseHeaders(headers, request, pageCacheControl) {
 }
 
 // Auto-discover all route modules. Every glob remains a literal so Vite can analyze it.
+${farmGlobalStyles}
 ${routeSourceRoots
   .map(
     (root, index) => `const pages${index} = ${uiRouteGlob(`${root.glob}/**/page.{tsx,jsx,ts,js}`)};
@@ -2029,6 +2049,7 @@ ${
         React.Fragment,
         null,
         h('meta', { charSet: 'utf-8' }),
+        farmGlobalStyles,
         layoutContent,
       )
     : h('div', { 'data-farm-root': 'true' }, layoutContent);
@@ -2046,6 +2067,7 @@ ${
         h('head', null,
           h('meta', { charSet: 'utf-8' }),
           renderedHead.hasFavicon ? null : h('link', { rel: 'icon', href: ${fallbackIcon} }),
+          farmGlobalStyles,
         ),
       h('body', null,
         h('div', { id: 'root' }, rootInner)
@@ -2274,7 +2296,7 @@ function createFarmStandInDocument(key, content, layoutModules, { params, head }
     content = keyFarmLayout(layoutModules[index], index, content);
   }
   const rootInner = ownsDocument
-    ? h(React.Fragment, null, h('meta', { charSet: 'utf-8' }), content)
+    ? h(React.Fragment, null, h('meta', { charSet: 'utf-8' }), farmGlobalStyles, content)
     : h('div', { 'data-farm-root': 'true' }, content);
   ${i18n ? "const farmI18nSnapshot = getFarmI18nClientSnapshot() ?? null;\n  " : ""}return {
     ownsDocument,
@@ -2282,6 +2304,7 @@ function createFarmStandInDocument(key, content, layoutModules, { params, head }
       h('head', null,
         h('meta', { charSet: 'utf-8' }),
         head.hasFavicon ? null : h('link', { rel: 'icon', href: ${fallbackIcon} }),
+        farmGlobalStyles,
       ),
       h('body', null, h('div', { id: 'root' }, rootInner)),
     ),

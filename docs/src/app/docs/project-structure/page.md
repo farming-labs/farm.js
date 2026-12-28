@@ -38,8 +38,9 @@ my-app/
 | src/farm.d.ts       | Generated project types for routes, env, and i18n.                           |
 | farm.config.ts      | Framework config, integrations, docs, KV storage, databases, and deployment. |
 
-Every page gets `src/app/globals.css`, whether a layout imports it or not. `farm dev` reloads open
-pages when you add or delete it. With `serverComponents: { mode: "rsc" }`, it restarts the dev
+Every page gets `src/app/globals.css`, whether a layout imports it or not. It comes before the app's
+other styles, so a layout, page or component can override it. `farm dev` reloads open pages when you
+add or delete it. With `serverComponents: { mode: "rsc" }`, it restarts the dev
 server instead, since the RSC entries link the file only if it exists as the server starts.
 
 ## Optional files stay optional

@@ -138,7 +138,7 @@ it("leaves a server component's error to the RSC render's log in development onl
   const onError = (code: string, error: unknown) => {
     const helpers = code.slice(
       code.indexOf("function isFarmNavigationError(error) {"),
-      code.indexOf("const DEV_GLOBAL_CSS_HREF"),
+      code.indexOf("const CLIENT_ENTRY_STYLESHEETS"),
     );
     const start = code.indexOf("      onError(error) {");
     const handler = code.slice(start, code.indexOf("\n      },", start) + 8);
