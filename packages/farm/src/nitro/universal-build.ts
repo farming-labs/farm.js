@@ -4921,6 +4921,10 @@ const farmRouterStandIn = {
   get currentPath() {
     return farmLoadedRouter ? farmLoadedRouter.currentPath : window.location.pathname + window.location.search;
   },
+  // A method read from the loaded router runs with the stand-in as \`this\`, and can set it.
+  set currentPath(path) {
+    if (farmLoadedRouter) farmLoadedRouter.currentPath = path;
+  },
   navigate(href, options) {
     if (farmLoadedRouter) return farmLoadedRouter.navigate(href, options);
     return loadFarmRouter().then(router => router.navigate(href, options), () => {
