@@ -13,8 +13,6 @@ import { generateThemeDocumentStream } from "./theme.js";
  */
 export function generateSsrEntry(ctx: EntryContext): string {
   const debugLog = `// Debug disabled`;
-  // Only a global stylesheet the build found: a guessed path 404s in apps that import their CSS.
-  const globalsCssPath = ctx.globalCssPath ?? "";
   // `<` is escaped because the ID is an app's own string and this goes into an inline script.
   const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
   const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
@@ -49,21 +47,18 @@ function isLoggedServerError(error) {
 `
     : ""
 }
-const DEV_GLOBAL_CSS_HREF = ${JSON.stringify(globalsCssPath)};
-const CLIENT_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
-const PLACEHOLDER_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
-const resolvedCssHref =
-  typeof CLIENT_CSS_HREF === "string" &&
-  CLIENT_CSS_HREF.indexOf(PLACEHOLDER_CSS_HREF) < 0
-    ? CLIENT_CSS_HREF
-    : DEV_GLOBAL_CSS_HREF;
+// The stylesheets of the browser entry itself, such as one src/client.ts imports. The build writes
+// them in; in development the entry brings its own styles. The RSC entry links globals.css.
+const CLIENT_ENTRY_STYLESHEETS = "__FARM_CLIENT_ENTRY_STYLESHEETS__";
 
 function escapeHtmlAttribute(value) {
   return String(value).replace(/[&"]/g, (char) => (char === '&' ? '&amp;' : '&quot;'));
 }
 
-const cssLinkTag = resolvedCssHref
-  ? '<link rel="stylesheet" href="' + escapeHtmlAttribute(resolvedCssHref) + '" as="style" data-precedence="default">'
+const cssLinkTags = Array.isArray(CLIENT_ENTRY_STYLESHEETS)
+  ? CLIENT_ENTRY_STYLESHEETS.map(
+      (href) => '<link rel="stylesheet" href="' + escapeHtmlAttribute(href) + '">',
+    ).join('')
   : '';
 
 // The client reads its deployment ID from the page, as Farm.js's other clients do. Written into the
@@ -231,10 +226,11 @@ export async function renderHTML(firstArg, options = {}) {
       : "hasPayload && firstArg.clientModules ? withClientModules(s1, firstArg.clientModules) : s1"
   });
   const rootElement = payload.root;
-  // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet and
-  // the deployment ID, which is set there before any script that loads the client.
+  // The route's resolved metadata as head tags (core's renderMetadataHead), then the browser
+  // entry's stylesheets and the deployment ID, which is set there before any script that loads the
+  // client.
   const headTags =
-    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag + deploymentIdTag;
+    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTags + deploymentIdTag;
   
   function Root() {
     return rootElement;

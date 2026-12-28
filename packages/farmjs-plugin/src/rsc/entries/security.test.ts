@@ -37,8 +37,9 @@ const context: EntryContext = {
 };
 
 describe("generated server action security", () => {
-  it("imports an existing global stylesheet into the browser asset graph", () => {
-    const entry = generateClientEntry(context);
+  it("imports an existing global stylesheet into the development browser graph", () => {
+    const development = { ...context, development: true };
+    const entry = generateClientEntry(development);
 
     expect(entry).toContain(
       'const farmGlobalStylesheets = import.meta.glob("/src/app/globals.css", {',
@@ -47,7 +48,7 @@ describe("generated server action security", () => {
     expect(entry).toContain("import: 'default'");
     expect(entry).toContain("query: '?url'");
     expect(entry).toContain("export const farmGlobalStylesheet");
-    expect(generateClientEntry({ ...context, globalCssPath: undefined })).not.toContain(
+    expect(generateClientEntry({ ...development, globalCssPath: undefined })).not.toContain(
       "globals.css",
     );
   });
@@ -126,14 +127,15 @@ describe("generated server action security", () => {
   });
 
   it("emits the resolved global stylesheet URL for every routes directory shape", () => {
-    const defaultEntry = generateClientEntry(context);
+    const development = { ...context, development: true };
+    const defaultEntry = generateClientEntry(development);
     const customEntry = generateClientEntry({
-      ...context,
+      ...development,
       globalCssPath: "/src/routes/globals.css",
       routesDir: " routes ",
     });
     const rootEntry = generateClientEntry({
-      ...context,
+      ...development,
       globalCssPath: "/src/globals.css",
       routesDir: "",
     });

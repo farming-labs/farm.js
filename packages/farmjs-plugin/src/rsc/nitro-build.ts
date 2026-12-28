@@ -515,7 +515,7 @@ async function nextDependencyTraceCache(
 }
 
 /**
- * Give the SSR bundle the production client CSS href and bootstrap script, so its HTML has styles
+ * Give the SSR bundle the browser entry's stylesheets and bootstrap script, so its HTML has styles
  * and hydrates. Runs on the Vite output before Nitro, so the prerender pass and the copies in the
  * server output render the same document. Only placeholders are replaced, so it is idempotent.
  */
@@ -524,13 +524,13 @@ function patchRscServerBundles(
   rscDir: string,
   ssrDir: string,
   publicDir: string,
-  assetsDir: string | undefined,
 ): void {
-  // Patch SSR bundle: inject production client CSS href and bootstrap script so HTML has styles and hydration works
   const ssrIndexPath = path.join(ssrDir, "index.js");
   const manifestPath = path.join(rscDir, MANIFEST_FILENAME);
   let bootstrapScriptContent = "";
   let clientEntryHref = "";
+  let clientEntryStylesheets: string[] = [];
+  let serverStylesheets: string[] = [];
   const RSC_CALL_SERVER_PLACEHOLDER =
     "(function(){if(typeof globalThis.__viteRscCallServer!=='function'){globalThis.__viteRscCallServer=function(){return Promise.reject(new Error(\"Farm.js: server actions not ready\"));}}})();\n";
   if (existsSync(manifestPath)) {
@@ -539,11 +539,18 @@ function patchRscServerBundles(
       const start = manifestContent.indexOf("{");
       const end = manifestContent.lastIndexOf("}") + 1;
       if (start >= 0 && end > start) {
-        // @vitejs/plugin-rsc records the client entry's URL. Its SSR code builds the bootstrap
-        // script, `import(<url>)`, from that URL at runtime.
+        // @vitejs/plugin-rsc records the client entry's URL and stylesheets, and those the server
+        // modules import. Its SSR code builds the bootstrap script, `import(<url>)`, from that URL
+        // at runtime.
         const manifest = JSON.parse(manifestContent.slice(start, end)) as {
           clientEntryUrl?: unknown;
+          clientEntryDeps?: { css?: string[] };
+          serverResources?: Record<string, { css?: string[] }>;
         };
+        clientEntryStylesheets = manifest.clientEntryDeps?.css ?? [];
+        serverStylesheets = Object.values(manifest.serverResources ?? {}).flatMap(
+          (resources) => resources.css ?? [],
+        );
         if (typeof manifest.clientEntryUrl === "string") {
           clientEntryHref = manifest.clientEntryUrl;
           bootstrapScriptContent = `import(${JSON.stringify(clientEntryHref)})`;
@@ -556,14 +563,6 @@ function patchRscServerBundles(
   const fullBootstrap = bootstrapScriptContent
     ? RSC_CALL_SERVER_PLACEHOLDER + bootstrapScriptContent
     : "";
-  const assetsDirName = assetsDir ?? "assets";
-  const assetsRoot = path.join(publicDir, assetsDirName);
-  let clientCssHref = "";
-  if (existsSync(assetsRoot)) {
-    const files = readdirSync(assetsRoot);
-    const cssFile = files.find((f) => f.endsWith(".css"));
-    if (cssFile) clientCssHref = `/${assetsDirName}/${cssFile}`;
-  }
   // An app with a `mobile` block: the server learns the mobile entry its shell documents load.
   // Only a build with the mobile entry has the placeholder, so other apps are left as they are.
   patchFarmRscMobileShellClient(rscDir, () =>
@@ -571,19 +570,19 @@ function patchRscServerBundles(
       root,
       clientDir: publicDir,
       webEntry: clientEntryHref,
-      stylesheet: clientCssHref,
+      stylesheets: [...serverStylesheets, ...clientEntryStylesheets],
     }),
   );
   patchFarmRscNativeStylesheets(rscDir, publicDir);
   if (existsSync(ssrIndexPath)) {
     try {
       let ssrCode = readFileSync(ssrIndexPath, "utf-8");
+      ssrCode = ssrCode.replace(
+        /(CLIENT_ENTRY_STYLESHEETS\s*=\s*)"__FARM_CLIENT_ENTRY_STYLESHEETS__"/,
+        (_match, assignment: string) => assignment + JSON.stringify(clientEntryStylesheets),
+      );
       // Only the assignment: the bundle also compares against the placeholder, and a second
       // run over an already patched bundle must leave that comparison intact.
-      ssrCode = ssrCode.replace(
-        /(CLIENT_CSS_HREF\s*=\s*)"__FARM_CLIENT_CSS_HREF__"/,
-        "$1" + JSON.stringify(clientCssHref),
-      );
       if (clientEntryHref && ssrCode.includes("__FARM_CLIENT_ENTRY_HREF__")) {
         ssrCode = ssrCode.replace(
           /(CLIENT_ENTRY_HREF\s*=\s*)"__FARM_CLIENT_ENTRY_HREF__"/,
@@ -1238,7 +1237,6 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
       path.dirname(path.resolve(rendererPath)),
       path.dirname(path.resolve(ssrPath)),
       publicDir,
-      assetsDir,
     );
   }
 
