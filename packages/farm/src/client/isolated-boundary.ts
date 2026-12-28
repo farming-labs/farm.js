@@ -4,6 +4,8 @@ import { getFarmActionId } from "./action-reference";
 import { markFarmClientReference, updateFarmServerTreeModule } from "./client-reference";
 import { reportFarmIslandError } from "./island-errors";
 import { followFarmNavigationControl } from "./navigation-control";
+import { withFarmIslandRenderedUrl } from "./rendered-url";
+import { getSharedReactContext } from "./shared-react-context";
 import {
   FARM_ACTION_TAG,
   FARM_ISLAND_ELEMENT,
@@ -28,20 +30,9 @@ const runtimeTagged = new WeakSet<object>();
 
 const REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
 const LEGACY_REACT_ELEMENT_TYPE = Symbol.for("react.element");
-const BOUNDARY_GRAPH_CONTEXT = Symbol.for("farm.isolated-hydration.client-graph-context");
 
 function getBoundaryGraphContext(ReactRuntime: typeof React): React.Context<boolean> {
-  const shared = globalThis as typeof globalThis &
-    Record<symbol, WeakMap<object, React.Context<boolean>> | undefined>;
-  const contexts = shared[BOUNDARY_GRAPH_CONTEXT] ?? new WeakMap();
-  shared[BOUNDARY_GRAPH_CONTEXT] = contexts;
-  const runtimeIdentity = ReactRuntime.createElement;
-  const existing = contexts.get(runtimeIdentity);
-  if (existing) return existing;
-
-  const context = ReactRuntime.createContext(false);
-  contexts.set(runtimeIdentity, context);
-  return context;
+  return getSharedReactContext(ReactRuntime, "farm.isolated-hydration.client-graph-context", false);
 }
 
 function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unknown {
@@ -500,6 +491,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
   }
 
   const createBoundaryGraph = (
+    container: Element,
     Component: React.ComponentType<any>,
     props: Record<string, unknown>,
     restore: (error: unknown) => void,
@@ -511,7 +503,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       options.ReactRuntime.createElement(
         FarmIsolatedRootErrorBoundary,
         { onError: restore },
-        wrappedElement,
+        withFarmIslandRenderedUrl(options.ReactRuntime, container, wrappedElement),
       ),
     );
   };
@@ -567,7 +559,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       if (!previous || !record || !boundaryId) continue;
       try {
         const props = readBoundaryProps(container, boundaryId);
-        record.root.render(createBoundaryGraph(record.Component, props, record.restore));
+        record.root.render(createBoundaryGraph(previous, record.Component, props, record.restore));
         record.props = props;
         container.replaceWith(previous);
         carried++;
@@ -648,6 +640,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
                   controller.abort();
                 };
                 const graphElement = createBoundaryGraph(
+                  container,
                   Component as React.ComponentType<any>,
                   props as Record<string, unknown>,
                   restore,
@@ -736,7 +729,12 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
 
       try {
         record.root.render(
-          createBoundaryGraph(Component as React.ComponentType<any>, record.props, record.restore),
+          createBoundaryGraph(
+            container,
+            Component as React.ComponentType<any>,
+            record.props,
+            record.restore,
+          ),
         );
         updated++;
       } catch (error) {

@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from "react";
-import { readFarmRenderedUrl } from "./rendered-url";
+import * as React from "react";
+import { getFarmIslandUrlContext, readFarmRenderedUrl } from "./rendered-url";
 
 const subscribeNever = () => () => {};
 const readNoRenderedUrl = () => null;
@@ -10,5 +10,8 @@ const readNoRenderedUrl = () => null;
  * hydrates. Returns null otherwise, so hooks read the current URL.
  */
 export function useRenderedUrl(): string | null {
-  return useSyncExternalStore(subscribeNever, readNoRenderedUrl, readFarmRenderedUrl);
+  const island = React.useContext(getFarmIslandUrlContext(React));
+  return React.useSyncExternalStore(subscribeNever, readNoRenderedUrl, () =>
+    readFarmRenderedUrl(island),
+  );
 }
