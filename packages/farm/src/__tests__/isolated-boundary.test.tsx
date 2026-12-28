@@ -12,6 +12,7 @@ import {
   wrapFarmIsolatedClientGraph,
 } from "../client/isolated-boundary";
 import { scheduleFarmIslandHydration } from "../client/island-runtime";
+import { redirect } from "../navigation-errors";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -854,6 +855,44 @@ describe("isolated client boundary", () => {
       expect.stringContaining("/src/missing.tsx#default"),
       failure,
     );
+  });
+
+  it("follows a redirect() of an island, whose server HTML stays until its target opens", async () => {
+    function Leave() {
+      const [leaves, setLeaves] = useState(false);
+      if (leaves) redirect("/sign-in");
+      return <button onClick={() => setLeaves(true)}>Leave</button>;
+    }
+    const Boundary = createFarmIsolatedClientBoundary(
+      React,
+      Leave,
+      "/src/leave.tsx",
+      "default",
+      "load",
+    );
+    document.body.innerHTML = renderToString(<Boundary />);
+    const report = vi.fn();
+    const navigate = vi.fn(async () => {});
+    const reportError = vi.fn();
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { navigate });
+    vi.stubGlobal("__FARM_CLIENT_RUNTIME__", { reportError });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const runtime = createFarmIsolatedHydrationRuntime({
+      ReactRuntime: React,
+      hydrateRoot,
+      load: async () => ({ __farm_client_boundary_originals__: { default: Leave } }),
+      schedule: async ({ hydrate }) => hydrate(),
+      report,
+    });
+
+    await act(async () => runtime.hydrate(document));
+    await act(async () => document.querySelector("button")!.click());
+    vi.unstubAllGlobals();
+
+    expect(navigate.mock.calls).toEqual([["/sign-in", { replace: true }]]);
+    expect(document.querySelector("button")?.textContent).toBe("Leave");
+    expect(report).not.toHaveBeenCalled();
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("restores SSR when the isolated root throws during hydration", async () => {

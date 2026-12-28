@@ -7989,7 +7989,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
 import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
-${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, localizeActiveFarmRedirect } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
+${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
   createFarmDeploymentRequestHeaders,
@@ -8822,7 +8822,9 @@ function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages) {
 
 ${
   isReactRenderer(renderer)
-    ? `// What puts the page's error boundaries around it (client/error-page-boundary.ts). Below a layout
+    ? `setFarmRedirectLocalizer(localizeActiveFarmRedirect);
+
+// What puts the page's error boundaries around it (client/error-page-boundary.ts). Below a layout
 // the browser renders, an error page takes the page's boundary element too.
 function createFarmPageBoundaries(errorPages, params, inLayouts) {
   return createFarmPageBoundaryWrapper(React, {
@@ -8831,7 +8833,6 @@ function createFarmPageBoundaries(errorPages, params, inLayouts) {
       load: () =>
         import(/* @vite-ignore */ farmModuleUrl(page.modulePath)).then((module) => module.default),
     })),
-    localize: localizeActiveFarmRedirect,
     path: window.location.pathname,
     params: params || {},
     wrap: (page) => {

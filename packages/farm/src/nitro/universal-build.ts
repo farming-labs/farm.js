@@ -5400,17 +5400,17 @@ function requireFarmSameDocument(doc) {
     : `
 function requireFarmSameDocument() {}
 `;
-  // The page boundaries (createFarmPageBoundaries) follow a redirect() in the page's locale.
+  // The browser follows a redirect() in the page's locale (client/client-redirect.ts).
   const localizesRedirects = i18nConfig.enabled && isReactRenderer(renderer);
   const i18nClientRuntime = i18nConfig.enabled
     ? `
 import { stripFarmLocaleFromPathname } from "@farm.js/core/i18n";
 import { _setFarmI18nClientSnapshot } from "@farm.js/core/i18n/client";
-import { isFarmLocaleChangeHref${localizesRedirects ? ", localizeActiveFarmRedirect" : ""} } from "@farm.js/core/internal/client-runtime";
+import { isFarmLocaleChangeHref${localizesRedirects ? ", localizeActiveFarmRedirect, setFarmRedirectLocalizer" : ""} } from "@farm.js/core/internal/client-runtime";
 
 const farmI18nConfig = ${JSON.stringify(i18nRoutingConfig)};
 if (window.__FARM_I18N__) {
-  _setFarmI18nClientSnapshot(window.__FARM_I18N__);
+  _setFarmI18nClientSnapshot(window.__FARM_I18N__);${localizesRedirects ? "\n  setFarmRedirectLocalizer(localizeActiveFarmRedirect);" : ""}
 }
 
 function isFarmLocaleChange(url) {
@@ -6238,7 +6238,7 @@ ${
 function createFarmPageBoundaries(pathname, params, inLayouts) {
   return createFarmPageBoundaryWrapper(React, {${
     errorPages.length > 0 ? "\n    errorPages: getApplicableErrorPages(pathname)," : ""
-  }${localizesRedirects ? "\n    localize: localizeActiveFarmRedirect," : ""}
+  }
     path: pathname,
     params: params || {},
     wrap: function(page) {

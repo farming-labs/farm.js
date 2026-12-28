@@ -1,11 +1,9 @@
 import type * as React from "react";
 import { getFarmRedirectError } from "../navigation-errors";
 import { createFarmSearchParams, searchParamsToObject } from "../search-params";
+import { followFarmRedirect } from "./client-redirect";
 
 type Runtime = Pick<typeof React, "Component" | "createElement">;
-type RouterWindow = Window & {
-  __FARM_SPA_ROUTER__?: { navigate(url: string, options: { replace: true }): Promise<void> };
-};
 
 /** An `error.tsx` that runs in the browser. */
 export interface FarmClientErrorPage {
@@ -20,8 +18,6 @@ interface BoundaryProps {
   /** The page on screen. Another one starts without the error. */
   path: string;
   params: Record<string, string>;
-  /** With i18n: a redirect()'s target in the locale it names, or else the page's. */
-  localize?(url: string): string;
   /** Puts the error page in the page's place. */
   wrap(page: React.ReactNode): React.ReactNode;
   children?: React.ReactNode;
@@ -74,13 +70,8 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
     }
 
     async redirect(url: string) {
-      const { hash, href: from } = window.location;
-      const target = this.props.localize?.(url) ?? url;
-      await (window as RouterWindow).__FARM_SPA_ROUTER__?.navigate(
-        // As in a document load, the target keeps the requested fragment unless it names one.
-        target.includes("#") ? target : target + hash,
-        { replace: true },
-      );
+      const { href: from } = window.location;
+      await followFarmRedirect(url);
       // The same page at another URL, which has no other path to start again for.
       if (window.location.href !== from) this.setState({ failure: null });
     }

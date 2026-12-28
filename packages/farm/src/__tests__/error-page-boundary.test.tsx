@@ -1,6 +1,7 @@
 import React, { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setFarmRedirectLocalizer } from "../client/client-redirect";
 import { createFarmPageBoundaryWrapper } from "../client/error-page-boundary";
 import { redirect } from "../navigation";
 
@@ -248,7 +249,6 @@ describe("the error pages around a page in the browser", () => {
     const wrapWithBoundaries = createFarmPageBoundaryWrapper(React, {
       path: "/shop/cart",
       params: {},
-      localize: (url) => `/fr${url}`,
       wrap: () => <main />,
     });
     window.history.replaceState(null, "", "/shop/cart");
@@ -257,7 +257,9 @@ describe("the error pages around a page in the browser", () => {
     await act(async () => root.render(wrapWithBoundaries(<Layout name="/">{layout}</Layout>)));
     expect(container.textContent).toBe("/(cart)");
     navigate.mockImplementationOnce(async () => {});
+    setFarmRedirectLocalizer((url) => `/fr${url}`);
     await click("leave");
+    setFarmRedirectLocalizer((url) => url);
     expect(container.innerHTML).toBe("<div>/(<main></main>)</div>");
     expect(navigate).toHaveBeenLastCalledWith("/fr/sign-in", { replace: true });
   });
