@@ -72,10 +72,10 @@ const legacyClientDir = path.join(distDir, "client");
 if (existsSync(publicDir) && readdirSync(publicDir).length > 0) {
   cpSync(publicDir, staticDir, { recursive: true });
 }
-if (!existsSync(path.join(staticDir, "assets")) && existsSync(nitroClientDir)) {
+if (!existsSync(path.join(staticDir, "_farm")) && existsSync(nitroClientDir)) {
   cpSync(nitroClientDir, staticDir, { recursive: true });
 }
-if (!existsSync(path.join(staticDir, "assets")) && existsSync(legacyClientDir)) {
+if (!existsSync(path.join(staticDir, "_farm")) && existsSync(legacyClientDir)) {
   cpSync(legacyClientDir, staticDir, { recursive: true });
 }
 

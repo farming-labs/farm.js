@@ -419,12 +419,20 @@ export default defineEventHandler(async (event) => {
   return entryPath;
 }
 
+/**
+ * Where a build writes its hashed files, and their URL. The server caches this whole directory for
+ * a year and answers every miss below it, so it is not Vite's `assets`, where an app may have pages
+ * and files from its public directory.
+ */
+export const RSC_ASSETS_DIR = "_farm/assets";
+
 export type BuildRscNitroOptions = {
   /** Options Farm.js resolves from the app's config, such as Vercel Skew Protection's. */
   nitro?: Pick<NitroConfig, "manifest" | "vercel">;
   rendererPath: string;
   publicDir: string;
   ssrPath?: string;
+  /** An app's own `build.assetsDir`. */
   assetsDir?: string;
   root: string;
   outputDir?: string;
@@ -1111,7 +1119,11 @@ async function writeAzureEntry(buildDir: string): Promise<Pick<NitroConfig, "ent
 }
 
 export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void> {
-  const { rendererPath, publicDir, ssrPath, assetsDir, root, preset = "vercel" } = options;
+  const { rendererPath, publicDir, ssrPath, root, preset = "vercel" } = options;
+  // A post-build script may pass Vite's default, or nothing.
+  const assetsDir = existsSync(path.join(publicDir, RSC_ASSETS_DIR))
+    ? RSC_ASSETS_DIR
+    : options.assetsDir;
   const outputDir = options.outputDir ?? path.join(root, ".output");
 
   const { build, copyPublicAssets, createNitro, prepare, prerender } =

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildRscNitro } from "./nitro-build";
+import { buildRscNitro, RSC_ASSETS_DIR } from "./nitro-build";
 
 const SSR_FIXTURE = [
   `const CLIENT_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";`,
@@ -99,6 +99,25 @@ describe("buildRscNitro assetsDir handling (SSR CSS href patching)", () => {
     const patched = readPatchedSsr();
     expect(patched).toContain(`/assets/${cssFile}`);
     expect(patched).toContain(`CLIENT_CSS_HREF = "/assets/${cssFile}"`);
+  }, 60_000);
+
+  it("reads the build's own directory when a post-build script passes Vite's default", async () => {
+    const cssFile = "app-xyz.css";
+    const { rscDir, ssrDir, clientDir } = writeFixture(RSC_ASSETS_DIR, cssFile);
+    // Copied from the app's public/assets.
+    mkdirSync(path.join(clientDir, "assets"));
+    writeFileSync(path.join(clientDir, "assets", "a.css"), "body { color: blue; }");
+
+    await buildRscNitro({
+      root: fixtureRoot,
+      rendererPath: path.join(rscDir, "index.js"),
+      ssrPath: path.join(ssrDir, "index.js"),
+      publicDir: clientDir,
+      assetsDir: "assets",
+      preset: "node-server",
+    });
+
+    expect(readPatchedSsr()).toContain(`CLIENT_CSS_HREF = "/${RSC_ASSETS_DIR}/${cssFile}"`);
   }, 60_000);
 
   it("leaves the CSS href empty only when the assetsDir directory is genuinely absent", async () => {

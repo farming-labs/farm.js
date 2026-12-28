@@ -90,6 +90,10 @@ Everything else keeps revalidating with the platform's default:
 Hashed client files are served at the origin root, so an app with a `basePath` such as `/console`
 still loads them from `/chunks/...`; the policy applies there too.
 
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) keep all of their hashed files in
+`/_farm/assets/`, a directory of their own with the same one-year policy. Set `build.assetsDir` in
+the app's Vite config to use another one.
+
 Farm.js sets the policy through Nitro:
 
 - **A directory that holds only hashed files,** usually `chunks/` and `assets/`, becomes a Nitro

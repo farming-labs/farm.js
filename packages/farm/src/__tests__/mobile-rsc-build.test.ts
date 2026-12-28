@@ -189,8 +189,8 @@ describe("a server components app on the RSC pipeline", () => {
     };
     expect(manifest).toMatchObject({
       version: 1,
-      webEntry: expect.stringMatching(/^\/assets\/index-[\w-]{8,}\.js$/),
-      entry: expect.stringMatching(/^\/assets\/farm-mobile-client-[\w-]{8,}\.js$/),
+      webEntry: expect.stringMatching(/^\/_farm\/assets\/index-[\w-]{8,}\.js$/),
+      entry: expect.stringMatching(/^\/_farm\/assets\/farm-mobile-client-[\w-]{8,}\.js$/),
     });
     expect(manifest.files).toContain(manifest.entry);
     expect(manifest.files).toContain(manifest.webEntry);
