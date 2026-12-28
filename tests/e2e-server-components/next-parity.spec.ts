@@ -132,6 +132,22 @@ test("notFound() after the shell has streamed shows the not-found page, marked n
   await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(1);
 });
 
+// errors: a page that fails in the browser with no error.tsx shows the built-in one.
+test("a page that fails on screen without an error.tsx shows a short message", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/next/crash-click");
+  await hydrated(page);
+  await page.getByRole("button", { name: "Crash" }).click();
+  const message = page.getByRole("alert").filter({ hasText: "Something went wrong" });
+  await expect(message).toBeVisible();
+  // Error monitoring sees it, as an error nothing caught.
+  expect(errors).toEqual(["crashed in the browser"]);
+  // farm dev's error overlay covers the page, so the button takes no pointer.
+  await message.getByRole("button", { name: "Try again" }).dispatchEvent("click");
+  await expect(page.getByRole("heading", { name: "Works until the click" })).toBeVisible();
+});
+
 // not-found: a client component that calls notFound() after the page has loaded.
 for (const [where, path] of [
   ["a client page", "/next/not-found-click"],

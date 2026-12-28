@@ -14,6 +14,8 @@ export interface FarmClientErrorPage {
 interface BoundaryProps {
   /** Loads the error page this boundary shows. Without it, the boundary follows redirect() and notFound(). */
   load?: FarmClientErrorPage["load"];
+  /** No error page is above it, so a boundary without `load` shows a short message for an error. */
+  last?: boolean;
   /** The page on screen. Another one starts without the error. */
   path: string;
   params: Record<string, string>;
@@ -57,10 +59,10 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
 
     componentDidCatch(error: unknown) {
       const { load } = this.props;
-      if (!load) return void this.follow(error);
+      if (!load && isFarmNavigationControl(error)) return void this.follow(error);
       // For error monitoring and the error overlay, as an error no boundary caught.
       globalThis.reportError?.(error);
-      if (this.state.Page) return;
+      if (!load || this.state.Page) return;
       load().then(
         (Page) => this.setState({ Page: Page as BoundaryState["Page"], unavailable: !Page }),
         (reason) => {
@@ -82,13 +84,12 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
     render() {
       const { failure, Page, unavailable } = this.state;
       if (!failure) return this.props.children;
-      const { load, params, path, wrap } = this.props;
-      if (
-        isFarmNavigationControl(failure.error) === Boolean(load) ||
-        // An error page that fails itself, or does not load, leaves the error to the next one above.
-        unavailable ||
-        (this.shown && this.shown !== failure)
-      ) {
+      const { last, load, params, path, wrap } = this.props;
+      const control = isFarmNavigationControl(failure.error);
+      if (!load && control && !unavailable) return wrap(null);
+      if (!load && last) return wrap(renderFailedPage(react));
+      // An error page that fails itself, or does not load, leaves the error to the next one above.
+      if (!load || control || unavailable || (this.shown && this.shown !== failure)) {
         throw failure.error;
       }
       if (!Page) return wrap(null);
@@ -110,6 +111,24 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
   return FarmPageBoundary;
 }
 
+/** What `{ mode: "rsc" }` shows for a failed page without an error page, too. */
+function renderFailedPage({ createElement }: Runtime): React.ReactNode {
+  return createElement(
+    "div",
+    {
+      lang: "en",
+      role: "alert",
+      style: { padding: "2rem", fontFamily: "system-ui, sans-serif" },
+    },
+    createElement("h1", null, "Something went wrong"),
+    createElement(
+      "button",
+      { type: "button", onClick: () => window.location.reload() },
+      "Try again",
+    ),
+  );
+}
+
 const folderDepth = (pattern: string) => pattern.split("/").filter(Boolean).length;
 
 /**
@@ -117,11 +136,11 @@ const folderDepth = (pattern: string) => pattern.split("/").filter(Boolean).leng
  * call it with each layout's pattern before that layout, then once without one. An error page
  * renders inside the layouts of its own folder and those above it, so it also replaces a deeper
  * layout that fails. A redirect() or notFound() keeps the layouts above what called it while
- * its target opens.
+ * its target opens, and so does an error that no error page is there for.
  */
 export function createFarmPageBoundaryWrapper(
   react: Runtime,
-  options: Omit<BoundaryProps, "load" | "children"> & {
+  options: Omit<BoundaryProps, "load" | "last" | "children"> & {
     errorPages?: readonly FarmClientErrorPage[];
   },
 ): (element: React.ReactNode, layoutPattern?: string) => React.ReactNode {
@@ -135,6 +154,7 @@ export function createFarmPageBoundaryWrapper(
       const { pattern, load } = pending.pop()!;
       element = react.createElement(Boundary, { ...props, key: pattern, load }, element);
     }
-    return react.createElement(Boundary, { ...props, key: "redirect" }, element);
+    const last = pending.length === 0;
+    return react.createElement(Boundary, { ...props, key: "page", last }, element);
   };
 }
