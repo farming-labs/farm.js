@@ -27,7 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   container.remove();
-  rememberFarmRenderedUrl(null);
+  Reflect.deleteProperty(window, "__FARM_RENDERED_URL__");
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });

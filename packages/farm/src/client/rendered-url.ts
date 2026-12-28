@@ -1,28 +1,29 @@
 type RenderedUrlWindow = Window & {
-  /** The URL the server rendered with, and the one in the address bar then, when they differ. */
-  __FARM_RENDERED_URL__?: { rendered: string; shown: string };
+  /** The URL the server rendered the HTML on screen with. */
+  __FARM_RENDERED_URL__?: string;
 };
 
 const readShownUrl = () => window.location.pathname + window.location.search;
 
 /**
- * Remembers the URL the server rendered the page on screen with. A rewrite shows a page at another
- * URL than its own: until its components hydrated, they have to read what the server read.
+ * Remembers the URL the server rendered the page on screen with: the one in the address bar, unless
+ * a rewrite shows the page at another one. The address bar can change before a component hydrates,
+ * which has to read what the server read until then.
  */
-export function rememberFarmRenderedUrl(rendered: string | null | undefined): void {
-  const shown = readShownUrl();
-  (window as RenderedUrlWindow).__FARM_RENDERED_URL__ =
-    rendered && rendered !== shown ? { rendered, shown } : undefined;
+export function rememberFarmRenderedUrl(rendered?: string | null): void {
+  (window as RenderedUrlWindow).__FARM_RENDERED_URL__ = rendered || readShownUrl();
 }
 
-/** The same for a page whose props name its path and search. */
+/** The same for a page whose props name its path and search, requested at `requested`. */
 export function rememberFarmRenderedPage(
   props: { path?: unknown; search?: unknown; __farmCanonicalPath?: unknown } | null | undefined,
+  requested: string = readShownUrl(),
 ): void {
+  const { pathname, search: requestedSearch } = new URL(requested, window.location.href);
   const path = props?.path;
   // A page at its canonical path is not behind a rewrite, and its search can be parsed values.
-  if (typeof path !== "string" || props!.__farmCanonicalPath || path === window.location.pathname) {
-    rememberFarmRenderedUrl(null);
+  if (typeof path !== "string" || props!.__farmCanonicalPath || path === pathname) {
+    rememberFarmRenderedUrl(pathname + requestedSearch);
     return;
   }
   const search = new URLSearchParams();
@@ -36,6 +37,6 @@ export function rememberFarmRenderedPage(
 /** Null when the address bar shows the URL the server rendered with, and on the server. */
 export function readFarmRenderedUrl(): string | null {
   if (typeof window === "undefined") return null;
-  const url = (window as RenderedUrlWindow).__FARM_RENDERED_URL__;
-  return url && url.shown === readShownUrl() ? url.rendered : null;
+  const rendered = (window as RenderedUrlWindow).__FARM_RENDERED_URL__;
+  return rendered && rendered !== readShownUrl() ? rendered : null;
 }
