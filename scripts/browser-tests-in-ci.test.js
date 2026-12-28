@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
+const { parse } = require("yaml");
 
 const root = path.resolve(__dirname, "..");
 const workflowPath = path.join(root, ".github", "workflows", "ci.yml");
@@ -60,4 +61,34 @@ test("runs every browser test in a CI step that sets FARM_REQUIRE_TEST_BROWSER",
     [],
     `add these files to a .github/workflows/ci.yml step that sets ${requireBrowserEnv}`,
   );
+});
+
+/** The commands a root package script chains with `&&`. */
+function listScriptCommands(name) {
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  return scripts[name].split("&&").map((command) => command.trim());
+}
+
+// CI splits these two scripts between jobs, so a suite added to one of them does not reach CI
+// until ci.yml names it too.
+test("runs every suite of test:e2e:apps in a CI step", () => {
+  const { jobs } = parse(fs.readFileSync(workflowPath, "utf8"));
+  const steps = Object.values(jobs).flatMap((job) => job.steps.map((step) => step.run?.trim()));
+  const suites = listScriptCommands("test:e2e:apps").filter(
+    (command) => command !== "pnpm test:e2e:build",
+  );
+  assert.ok(suites.includes("pnpm test:e2e"), "the scan must find a known suite");
+  assert.deepEqual(
+    suites.filter((suite) => !steps.includes(suite)),
+    [],
+    "add these suites to a browser job in .github/workflows/ci.yml",
+  );
+});
+
+test("runs every server components suite once in the CI matrix", () => {
+  const { jobs } = parse(fs.readFileSync(workflowPath, "utf8"));
+  const suites = jobs["server-components-e2e"].strategy.matrix.include
+    .flatMap((entry) => entry.suites.split(" "))
+    .map((suite) => `pnpm test:e2e:server-components:${suite}`);
+  assert.deepEqual(suites.sort(), listScriptCommands("test:e2e:server-components:run").sort());
 });

@@ -6,8 +6,10 @@ Run the complete framework end-to-end suite with:
 pnpm test:e2e:framework
 ```
 
-CI runs the same suites in two jobs, `pnpm test:e2e:apps` and `pnpm test:e2e:server-components`.
-Together they build the required packages and verify:
+It runs `pnpm test:e2e:apps` and then `pnpm test:e2e:server-components:run`. CI splits the suites of
+both scripts between parallel jobs, so add a new suite to `.github/workflows/ci.yml` as well;
+`scripts/browser-tests-in-ci.test.js` fails when one is missing. Together they build the required
+packages and verify:
 
 - development and production rendering, routing, hydration, navigation, route boundaries,
   prefetch controls, and global state

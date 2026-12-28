@@ -951,78 +951,13 @@ jobs:
       - name: Build examples
         run: pnpm build:examples -- ${{ matrix.build_args }}
 
-  wasm-e2e:
-    name: WebAssembly E2E (${{ matrix.builder }})
-    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        builder: [rolldown]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "22.13"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e:wasm
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: ${{ matrix.builder }}
-      - name: Upload browser failure artifacts
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: wasm-e2e-${{ matrix.builder }}
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
-
-  devtools-e2e:
-    name: DevTools E2E (${{ matrix.builder }})
-    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        builder: [rolldown]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "22.13"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e:devtools
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: ${{ matrix.builder }}
-      - name: Upload browser failure artifacts
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: devtools-e2e-${{ matrix.builder }}
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
-
+  # `pnpm test:e2e:apps` runs these suites one after another. CI splits them between this job and
+  # renderer-e2e, and scripts/browser-tests-in-ci.test.js checks that every one is in ci.yml.
   framework-e2e:
     name: Framework E2E
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1043,8 +978,150 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Verify framework features
-        run: pnpm test:e2e:apps
+      - name: Build framework packages
+        run: pnpm --filter @farm.js/core --filter @farm.js/cli build
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the basic app in development
+        run: pnpm test:e2e
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the basic app in production
+        run: pnpm test:e2e:production:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the docs and SSR/SSG production sites
+        run: pnpm test:e2e:production:sites:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: framework-e2e-playwright
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  renderer-e2e:
+    name: Renderer and DevTools E2E
+    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.13"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build framework packages
+        id: build
+        run: >-
+          pnpm --filter @farm.js/core --filter @farm.js/cli --filter @farm.js/plugin
+          --filter @farm.js/hints --filter @farm.js/devtools --filter @farm.js/wasm build
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      # First, because it builds the renderer packages that the DevTools suite also uses.
+      - name: Verify renderer plugins
+        run: pnpm test:e2e:renderer-plugins:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      # DevTools and WebAssembly also run after another suite fails, as they did in jobs of their own.
+      # Their own output directories keep that suite's traces: Playwright empties its directory first.
+      - name: Verify DevTools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm test:e2e:devtools:run --output test-results/devtools
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          FARM_VITE_BUILDER: rolldown
+
+      - name: Verify WebAssembly
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm test:e2e:wasm:run --output test-results/wasm
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          FARM_VITE_BUILDER: rolldown
+
+      - name: Verify internationalization
+        run: pnpm test:e2e:i18n:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify React Server Components
+        run: pnpm test:e2e:rsc:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify isolated hydration
+        run: pnpm test:e2e:isolated-hydration:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Verify the custom renderer
+        run: pnpm test:e2e:custom-renderer:run
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: renderer-e2e-playwright
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  core-browser-e2e:
+    name: Core Browser and Packed Islands E2E
+    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.13"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build framework packages
+        run: pnpm test:e2e:build
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
@@ -1072,7 +1149,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: framework-e2e-playwright
+          name: core-browser-e2e-playwright
           path: |
             playwright-report/
             test-results/
@@ -1081,10 +1158,27 @@ jobs:
           retention-days: 7
 
   server-components-e2e:
-    name: Server Components E2E
+    name: Server Components E2E (${{ matrix.name }})
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The contract suite runs once per mode, server and target: about 22 minutes in one job.
+        # The suites are paired so that the jobs take about the same time. Together they are the
+        # suites of `pnpm test:e2e:server-components:run`; scripts/browser-tests-in-ci.test.js
+        # checks that none is missing.
+        include:
+          - name: islands dev, RSC production
+            artifact: islands-dev-rsc
+            suites: islands:dev rsc
+          - name: RSC dev, islands production
+            artifact: rsc-dev-islands
+            suites: rsc:dev islands
+          - name: deploy targets, variants
+            artifact: targets-variants
+            suites: targets variants
 
     steps:
       - name: Checkout
@@ -1106,10 +1200,16 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      # Runs the contract suite once per mode, server and target, which takes longer than every
-      # other browser suite together. `pnpm test:e2e:framework` runs it with them.
+      - name: Build framework packages
+        run: pnpm test:e2e:build
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
       - name: Verify server components and islands
-        run: pnpm test:e2e:server-components
+        run: |
+          for suite in ${{ matrix.suites }}; do
+            pnpm "test:e2e:server-components:$suite"
+          done
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
@@ -1117,7 +1217,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: server-components-e2e-playwright
+          name: server-components-e2e-${{ matrix.artifact }}
           path: |
             playwright-report/
             test-results/
