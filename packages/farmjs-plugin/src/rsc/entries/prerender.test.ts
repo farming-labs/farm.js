@@ -191,8 +191,13 @@ function prerenderHandler(
   staticPages: string[],
   render: (request: Request) => Response,
   markdown?: EntryContext["markdown"],
+  headers: { key: string; value: string }[] = [],
 ) {
-  const entry = generateRscEntry({ ...context, markdown });
+  const configRoutes =
+    headers.length > 0
+      ? { redirects: [], rewrites: [], headers: [{ source: "/:path*", headers }] }
+      : undefined;
+  const entry = generateRscEntry({ ...context, markdown, configRoutes });
   const { farmPayloadPath, toFarmPayloadRequest } = payloadHelpers();
   return new Function(
     "collectFarmStaticPages",
@@ -203,6 +208,7 @@ function prerenderHandler(
     "farmMarkdownConfig",
     "getFarmMarkdownAlternatePath",
     "getFarmRoutePathname",
+    "matchFarmConfigHeaders",
     `${slice(
       entry,
       "const FARM_PRERENDER_ROUTES_PATH",
@@ -222,6 +228,7 @@ function prerenderHandler(
     markdown,
     getFarmMarkdownAlternatePath,
     (pathname: string) => pathname,
+    () => [headers],
   ) as (request: Request) => Promise<Response>;
 }
 
@@ -521,19 +528,35 @@ describe("RSC prerender pass", () => {
     expect(new URL(render.mock.calls.at(-1)![0].url).pathname).toBe("/about");
   });
 
-  it("tells the build each static page's Markdown URL", async () => {
+  it("tells the build each static page's Markdown URL and config headers", async () => {
     vi.stubEnv("FARM_RSC_PRERENDER", "1");
-    const seedBody = async (md: Parameters<typeof resolveMarkdownConfig>[0]) => {
-      const handler = prerenderHandler(["/", "/about", "/café"], html, resolveMarkdownConfig(md));
-      return (await handler(prerenderRequest("/__farm/rsc-prerender-routes"))).text();
+    const listed = async (
+      md: Parameters<typeof resolveMarkdownConfig>[0],
+      headers: { key: string; value: string }[] = [],
+    ) => {
+      const pages = ["/", "/about", "/café"];
+      const handler = prerenderHandler(pages, html, resolveMarkdownConfig(md), headers);
+      const body = await (await handler(prerenderRequest("/__farm/rsc-prerender-routes"))).text();
+      return JSON.parse(/^<!doctype html><!--(.*)-->$/.exec(body)![1]!);
     };
-    expect(await seedBody(true)).toBe(
-      '<!doctype html><!--{"/":"/index.md","/about":"/about.md","/caf%C3%A9":"/caf%C3%A9.md"}-->',
-    );
-    expect(await seedBody({ expose: ["/about"] })).toBe(
-      '<!doctype html><!--{"/":null,"/about":"/about.md","/caf%C3%A9":null}-->',
-    );
-    expect(await seedBody(false)).toBe("<!doctype html><!--{}-->");
+    const page = (markdown: string | null, headers: unknown[] = []) => ({ markdown, headers });
+    expect(await listed(true)).toEqual({
+      "/": page("/index.md"),
+      "/about": page("/about.md"),
+      "/caf%C3%A9": page("/caf%C3%A9.md"),
+    });
+    expect(await listed({ expose: ["/about"] })).toEqual({
+      "/": page(null),
+      "/about": page("/about.md"),
+      "/caf%C3%A9": page(null),
+    });
+    // A value that would end the comment arrives whole.
+    const link = { key: "Link", value: "</a.css>; title=-->" };
+    expect(await listed(false, [link])).toEqual({
+      "/": page(null, [link]),
+      "/about": page(null, [link]),
+      "/caf%C3%A9": page(null, [link]),
+    });
   });
 
   it("never answers the seed or queues payloads for ordinary requests", async () => {

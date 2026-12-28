@@ -397,7 +397,8 @@ Links keep the browser's own anchor behavior where it applies:
 
 `Link` prefetches automatically according to its `prefetch` mode. With `useRouter()` from
 `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or `router.refresh()`
-to reload the current page data.
+to reload the current page data. Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`)
+have no router prefetch, so `router.prefetch()` does nothing there.
 
 **Links that skip prefetch.** Farm.js skips automatic prefetch for downloads and links that open in
 another tab, window, or frame. This applies to every `Link` prefetch mode, including when the
@@ -1543,9 +1544,11 @@ The page must load over HTTPS inside X's iframe, so serve it without `X-Frame-Op
 
 ### Favicons
 
-Place favicon files in `public/`, then declare them through the root layout metadata. Files in
-`public/` are served from the application root, so `public/favicon.svg` is available at
-`/favicon.svg`.
+Place the favicon in `public/`. Farm.js links the first of `favicon.svg`, `favicon.ico`, and
+`favicon.png` it finds there on every page whose metadata names no icon.
+
+For another file, declare it through the root layout metadata. Files in `public/` are served from
+the application root, so `public/logo.svg` is available at `/logo.svg`.
 
 **src/app/layout.tsx**
 
@@ -1553,7 +1556,7 @@ Place favicon files in `public/`, then declare them through the root layout meta
 import type { Metadata } from "@farm.js/core";
 
 export const metadata: Metadata = {
-  icons: "/favicon.svg",
+  icons: "/logo.svg",
 };
 ```
 
@@ -1570,6 +1573,26 @@ export const metadata: Metadata = {
   },
 };
 ```
+
+Give an icon a `media` query to follow the visitor's color scheme, and use `other` for a `rel` that
+has no key of its own:
+
+```tsx
+import type { Metadata } from "@farm.js/core";
+
+export const metadata: Metadata = {
+  icons: {
+    icon: [
+      { url: "/favicon-light.svg", media: "(prefers-color-scheme: light)" },
+      { url: "/favicon-dark.svg", media: "(prefers-color-scheme: dark)" },
+    ],
+    other: { rel: "mask-icon", url: "/mask-icon.svg", color: "#16a34a" },
+  },
+};
+```
+
+`icons` can also be a plain list. Each entry is a URL, or an object with an optional `rel` that
+defaults to `icon`.
 
 Root layout metadata applies the favicon to every route. Nested layouts and pages can override
 individual icon entries through their own metadata.
@@ -1776,7 +1799,8 @@ An `llms.ts` replaces `agent.llmsTxt` at its path.
   link that has one.
 - A string is served as the complete file, with a final newline added when missing.
 - Its function also receives `markdown(url)`, which reads a page's mirror without the request's
-  cookies and returns `null` when the page is unavailable.
+  cookies and returns `null` when the page is unavailable. The URL can be a path, such as
+  `/pricing`.
 
 ```ts
 // src/app/llms-full.ts: reuse the llms.txt structure and let Farm.js inline each page
@@ -2121,7 +2145,10 @@ rendering.
 import type { ErrorProps } from "@farm.js/core";
 
 export default function DashboardError({ error, reset }: ErrorProps) {
-  const message = error instanceof Error ? error.message : "Something went wrong";
+  const message =
+    process.env.NODE_ENV !== "production" && error instanceof Error
+      ? error.message
+      : "Something went wrong";
 
   return (
     <section>
@@ -2134,8 +2161,15 @@ export default function DashboardError({ error, reset }: ErrorProps) {
 ```
 
 `error.tsx` receives `error`, `reset`, `params`, `path`, `search`, `searchParams`, middleware data,
-and plugin context. The closest route error boundary handles normal render/data failures.
+and plugin context. The closest route error boundary handles normal render/data failures. It renders
+inside the layouts of its folder and above, so when one of those is what failed, or the boundary fails
+too, the next `error.tsx` above it renders.
 Redirects and `notFound()` still escape to Farm.js's redirect and not-found handling.
+
+During server rendering `error` is the original error, in production too, so everything the
+component prints reaches the visitor. A failed database call can name hosts, tables, or users. Show
+the message only in development, as above, or for errors your app writes for visitors. In `rsc` mode,
+production passes a generic error instead.
 
 ### redirect() and notFound()
 
@@ -2193,7 +2227,7 @@ every lazy component, `use()` read, or other Suspense boundary in the page and i
 resolved, in development and production. A document that does not suspend renders in one
 synchronous pass.
 
-If no boundary exists, or the boundary itself fails during SSR, Farm.js returns a generic
+If no boundary exists, or every one above the page fails during SSR, Farm.js returns a generic
 non-cacheable 500 response. Failures after streaming starts cannot change the already-sent status
 code and remain subject to React's streaming recovery behavior.
 
@@ -2207,10 +2241,16 @@ nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: pr
   `/users/new/page.tsx`.
 - Failures before page selection, such as middleware errors, use only the root error boundary when
   one exists.
-- This fallback uses a standalone document shell, outside the failed page/layout tree, so a broken
-  layout cannot prevent the error UI from rendering.
-- With no matching boundary, or when the boundary itself fails, a browser gets Farm.js's default error
+- The error page renders inside the layouts of its folder and above, so navigation and styles stay.
+  When one of those layouts is what failed, the next `error.tsx` above it renders. With none, the
+  nearest one renders in a standalone document, so a broken layout cannot hide the error page.
+- An `error.tsx` that itself fails is replaced by the next one above it, too.
+- With no matching boundary, or when all of them fail, a browser gets Farm.js's default error
   page. In production, a request that does not accept `text/html` gets a JSON body instead.
+- With `{ mode: "rsc" }`, a part that fails after the shell streamed, or a client component that
+  throws in the browser outside an error boundary of its own, also shows the page's `error.tsx` in
+  its place. The status is already `200` then, and `window` still gets its `error` event. Without
+  an `error.tsx`, and on a prerendered page, a short message with a button to try again shows instead.
 - Client boundaries receive a client-owned `reset()` that reloads the current URL.
 - Production responses show a generic error message; the original exception stays in server logs.
   Development responses can show the error message.

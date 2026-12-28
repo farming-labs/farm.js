@@ -730,6 +730,28 @@ function assertFarmDeployNameSupported(kind: "preset" | "target", name: string |
   );
 }
 
+/** Names people try that Nitro has no preset for, and the presets that build for the platform. */
+const FARM_PRESETS_TO_USE_INSTEAD = new Map([
+  ["azure", '"azure-swa"'],
+  ["cloudflare", '"cloudflare-pages" or "cloudflare-module"'],
+  ["farm", '"node-server"'],
+  ["firebase", '"firebase-app-hosting"'],
+  ["self-host", '"node-server"'],
+]);
+
+/**
+ * Other unknown names go to Nitro, which also resolves presets from the app's folder and packages.
+ */
+function assertFarmDeployPresetSupported(preset: string | undefined): void {
+  assertFarmDeployNameSupported("preset", preset);
+  const instead = preset && FARM_PRESETS_TO_USE_INSTEAD.get(preset);
+  if (!instead) return;
+  throw new Error(
+    `Deploy preset "${preset}" is not supported: Nitro has no preset with that name. ` +
+      `Use ${instead} instead.`,
+  );
+}
+
 /**
  * `deploy.target` is a closed set: an unknown name used to fall back to the `node-server`
  * preset and build a Node server instead of the platform that was asked for.
@@ -772,6 +794,13 @@ export function resolveDeployConfig(
       ? getDeployTargetForPreset(overrides.preset)
       : normalizeDeployTarget(deploy.target);
 
+  // `FARM_DEPLOY_TARGET=vercel farm build` names the target for a config that names none.
+  if (!target && !overrides.preset && !deploy.preset && !config.preset) {
+    const named = (overrides.env ?? process.env).FARM_DEPLOY_TARGET?.trim();
+    assertFarmDeployTargetSupported(named);
+    target = normalizeDeployTarget(named);
+  }
+
   // A platform build environment (Vercel, Netlify, Cloudflare Pages) can only
   // deploy its own output shape. When nothing selects a preset, the
   // node-server fallback would build an artifact the platform cannot serve,
@@ -808,7 +837,7 @@ export function resolveDeployConfig(
     getPresetForDeployTarget(target) ||
     "node-server";
   const resolvedTarget = target || getDeployTargetForPreset(preset);
-  assertFarmDeployNameSupported("preset", preset);
+  assertFarmDeployPresetSupported(preset);
   if (detectedTarget && resolvedTarget !== detectedTarget) {
     const mismatchKey = `mismatch:${resolvedTarget}:${detectedTarget}`;
     if (!warnedPlatformMismatches.has(mismatchKey)) {

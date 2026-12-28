@@ -1878,13 +1878,10 @@ function createRenderer(
           }
         : null;
     },
-    getMatchingError() {
+    getMatchingErrors() {
       return modules[errorModulePath]
-        ? {
-            pattern: "/dashboard",
-            modulePath: errorModulePath,
-          }
-        : null;
+        ? [{ pattern: "/dashboard", modulePath: errorModulePath }]
+        : [];
     },
     getMatchingMetadataImage(_pathname: string, kind: string) {
       if (!options.opengraphImage || kind !== "opengraph") {

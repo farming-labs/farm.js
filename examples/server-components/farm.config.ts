@@ -54,6 +54,9 @@ const clientLifecycle = definePlugin({
         state.record(`navigation:error:${to.pathname}`);
       },
     },
+    error({ state, error, navigation }) {
+      if (!navigation) state.record(`error:${(error as Error).message}`);
+    },
   },
 });
 

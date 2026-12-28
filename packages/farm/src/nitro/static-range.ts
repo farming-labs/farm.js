@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { Rollup } from "vite";
 import { ENCODING_SUFFIXES, selectEncoding } from "../accept-encoding";
+import { FARM_NATIVE_TREE_CONTENT_TYPE } from "../mobile/native-tree-type";
 
 /**
  * Nitro's public file handler (`nitro/dist/runtime/internal/static.mjs` in the pinned release)
@@ -169,11 +170,13 @@ function parseRange(header, size) {
  * pathname, so the canonical URL itself is always served. A request at a page's URL that asks for
  * Markdown (`Accept` names `text/markdown` or `text/plain`, as on Vercel) skips the file, so the
  * server negotiates it as it would for a page that renders on request. The file's HTML is sent
- * with `Vary: Accept`, since that URL now answers either.
+ * with `Vary: Accept`, since that URL now answers either. With `nativeScreens`, a mobile app that
+ * asks for the page's native views skips the file too.
  */
 export function createNitroStaticRangePlugin(
   nitroPackageEntry: string,
   canonicalPages: readonly string[] = [],
+  { nativeScreens = false }: { nativeScreens?: boolean } = {},
 ): Rollup.Plugin {
   const pages = [...new Set(canonicalPages.filter((url) => !url.startsWith("//")))];
   const redirects = pages
@@ -204,13 +207,19 @@ export function createNitroStaticRangePlugin(
           return `import serve from ${JSON.stringify(toPosix(file) + original)};
 const redirects = new Map(${JSON.stringify(redirects)});
 const pages = new Set(${JSON.stringify(pages)});
-const MARKDOWN_ACCEPT = /text\\/(?:markdown|plain)/i;
+const MARKDOWN_ACCEPT = /text\\/(?:markdown|plain)/i;${
+            nativeScreens
+              ? `
+const NATIVE_ACCEPT = ${JSON.stringify(FARM_NATIVE_TREE_CONTENT_TYPE)};`
+              : ""
+          }
 export default function(event) {
   const url = new URL(event.req.url);
   const target = redirects.get(url.pathname);
   if (target !== undefined) return new Response(null, { status: 308, headers: { Location: target + url.search } });
   if (pages.has(url.pathname)) {
-    if (MARKDOWN_ACCEPT.test(event.req.headers.get("accept") || "")) return;
+    const accept = event.req.headers.get("accept") || "";
+    if (MARKDOWN_ACCEPT.test(accept)${nativeScreens ? " || accept.includes(NATIVE_ACCEPT)" : ""}) return;
     event.res.headers.append("Vary", "Accept");
   }
   return serve(event);

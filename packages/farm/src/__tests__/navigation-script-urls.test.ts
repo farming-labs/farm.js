@@ -162,6 +162,8 @@ describe("generated production routers", () => {
         "isFarmExternalNavigationURL",
         `
           const isFarmDocsPath = () => false;
+          const isFarmLocaleChange = () => false;
+          const toFarmPageNavigationURL = (url) => url;
           return ({
             cancelActiveNavigation() {},
             ${productionNavigations[index]}

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  generateFarmLayoutScopeSource,
+  getFarmClientLayoutScope,
+  getRouteFolderScope,
   getRouteGroupScope,
+  isInRouteFolderScope,
   routeBoundaryCoversDirectory,
   stripRouteGroups,
 } from "../routing/route-groups";
@@ -49,5 +53,41 @@ describe("grouped directory coverage", () => {
     ["/shop/", "/shop", false],
   ] as const)("checks %s against %s", (boundary, directory, expected) => {
     expect(routeBoundaryCoversDirectory(boundary, directory)).toBe(expected);
+  });
+});
+
+describe("dynamic folder coverage", () => {
+  const isInClientScope = new Function(
+    `${generateFarmLayoutScopeSource({ dynamic: true })}\nreturn isInFarmLayoutScope;`,
+  )() as (layout: object, directory: string | null) => boolean;
+
+  // The page's URL matches the boundary's in every case.
+  it.each([
+    ["/teams/[id]/[tab]", "/teams/[id]/[tab]", true],
+    ["/teams/[id]/[tab]", "/teams/[id]/[tab]/edit", true],
+    ["/teams/[id]/[tab]", "/teams/[id]/members", false],
+    ["/teams/[id]", "/teams/[id]/members", true],
+    ["/teams/[id]", "/teams/new", false],
+    ["/[slug]", "/pricing", false],
+    ["/files/[...path]", "/files/latest/info", false],
+    ["/files/[...path]", "/files/[...path]", true],
+    ["/files/[[...path]]", "/files/[...path]", false],
+    // The static folders below the last dynamic one stay a matter of the URL.
+    ["/teams/[id]/settings", "/teams/[id]/[tab]", true],
+    ["/docs", "/[...slug]", true],
+    // A page defined in code can name its parameters differently.
+    ["/teams/[id]", "/teams/[teamId]/members", true],
+    // Groups add no URL segment, and a layout outside a group covers the pages in it.
+    ["/teams/[id]", "/(app)/teams/[id]/(tabs)/members", true],
+    ["/(shop)/item/[id]", "/(shop)/item/(new)/new", false],
+    ["/(shop)/item/[id]", "/(shop)/item/[id]/(tabs)/reviews", true],
+    ["/(shop)/item/[id]", "/(blog)/item/[id]", false],
+    // No page matched: the URL decides, but it is in no group.
+    ["/teams/[id]", null, true],
+    ["/(shop)/item/[id]", null, false],
+  ] as const)("checks %s against the page %s", (boundary, directory, expected) => {
+    const scope = getRouteFolderScope(boundary);
+    expect(scope === null || isInRouteFolderScope(directory, scope)).toBe(expected);
+    expect(isInClientScope(getFarmClientLayoutScope(boundary), directory)).toBe(expected);
   });
 });

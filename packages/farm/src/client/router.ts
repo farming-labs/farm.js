@@ -3,6 +3,7 @@ import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "..
 import {
   addFarmNavigationBlocker,
   getActiveFarmSPARouter,
+  getInstalledFarmRscRouter,
   getInstalledFarmSPARouter,
   IDLE_NAVIGATION_STATE,
   readPageState,
@@ -93,7 +94,7 @@ export function navigateViaRouter(
   if (typeof window === "undefined") return;
 
   const url = applyFarmBasePath(href, basePath);
-  const spaRouter = getInstalledFarmSPARouter();
+  const spaRouter = getInstalledFarmSPARouter() ?? getInstalledFarmRscRouter();
   if (spaRouter) {
     void spaRouter.navigate(url, {
       replace,
@@ -106,31 +107,26 @@ export function navigateViaRouter(
     return;
   }
 
-  // No Farm SPA router: the RSC router (or none) renders on the history change below. A host's
+  // No Farm router: whatever renders the page listens to the history change below. A host's
   // navigation delegate gets the move first, as Farm's routers offer it, and taking it leaves the
   // URL as it is. Without a delegate the history write stays synchronous.
-  const scroll = options.scroll !== false;
   if (hasFarmNavigationDelegates()) {
-    void writeHistoryUnlessDelegated(url, replace, scroll);
+    void writeHistoryUnlessDelegated(url, replace);
     return;
   }
-  writeHistory(url, replace, scroll);
+  writeHistory(url, replace);
 }
 
-function writeHistory(url: string, replace: boolean, scroll: boolean): void {
+function writeHistory(url: string, replace: boolean): void {
   if (replace) {
     window.history.replaceState(null, "", url);
   } else {
     window.history.pushState(null, "", url);
   }
-  notifyHistoryChange("url-search", { scroll });
+  notifyHistoryChange("url-search");
 }
 
-async function writeHistoryUnlessDelegated(
-  url: string,
-  replace: boolean,
-  scroll: boolean,
-): Promise<void> {
+async function writeHistoryUnlessDelegated(url: string, replace: boolean): Promise<void> {
   const target = new URL(url, window.location.href);
   const from = window.location.pathname + window.location.search;
   const to = target.pathname + target.search;
@@ -147,7 +143,7 @@ async function writeHistoryUnlessDelegated(
   ) {
     return;
   }
-  writeHistory(url, replace, scroll);
+  writeHistory(url, replace);
 }
 
 export function useRouter(options: UseRouterOptions = {}) {

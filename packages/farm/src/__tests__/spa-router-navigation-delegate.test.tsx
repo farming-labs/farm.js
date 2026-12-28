@@ -175,8 +175,8 @@ describe("navigation delegates", () => {
     delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
   });
 
-  it("take router push and replace without Farm's SPA router, as in a server components app", async () => {
-    // The RSC router renders on the history change useRouter announces; nothing is installed here.
+  it("take router push and replace on a page without a Farm.js router", async () => {
+    // Whatever renders the page listens to the history change useRouter announces.
     let router: ReturnType<typeof useRouter> | undefined;
     function Probe() {
       router = useRouter();

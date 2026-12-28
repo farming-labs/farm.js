@@ -45,7 +45,10 @@ const FARM_RSC_IGNORED_KEYS = [
   "cron",
   "workflows",
   "docs",
+  "openapi",
   "observability",
+  // The page of an `app/not-found` file is served.
+  "notFound",
 ] as const;
 
 export interface FarmServerComponentsStatus {
@@ -89,6 +92,8 @@ function isSet(value: unknown, key?: string): boolean {
     const csp = (value as { csp?: unknown } | null | undefined)?.csp;
     return csp !== undefined && csp !== false && csp !== null;
   }
+  if (key === "openapi") return (value as { enabled?: unknown } | undefined)?.enabled === true;
+  if (key === "notFound") return Boolean((value as { component?: unknown } | undefined)?.component);
   if (value === undefined || value === false || value === null) return false;
   if (Array.isArray(value)) return value.length > 0;
   return typeof value !== "object" || Object.keys(value).length > 0;
@@ -117,7 +122,11 @@ export function inspectFarmServerComponents(
           key === "security" ? "security.csp" : key,
         )
       : [],
-    ignoredKeys: enabled ? FARM_RSC_IGNORED_KEYS.filter((key) => isSet(config?.[key])) : [],
+    ignoredKeys: enabled
+      ? FARM_RSC_IGNORED_KEYS.filter((key) => isSet(config?.[key], key)).map((key) =>
+          key === "notFound" ? "notFound.component" : key,
+        )
+      : [],
   };
 }
 

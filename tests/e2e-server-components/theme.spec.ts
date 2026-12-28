@@ -69,8 +69,7 @@ test("a changed theme stays across navigations and on prerendered pages", async 
   // The same HTML goes to every visitor, so the script applies this one's theme.
   await page.goto("/static/a");
   expect(await readFirstTheme(page)).toBe("dark");
-  // An island that hydrates after a navigation starts from the theme of the first document.
-  if (process.env.FARM_SERVER_COMPONENTS_MODE !== "islands") expect(errors).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 test("a missing page has the theme too", async ({ request }) => {

@@ -56,6 +56,10 @@ Consumers should accept additional fields in version 1. Project-specific command
 
 Run `farm agent commands` for a plain-text list.
 
+With `--json`, stdout carries only the result, so it can be piped into a parser. Anything your
+`farm.config` file, a plugin, or Farm.js logs while the app loads goes to stderr. The same holds for
+the JSON that `farm config inspect` prints and the SQL that `farm auth migrate --dry-run` prints.
+
 ## Common commands
 
 | Command                               | Purpose                                                               |
@@ -238,16 +242,31 @@ default, and only write when `--write` is passed. Existing target files are skip
 `--force` is passed.
 
 Both migrators, Next.js and TanStack, leave source files in place and print manual review notes for
-framework-specific APIs.
+framework-specific APIs. A file that moves to another folder keeps its relative imports working:
+their paths are rewritten to reach the same files.
+
+The `farm.config.ts` they create also resolves the import paths in `tsconfig.json` or
+`jsconfig.json` that Farm.js does not know, such as `"@/*": ["./*"]`. When the project already has a
+config, a review note shows the lines to add.
 
 ### Next.js App Router
 
 The Next.js migrator:
 
-- copies `app` or `src/app` into Farm.js's `src/app`
+- copies `app` or `src/app` into Farm.js's `src/app`, with the images and fonts in it
+- copies the favicon, icons, `manifest.json`, `robots.txt`, and `sitemap.xml` at the top of the app
+  folder to `public/`, and notes the metadata that links the icons and manifest
 - creates `farm.config.ts`, and a minimal root layout when needed
-- rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`
+- sets `serverComponents: true` in that config when the app has a `"use server"` function, so its
+  server actions keep working in [islands mode](/docs/server-rendering/islands)
+- rewrites supported imports from `next`, `next/link`, `next/navigation`, `next/headers`,
+  `next/cache`, `next/image`, and `next/font/local`, whose fonts get the `family` that `localFont`
+  needs
+- names the copies of `.js` files that contain JSX `.jsx`, which Farm.js needs to compile them, and
+  lists the files outside `app` to rename
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
+- adds `@tailwindcss/vite` when the project uses Tailwind CSS 4 without the PostCSS plugin
+- points the `components.json` of shadcn/ui at the stylesheet in `src/app`
 
 **Middleware.** It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app
 directory (project root or `src/`) to `src/app/middleware.*`. It exposes a `proxy` or default
@@ -259,9 +278,14 @@ regular-expression syntax that needs a `RegExp`.
 The TanStack migrator:
 
 - converts file routes from `src/routes` or `routes` into `src/app/**/page.tsx`
-- maps `$id` to `[id]` and `$` to `[...splat]`
+- maps `$id` to `[id]` and `$` to `[...splat]`, and follows TanStack's other file names, such as
+  `posts/route.tsx`, `posts.lazy.tsx`, `posts_.$id.tsx`, and `-components/`
 - adds a default export for simple `component: ComponentName` route files
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
+
+**Layouts and server routes.** A layout route such as `posts.tsx` with an `<Outlet />`, and a server
+route such as `api/users.ts`, are not copied. The migrator names the `layout.tsx` or `route.ts` file
+each one belongs in.
 
 **Route guards.** A pathless `_layout` (or `__root`) route whose `beforeLoad` guards child routes
 is flattened away, so the migrator warns that the check is not active until it moves into
@@ -442,6 +466,7 @@ farm explain /products/42 --json
 - the matching page file, route pattern, parameters, and source layer;
 - inherited layouts and file- or config-based middleware;
 - route-rule and module runtime controls, rendering mode, PPR, and cache settings;
+- for a docs page, whether [`docs.prerender`](/docs/docs-engine) makes it static;
 - static or generated metadata and the nearest Open Graph and Twitter images;
 - the deployment target, preset, runtime compatibility, and actionable warnings.
 

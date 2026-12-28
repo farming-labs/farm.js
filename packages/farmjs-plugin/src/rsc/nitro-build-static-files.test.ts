@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { farmRscMobileClientManifestPath } from "./mobile-client";
 import { buildRscNitro } from "./nitro-build";
 
 // A self-hosted RSC app served its static files with Nitro's own handler: a video could not be
@@ -12,15 +13,22 @@ import { buildRscNitro } from "./nitro-build";
 // it over a deployment.
 
 // Lists three static pages and a payload to the prerender pass, with the Markdown URLs of the pages,
-// and otherwise says what the server was asked.
+// answers a Markdown URL with the page it reads for it, and otherwise says what the server was asked.
 const RENDERER = `
 export default {
-  async fetch(request) {
+  async fetch(request, context) {
     const url = new URL(request.url);
     if (process.env.FARM_RSC_PRERENDER === "1") {
       if (url.pathname === "/__farm/rsc-prerender-routes") {
-        const alternates = { "/about": "/about.md", "/caf%C3%A9": "/caf%C3%A9.md" };
-        return new Response("<!doctype html><!--" + JSON.stringify(alternates) + "-->", {
+        const headers = [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Cache-Control", value: "public, max-age=60" },
+        ];
+        const listed = {
+          "/about": { markdown: "/about.md", headers: [] },
+          "/caf%C3%A9": { markdown: "/caf%C3%A9.md", headers },
+        };
+        return new Response("<!doctype html><!--" + JSON.stringify(listed) + "-->", {
           headers: {
             "content-type": "text/html",
             "x-nitro-prerender": "%2F,%2Fabout,%2Fabout.rsc,%2Fcaf%C3%A9",
@@ -29,6 +37,9 @@ export default {
       }
       const type = url.pathname.endsWith(".rsc") ? "text/x-component" : "text/html";
       return new Response("static " + url.pathname, { headers: { "content-type": type } });
+    }
+    if (url.pathname.endsWith(".md")) {
+      return new Response("read " + (await context.readPrerenderedPage(url.pathname.slice(0, -3))));
     }
     return new Response("server " + url.pathname + " for " + request.headers.get("accept"));
   },
@@ -52,6 +63,10 @@ describe("static files of a self-hosted RSC build", () => {
       writeFileSync(path.join(vite, file), source);
     }
     writeFileSync(path.join(root, "package.json"), '{"type":"module","private":true}');
+    // What the client build of an app with a `mobile` block leaves.
+    const mobileClient = farmRscMobileClientManifestPath(root);
+    mkdirSync(path.dirname(mobileClient), { recursive: true });
+    writeFileSync(mobileClient, "null");
     const outputDir = path.join(root, ".farm", ".output");
     await buildRscNitro({
       root,
@@ -106,7 +121,7 @@ describe("static files of a self-hosted RSC build", () => {
   });
 
   it("has browsers revalidate a prerendered page and its payload", async () => {
-    for (const pathname of ["/", "/about", "/about.rsc", "/caf%C3%A9"]) {
+    for (const pathname of ["/", "/about", "/about.rsc"]) {
       const response = await get(pathname);
       expect(await response.text()).toBe(`static ${pathname}`);
       expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
@@ -115,6 +130,14 @@ describe("static files of a self-hosted RSC build", () => {
     const script = await get("/assets/app.js");
     expect(script.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect((await get("/clip.mp4")).headers.has("cache-control")).toBe(false);
+  });
+
+  it("sends a prerendered page with the headers() that apply to it", async () => {
+    const page = await get("/caf%C3%A9");
+    expect(await page.text()).toBe("static /caf%C3%A9");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    expect(page.headers.get("cache-control")).toBe("public, max-age=60");
+    expect((await get("/about")).headers.has("x-frame-options")).toBe(false);
   });
 
   it("links a prerendered page to its Markdown", async () => {
@@ -126,6 +149,13 @@ describe("static files of a self-hosted RSC build", () => {
     expect(await link("/about.rsc")).toBeNull();
   });
 
+  it("lets the server read a prerendered page for its Markdown", async () => {
+    const read = async (pathname: string) => (await get(pathname)).text();
+    expect(await read("/about.md")).toBe("read static /about");
+    expect(await read("/caf%C3%A9.md")).toBe("read static /caf%C3%A9");
+    expect(await read("/other.md")).toBe("read null");
+  });
+
   it("leaves a request for a prerendered page's Markdown to the server", async () => {
     for (const pathname of ["/", "/about", "/caf%C3%A9"]) {
       const html = await get(pathname, { accept: "text/html" });
@@ -135,6 +165,12 @@ describe("static files of a self-hosted RSC build", () => {
       const markdown = await get(pathname, { accept: "text/markdown" });
       expect(await markdown.text()).toBe(`server ${pathname} for text/markdown`);
     }
+  });
+
+  it("leaves a mobile app's request for a prerendered page's native views to the server", async () => {
+    const accept = "application/vnd.farm.native+json";
+    const screen = await get("/about", { accept });
+    expect(await screen.text()).toBe(`server /about for ${accept}`);
   });
 });
 

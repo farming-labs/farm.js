@@ -67,6 +67,25 @@ When the config or a local module it imports throws during loading, `farm dev` a
 include the first source location they can map in the error message, such as `src/site.ts:3:11`.
 The same location appears when a config edit fails to load.
 
+### Paths next to the config
+
+`import.meta.dirname`, `import.meta.filename`, `import.meta.url`, `__dirname`, and `__filename` name
+the file they are written in, in the config and in a local module it imports:
+
+```ts title="farm.config.ts"
+import path from "node:path";
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  vite: { resolve: { alias: { "~": path.resolve(import.meta.dirname, "src") } } },
+});
+```
+
+The production server runs the config again when it needs its middleware, plugins, integrations, or
+storage. The build output holds the config's imports, but not a file the config reads, and there
+`import.meta` names the built server file. Import such a file instead, as in
+`import pkg from "./package.json"`.
+
 ### Programmatic development servers
 
 Without a config file, `createServer` and `startDevServer` from `@farm.js/core/server`
@@ -449,6 +468,11 @@ Farm.js keeps the options it needs to produce its production output:
 
 Use `basePath` and `publicDir` in Farm.js's config instead.
 
+Only the build reads `vite`. When the production server needs another part of the config, such as
+its middleware or plugins, `farm build` leaves `vite` out of the server's copy, with the imports and
+declarations that only `vite` uses, so a Vite plugin's packages are not needed there. This works for
+a `vite` key written in the exported config, or in a `const` that is only exported.
+
 ### Conditional Vite config
 
 `vite` can also be a function, as in Vite's own config. It may be async, and it receives Vite's
@@ -728,6 +752,10 @@ integration, image, and metadata routes keep their own URL contracts.
 A `<Link trailingSlash={false}>` or `<Link trailingSlash>` prop overrides the app default for that
 link.
 
+Client navigation goes straight to the canonical URL too. `router.push("/about")` and a plain
+`<a href="/about">` open `/about/` with `trailingSlash: true`, and `/about/` opens `/about` without
+it, in place and without the redirect.
+
 The generated [`sitemap.xml`](#sitemap) and `llms.txt` list each page at its canonical URL, so none
 of their links redirect: `/console/about/` under `basePath: "/console"` with `trailingSlash: true`,
 and the home page at `/console` without it. A [Markdown mirror](/docs/markdown) such as `/about.md`
@@ -1005,7 +1033,8 @@ properties the builder does not model, for example `{ ...jsonLd.product(input), 
 
 Left unset, `sitemap` serves `/sitemap.xml` listing every static page with a `<lastmod>`: the time
 the page's file last changed, read when the server builds. With the docs engine enabled it stays
-off, since the docs engine answers `/sitemap.xml` itself.
+off, since the docs engine answers `/sitemap.xml` itself with only the docs pages. Set
+`sitemap: true` to list the app's pages and the docs pages under `src/app` instead.
 
 These pages are left out:
 
@@ -1380,7 +1409,8 @@ circular objects, and routes that still require shared React context.
   rendering, Farm.js preserves the SSR output and leaves that boundary inert with a development
   diagnostic.
 - **Load and render failures.** Module-load and root-render failures likewise restore the original
-  server HTML and report the boundary reference plus the original error.
+  server HTML and report the boundary reference plus the original error in the console. The error
+  also reaches [`client.error` hooks](/docs/plugins/client#lifecycle-reference), such as Sentry's.
 - **Integration providers.** An integration provider is route-wide by default because an island's
   root cannot inherit its context. A provider that is safe to create again around every island can
   declare `islands: true`; otherwise Farm.js retains route-wide hydration for the app. The older
@@ -1838,6 +1868,9 @@ In a React app, server actions run with server components, which `serverComponen
 [React Server Components](/docs/server-rendering#react-server-components)). There,
 `experimental.serverActions` without `serverComponents` does not make server functions callable
 from the browser, and Farm.js keeps rejecting client imports of server-function modules.
+
+Without server actions, a form that uses a `"use server"` function renders and does nothing when
+submitted. `farm dev` and `farm build` warn once when an app has such a function.
 
 Apps on the Preact, Solid, Vue, Svelte, or a custom renderer need only
 `experimental.serverActions`; see

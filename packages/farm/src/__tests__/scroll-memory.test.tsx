@@ -1,11 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { notifyHistoryChange } from "../client/history-sync";
-import { useRouter } from "../client/router";
 import { createFarmScrollMemory, scrollToFarmPageStart } from "../client/scroll-memory";
 
 function scrollAt(y: number, x = 0) {
@@ -90,28 +86,41 @@ describe("the RSC router's scroll memory", () => {
   });
 });
 
-describe("useRouter without an SPA router", () => {
-  it("tells the RSC router whether to scroll, which a query write doesn't", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let router!: ReturnType<typeof useRouter>;
-    function Probe() {
-      router = useRouter();
-      return null;
-    }
-    const root = createRoot(document.createElement("div"));
-    act(() => root.render(createElement(Probe)));
-    const seen: unknown[] = [];
-    const listener = (event: Event) => seen.push((event as { farmScroll?: boolean }).farmScroll);
-    window.addEventListener("popstate", listener);
-    await act(async () => {
-      router.push("/second");
-      router.replace("/third", { scroll: false });
-      notifyHistoryChange("url-search");
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-    window.removeEventListener("popstate", listener);
-    act(() => root.unmount());
-    vi.unstubAllGlobals();
-    expect(seen).toEqual([true, false, undefined]);
+describe("the RSC router's scroll memory for elements", () => {
+  it("returns a registered element to where each entry left it", () => {
+    const memory = createFarmScrollMemory();
+    const first = history.state;
+    const panel = document.createElement("div");
+    const forget = memory.register("panel", panel);
+    panel.scrollTop = 700;
+    history.pushState(null, "", "/second");
+    memory.move();
+    // The panel's layout stays on the page: a link leaves it as it is.
+    expect(panel.scrollTop).toBe(700);
+    panel.scrollTop = 100;
+    history.replaceState(first, "", "/first");
+    memory.move();
+    memory.restoreElements();
+    expect(panel.scrollTop).toBe(700);
+
+    // One that comes with the page is put back as it mounts, and one that left is forgotten.
+    forget();
+    panel.scrollTop = 5;
+    memory.restoreElements();
+    expect(panel.scrollTop).toBe(5);
+    const mounted = document.createElement("div");
+    memory.register("panel", mounted);
+    expect(mounted.scrollTop).toBe(700);
+  });
+
+  it("keeps the position across a reload", () => {
+    const panel = document.createElement("div");
+    const forget = createFarmScrollMemory().register("panel", panel);
+    panel.scrollTop = 300;
+    window.dispatchEvent(new Event("pagehide"));
+    forget();
+    const reloaded = document.createElement("div");
+    createFarmScrollMemory().register("panel", reloaded);
+    expect(reloaded.scrollTop).toBe(300);
   });
 });

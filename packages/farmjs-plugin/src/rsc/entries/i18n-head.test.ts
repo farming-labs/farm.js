@@ -122,6 +122,9 @@ async function renderRootLayout(
     "pageContent",
     "pageProps",
     "h",
+    "pattern",
+    "keyFarmSegment",
+    "keyFarmLayout",
     `${source.slice(helpersStart, helpersEnd)}
 return (async () => {
 ${source.slice(start, end)}
@@ -135,6 +138,10 @@ return layoutContent;
     React.createElement("main", null, "page"),
     { params: {} },
     React.createElement,
+    "/page.tsx",
+    // Keys are layout-composition.test.ts's.
+    (_file: string, content: unknown) => content,
+    (_module: unknown, _index: number, content: unknown) => content,
   );
 }
 

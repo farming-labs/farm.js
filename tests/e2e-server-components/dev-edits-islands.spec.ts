@@ -21,10 +21,13 @@ for (const { when, crash } of [
     const throws = `  ${crash} throw new Error("browser only");\n${line}`;
     await withEdit("components/counter.tsx", line, throws, async () => {
       await page.goto("/");
+      const overlay = page.getByRole("alertdialog");
       await expect(async () => {
-        await counter.click();
+        if (!(await overlay.isVisible())) await counter.click({ timeout: 250 });
         expect(failed).not.toHaveLength(0);
       }).toPass();
+      await expect(overlay).toContainText("browser only");
+      await overlay.getByRole("button", { name: "Dismiss" }).click();
       // The crashed island keeps the server's HTML, which does nothing.
       await counter.click();
       await expect(counter).toHaveText("Count: 5");

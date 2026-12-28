@@ -444,8 +444,9 @@ Plain handlers always receive that `Request`; parameter names such as `request`,
 `HEAD` follows normal HTTP semantics. A route can export a dedicated `HEAD` handler, otherwise
 Farm.js uses its `GET` handler and returns the same status and headers without a response body.
 
-This also applies to production RSC builds. They support `QUERY` exports, prefer an explicit
-`HEAD` handler, and return `405` with an `Allow` header for unsupported methods.
+This also applies to RSC apps, in development and production. They support `QUERY` exports, prefer
+an explicit `HEAD` handler, and return `405` with an `Allow` header for unsupported methods,
+including `OPTIONS` on a route without an `OPTIONS` handler.
 
 ### Unicode and duplicate routes
 

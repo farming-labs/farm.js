@@ -1,5 +1,6 @@
 "use client";
 
+import { getFarmThemeServerSnapshot } from "./bridge";
 import type {
   FarmResolvedTheme,
   FarmThemePreference,
@@ -35,6 +36,14 @@ export function getTheme(): FarmThemeSnapshot {
   if (!next) return cachedClientSnapshot;
   if (!snapshotsMatch(cachedClientSnapshot, next)) cachedClientSnapshot = next;
   return cachedClientSnapshot;
+}
+
+/** The theme the server rendered: the request's own there, and in the browser what the page brought. */
+export function getThemeHydrationSnapshot(): FarmThemeSnapshot {
+  if (typeof window !== "undefined" && window.__FARM_THEME__?.serverSnapshot) {
+    return window.__FARM_THEME__.serverSnapshot;
+  }
+  return getFarmThemeServerSnapshot();
 }
 
 export function setTheme(theme: FarmThemePreference): void {

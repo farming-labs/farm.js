@@ -1,4 +1,6 @@
+import { FARM_ROOT_NEUTRAL_ENTRY } from "./client-root-exports";
 import { normalizeFarmServerComponentsConfig } from "./server-components-mode";
+import { findFarmAppPackageDir } from "./server-components-status";
 import { hasManagedMountSchema } from "./storage/mount-schema";
 import { logger } from "./utils";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -301,6 +303,13 @@ export function createFarmConfigResolutionPlugin(options: { transform: OxcTransf
             return { id: toExternalSpecifier(configEntry), external: true };
           }
         }
+        // The rest of the root, such as `definePlugin`, comes with React. An app that doesn't
+        // install React gets the same functions from the entry without it.
+        const rootEntry = await resolveRuntimePath(FARM_CORE_PACKAGE);
+        if (rootEntry && !findFarmAppPackageDir(path.dirname(rootEntry), "react")) {
+          const neutralEntry = await resolveRuntimePath(FARM_ROOT_NEUTRAL_ENTRY);
+          if (neutralEntry) return { id: toExternalSpecifier(neutralEntry), external: true };
+        }
       }
 
       const resolvedId = await resolveRuntimePath(source);
@@ -465,6 +474,16 @@ const farmConfigFileDependencies = new Map<string, readonly string[]>();
  */
 export function getFarmConfigFileDependencies(configFile: string): readonly string[] {
   return farmConfigFileDependencies.get(path.resolve(configFile)) ?? [];
+}
+
+/** The config files of an app and its layers, with the project files that loading each one read. */
+export function getFarmConfigSourceFiles(
+  root: string,
+  layers: readonly ResolvedFarmLayer[] = [],
+): string[] {
+  return [findFarmConfigFile(root), ...layers.map((layer) => layer.configFile)].flatMap((file) =>
+    file ? [file, ...getFarmConfigFileDependencies(file)] : [],
+  );
 }
 
 /** @internal Records the project files a load of another config file, such as the docs config, read. */

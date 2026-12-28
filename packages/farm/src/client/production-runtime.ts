@@ -6,10 +6,11 @@ export {
   scheduleFarmIslandHydration,
   watchFarmIslandTriggers,
 } from "./island-runtime";
+export { loadFarmTraversedPage } from "./early-traversal";
 export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
 export { createFarmSearchParams, searchParamsToObject } from "../search-params";
-export { setFarmTrailingSlashPreference } from "../trailing-slash";
+export { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
 export { getHashTargetElement } from "./hash-target";
 export { getFarmPrefetchHref } from "./link-prefetch-href";
@@ -19,7 +20,7 @@ export {
   readFarmLinkNavigateOptions,
   targetsCurrentContext,
 } from "./link-navigation";
-export { rememberFarmLinkLocale } from "../i18n/client-state";
+export { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
 export { _hydrateFarmTheme, readFarmDocumentTheme } from "../theme/navigation";
 export { createFarmMetadataHeadReconciler, reconcileFarmDocumentHead } from "./document-head";
 export {
@@ -30,7 +31,9 @@ export {
 export { getFarmIslandValueHeaders, keepFarmIslandValues } from "./island-value-protocol";
 export { createClientCancellation } from "../client-cancellation";
 export { applyFarmCacheInvalidations } from "../cache-invalidation";
-export { runFarmNavigationDelegates } from "./navigation-delegate";
+export { notifyRouterHistoryChange } from "./history-sync";
+export { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 export { createFarmRouteAnnouncer } from "./route-announcer";
+export { installFarmRscRouter } from "./rsc-router";
 export { createFarmScrollMemory, scrollToFarmPageStart } from "./scroll-memory";
 export { farmMobileShellClient } from "../mobile/client";

@@ -9,6 +9,7 @@ export {
 } from "../middleware/may-handle";
 export { farmSecretsMatch } from "../secret-compare";
 export { createFarmLayoutSelector } from "../routing/layout-selector";
+export { getFarmDynamicLayoutKey } from "../navigation/segment-navigation";
 export {
   createFarmDocsLayoutTree,
   createFarmLayoutBoundary,
@@ -16,7 +17,7 @@ export {
   placeFarmDocsLayoutRoot,
 } from "../server/docs-layout-tree";
 export {
-  isInRouteGroupScope as isInFarmRouteGroupScope,
+  isInRouteFolderScope as isInFarmRouteFolderScope,
   routeBoundaryCoversDirectory,
 } from "../routing/route-groups";
 export {
@@ -90,6 +91,7 @@ export {
 export {
   localizeFarmHref,
   localizeFarmPathname,
+  localizeFarmRedirectUrl,
   stripFarmLocaleFromPathname,
 } from "../i18n/routing";
 export { renderFarmLocaleAlternateLinks } from "../i18n/alternates";

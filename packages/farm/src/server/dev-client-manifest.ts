@@ -1,5 +1,5 @@
 import type { FarmClientRouteManifest } from "../routing/route-manager";
-import { getRouteGroupScope, stripRouteGroups } from "../routing/route-groups";
+import { getFarmClientLayoutScope } from "../routing/route-groups";
 
 /**
  * The development module that serves the whole client route manifest. A document inlines only
@@ -71,11 +71,10 @@ export function createFarmDevClientManifest(
 
   for (const layout of manifest.layouts) {
     if (layoutPatterns && !layoutPatterns.has(layout.pattern)) continue;
-    const groupScope = getRouteGroupScope(layout.pattern);
     clientManifest.layouts[layout.pattern] = {
       modulePath: layout.modulePath,
       pattern: layout.pattern,
-      ...(groupScope ? { urlPattern: stripRouteGroups(layout.pattern), groupScope } : {}),
+      ...getFarmClientLayoutScope(layout.pattern),
       shouldHydrate: layout.shouldHydrate,
       islandStrategy: layout.islandStrategy,
       // Islands mode: rebuilt from its server tree, so its module is never preloaded.

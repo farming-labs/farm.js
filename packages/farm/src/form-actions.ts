@@ -57,7 +57,10 @@ export async function handleFarmFormActionRequest(
   config: ResolvedFarmServerActionsConfig,
   /** The URL the browser posted to, when a rewrite replaced `request`'s. */
   requestedUrl: string = request.url,
-  options: ServerActionRequestOptions = {},
+  options: ServerActionRequestOptions & {
+    /** Puts an internal redirect() target in the request's locale, as a page's redirect() is. */
+    localizeRedirect?(url: string): string;
+  } = {},
 ): Promise<Response | null> {
   // A redirect() the action chose stays where it points.
   let actionRedirected = false;
@@ -79,7 +82,7 @@ export async function handleFarmFormActionRequest(
       const redirect = getFarmRedirectError(error);
       if (redirect) {
         actionRedirected = true;
-        return { redirect: redirect.url };
+        return { redirect: options.localizeRedirect?.(redirect.url) ?? redirect.url };
       }
       if (isFarmNotFoundError(error)) return { status: 404 };
       // A declared failure (`ServerFnFailure`, invalid input) answers with its own status, as the

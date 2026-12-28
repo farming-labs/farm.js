@@ -279,6 +279,7 @@ Farm.js's app directory is `src/app`, and the `@/` alias resolves to `src`.
 | `route.ts` outside `app/api`            | `defineRoutes` in `src/routes.ts`           |
 | `middleware.ts` or `proxy.ts` (Next 16) | `src/app/middleware.ts`                     |
 | `public/`                               | `public/`                                   |
+| `app/favicon.ico`, `app/icon.*`         | `public/`, and `icons` in the metadata      |
 | tsconfig `"@/*": ["./*"]`               | `"@/*": ["./src/*"]`                        |
 
 Farm.js writes `src/lib/api.generated.ts` once the app has API routes, so merge an existing `lib/`
@@ -410,6 +411,11 @@ RSC engine, then see
 
 Setting `experimental.serverActions` without `serverComponents` does not enable server
 functions in the browser.
+
+`farm migrate next` sets `serverComponents: true` when the app has a `"use server"` function. In that
+mode its actions keep their code: modules, inline and bound actions, `useActionState`, and forms that
+post before JavaScript loads. `cookies()` only reads, though. An action that sets a cookie needs an
+API route that returns `Set-Cookie` instead. The command lists the files that set or delete one.
 
 ## Route handlers and middleware
 

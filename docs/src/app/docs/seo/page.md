@@ -45,7 +45,9 @@ routes. [Metadata and OG images](/docs/routing#metadata-and-og-images) lists the
 | Robots rules  | `/robots.txt`                          | Off; set `agent.crawlers` or add `robots.ts` |
 
 With the [docs engine](/docs/docs-engine) enabled, it serves the sitemap, `llms.txt`, and `/mcp`
-itself. A typical public site sets:
+itself, and they list only the docs. Set `agent.sitemap: true`, as the starters do, for a
+`/sitemap.xml` with the app's pages and the docs pages under `src/app`; `agent.llmsTxt: true` does
+the same for `llms.txt`. A typical public site sets:
 
 ```ts title="farm.config.ts"
 import { defineConfig } from "@farm.js/core";

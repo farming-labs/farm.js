@@ -428,8 +428,10 @@ async function createCloudflareEnvFixture(
     // Packages import these without using them in a worker (Better Auth's telemetry does), and a
     // module the worker does not have stops it from starting.
     `import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
-export const nodeModules = [typeof fs.existsSync, typeof os.platform];
+import { Client } from "legacy-client";
+export const nodeModules = [typeof fs.existsSync, typeof http.request, typeof os.platform, new Client().name];
 export const moduleScopeSecret = process.env.FARM_RUNTIME_SECRET ?? null;\n`,
   );
   await fs.writeFile(
@@ -458,6 +460,26 @@ export async function GET(request: Request) {
   });
 }
 `.trim(),
+  );
+  // A client as ws writes its own: a class that extends the one `require("events")` returns.
+  const clientRoot = path.join(root, "node_modules", "legacy-client");
+  await fs.mkdir(clientRoot);
+  await fs.writeFile(
+    path.join(clientRoot, "package.json"),
+    `{"name":"legacy-client","version":"1.0.0"}`,
+  );
+  await fs.writeFile(
+    path.join(clientRoot, "index.js"),
+    `const EventEmitter = require("events");
+const tty = require("tty");
+exports.Client = class Client extends EventEmitter {
+  constructor() {
+    super();
+    this.on("name", (name) => (this.name = name));
+    this.emit("name", "client " + tty.isatty(1));
+  }
+};
+`,
   );
   // An installed plugin package imports the core, as @farm.js/devtools does.
   const pluginRoot = path.join(root, "node_modules", "@farm.js", "test-plugin");
@@ -1034,7 +1056,7 @@ describe("first-class provider runtime output", () => {
           getEnv: "runtime-value",
           processEnv: "runtime-value",
           moduleScope: "runtime-value",
-          nodeModules: ["function", "function"],
+          nodeModules: ["function", "function", "function", "client false"],
           cronAuthorized: true,
           storage: "stored",
         });

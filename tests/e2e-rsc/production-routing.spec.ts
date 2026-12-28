@@ -123,7 +123,7 @@ test("production output hydrates client components", async ({ page }) => {
   await expect(page).toHaveTitle("Counter | Farm.js RSC Demo");
 
   const stylesheet = page.locator('link[rel="stylesheet"]').first();
-  await expect(stylesheet).toHaveAttribute("href", /^\/assets\/.+\.css$/);
+  await expect(stylesheet).toHaveAttribute("href", /^\/_farm\/assets\/.+\.css$/);
   const stylesheetHref = await stylesheet.getAttribute("href");
   const stylesheetResponse = await page.request.get(stylesheetHref!);
   expect(stylesheetResponse.status()).toBe(200);

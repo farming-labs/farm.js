@@ -7,12 +7,14 @@ const viteMocks = vi.hoisted(() => ({
   build: vi.fn(),
   createServer: vi.fn(),
   loadEnv: vi.fn(),
+  esmExternalRequirePlugin: vi.fn(),
 }));
 
 vi.mock("vite", () => ({
   build: viteMocks.build,
   createServer: viteMocks.createServer,
   loadEnv: viteMocks.loadEnv,
+  esmExternalRequirePlugin: viteMocks.esmExternalRequirePlugin,
 }));
 
 const originalBuilder = process.env.FARM_VITE_BUILDER;
@@ -33,6 +35,7 @@ describe("production Vite selection", { concurrent: false }, () => {
     build: viteMocks.build,
     createServer: viteMocks.createServer,
     loadEnv: viteMocks.loadEnv,
+    esmExternalRequirePlugin: viteMocks.esmExternalRequirePlugin,
     builder: "rolldown",
   };
 

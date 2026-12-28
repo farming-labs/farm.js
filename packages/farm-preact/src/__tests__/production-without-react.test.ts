@@ -65,6 +65,12 @@ export default function Moved(): never {
   return <h1 id="not-found">not found page</h1>;
 }
 `,
+    // Core's Link imports islx, whose modules import react too.
+    "src/app/links/page.tsx": `import { Link } from "@farm.js/core/client";
+export default function Links() {
+  return <Link id="link" href="/router">router</Link>;
+}
+`,
     "src/app/router/page.tsx": `"use client";
 import { useRouter } from "@farm.js/preact/bindings";
 export default function RouterPage() {
@@ -94,7 +100,7 @@ async function readModules(directory: string): Promise<Array<[string, string]>> 
 const BARE_REACT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']react(?:-dom)?(?:\/[\w-]+)?["']/;
 
 describe("a Preact app in production", () => {
-  it("runs Farm's navigation helpers and hooks on preact/compat", async () => {
+  it("runs Farm's navigation helpers, hooks and Link on preact/compat", async () => {
     const root = await createApp();
     const config = await resolveConfig(
       { ...(await loadConfig(root, undefined, "production")), root, srcDir: "src" },
@@ -122,5 +128,8 @@ describe("a Preact app in production", () => {
     const router = await fetch(`${server.origin}/router`);
     expect(router.status).toBe(200);
     expect(await router.text()).toContain('<p id="router">function</p>');
+    const links = await fetch(`${server.origin}/links`);
+    expect(links.status).toBe(200);
+    expect(await links.text()).toMatch(/<a id="link" href="\/router"[^>]*>router<\/a>/);
   }, 240_000);
 });

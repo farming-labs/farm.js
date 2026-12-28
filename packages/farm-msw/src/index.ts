@@ -52,6 +52,7 @@ interface FarmViteDevServer extends FarmDevModuleServer {
 interface FarmVitePlugin {
   name: string;
   enforce: "pre";
+  config(): { optimizeDeps: { entries: string[] } };
   resolveId(id: string): string | undefined;
   load(id: string): string | undefined;
   configureServer(server: {
@@ -145,6 +146,7 @@ export function msw(options: MswPluginOptions) {
           ...vite,
           plugins: [
             createMswVitePlugin({
+              root,
               handlersFile,
               workerUrl: publicConfig.workerUrl,
               scope: publicConfig.scope,
@@ -227,6 +229,7 @@ function withoutPlugin(config: any, plugin: FarmPlugin<any, any, any, any>): any
 }
 
 function createMswVitePlugin(input: {
+  root: string;
   handlersFile: string;
   workerUrl: string;
   scope: string;
@@ -238,6 +241,11 @@ function createMswVitePlugin(input: {
   return {
     name: "farm:msw-vite",
     enforce: "pre",
+    // Only the virtual module imports the handlers, so Vite's dependency scan cannot see them. It
+    // found their packages on the first page request, bundled again, and reloaded the page.
+    config: () => ({
+      optimizeDeps: { entries: [toModuleId(path.relative(input.root, input.handlersFile))] },
+    }),
     resolveId(id) {
       return id === VIRTUAL_HANDLERS_ID ? RESOLVED_VIRTUAL_HANDLERS_ID : undefined;
     },

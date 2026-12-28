@@ -10,7 +10,7 @@ import {
   farmClientRootPlugin,
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
-  farmNavigationPlugin,
+  farmRendererNeutralEntriesPlugin,
   farmPlugin,
   farmServerOnlyEntriesPlugin,
 } from "../vite";
@@ -28,10 +28,12 @@ import { setEnv, type EnvParser } from "../env";
 import { DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT } from "../server-http";
 import { PluginManager } from "../plugin";
 import { createFarmDevLifecyclePlugin, createViteDevServer } from "./dev-lifecycle";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
 import { farmDevServerStylesheetsPlugin, getFarmAppGlobalStylesheetFile } from "./dev-styles";
+import { getFarmClientEntryDependencies } from "./client-entry-dependencies";
 import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
@@ -526,6 +528,7 @@ export async function createServer(
 
     const programmaticRoutes: ProgrammaticRouteCache = new Map();
     const sourceDir = path.resolve(projectRoot, finalConfig.srcDir || "src") + path.sep;
+    const clientEntryDependencies = await getFarmClientEntryDependencies(finalConfig, projectRoot);
     server = await createViteDevServer(
       mergeFarmViteConfig(
         {
@@ -564,7 +567,7 @@ export async function createServer(
                   ? readForProgrammaticRouteCache(programmaticRoutes, file, read)
                   : read(file),
             }),
-            farmNavigationPlugin(finalConfig.renderer),
+            farmRendererNeutralEntriesPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,
@@ -574,6 +577,7 @@ export async function createServer(
               },
             }),
             farmEnvironmentFunctionsPlugin(finalConfig),
+            farmCloudflareModulesPlugin("node", { devRoot: root }),
             createBrandingPlugin(),
             createFarmDevLoopbackPlugin(),
             createFarmDevLifecyclePlugin(pluginManager, instrumentation),
@@ -592,9 +596,17 @@ export async function createServer(
           },
           optimizeDeps: {
             ...createFarmClientOptimizeDepsConfig(
-              createFarmClientOptimizeDepsEntries(projectRoot, getFarmAppDirectories(finalConfig)),
+              [
+                ...createFarmClientOptimizeDepsEntries(
+                  projectRoot,
+                  getFarmAppDirectories(finalConfig),
+                  finalConfig.renderer.componentExtensions,
+                ),
+                ...clientEntryDependencies.entries,
+              ],
               finalConfig.renderer,
               projectRoot,
+              clientEntryDependencies.include,
             ),
             exclude: [
               "@farm.js/core/server",

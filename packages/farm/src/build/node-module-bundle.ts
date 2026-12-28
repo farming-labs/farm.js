@@ -3,6 +3,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { ExternalOption, OutputOptions, Plugin } from "rolldown";
 import { farmBuildRecordPlugin } from "./build-record";
+import { farmSourceLocationPlugin } from "./source-location";
 
 export interface BundleNodeModuleOptions {
   /** Working directory for resolution and diagnostics. */
@@ -83,7 +84,7 @@ export async function resolvePackageWithoutTsconfig(
 export async function bundleNodeModule(options: BundleNodeModuleOptions): Promise<string[]> {
   const { rolldown } = await import("rolldown");
   const plugins = options.externalPackages ? [externalizePackagesPlugin()] : [];
-  plugins.push(...(options.plugins ?? []), farmBuildRecordPlugin());
+  plugins.push(...(options.plugins ?? []), farmSourceLocationPlugin(), farmBuildRecordPlugin());
   // Every module the build read, a module that inlining or tree shaking left out of the output
   // included: the output chunk's `moduleIds` lists only the modules it renders. Externals are
   // package specifiers or file URLs, not paths.

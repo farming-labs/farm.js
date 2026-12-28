@@ -63,3 +63,31 @@ test("back and forward restore each visit when the same URL is in history twice"
   await expect(page).toHaveTitle("Home | Farm.js");
   await expect.poll(() => scrollY(page)).toBe(300);
 });
+
+test("back before the client has loaded shows the previous page, where it was", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect.poll(() => page.evaluate(() => !!(window as any).__FARM_SPA_ROUTER__)).toBe(true);
+  await page.evaluate(() => {
+    document.documentElement.style.minHeight = "6000px";
+    window.scrollTo(0, 200);
+  });
+  await clickNav(page, "/about", "About | Farm.js");
+  await expect.poll(() => scrollY(page)).toBe(0);
+
+  // Load the page again on a slow connection: it is there before its scripts are.
+  let release = () => {};
+  const scripts = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "script") await scripts;
+    await route.continue();
+  });
+  await page.reload({ waitUntil: "commit" });
+  await expect(page).toHaveTitle("About | Farm.js");
+  await page.evaluate(() => history.back());
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/");
+  release();
+  await expect(page).toHaveTitle("Home | Farm.js");
+  await expect.poll(() => scrollY(page)).toBe(200);
+});
