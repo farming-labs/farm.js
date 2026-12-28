@@ -58,6 +58,65 @@ describe("the islands-mode client entry", () => {
   });
 });
 
+describe("what a visitor clicks while the islands-mode entry starts", () => {
+  const generateWithIsland = (slots: Parameters<typeof generateClientHydrationEntry>[2]) =>
+    generateClientHydrationEntry(
+      [
+        {
+          pattern: "/",
+          modulePath: "/app/src/app/page.tsx",
+          relativePath: "page.tsx",
+          pageShouldHydrate: false,
+          islandStrategy: "interaction",
+          hasIsolatedClientBoundaries: true,
+          isolatedBoundaries: [
+            { modulePath: "/app/src/counter.tsx", islandStrategy: "interaction" },
+          ],
+        },
+      ],
+      [],
+      slots,
+      "/app",
+      "src",
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      false,
+      [],
+      "/",
+      undefined,
+      undefined,
+      true,
+    );
+  const slot = {
+    name: "modal",
+    ownerPattern: "/",
+    pattern: "/",
+    modulePath: "/app/src/app/@modal/page.tsx",
+    containerId: "__farm_slot_modal__",
+  } as Parameters<typeof generateClientHydrationEntry>[2][number];
+
+  // The boot script stops holding interactions once the entry runs, before any island listens.
+  it.each([
+    ["while React loads on demand", [], 'holdFarmIslandInteractions("f-island", loadFarmRenderer)'],
+    [
+      "until its islands are scheduled, for an app with client route slots",
+      [slot],
+      'hydrate().finally(holdFarmIslandInteractions("f-island"))',
+    ],
+  ] as const)("is held %s", (_when, slots, hold) => {
+    const entry = generateWithIsland([...slots]);
+    expect(entry).toContain(hold);
+    expect(entry.match(/holdFarmIslandInteractions\(/g)).toHaveLength(1);
+    expect(entry).toMatch(/import \{ holdFarmIslandInteractions[ ,]/);
+  });
+});
+
 describe("client plugin hydration hooks", () => {
   it("run around a page whose only client code is its islands", () => {
     const boundary = { modulePath: "/app/src/counter.tsx", islandStrategy: "load" as const };

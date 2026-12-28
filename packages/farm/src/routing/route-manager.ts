@@ -142,9 +142,10 @@ import {
   createRouteDirectoryPattern,
   formatRouteSegment,
   getRouteDirectoryDepth,
-  getRouteGroupScope,
-  isInRouteGroupScope,
+  getRouteFolderScope,
+  isInRouteFolderScope,
   routeBoundaryCoversDirectory,
+  type RouteFolderScope,
 } from "./route-groups";
 import {
   getFarmRendererComponentExtensions,
@@ -207,10 +208,10 @@ interface RouteEntry {
   sourceRoot: string;
 }
 
-/** A layout in nesting order, with the group directory that confines it, if any. */
+/** A layout in nesting order, with the folders that confine it, if any. */
 interface OrderedLayoutEntry {
   entry: RouteEntry;
-  groupScope: string | null;
+  scope: RouteFolderScope | null;
 }
 
 function getRouteEntryDirectory(entry: RouteEntry): string {
@@ -609,7 +610,7 @@ export class RouteManager {
         (left, right) =>
           getRouteDirectoryDepth(left.pattern) - getRouteDirectoryDepth(right.pattern),
       )
-      .map((entry) => ({ entry, groupScope: getRouteGroupScope(entry.pattern) }));
+      .map((entry) => ({ entry, scope: getRouteFolderScope(entry.pattern) }));
     for (const slot of this.routeSlots.values()) {
       if (!this.routeSlotOwnerSegments.has(slot.ownerPattern)) {
         this.routeSlotOwnerSegments.set(
@@ -965,7 +966,7 @@ export class RouteManager {
    * matched only if a boundary inside a route group needs it.
    */
   getMatchingLoading(pathname: string, route?: RouteEntry | null): RouteEntry | null {
-    return this.findNearestBoundary(this.toRoutePathname(pathname), this.loadings, route);
+    return this.findBoundaries(this.toRoutePathname(pathname), this.loadings, route)[0] ?? null;
   }
 
   /**
@@ -973,7 +974,12 @@ export class RouteManager {
    * does for `getMatchingLoading`.
    */
   getMatchingError(pathname: string, route?: RouteEntry | null): RouteEntry | null {
-    return this.findNearestBoundary(this.toRoutePathname(pathname), this.errors, route);
+    return this.getMatchingErrors(pathname, route)[0] ?? null;
+  }
+
+  /** Every matching error boundary, nearest first: one above renders when a nearer one fails. */
+  getMatchingErrors(pathname: string, route?: RouteEntry | null): RouteEntry[] {
+    return this.findBoundaries(this.toRoutePathname(pathname), this.errors, route);
   }
 
   matchMetadataImage(pathname: string): {
@@ -2307,8 +2313,8 @@ export class RouteManager {
   }
 
   /**
-   * Find all layouts that should wrap a given path. A layout inside a route group
-   * wraps only the pages in that group, so it needs the selected page.
+   * Find all layouts that should wrap a given path. A layout inside a route group or a
+   * dynamic folder wraps only the pages in it, so it needs the selected page.
    */
   private findMatchingLayouts(
     pathnameParts: readonly string[],
@@ -2316,12 +2322,9 @@ export class RouteManager {
   ): RouteEntry[] {
     const matchingLayouts: RouteEntry[] = [];
 
-    for (const { entry, groupScope } of this.orderedLayouts) {
+    for (const { entry, scope } of this.orderedLayouts) {
       if (!matchRoutePrefixParts(pathnameParts, entry.route.segments)) continue;
-      if (
-        groupScope !== null &&
-        !isInRouteGroupScope(route && getRouteEntryDirectory(route), groupScope)
-      ) {
+      if (scope !== null && !isInRouteFolderScope(route && getRouteEntryDirectory(route), scope)) {
         continue;
       }
       matchingLayouts.push(entry);
@@ -2459,37 +2462,31 @@ export class RouteManager {
     return matchRoutePrefixParts(pathnameParts, patternSegments);
   }
 
-  private findNearestBoundary(
+  private findBoundaries(
     pathname: string,
     boundaries: Map<string, RouteEntry>,
     route?: RouteEntry | null,
-  ): RouteEntry | null {
+  ): RouteEntry[] {
     const normalizedPath = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
-    let bestMatch: RouteEntry | null = null;
+    const matches: RouteEntry[] = [];
     let page = route;
 
     for (const boundaryEntry of boundaries.values()) {
       if (!matchRoutePrefix(normalizedPath, boundaryEntry.route.segments)) continue;
-      const groupScope = getRouteGroupScope(boundaryEntry.pattern);
-      if (groupScope !== null) {
+      const scope = getRouteFolderScope(boundaryEntry.pattern);
+      if (scope !== null) {
         if (page === undefined) page = this.matchPageRoute(splitRoutePath(normalizedPath));
-        if (!isInRouteGroupScope(page && getRouteEntryDirectory(page), groupScope)) continue;
+        if (!isInRouteFolderScope(page && getRouteEntryDirectory(page), scope)) continue;
       }
-
-      // The deepest URL wins; a group boundary beats its parent at the same URL.
-      const depth = boundaryEntry.route.segments.length;
-      const bestDepth = bestMatch?.route.segments.length ?? -1;
-      if (
-        !bestMatch ||
-        depth > bestDepth ||
-        (depth === bestDepth &&
-          getRouteDirectoryDepth(boundaryEntry.pattern) > getRouteDirectoryDepth(bestMatch.pattern))
-      ) {
-        bestMatch = boundaryEntry;
-      }
+      matches.push(boundaryEntry);
     }
 
-    return bestMatch;
+    // The deepest URL wins; a group boundary beats its parent at the same URL.
+    return matches.sort(
+      (a, b) =>
+        b.route.segments.length - a.route.segments.length ||
+        getRouteDirectoryDepth(b.pattern) - getRouteDirectoryDepth(a.pattern),
+    );
   }
 
   /**

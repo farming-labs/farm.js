@@ -936,6 +936,39 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
       expect(routeManager.getMatchingError("/sign-in", null)?.pattern).toBe("/");
     });
 
+    it("keeps the files of a dynamic folder to the pages inside it", async () => {
+      const { globFiles } = await import("../utils");
+      vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
+        if (pattern.includes("page")) {
+          return ["teams/[id]/members/page.tsx", "teams/[id]/[tab]/page.tsx"];
+        }
+        if (pattern.includes("layout")) {
+          return ["teams/[id]/layout.tsx", "teams/[id]/[tab]/layout.tsx"];
+        }
+        if (pattern.includes("loading")) return ["loading.tsx", "teams/[id]/[tab]/loading.tsx"];
+        if (pattern.includes("error")) return ["error.tsx", "teams/[id]/[tab]/error.tsx"];
+        return [];
+      });
+
+      await routeManager.discoverRoutes();
+
+      const filesFor = (pathname: string) => ({
+        layouts: routeManager.matchRoute(pathname).layouts.map((layout) => layout.pattern),
+        loading: routeManager.getMatchingLoading(pathname)?.pattern,
+        error: routeManager.getMatchingError(pathname)?.pattern,
+      });
+      expect(filesFor("/teams/1/activity")).toEqual({
+        layouts: ["/teams/[id]", "/teams/[id]/[tab]"],
+        loading: "/teams/[id]/[tab]",
+        error: "/teams/[id]/[tab]",
+      });
+      expect(filesFor("/teams/1/members")).toEqual({
+        layouts: ["/teams/[id]"],
+        loading: "/",
+        error: "/",
+      });
+    });
+
     it("ties a slot to the grouped layout in its directory", async () => {
       const { globFiles } = await import("../utils");
       vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
@@ -1200,6 +1233,12 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
 
       const root = routeManager.getMatchingError("/outside/known/pages");
       expect(root?.route.filePath).toBe("error.tsx");
+
+      const all = routeManager.getMatchingErrors("/users/42/profile");
+      expect(all.map((entry) => entry.route.filePath)).toEqual([
+        "users/[id]/error.tsx",
+        "error.tsx",
+      ]);
     });
   });
 

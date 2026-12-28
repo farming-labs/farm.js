@@ -1438,6 +1438,28 @@ describe("resolveDeployConfig", () => {
   });
 
   it.each([
+    ["cloudflare", '"cloudflare-pages" or "cloudflare-module"'],
+    ["azure", '"azure-swa"'],
+    ["firebase", '"firebase-app-hosting"'],
+    ["self-host", '"node-server"'],
+    ["farm", '"node-server"'],
+  ])("names the preset to use instead of %s", (preset, instead) => {
+    // The client and server were built first, and then Nitro asked "Is "cloudflare" preset correct?".
+    const message = `Deploy preset "${preset}" is not supported: Nitro has no preset with that name. Use ${instead} instead.`;
+    expect(() => resolveDeployConfig({ deploy: { preset } })).toThrow(message);
+    expect(() => resolveDeployConfig({}, { preset })).toThrow(message);
+  });
+
+  it("leaves other preset names to Nitro, and cloudflare as a target", () => {
+    expect(resolveDeployConfig({ deploy: { preset: "my-company-preset" } }).preset).toBe(
+      "my-company-preset",
+    );
+    expect(resolveDeployConfig({ deploy: { target: "cloudflare" } }).preset).toBe(
+      "cloudflare-pages",
+    );
+  });
+
+  it.each([
     ["deploy.target", { deploy: { target: "vercel-edge" } }, {}],
     ["target override", {}, { target: "vercel-edge" }],
   ] as const)("rejects the vercel-edge target from %s", (_source, config, overrides) => {

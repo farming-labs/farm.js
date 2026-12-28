@@ -2,6 +2,10 @@
  * Publish every public workspace package, verify each version is actually
  * downloadable from the registry, and only then promote betas.
  *
+ * `@farm.js/create-app` goes last, once every other package is downloadable. Its
+ * starters pin the exact versions of this release, and `npm create` picks it up
+ * at once, so publishing it earlier breaks new apps until the rest is out.
+ *
  * Each package is published under the dist-tag its own version implies:
  * `0.1.0` goes to `latest`, `0.1.1-beta.0` to `beta`. That lets a stable
  * release of the shared group ship next to independently versioned packages
@@ -292,11 +296,20 @@ function tryPublishPackage(pkg) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function verifyAndRetryPublishes(packages) {
+/**
+ * Waits for every version to be visible, and publishes the ones that are missing. A package that
+ * npm rejects does not hold back the others: the rest of the release would stay unpublished while
+ * packages that are already out depend on it. Returns the rejected packages with their errors.
+ */
+async function verifyAndRetryPublishes(
+  packages,
+  { isVisible = isVersionVisible, publish = tryPublishPackage, wait = sleep } = {},
+) {
+  const rejected = [];
   let missing = packages;
   for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
-    missing = missing.filter((pkg) => !isVersionVisible(pkg.name, pkg.version));
-    if (missing.length === 0) return;
+    missing = missing.filter((pkg) => !isVisible(pkg.name, pkg.version));
+    if (missing.length === 0) return rejected;
 
     console.log(
       `${missing.length} package(s) not yet visible on the registry (attempt ${attempt}/${VERIFY_ATTEMPTS}): ${missing
@@ -304,21 +317,45 @@ async function verifyAndRetryPublishes(packages) {
         .join(", ")}`,
     );
     for (const pkg of missing) {
-      tryPublishPackage(pkg);
+      try {
+        publish(pkg);
+      } catch (error) {
+        console.error(error.message);
+        rejected.push({ pkg, error });
+      }
     }
-    if (attempt < VERIFY_ATTEMPTS) await sleep(VERIFY_DELAY_MS);
+    missing = missing.filter((pkg) => !rejected.some((entry) => entry.pkg === pkg));
+    if (missing.length > 0 && attempt < VERIFY_ATTEMPTS) await wait(VERIFY_DELAY_MS);
   }
 
-  missing = missing.filter((pkg) => !isVersionVisible(pkg.name, pkg.version));
+  missing = missing.filter((pkg) => !isVisible(pkg.name, pkg.version));
   if (missing.length > 0) {
     throw new Error(
       [
+        ...(rejected.length > 0 ? [describeRejectedPackages(rejected), ""] : []),
         `Timed out waiting for ${missing.length} package(s) to become visible on the registry:`,
         ...missing.map((pkg) => `- ${pkg.name}@${pkg.version}`),
         "Once the registry finalizes them, resume with: node scripts/publish-beta.js --verify-only",
       ].join("\n"),
     );
   }
+  return rejected;
+}
+
+function describeRejectedPackages(rejected) {
+  const needsTrustedPublisher = rejected.some(({ error }) => /\bENEEDAUTH\b/.test(error.message));
+  return [
+    `npm rejected ${rejected.length} package(s):`,
+    ...rejected.map(({ pkg, error }) => {
+      const code = /\bnpm (?:error|ERR!) code (\S+)/i.exec(error.message)?.[1];
+      return `- ${pkg.name}@${pkg.version}${code ? ` (${code})` : ""}`;
+    }),
+    ...(needsTrustedPublisher
+      ? [
+          "ENEEDAUTH in the workflow means that the package has no trusted publisher on npm. Add it as RELEASING.md describes, then re-run the workflow.",
+        ]
+      : []),
+  ].join("\n");
 }
 
 // A registry can list a version before its tarball is available. Once the version
@@ -374,6 +411,43 @@ async function verifyTarballs(packages, { exec = execFileSync, wait = sleep } = 
   }
 }
 
+/** Publishes every package that is missing from npm. Returns the ones npm rejects. */
+async function publishAndVerify(packages, { verifyOnly }) {
+  if (!verifyOnly) {
+    for (const [tag, group] of groupPackagesByDistTag(packages)) {
+      try {
+        run("pnpm", publishArgs(group, tag));
+      } catch {
+        // A partial bulk publish is recoverable: verification below finds the
+        // gaps and retries them individually.
+        console.warn(
+          `Bulk publish for the ${tag} tag exited with an error; verifying per-package state.`,
+        );
+      }
+    }
+  }
+
+  const rejected = await verifyAndRetryPublishes(packages);
+  await verifyTarballs(packages.filter((pkg) => !rejected.some((entry) => entry.pkg === pkg)));
+  return rejected;
+}
+
+/** Publishes the starters' package after the packages they install, or not at all without them. */
+async function publishInOrder(packages, publishGroup, starterName = "@farm.js/create-app") {
+  const starters = packages.filter((pkg) => pkg.name === starterName);
+  const rejected = await publishGroup(packages.filter((pkg) => !starters.includes(pkg)));
+  if (rejected.length > 0) {
+    throw new Error(
+      [
+        describeRejectedPackages(rejected),
+        `This run did not publish ${starterName}, because its starters may install them.`,
+      ].join("\n"),
+    );
+  }
+  const rejectedStarters = await publishGroup(starters);
+  if (rejectedStarters.length > 0) throw new Error(describeRejectedPackages(rejectedStarters));
+}
+
 async function main(args = process.argv.slice(2)) {
   const options = parsePublishBetaArgs(args);
   if (options.help) {
@@ -390,31 +464,14 @@ async function main(args = process.argv.slice(2)) {
   if (!options.verifyOnly) assertPackagesBuilt(packages);
   if (!options.dryRun) assertStableCoreDependencies(packages);
 
-  const groups = groupPackagesByDistTag(packages);
-
   if (options.dryRun) {
-    for (const [tag, group] of groups) {
+    for (const [tag, group] of groupPackagesByDistTag(packages)) {
       run("pnpm", publishArgs(group, tag, ["--dry-run", "--no-git-checks"]));
     }
     return;
   }
 
-  if (!options.verifyOnly) {
-    for (const [tag, group] of groups) {
-      try {
-        run("pnpm", publishArgs(group, tag));
-      } catch {
-        // A partial bulk publish is recoverable: verification below finds the
-        // gaps and retries them individually.
-        console.warn(
-          `Bulk publish for the ${tag} tag exited with an error; verifying per-package state.`,
-        );
-      }
-    }
-  }
-
-  await verifyAndRetryPublishes(packages);
-  await verifyTarballs(packages);
+  await publishInOrder(packages, (group) => publishAndVerify(group, options));
   run("pnpm", ["run", "dist-tags:promote-betas"]);
 }
 
@@ -426,6 +483,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  describeRejectedPackages,
   distTagForVersion,
   groupPackagesByDistTag,
   findStableCoreDependencyMismatches,
@@ -438,5 +496,7 @@ module.exports = {
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
+  publishInOrder,
+  verifyAndRetryPublishes,
   verifyTarballs,
 };

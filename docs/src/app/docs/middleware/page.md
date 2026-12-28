@@ -118,6 +118,11 @@ files.
   answering at the path as received
   ([precedence](/docs/server-rendering#react-server-components)). Middleware matching either path
   runs for them.
+- **Errors.** When middleware throws, a request under the API base path gets the JSON `500` a
+  throwing API route gets, and a page gets its `error.*` boundary.
+- **Development.** `farm dev` runs middleware, API routes and pages in one server entry, as a
+  production build does, so they share the app's modules. While a middleware or API route file does
+  not load, every request gets a `500`.
 
 ### Middleware edits in development
 

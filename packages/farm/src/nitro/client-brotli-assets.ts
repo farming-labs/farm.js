@@ -121,6 +121,20 @@ async function readOrWriteCache(
   return bytes;
 }
 
+/** Compresses a script, stylesheet or page for a server that sends its static files itself. */
+export function compressFarmBrotliText(
+  source: Buffer,
+  quality: number = DEFAULT_CLIENT_BROTLI_QUALITY,
+): Promise<Buffer> {
+  return compressBrotli(source, {
+    params: {
+      [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+      [constants.BROTLI_PARAM_QUALITY]: quality,
+      [constants.BROTLI_PARAM_SIZE_HINT]: source.length,
+    },
+  });
+}
+
 function compressBrotliWithCache(
   source: Buffer,
   quality: number,
@@ -129,13 +143,7 @@ function compressBrotliWithCache(
 ): Promise<Buffer> {
   const hash = sourceHash ?? crypto.createHash("sha256").update(source).digest("hex");
   return readOrWriteCache(cache, `q${quality}-t-${hash}.br`, () =>
-    compressBrotli(source, {
-      params: {
-        [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
-        [constants.BROTLI_PARAM_QUALITY]: quality,
-        [constants.BROTLI_PARAM_SIZE_HINT]: source.length,
-      },
-    }),
+    compressFarmBrotliText(source, quality),
   );
 }
 

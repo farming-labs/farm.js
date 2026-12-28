@@ -145,7 +145,9 @@ describe("browser entries", () => {
 const RENDERER_NEUTRAL_ENTRIES = [
   "renderer-client.ts",
   "store-core.ts",
+  "client-neutral.ts",
   "navigation-neutral.ts",
+  "i18n/client-neutral.ts",
   "islx/actions-client.ts",
   "islx/actions-server.ts",
 ];
@@ -156,6 +158,12 @@ const isReactPackage = (specifier: string) =>
 describe("renderer-neutral entries", () => {
   it.each(RENDERER_NEUTRAL_ENTRIES)("%s does not import React", (entry) => {
     expect(findImportChain(entry, isReactPackage, new Set(["store.ts"]))).toBeUndefined();
+  });
+
+  // Its Markdown and metadata image runtimes import React when a React app calls them.
+  it("root-neutral.ts does not import React statically", () => {
+    expect(findImportChain("root-neutral.ts", isReactPackage, undefined, false)).toBeUndefined();
+    expect(findImportChain("index.ts", isReactPackage, undefined, false)).toBeDefined();
   });
 
   it("finds the React import in the React store", () => {

@@ -62,6 +62,12 @@ describe("an RSC build for Azure Static Web Apps", () => {
       path.join(root, "package.json"),
       '{"type":"module","private":true,"engines":{"node":">=22.13.0"}}',
     );
+    // The client build records what tells that a page can post a server action.
+    mkdirSync(path.join(root, ".farm"));
+    writeFileSync(
+      path.join(root, ".farm", "client-action-callers.json"),
+      '{"everyPage":false,"markers":["static /about"]}',
+    );
     await buildRscNitro({
       root,
       rendererPath: path.join(vite, "rsc/index.js"),
@@ -117,5 +123,15 @@ describe("an RSC build for Azure Static Web Apps", () => {
     expect(existsSync(output("public", "assets", "app.js"))).toBe(true);
     const config = JSON.parse(readFileSync(path.join(root, "staticwebapp.config.json"), "utf-8"));
     expect(config.platform.apiRuntime).toBe("node:22");
+  });
+
+  it("sends the actions a prerendered page posts to the function, not to its file", () => {
+    const { routes } = JSON.parse(
+      readFileSync(path.join(root, "staticwebapp.config.json"), "utf-8"),
+    );
+    expect(routes.filter(({ route }: { route: string }) => route === "/about")).toEqual([
+      { route: "/about", methods: ["POST"], rewrite: "/api/server" },
+      { route: "/about", rewrite: "/about/index.html" },
+    ]);
   });
 });

@@ -155,6 +155,15 @@ test("a client navigation to a page that redirects lands on its target", async (
   await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
 });
 
+// As a document load does: the redirect's target keeps the fragment of the URL that was opened.
+test("a client navigation that redirects keeps its hash", async ({ page }) => {
+  await page.goto("/next");
+  await hydrated(page);
+  await page.getByRole("link", { name: "To hash through redirect" }).click();
+  await expect(page).toHaveURL(/\/next\/target#details$/);
+  await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+});
+
 // error-boundary-navigation: the error boundary renders, and "should allow navigation to other
 // routes after error".
 test("an error in a server component renders the nearest error.tsx, and a link leaves it", async ({
@@ -163,10 +172,51 @@ test("an error in a server component renders the nearest error.tsx, and a link l
   const response = await page.goto("/next/broken");
   expect(response?.status()).toBe(500);
   await expect(page.getByTestId("error-boundary")).toBeVisible();
+  // Inside the layouts of its folder and above.
+  await expect(page.getByRole("navigation", { name: "Contract pages" })).toBeVisible();
   await hydrated(page);
   await page.getByRole("link", { name: "Leave the broken page" }).click();
   await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
 });
+
+// error.js: "To handle errors within a specific layout, place an error.js file in the parent segment".
+test("an error in a layout renders the error.tsx above it", async ({ page }) => {
+  const response = await page.goto("/next/broken-layout/inner");
+  expect(response?.status()).toBe(500);
+  await expect(page.getByTestId("outer-layout").getByTestId("outer-error")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Contract pages" })).toBeVisible();
+  await expect(page.getByTestId("inner-error")).toHaveCount(0);
+});
+
+// error-handling: "Uncaught Exceptions" in a part that streamed after the shell, or in the browser.
+for (const [name, path] of [
+  ["a server component that throws after the shell has streamed", "/next/broken/late"],
+  ["a client component that throws", "/next/broken/click"],
+]) {
+  test(`${name} shows error.tsx in place of the page`, async ({ page }) => {
+    test.skip(mode === "islands", "islands mode keeps the page around what failed");
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) documents.push(request.url());
+    });
+    const errors = collectErrors(page);
+    expect((await page.goto(path))?.status()).toBe(200);
+    if (path.endsWith("/click")) {
+      await hydrated(page);
+      await page.getByRole("button", { name: "Fail" }).click();
+    }
+    await expect(page.getByTestId("error-boundary")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Contract pages" })).toBeVisible();
+    // Monitoring still sees the error, as one nothing caught.
+    expect(errors.length).toBeGreaterThan(0);
+    if (process.env.FARM_SERVER_COMPONENTS_SERVER === "dev") {
+      await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss" }).click();
+    }
+    await page.getByRole("link", { name: "Leave the broken page" }).click();
+    await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+    expect(documents).toHaveLength(1);
+  });
+}
 
 // error-boundary-navigation: an error reached by a client navigation.
 test("a client navigation to a page that throws shows its error.tsx", async ({ page }) => {
@@ -174,6 +224,21 @@ test("a client navigation to a page that throws shows its error.tsx", async ({ p
   await hydrated(page);
   await page.getByRole("link", { name: "To broken" }).click();
   await expect(page.getByTestId("error-boundary")).toBeVisible();
+});
+
+test("a page opened by a link that fails later shows its error.tsx in place", async ({ page }) => {
+  test.skip(mode === "islands", "islands mode keeps the page around what failed");
+  await page.goto("/next");
+  await hydrated(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  await page.getByRole("link", { name: "To failing button" }).click();
+  await page.getByRole("button", { name: "Fail" }).click();
+  await expect(page.getByTestId("error-boundary")).toBeVisible();
+  // A document would start the page over, as if the click had done nothing.
+  expect(documents).toEqual([]);
 });
 
 // navigation: "should handle unicode search params".

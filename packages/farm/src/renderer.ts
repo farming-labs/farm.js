@@ -570,7 +570,8 @@ export interface FarmRendererServerModule {
     callbacks: {
       onShellReady(): void;
       onShellError(error: unknown): void;
-      onError(error: unknown): void;
+      /** `errorInfo` is the renderer's own, such as React's with its `componentStack`. */
+      onError(error: unknown, errorInfo?: unknown): void;
       /**
        * React DOM option, passed only for React: called once every Suspense
        * boundary has finished. Buffered renders start piping here.
@@ -857,21 +858,27 @@ function resolveFarmRendererImport(root: string, specifier: string): string {
 }
 
 /**
- * Compile React JSX with the automatic runtime even when the app has no tsconfig.json.
- * esbuild only picks the runtime up from `compilerOptions.jsx`, so a hand-written app
- * without one fell back to `React.createElement` and failed with "React is not defined".
- * JSX settings in the app's own Vite config still win; a tsconfig's `jsxImportSource`
- * still applies. Rolldown-based Vite compiles with oxc, which already defaults to the
- * automatic runtime, so this leaves it alone.
+ * Compile React JSX with the automatic runtime whatever the app's tsconfig.json says, as
+ * development does. Vite otherwise follows `compilerOptions.jsx`: "preserve", which Next.js
+ * projects use, leaves JSX in the output and fails the build, and "react" compiles to
+ * `React.createElement`, so a page that does not import React throws in production. esbuild,
+ * in Vite before 8, also falls back to that without a tsconfig. JSX settings in the app's own
+ * Vite config still win, and a tsconfig's `jsxImportSource` still applies.
+ *
+ * Vite 8 turns `esbuild` options into oxc ones only while `oxc` is unset, and otherwise drops them
+ * with a warning. Farm.js's builds and some apps set `esbuild`, so the runtime joins those options.
  */
 function createFarmReactJsxPlugin() {
   return {
     name: "farm:react-jsx",
     config(
       this: { meta?: { rolldownVersion?: string } } | void,
-      config: { esbuild?: false | { jsx?: unknown } },
+      config: { esbuild?: false | { jsx?: unknown }; oxc?: false | { jsx?: unknown } },
     ) {
-      if (this && this.meta?.rolldownVersion) return;
+      if (this && this.meta?.rolldownVersion && (config.oxc !== undefined || !config.esbuild)) {
+        if (config.oxc === false || config.oxc?.jsx !== undefined) return;
+        return { oxc: { jsx: { runtime: "automatic" as const } } };
+      }
       if (config.esbuild === false || config.esbuild?.jsx !== undefined) return;
       return { esbuild: { jsx: "automatic" as const } };
     },
@@ -902,6 +909,7 @@ export async function loadFarmRendererVitePlugins(
     ...options,
     rendererOptions: renderer.options,
   });
-  if (!created) return [];
-  return Array.isArray(created) ? [...created] : [created];
+  const plugins = !created ? [] : Array.isArray(created) ? [...created] : [created];
+  // `react()` from @farm.js/react adds its compiler and leaves the JSX to Vite.
+  return renderer.name === REACT_RENDERER.name ? [createFarmReactJsxPlugin(), ...plugins] : plugins;
 }

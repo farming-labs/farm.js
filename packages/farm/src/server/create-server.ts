@@ -10,7 +10,7 @@ import {
   farmClientRootPlugin,
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
-  farmNavigationPlugin,
+  farmRendererNeutralEntriesPlugin,
   farmPlugin,
   farmServerOnlyEntriesPlugin,
 } from "../vite";
@@ -28,6 +28,7 @@ import { setEnv, type EnvParser } from "../env";
 import { DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT } from "../server-http";
 import { PluginManager } from "../plugin";
 import { createFarmDevLifecyclePlugin, createViteDevServer } from "./dev-lifecycle";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
@@ -566,7 +567,7 @@ export async function createServer(
                   ? readForProgrammaticRouteCache(programmaticRoutes, file, read)
                   : read(file),
             }),
-            farmNavigationPlugin(finalConfig.renderer),
+            farmRendererNeutralEntriesPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,
@@ -576,6 +577,7 @@ export async function createServer(
               },
             }),
             farmEnvironmentFunctionsPlugin(finalConfig),
+            farmCloudflareModulesPlugin("node", { devRoot: root }),
             createBrandingPlugin(),
             createFarmDevLoopbackPlugin(),
             createFarmDevLifecyclePlugin(pluginManager, instrumentation),

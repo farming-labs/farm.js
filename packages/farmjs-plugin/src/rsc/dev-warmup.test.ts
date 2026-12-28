@@ -14,6 +14,9 @@ describe("the RSC dev server's entries", () => {
     const environment = (name: string) => ({
       runner: { import: vi.fn() },
       warmupRequest: vi.fn(),
+      moduleGraph: {
+        getModuleByUrl: vi.fn(async (): Promise<object | undefined> => undefined),
+      },
       transformRequest: vi.fn(async (url: string) => {
         compiled.push(`${name}:${url}`);
         return transform(url);
@@ -49,6 +52,17 @@ describe("the RSC dev server's entries", () => {
     await expect(environments.ssr.warmupRequest("/page.tsx")).resolves.toBeUndefined();
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+
+  it("leave a changed module to the module runner", async () => {
+    const { server, environments, compiled } = createServer();
+    warmUpRscDevEntries(server, entries);
+    const { rsc } = environments;
+    rsc.moduleGraph.getModuleByUrl.mockResolvedValue({ lastInvalidationTimestamp: 0 });
+    await rsc.warmupRequest("/page.tsx");
+    rsc.moduleGraph.getModuleByUrl.mockResolvedValue({ lastInvalidationTimestamp: 1 });
+    await rsc.warmupRequest("/changed.tsx");
+    expect(compiled).toEqual(["rsc:/page.tsx"]);
   });
 });
 

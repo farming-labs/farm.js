@@ -482,9 +482,10 @@ async function deployVercel(root: string, outputDir: string, prod?: boolean) {
       }
     }
 
-    const hasClientAssets =
-      existsSync(path.join(staticDir, "farm-client.js")) ||
-      existsSync(path.join(staticDir, "assets"));
+    // Apps on the RSC pipeline have theirs in _farm/assets.
+    const hasClientAssets = ["farm-client.js", "assets", "_farm/assets"].some((file) =>
+      existsSync(path.join(staticDir, file)),
+    );
     if (hasClientAssets) {
       logger.info("   ✅ Client assets (farm-client.js or assets/)");
     } else {

@@ -1044,7 +1044,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Verify framework features
-        run: pnpm test:e2e:framework
+        run: pnpm test:e2e:apps
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
@@ -1077,5 +1077,49 @@ jobs:
             playwright-report/
             test-results/
             ${{ runner.temp }}/farm-packed-islands-*/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  server-components-e2e:
+    name: Server Components E2E
+    # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.13"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Runs the contract suite once per mode, server and target, which takes longer than every
+      # other browser suite together. `pnpm test:e2e:framework` runs it with them.
+      - name: Verify server components and islands
+        run: pnpm test:e2e:server-components
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: server-components-e2e-playwright
+          path: |
+            playwright-report/
+            test-results/
           if-no-files-found: ignore
           retention-days: 7

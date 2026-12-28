@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   generateFarmDocsSearchClientRuntime,
+  generateFarmDocsSearchRendererLoader,
   resolveFarmDocsSearchFrameworkModule,
 } from "../docs/search-client";
 
@@ -72,37 +73,51 @@ export function DocsCommandSearch({ api }) {
 }
 
 describe("Farm docs search mount", () => {
-  it("renders the theme search inside the theme's framework provider", async () => {
-    const searchModule = await createTheme();
-    const frameworkModule = resolveFarmDocsSearchFrameworkModule(searchModule);
-    expect(frameworkModule).toMatch(/fumadocs-core[\\/]dist[\\/]framework[\\/]index\.js$/);
+  it.each([
+    [
+      "with the entry's renderer",
+      'import React from "react";\nimport { createRoot } from "react-dom/client";',
+      undefined,
+    ],
+    [
+      "in an entry without a renderer",
+      generateFarmDocsSearchRendererLoader(),
+      "loadFarmDocsSearchRenderer",
+    ],
+  ])(
+    "renders the theme search inside the theme's framework provider, %s",
+    async (_, renderer, loadRenderer) => {
+      const searchModule = await createTheme();
+      const frameworkModule = resolveFarmDocsSearchFrameworkModule(searchModule);
+      expect(frameworkModule).toMatch(/fumadocs-core[\\/]dist[\\/]framework[\\/]index\.js$/);
 
-    const runtimePath = await writeFile(
-      path.dirname(searchModule),
-      "runtime.mjs",
-      `import React from "react";
-import { createRoot } from "react-dom/client";
+      const runtimePath = await writeFile(
+        path.dirname(searchModule),
+        "runtime.mjs",
+        `${renderer}
 ${generateFarmDocsSearchClientRuntime(
   true,
   // Node imports a Windows path only as a file URL; Vite and the bundler resolve both.
   pathToFileURL(searchModule).href,
   pathToFileURL(frameworkModule!).href,
+  loadRenderer,
 )}
 export { mountFarmDocsSearch };`,
-    );
-    document.body.innerHTML = '<div data-farm-docs-search-root data-api="/api/docs"></div>';
-    const errors: unknown[] = [];
-    const onError = (event: ErrorEvent) => errors.push(event.error);
-    window.addEventListener("error", onError);
+      );
+      document.body.innerHTML = '<div data-farm-docs-search-root data-api="/api/docs"></div>';
+      const errors: unknown[] = [];
+      const onError = (event: ErrorEvent) => errors.push(event.error);
+      window.addEventListener("error", onError);
 
-    const { mountFarmDocsSearch } = await import(
-      /* @vite-ignore */ pathToFileURL(runtimePath).href
-    );
-    expect(await mountFarmDocsSearch()).toBe(true);
-    await expect
-      .poll(() => document.querySelector("output")?.getAttribute("data-router"))
-      .toBe("function");
-    window.removeEventListener("error", onError);
-    expect(errors).toEqual([]);
-  });
+      const { mountFarmDocsSearch } = await import(
+        /* @vite-ignore */ pathToFileURL(runtimePath).href
+      );
+      expect(await mountFarmDocsSearch()).toBe(true);
+      await expect
+        .poll(() => document.querySelector("output")?.getAttribute("data-router"))
+        .toBe("function");
+      window.removeEventListener("error", onError);
+      expect(errors).toEqual([]);
+    },
+  );
 });

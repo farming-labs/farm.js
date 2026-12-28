@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFarmVercelRoutes,
+  createFarmVercelActionRoutes,
   createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
   FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN,
@@ -249,6 +250,19 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(createFarmVercelMarkdownRoutes([])).toEqual([]);
   });
 
+  it("sends requests for a page's native views to the server in an app with a mobile block", () => {
+    const native = "application/vnd.farm.native+json";
+    const [web] = createFarmVercelMarkdownRoutes(["/about"]);
+    const [mobile] = createFarmVercelMarkdownRoutes(["/about"], { nativeScreens: true });
+    expect(acceptMatches(web!, native)).toBe(false);
+    for (const accept of [native, "text/markdown", "text/plain, */*"]) {
+      expect(acceptMatches(mobile!, accept), accept).toBe(true);
+    }
+    for (const accept of ["text/html,*/*;q=0.8", "application/json", "*/*"]) {
+      expect(acceptMatches(mobile!, accept), accept).toBe(false);
+    }
+  });
+
   it("splits many pages into routes Vercel accepts", () => {
     const pages = Array.from({ length: 400 }, (_, i) => `/docs/a-long-prerendered-page-${i}`);
     const routes = createFarmVercelMarkdownRoutes(pages);
@@ -273,6 +287,26 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(routes.indexOf(markdown!)).toBeLessThan(
       routes.findIndex((route) => route.src === "/secure/(.*)"),
     );
+  });
+});
+
+describe("Vercel routes for the server actions of prerendered pages", () => {
+  it("send a POST to a page's URL to the server, ahead of the routes that end at its file", () => {
+    const [action] = createFarmVercelActionRoutes(["/", "/secure/page", "/secure/page"]);
+    expect(action).toEqual({
+      src: "^(?:/|/secure/page)$",
+      methods: ["POST"],
+      dest: "/__nitro",
+    });
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: nitroPresetRoutes(),
+      runtimeRoutes: [],
+      markdownRoutes: [action!],
+    });
+    expect(routes.indexOf(action!)).toBeLessThan(
+      routes.findIndex((route) => route.src === "/secure/(.*)"),
+    );
+    expect(createFarmVercelActionRoutes([])).toEqual([]);
   });
 });
 
