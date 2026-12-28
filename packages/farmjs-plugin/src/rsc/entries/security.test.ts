@@ -283,7 +283,7 @@ describe("generated server action security", () => {
     const handlerStart = entry.indexOf("async function handleAPIRequest(");
     const handlerEnd = entry.indexOf("\nconst farmMiddlewareRunner", handlerStart);
     const initialStart = entry.indexOf("const initialPathname =");
-    const initialEnd = entry.indexOf("const isInitialApiRequest =", initialStart);
+    const initialEnd = entry.indexOf("isInitialApiRequest =", initialStart);
     const dispatchStart = entry.indexOf("if (farmImageHandler && url.pathname");
     const dispatchEnd = entry.indexOf("if (isFarmAPIPathname(url.pathname", dispatchStart);
     const clone = vi.fn(cloneFarmRequestWithContext);
