@@ -55,3 +55,29 @@ test("a late island hydrates with the new page's URL when the layout updates in 
   await expect(address).toHaveText("none empty 1");
   expect(errors).toEqual([]);
 });
+
+test("a late island of a kept layout hydrates after the page changed", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/late-layout?token=wheat");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  const address = page.getByTestId("late");
+  const layoutButton = await address.evaluateHandle((button) => button);
+
+  await page.getByRole("link", { name: "Next page" }).click();
+  await expect(page.locator("h1")).toHaveText("Late layout, next page");
+  await expect(page).toHaveURL("/late-layout/next?token=rye");
+  if (process.env.FARM_SERVER_COMPONENTS_MODE === "islands") {
+    // The layout stayed, with what the server rendered for the first page.
+    await expect(address).toHaveText("wheat token=wheat 0");
+  }
+
+  await address.scrollIntoViewIfNeeded();
+  await expect(address).toHaveText("rye token=rye 0");
+  await address.click();
+  await expect(address).toHaveText("rye token=rye 1");
+  expect(await layoutButton.evaluate((button) => button.isConnected)).toBe(true);
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+  expect(errors).toEqual([]);
+});

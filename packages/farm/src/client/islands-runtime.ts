@@ -30,6 +30,7 @@ import type { FarmIslandStrategy } from "../island";
 import { reportFarmIslandError } from "./island-errors";
 import { followFarmNavigationControl, isFarmNavigationControl } from "./navigation-control";
 import { FARM_ISLAND_ELEMENT, getFarmIslandValuesServer } from "./island-value-protocol";
+import { withFarmIslandRenderedUrl } from "./rendered-url";
 
 export interface FarmIslandsRuntimeOptions {
   load(reference: string): Promise<Record<string, unknown>>;
@@ -50,6 +51,21 @@ export interface FarmIslandsRuntimeOptions {
 const HYDRATED_ATTRIBUTE = "data-farm-hydrated";
 const HYDRATED_ISLAND_SELECTOR = `${FARM_ISLAND_ELEMENT}[${HYDRATED_ATTRIBUTE}]`;
 
+// islx shares the element each island hydrated into through its own contexts, one set per React copy.
+type IslxContexts = { container: React.Context<Element | null> };
+const NO_CONTAINER = React.createContext<Element | null>(null);
+
+function getIslxContainerContext(): React.Context<Element | null> {
+  const contexts = (
+    globalThis as typeof globalThis & Record<symbol, WeakMap<object, IslxContexts> | undefined>
+  )[Symbol.for("islx.react.contexts")];
+  return contexts?.get(React.createElement)?.container ?? NO_CONTAINER;
+}
+
+function IslandRenderedUrl({ children }: { children?: React.ReactNode }) {
+  return withFarmIslandRenderedUrl(React, React.useContext(getIslxContainerContext()), children);
+}
+
 type Router = {
   refresh?(options?: { scroll?: boolean }): Promise<void>;
   navigate?(href: string): Promise<void>;
@@ -66,7 +82,8 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
   const runtime = createHydrationRuntime({
     load: options.load,
     schedule: options.schedule as Parameters<typeof createHydrationRuntime>[0]["schedule"],
-    wrap: options.wrap,
+    wrap: (element) =>
+      React.createElement(IslandRenderedUrl, null, options.wrap ? options.wrap(element) : element),
     report(message, error) {
       if (!isFarmNavigationControl(error)) report(message, error);
     },
