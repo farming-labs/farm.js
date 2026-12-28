@@ -143,7 +143,6 @@ import { isDeepStrictEqual } from "node:util";
 import { logger, toPosixPath, toViteModuleId } from "../utils";
 import { exactIdPattern } from "../utils/hook-filters";
 import {
-  collectFarmServerStylesheets,
   describeSuppressedAsyncHydration,
   enforceFarmIsolatedHydrationRouteBudget,
   getClientModuleHydrationPlan,
@@ -248,6 +247,7 @@ import {
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
+import { collectFarmEntryStylesheets } from "./entry-stylesheets";
 import { skipImportAttributesParse } from "./import-attributes";
 import {
   createPrerenderCompressionQueue,
@@ -3047,19 +3047,19 @@ async function buildClient(
     clientPages.filter((page) => page.pageShouldHydrate).map((page) => page.modulePath),
   );
   const serverStylesheets = plan(() =>
-    collectFarmServerStylesheets(
-      [
-        ...clientLayouts
-          .filter((layout) => islandsMode || !layout.shouldHydrate)
-          .map((layout) => layout.modulePath),
-        ...pageRoutes
-          .filter(
-            (route) =>
-              !isAdapterDocsRoute(route.pattern) &&
-              (islandsMode || !hydratingPageModules.has(route.modulePath)),
-          )
-          .map((route) => route.modulePath),
-      ],
+    collectFarmEntryStylesheets(
+      clientLayouts.map((layout) => ({
+        modulePath: layout.modulePath,
+        directory: layout.pattern,
+        hydrates: !islandsMode && layout.shouldHydrate,
+      })),
+      pageRoutes
+        .filter((route) => !isAdapterDocsRoute(route.pattern))
+        .map((route) => ({
+          modulePath: route.modulePath,
+          directory: routeDirectory(route),
+          hydrates: !islandsMode && hydratingPageModules.has(route.modulePath),
+        })),
       root,
       { reactServer: islandsMode },
     ),
@@ -5236,7 +5236,7 @@ export function generateClientHydrationEntry(
   islandValues = false,
   /** `"mobile"` for the mobile client a web build adds for an app with a `mobile` block. */
   platform?: FarmPlatform,
-  /** Stylesheets the server-only pages and layouts import (collectFarmServerStylesheets). */
+  /** Stylesheets the server-only pages and layouts import (collectFarmEntryStylesheets). */
   serverStylesheets: readonly string[] = [],
   /** Whether the app has the `theme` config. */
   theme = false,
