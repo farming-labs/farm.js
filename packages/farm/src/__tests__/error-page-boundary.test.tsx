@@ -1,9 +1,9 @@
 import React, { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setFarmRedirectLocalizer } from "../client/client-redirect";
+import { setFarmRedirectLocalizer } from "../client/navigation-control";
 import { createFarmPageBoundaryWrapper } from "../client/error-page-boundary";
-import { redirect } from "../navigation";
+import { notFound, redirect } from "../navigation";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -262,6 +262,23 @@ describe("the error pages around a page in the browser", () => {
     setFarmRedirectLocalizer((url) => url);
     expect(container.innerHTML).toBe("<div>/(<main></main>)</div>");
     expect(navigate).toHaveBeenLastCalledWith("/fr/sign-in", { replace: true });
+  });
+
+  it("loads the 404 page for a notFound(), past the error pages", async () => {
+    const replace = vi.fn();
+    const location = { href: "/shop/cart", pathname: "/shop/cart", search: "", hash: "", replace };
+    vi.stubGlobal("location", location);
+    const Gone = () => {
+      const [gone, setGone] = useState(false);
+      if (gone) notFound();
+      return <button data-button="remove" onClick={() => setGone(true)} />;
+    };
+    const options = { layouts: ["/", "/shop"], errorPages: { "/shop": namedErrorPage("shop") } };
+    await render(<Gone />, options);
+    await click("remove");
+    expect(container.innerHTML).toBe("<div>/(<div>/shop(<main></main>)</div>)</div>");
+    expect(replace.mock.calls).toEqual([["/shop/cart/__farm_not_found"]]);
+    expect(reported).toEqual([]);
   });
 
   it("shows the page again after a redirect() to another URL of it", async () => {

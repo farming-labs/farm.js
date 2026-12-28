@@ -132,6 +132,25 @@ test("notFound() after the shell has streamed shows the not-found page, marked n
   await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(1);
 });
 
+// not-found: a client component that calls notFound() after the page has loaded.
+for (const [where, path] of [
+  ["a client page", "/next/not-found-click"],
+  ["a client component of a server page", "/next/not-found-island"],
+]) {
+  test(`notFound() in ${where} on screen shows the not-found page`, async ({ page }) => {
+    await page.goto("/next");
+    await page.goto(path);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
+    await expect(page.getByRole("button", { name: "Remove" })).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe(path);
+    // It took the page's history entry.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/next$/);
+  });
+}
+
 // navigation: "should redirect in a server component".
 test("redirect() in a page answers 307 with its location", async ({ request }) => {
   const response = await request.get("/next/redirect", { maxRedirects: 0 });

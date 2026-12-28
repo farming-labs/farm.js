@@ -1,7 +1,6 @@
 import type * as React from "react";
-import { getFarmRedirectError } from "../navigation-errors";
 import { createFarmSearchParams, searchParamsToObject } from "../search-params";
-import { followFarmRedirect } from "./client-redirect";
+import { followFarmNavigationControl, isFarmNavigationControl } from "./navigation-control";
 
 type Runtime = Pick<typeof React, "Component" | "createElement">;
 
@@ -13,7 +12,7 @@ export interface FarmClientErrorPage {
 }
 
 interface BoundaryProps {
-  /** Loads the error page this boundary shows. Without it, the boundary follows redirect(). */
+  /** Loads the error page this boundary shows. Without it, the boundary follows redirect() and notFound(). */
   load?: FarmClientErrorPage["load"];
   /** The page on screen. Another one starts without the error. */
   path: string;
@@ -42,7 +41,9 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
     shown: BoundaryState["failure"] = null;
 
     static getDerivedStateFromProps(props: BoundaryProps, state: BoundaryState) {
-      return props.path === state.path ? null : { path: props.path, failure: null };
+      return props.path === state.path
+        ? null
+        : { path: props.path, failure: null, unavailable: false };
     }
 
     static getDerivedStateFromError(error: unknown) {
@@ -56,7 +57,7 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
 
     componentDidCatch(error: unknown) {
       const { load } = this.props;
-      if (!load) return void this.redirect(getFarmRedirectError(error)!.url);
+      if (!load) return void this.follow(error);
       // For error monitoring and the error overlay, as an error no boundary caught.
       globalThis.reportError?.(error);
       if (this.state.Page) return;
@@ -69,9 +70,11 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
       );
     }
 
-    async redirect(url: string) {
+    async follow(error: unknown) {
       const { href: from } = window.location;
-      await followFarmRedirect(url);
+      const followed = followFarmNavigationControl(error);
+      if (!followed) return this.setState({ unavailable: true });
+      await followed;
       // The same page at another URL, which has no other path to start again for.
       if (window.location.href !== from) this.setState({ failure: null });
     }
@@ -81,7 +84,7 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
       if (!failure) return this.props.children;
       const { load, params, path, wrap } = this.props;
       if (
-        Boolean(getFarmRedirectError(failure.error)) === Boolean(load) ||
+        isFarmNavigationControl(failure.error) === Boolean(load) ||
         // An error page that fails itself, or does not load, leaves the error to the next one above.
         unavailable ||
         (this.shown && this.shown !== failure)
@@ -113,7 +116,8 @@ const folderDepth = (pattern: string) => pattern.split("/").filter(Boolean).leng
  * Wraps a page in its error boundaries while its layouts are put around it, from the innermost out:
  * call it with each layout's pattern before that layout, then once without one. An error page
  * renders inside the layouts of its own folder and those above it, so it also replaces a deeper
- * layout that fails. A redirect() keeps the layouts above what called it while its target opens.
+ * layout that fails. A redirect() or notFound() keeps the layouts above what called it while
+ * its target opens.
  */
 export function createFarmPageBoundaryWrapper(
   react: Runtime,

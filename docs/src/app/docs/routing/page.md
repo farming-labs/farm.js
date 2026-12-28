@@ -2242,8 +2242,13 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
 ```
 
 The target opens as with a link, in the page's place in the history, and the layouts above stay on
-screen. In an event handler, use [`useRouter()`](#imperative-navigation) instead. The other renderers
-do not follow a `redirect()` in the browser.
+screen. In an event handler, use [`useRouter()`](#imperative-navigation) instead.
+
+`notFound()` works there too, for example when a data hook finds nothing. The browser loads the
+not-found page as a link to a missing page does, with the `404` status and at the same URL. With
+`serverComponents: { mode: "rsc" }`, it shows in place, without a page load.
+
+The other renderers do not follow a `redirect()` or a `notFound()` in the browser.
 
 #### Not-found and error pages
 

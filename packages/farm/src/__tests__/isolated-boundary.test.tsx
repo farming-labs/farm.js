@@ -12,7 +12,7 @@ import {
   wrapFarmIsolatedClientGraph,
 } from "../client/isolated-boundary";
 import { scheduleFarmIslandHydration } from "../client/island-runtime";
-import { redirect } from "../navigation-errors";
+import { notFound, redirect } from "../navigation-errors";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -857,10 +857,13 @@ describe("isolated client boundary", () => {
     );
   });
 
-  it("follows a redirect() of an island, whose server HTML stays until its target opens", async () => {
+  it.each([
+    ["redirect()", () => redirect("/sign-in")],
+    ["notFound()", () => notFound()],
+  ])("follows a %s of an island, whose server HTML stays meanwhile", async (name, leave) => {
     function Leave() {
       const [leaves, setLeaves] = useState(false);
-      if (leaves) redirect("/sign-in");
+      if (leaves) leave();
       return <button onClick={() => setLeaves(true)}>Leave</button>;
     }
     const Boundary = createFarmIsolatedClientBoundary(
@@ -873,6 +876,8 @@ describe("isolated client boundary", () => {
     document.body.innerHTML = renderToString(<Boundary />);
     const report = vi.fn();
     const navigate = vi.fn(async () => {});
+    const replace = vi.fn();
+    vi.stubGlobal("location", { pathname: "/shop", search: "", hash: "", replace });
     const reportError = vi.fn();
     vi.stubGlobal("__FARM_SPA_ROUTER__", { navigate });
     vi.stubGlobal("__FARM_CLIENT_RUNTIME__", { reportError });
@@ -889,7 +894,11 @@ describe("isolated client boundary", () => {
     await act(async () => document.querySelector("button")!.click());
     vi.unstubAllGlobals();
 
-    expect(navigate.mock.calls).toEqual([["/sign-in", { replace: true }]]);
+    expect({ navigate: navigate.mock.calls, replace: replace.mock.calls }).toEqual(
+      name === "redirect()"
+        ? { navigate: [["/sign-in", { replace: true }]], replace: [] }
+        : { navigate: [], replace: [["/shop/__farm_not_found"]] },
+    );
     expect(document.querySelector("button")?.textContent).toBe("Leave");
     expect(report).not.toHaveBeenCalled();
     expect(reportError).not.toHaveBeenCalled();

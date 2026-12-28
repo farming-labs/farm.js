@@ -850,6 +850,8 @@ export interface FarmRequest extends IncomingMessage {
   params?: Record<string, string>;
   query?: Record<string, string | string[]>;
   body?: any;
+  /** The browser asks for this URL's not-found page (navigation/not-found-request.ts). */
+  __FARM_NOT_FOUND__?: boolean;
 }
 
 export interface FarmResponse extends ServerResponse {

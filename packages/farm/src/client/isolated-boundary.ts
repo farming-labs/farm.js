@@ -1,10 +1,9 @@
 import type React from "react";
 import type { FarmIslandStrategy } from "../island";
-import { getFarmRedirectError } from "../navigation-errors";
 import { getFarmActionId } from "./action-reference";
 import { markFarmClientReference, updateFarmServerTreeModule } from "./client-reference";
-import { followFarmRedirect } from "./client-redirect";
 import { reportFarmIslandError } from "./island-errors";
+import { followFarmNavigationControl } from "./navigation-control";
 import {
   FARM_ACTION_TAG,
   FARM_ISLAND_ELEMENT,
@@ -460,9 +459,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
     serverHTML: string,
     error: unknown,
   ) => {
-    const redirect = getFarmRedirectError(error);
-    if (redirect) void followFarmRedirect(redirect.url);
-    else {
+    if (!followFarmNavigationControl(error)) {
       report(
         `Could not hydrate isolated client boundary ${reference}#${exportName}. ` +
           "The server-rendered HTML was restored.",
