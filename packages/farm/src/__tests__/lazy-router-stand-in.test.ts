@@ -301,6 +301,20 @@ describe("the lazy router stand-in", () => {
     expect(realRouter.fetchPage).toBe(wrapped);
   });
 
+  // `useQueryState()` calls the router's `writeURLSearch` with the global router as `this`.
+  it("lets a method of the loaded router set the path it is on", async () => {
+    const { standIn, realRouter } = createStandIn();
+    const writeURLSearch = vi.fn(function (this: { currentPath: string }, path: string) {
+      this.currentPath = path;
+    });
+    Object.assign(realRouter, { writeURLSearch });
+    expect(standIn.writeURLSearch).toBeUndefined();
+    await standIn.prefetch("/next");
+    standIn.writeURLSearch("/loaded?q=wheat");
+    expect(realRouter.currentPath).toBe("/loaded?q=wheat");
+    expect(standIn.currentPath).toBe("/loaded?q=wheat");
+  });
+
   it("ignores an ineligible Link before loading and rechecks the marker during handoff", async () => {
     const { standIn, realRouter, load, observers } = createStandIn();
     const link = document.createElement("a");
