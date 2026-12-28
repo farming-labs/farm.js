@@ -14,14 +14,15 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-// Prerenders two pages, one of them with a Markdown URL, and otherwise answers with what the server
-// reads for the URL.
+// Prerenders two pages, one of them with a Markdown URL, and otherwise answers a Markdown URL with
+// what the server reads for its page.
 const RENDERER = `
 export default {
   async fetch(request, context) {
     const { pathname } = new URL(request.url);
     if (process.env.FARM_RSC_PRERENDER !== "1") {
-      return new Response("read " + (await context.readPrerenderedPage(pathname)));
+      const page = pathname.replace(/\\.md$/, "");
+      return new Response("read " + (await context.readPrerenderedPage(page)));
     }
     if (pathname !== "/__farm/rsc-prerender-routes") {
       return new Response("static " + pathname, { headers: { "content-type": "text/html" } });
@@ -69,11 +70,11 @@ async function buildFixture(preset: string): Promise<string> {
 
 type Fetch = (request: Request, ...platform: unknown[]) => Promise<Response>;
 
-/** Imports a built server and returns what it reads for a URL. */
+/** Imports a built server and returns what it reads for the Markdown of a page. */
 async function readThrough(entry: string, ...platform: unknown[]) {
   const server = (await import(pathToFileURL(entry).href)).default as Fetch & { fetch?: Fetch };
-  return async (pathname: string) => {
-    const request = new Request(`https://example.com${pathname}`);
+  return async (page: string) => {
+    const request = new Request(`https://example.com${page}.md`);
     const response = await (server.fetch ?? server).call(server, request, ...platform);
     return response.text();
   };

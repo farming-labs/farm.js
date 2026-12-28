@@ -1,0 +1,4 @@
+/* No page links this file. A page that does turns its text hidden. */
+body {
+  visibility: hidden;
+}

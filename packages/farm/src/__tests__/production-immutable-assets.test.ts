@@ -271,6 +271,8 @@ describe("production caching of content-hashed client assets (node-server)", () 
     });
     try {
       const html = await (await fetch(`${production.origin}/console`)).text();
+      // The page names no icon, so it links the app's public/favicon.ico.
+      expect(html).toContain('<link rel="icon" href="/favicon.ico">');
       // Hashed client files are referenced at the origin root, below no basePath.
       const scriptSrc = html.match(
         /<script[^>]+src="([^"]*farm-client(?:-boot)?-h[0-9a-f]+\.js)"/,

@@ -403,6 +403,8 @@ test("generates a buildable starter application", async () => {
     assert.match(generatedPnpmWorkspace, /^packages:\n  - "\."$/m);
     assert.match(generatedPnpmWorkspace, /^allowBuilds:$/m);
     assert.match(generatedPnpmWorkspace, /^  "@prisma\/client": true$/m);
+    // `farm add integration better-auth` installs this driver, whose binding a script fetches.
+    assert.match(generatedPnpmWorkspace, /^  better-sqlite3: true$/m);
     assert.match(generatedPnpmWorkspace, /^  esbuild: true$/m);
     assert.match(generatedPnpmWorkspace, /^  sharp: true$/m);
     assert.match(generatedPnpmWorkspace, /^  vue-demi: true$/m);
@@ -524,6 +526,7 @@ test("generates the React Compiler starter with the shared dark starter UI", asy
       path.join(generatedDir, "pnpm-workspace.yaml"),
       "utf8",
     );
+    assert.match(generatedWorkspace, /^  better-sqlite3: true$/m);
     assert.match(generatedWorkspace, /^minimumReleaseAgeExclude:$/m);
     assert.match(generatedWorkspace, /^  - "@farm\.js\/\*"$/m);
 
@@ -1932,7 +1935,7 @@ test("starter templates pin the @farming-labs/* versions the docs app runs", asy
   assert.ok(pins.length > 0, "expected at least one template to pin @farming-labs/*");
 });
 
-test("starters prerender the pages that read no request state", async () => {
+test("starters prerender the pages that read no request state and list them all in the sitemap", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-prerender-"));
   const starters = [
     // The basic homepage is static. The auth homepages read the session, so they render per request.
@@ -1967,6 +1970,8 @@ test("starters prerender the pages that read no request state", async () => {
         /docs: \{\n\s+enabled: true,\n(?:\s+\/\/.*\n)*\s+prerender: true,/,
         template,
       );
+      // With docs on, only `agent.sitemap` puts the app's own pages in /sitemap.xml.
+      assert.match(farmConfig, /^ {2}agent: \{\n {4}sitemap: true,\n {2}\},$/m, template);
     }
   } finally {
     await rm(tempDir, { recursive: true, force: true });

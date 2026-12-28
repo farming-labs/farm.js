@@ -1,5 +1,5 @@
 import { createBundledEnv } from "../env";
-import { getBundledServerEnvKeys } from "./bundled-env";
+import { warnFarmBundledServerEnv } from "./bundled-env";
 import type { ResolvedFarmConfig } from "../config";
 import {
   getDefaultDeployOutputDir,
@@ -20,6 +20,7 @@ import { hasPolyroutePluginOption } from "../api/route-files";
 import { PluginManager } from "../plugin";
 import { emitAPIRouteDiscovery, emitPageRouteDiscovery } from "../plugin-route-discovery";
 import { warnOnRuntimeEndpointShadows } from "../plugin-runtime-endpoint-shadows";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "../font-vite";
 import { createFarmSourceAlias, mergeFarmViteConfig } from "../server/vite-config";
@@ -299,14 +300,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     await emitPageRouteDiscovery(pluginManager, routeManager);
     await emitAPIRouteDiscovery(pluginManager, apiRouteManager);
 
-    const bundledKeys = getBundledServerEnvKeys(config.env, process.env);
-    if (bundledKeys.length > 0) {
-      logger.warn(
-        `Farm.js stores the parsed server env values for ${bundledKeys.join(", ")} in the build output. ` +
-          "The server won't pick up rotated values for these keys. " +
-          "Return the raw string from the parser and transform it where you use it.",
-      );
-    }
+    warnFarmBundledServerEnv(config.env);
 
     // Use universal build pattern if enabled
     if (options.universal !== false) {
@@ -446,7 +440,7 @@ async function createProjectModuleServer(
   root: string,
   buildLifetime: AbortSignal,
 ): Promise<ViteDevServer> {
-  const { farmNavigationPlugin, farmServerOnlyEntriesPlugin } = await import("../vite");
+  const { farmRendererNeutralEntriesPlugin, farmServerOnlyEntriesPlugin } = await import("../vite");
   const rendererVitePlugins = await loadFarmRendererVitePlugins(config.renderer, root, {
     ssr: true,
     buildLifetime,
@@ -470,6 +464,7 @@ async function createProjectModuleServer(
           isLayoutModule: (id) => isFarmLayoutModule(id, getFarmAppDirectories(config)),
         }),
         farmEnvironmentFunctionsPlugin({ renderer: config.renderer }),
+        farmCloudflareModulesPlugin("node"),
         // Route modules load here at build time (rendering config, prerendering): `server-only`
         // resolves as it does in the server build. Module-entry packages load pre-bundled, as in
         // `farm dev`: unbundled, lucide-react alone is ~1,750 modules through the module runner,
@@ -478,7 +473,7 @@ async function createProjectModuleServer(
           prebundleServerPackages: true,
           distDir: config.distDir || ".farm",
         }),
-        farmNavigationPlugin(config.renderer),
+        farmRendererNeutralEntriesPlugin(config.renderer),
       ],
       server: {
         middlewareMode: true,
@@ -550,7 +545,7 @@ async function buildClient(
   const {
     farmI18nClientBridgePlugin,
     farmIslandContainersPlugin,
-    farmNavigationPlugin,
+    farmRendererNeutralEntriesPlugin,
     farmPlugin,
     farmServerOnlyEntriesPlugin,
   } = await import("../vite");
@@ -575,7 +570,7 @@ async function buildClient(
     plugins: [
       farmI18nClientBridgePlugin(),
       farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
-      farmNavigationPlugin(config.renderer),
+      farmRendererNeutralEntriesPlugin(config.renderer),
       farmIslandContainersPlugin(config),
       farmPlugin(config, pluginManager),
       farmEnvironmentFunctionsPlugin(config),

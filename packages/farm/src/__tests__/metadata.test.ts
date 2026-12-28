@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { mergeMetadata, renderMetadataHead } from "../metadata";
 
+const tagLines = (tags: string) => tags.trim().split(/\n\s*/);
+
 describe("metadata head rendering", () => {
   it("reports when favicon metadata emits a browser icon", () => {
     const rendered = renderMetadataHead({
@@ -64,6 +66,85 @@ describe("metadata head rendering", () => {
 
     expect(rendered.hasFavicon).toBe(false);
     expect(rendered.tags).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png">');
+  });
+
+  it("renders an icon per color scheme and icons with their own rel", () => {
+    const rendered = renderMetadataHead({
+      icons: {
+        icon: [
+          { url: "/light.svg", media: "(prefers-color-scheme: light)" },
+          { url: "/dark.svg", media: "(prefers-color-scheme: dark)" },
+        ],
+        other: { rel: "mask-icon", url: "/mask.svg", color: "#f00" },
+      },
+    });
+
+    expect(rendered.hasFavicon).toBe(true);
+    expect(tagLines(rendered.tags)).toEqual([
+      '<link rel="icon" href="/light.svg" media="(prefers-color-scheme: light)">',
+      '<link rel="icon" href="/dark.svg" media="(prefers-color-scheme: dark)">',
+      '<link rel="mask-icon" href="/mask.svg" color="#f00">',
+    ]);
+    expect(
+      renderMetadataHead({ icons: { other: { rel: "mask-icon", url: "/m.svg" } } }).hasFavicon,
+    ).toBe(false);
+  });
+
+  it("renders a list of icons, each with its own rel", () => {
+    const icons = [
+      "/icon.png",
+      new URL("https://cdn.example/icon.svg"),
+      { rel: "apple-touch-icon", url: "/apple.png", sizes: "180x180" },
+    ];
+    const rendered = renderMetadataHead({ icons });
+
+    expect(rendered.hasFavicon).toBe(true);
+    expect(tagLines(rendered.tags)).toEqual([
+      '<link rel="icon" href="/icon.png">',
+      '<link rel="icon" href="https://cdn.example/icon.svg">',
+      '<link rel="apple-touch-icon" href="/apple.png" sizes="180x180">',
+    ]);
+    expect(renderMetadataHead({ icons: icons.slice(2) }).hasFavicon).toBe(false);
+  });
+
+  it("renders URL objects wherever a metadata URL goes", () => {
+    const url = (pathname: string) => new URL(pathname, "https://app.example");
+    const page = mergeMetadata({ icons: url("/old.svg") }, { icons: url("/icon.svg") });
+    const rendered = renderMetadataHead({
+      ...page,
+      openGraph: { type: "website", images: url("/og.png"), videos: [url("/clip.webm")] },
+      twitter: { card: "summary", images: [url("/x.png")] },
+      alternates: { types: { "application/rss+xml": url("/feed.xml") } },
+    });
+
+    expect(tagLines(rendered.tags)).toEqual([
+      '<link rel="alternate" href="https://app.example/feed.xml" type="application/rss+xml">',
+      '<link rel="icon" href="https://app.example/icon.svg">',
+      '<meta property="og:type" content="website">',
+      '<meta property="og:image" content="https://app.example/og.png">',
+      '<meta property="og:video" content="https://app.example/clip.webm">',
+      '<meta name="twitter:card" content="summary">',
+      '<meta name="twitter:image" content="https://app.example/x.png">',
+    ]);
+  });
+
+  it("renders one author and titled language alternates", () => {
+    const rendered = renderMetadataHead({
+      metadataBase: "https://app.example",
+      authors: { name: "Ada", url: "/team/ada" },
+      alternates: {
+        canonical: "/",
+        languages: { fr: [{ url: "/fr", title: "Accueil" }], de: "/de" },
+      },
+    });
+
+    expect(tagLines(rendered.tags)).toEqual([
+      '<meta name="author" content="Ada">',
+      '<link rel="author" href="https://app.example/team/ada">',
+      '<link rel="canonical" href="https://app.example/">',
+      '<link rel="alternate" href="https://app.example/fr" hreflang="fr" title="Accueil">',
+      '<link rel="alternate" href="https://app.example/de" hreflang="de">',
+    ]);
   });
 
   it("defaults a canonical link to the request path when the route sets none", () => {

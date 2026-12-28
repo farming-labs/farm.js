@@ -46,7 +46,11 @@ function resolveDevOrigin(headers: IncomingHttpHeaders): string {
  * origin, so matching and dispatch see the same pathname whatever the Host is.
  */
 export function resolveDevRequestURL(req: DevRequest, url = req.url || "/"): URL {
-  const requested = new URL(url, "http://localhost");
+  // "//about" is a path here, as it is for a server, and not another host.
+  const requested = new URL(
+    url.startsWith("/") ? `http://localhost${url}` : url,
+    "http://localhost",
+  );
   const resolved = new URL(resolveDevOrigin(req.headers));
   resolved.pathname = requested.pathname;
   resolved.search = requested.search;
@@ -57,7 +61,8 @@ function cleanUrl(url: string): string {
   return url.replace(/[?#].*$/s, "");
 }
 
-function stripViteBase(url: string, base: string | undefined): string {
+/** `url` without Vite's base, as Vite's base middleware passes it on. */
+export function stripViteBase(url: string, base: string | undefined): string {
   if (!base || base === "/") return url;
   const devBase = base.endsWith("/") ? base : `${base}/`;
   if (cleanUrl(url) === devBase.slice(0, -1)) return "/";

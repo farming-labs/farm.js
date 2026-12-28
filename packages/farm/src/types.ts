@@ -706,6 +706,44 @@ export interface Viewport {
   colorScheme?: string;
 }
 
+/** An `openGraph` or `twitter` image. */
+export interface MetadataImage {
+  url: string | URL;
+  width?: number | string;
+  height?: number | string;
+  alt?: string;
+  type?: string;
+}
+
+/** An `openGraph.videos` entry. */
+export interface MetadataVideo {
+  url: string | URL;
+  secureUrl?: string | URL;
+  width?: number | string;
+  height?: number | string;
+  type?: string;
+}
+
+/** An icon link. `media` picks one per color scheme: `"(prefers-color-scheme: dark)"`. */
+export interface MetadataIcon {
+  url: string | URL;
+  /** For a list of icons and for `icons.other`, such as `"mask-icon"`. Default `"icon"`. */
+  rel?: string;
+  sizes?: string;
+  type?: string;
+  media?: string;
+  /** For `rel: "mask-icon"`. */
+  color?: string;
+}
+
+/** One value or a list, each a URL or an object that describes it. */
+type MetadataUrls<T> = string | URL | T | Array<string | URL | T>;
+
+export interface MetadataAuthor {
+  name?: string;
+  url?: string | URL;
+}
+
 export interface Metadata {
   metadataBase?: string | URL;
   /** `absolute` names a page exactly, past any parent `template` (as in Next.js). */
@@ -719,7 +757,7 @@ export interface Metadata {
    */
   jsonLd?: MetadataJsonLd | MetadataJsonLd[];
   author?: string;
-  authors?: Array<{ name: string; url?: string }>;
+  authors?: MetadataAuthor | MetadataAuthor[];
   creator?: string;
   /** Site ownership tokens for search consoles, one `<meta>` per token. */
   verification?: {
@@ -737,24 +775,9 @@ export interface Metadata {
   openGraph?: {
     title?: string;
     description?: string;
-    url?: string;
+    url?: string | URL;
     siteName?: string;
-    images?:
-      | string
-      | {
-          url: string;
-          width?: number;
-          height?: number;
-          alt?: string;
-          type?: string;
-        }
-      | Array<{
-          url: string;
-          width?: number;
-          height?: number;
-          alt?: string;
-          type?: string;
-        }>;
+    images?: MetadataUrls<MetadataImage>;
     image?: string;
     /**
      * `og:video` entries. Point `url` at the media file itself (an MP4, for
@@ -762,22 +785,7 @@ export interface Metadata {
      * `metadataBase` like `images`. A same-origin video also gets an X Player
      * Card that plays it in Farm's player page; see `twitter.players`.
      */
-    videos?:
-      | string
-      | {
-          url: string;
-          secureUrl?: string;
-          width?: number;
-          height?: number;
-          type?: string;
-        }
-      | Array<{
-          url: string;
-          secureUrl?: string;
-          width?: number;
-          height?: number;
-          type?: string;
-        }>;
+    videos?: MetadataUrls<MetadataVideo>;
     type?: string;
     locale?: string;
     /** `article:published_time`, rendered when `type` is `"article"`. */
@@ -797,25 +805,7 @@ export interface Metadata {
     creator?: string;
     title?: string;
     description?: string;
-    images?:
-      | string
-      | {
-          url: string;
-          width?: number;
-          height?: number;
-          alt?: string;
-          type?: string;
-        }
-      | Array<
-          | string
-          | {
-              url: string;
-              width?: number;
-              height?: number;
-              alt?: string;
-              type?: string;
-            }
-        >;
+    images?: MetadataUrls<MetadataImage>;
     /**
      * Player Card entries, rendered as `twitter:player` tags. X plays a link's
      * video only through a Player Card and ignores `og:video`. When this is
@@ -830,22 +820,28 @@ export interface Metadata {
       | Array<{ playerUrl: string; streamUrl?: string; width: number; height: number }>;
   };
   alternates?: {
-    canonical?: string;
-    languages?: Record<string, string>;
+    canonical?: string | URL;
+    /** One URL per language tag, or a list to give each link a `title`. */
+    languages?: Record<string, string | URL | Array<{ url: string | URL; title?: string }>>;
     /**
      * Alternate representations keyed by MIME type, such as an RSS feed.
      * `text/markdown` replaces the link Farm adds for a page's Markdown mirror.
      */
-    types?: Record<string, string | Array<{ url: string; title?: string }>>;
+    types?: Record<string, string | URL | Array<{ url: string | URL; title?: string }>>;
   };
+  /** One URL, a list of icons, or icons grouped by kind. */
   icons?:
     | string
+    | URL
+    | Array<string | URL | MetadataIcon>
     | {
-        icon?: string | Array<string | { url: string; sizes?: string; type?: string }>;
-        shortcut?: string | Array<string | { url: string; sizes?: string; type?: string }>;
-        apple?: string | Array<string | { url: string; sizes?: string; type?: string }>;
+        icon?: MetadataUrls<MetadataIcon>;
+        shortcut?: MetadataUrls<MetadataIcon>;
+        apple?: MetadataUrls<MetadataIcon>;
+        /** Any other `rel`, such as `"mask-icon"`. */
+        other?: MetadataIcon | MetadataIcon[];
       };
-  manifest?: string;
+  manifest?: string | URL;
   /** Extra `<meta name content>` tags, keyed by name. An array renders one tag per value. */
   other?: Record<string, string | number | Array<string | number>>;
 }

@@ -44,6 +44,8 @@ export interface FarmVercelRoute {
   headers?: Record<string, string>;
   continue?: boolean;
   caseSensitive?: boolean;
+  /** The request methods the route matches: all of them when left out. */
+  methods?: string[];
   /** Request conditions the route also needs to match. */
   has?: Array<{ type: "header"; key: string; value?: string }>;
   /** The Edge function Vercel runs as routing middleware for a matching request. */
@@ -75,7 +77,7 @@ export interface FarmVercelRoute {
  * A matching route without `continue` ends Vercel's routing, and the preset
  * gives each prerendered page a header route without it, so a later route for
  * the same URL is never reached. Routes that send a prerendered page's Markdown
- * requests to the server follow the cookie route. Routing middleware (`runtime: "edge"`
+ * requests and server actions to the server follow the cookie route. Routing middleware (`runtime: "edge"`
  * middleware in front of the pages it guards) comes next, ahead of the page's
  * header route and its static file, so it decides every request for the page.
  * Routes that send a prerendered page's other trailing-slash spelling to the
@@ -89,6 +91,7 @@ export function buildFarmVercelRoutes(options: {
   runtimeRoutes: FarmVercelRoute[];
   middlewareRoutes?: FarmVercelRoute[];
   canonicalSlashRoutes?: FarmVercelRoute[];
+  /** Routes for the requests that a page's file can't answer: its Markdown and server actions. */
   markdownRoutes?: FarmVercelRoute[];
   /**
    * experimental.staticNotFound: routes that send the paths the server answers to it and serve
@@ -377,4 +380,17 @@ function isNitroPublicAssetCacheRoute(route: FarmVercelRoute): boolean {
     headers[0]![0].toLowerCase() === "cache-control" &&
     /^public,\s*max-age=\d+,\s*immutable$/i.test(headers[0]![1])
   );
+}
+
+/**
+ * The routes that send the server actions of prerendered pages to Farm's server. The browser posts
+ * an action to its page's URL, and Vercel refuses a POST to a static file (405). As for Markdown,
+ * the server runs every middleware, and many pages take several routes.
+ */
+export function createFarmVercelActionRoutes(publicPaths: readonly string[]): FarmVercelRoute[] {
+  return groupFarmVercelRouteAlternatives([...new Set(publicPaths)], escapeRegExp).map((group) => ({
+    src: group.src,
+    methods: ["POST"],
+    dest: "/__nitro",
+  }));
 }

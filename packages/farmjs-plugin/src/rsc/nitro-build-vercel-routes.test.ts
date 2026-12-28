@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { writeFarmActionCallers } from "@farm.js/core/internal/production-node-env";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { farmRscMobileClientManifestPath } from "./mobile-client";
 import { buildRscNitro } from "./nitro-build";
 
 // Vercel served a prerendered page's file for every request at its URL: one that asked for its
-// Markdown got HTML, and `/about/` answered with a second copy of `/about`.
+// Markdown got HTML, `/about/` answered with a second copy of `/about`, and Vercel refused the POST
+// of a server action (405).
 
 // Lists the static pages to the prerender pass, with the Markdown URLs of all but one.
 const RENDERER = `
@@ -33,6 +35,7 @@ interface VercelRoute {
   dest?: string;
   handle?: string;
   headers?: Record<string, string>;
+  methods?: string[];
   has?: { key: string; value: string }[];
 }
 
@@ -73,10 +76,16 @@ describe("prerendered pages of an RSC build on Vercel", () => {
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   /** Where Vercel takes the request: the function a route names, or the static files. */
-  function destination(pathname: string, accept = "text/html", from = routes): string | undefined {
+  function destination(
+    pathname: string,
+    accept = "text/html",
+    from = routes,
+    method = "GET",
+  ): string | undefined {
     for (const route of from) {
       if (route.handle === "filesystem") return "files";
       if (!new RegExp(`^(?:${route.src})$`).test(pathname)) continue;
+      if (route.methods && !route.methods.includes(method)) continue;
       if (route.has?.some(({ value }) => !new RegExp(`^(?:${value})$`).test(accept))) continue;
       // A page's header route names no destination: it ends the routing, and the file is served.
       return route.dest ?? "files";
@@ -120,6 +129,19 @@ describe("prerendered pages of an RSC build on Vercel", () => {
     // As from the server, a client navigation gets the page's headers.
     expect(headers("/about.rsc")).toEqual(["x-frame-options: DENY"]);
   });
+
+  it("sends a server action to the server in an app that has one", async () => {
+    // What the client build leaves, without and with a client component that calls an action.
+    await writeFarmActionCallers(path.join(root, ".farm"), { everyPage: false, markers: [] });
+    const without = await buildRoutes();
+    await writeFarmActionCallers(path.join(root, ".farm"), { everyPage: false, markers: ["key"] });
+    const withActions = await buildRoutes();
+    for (const page of ["/", "/about", "/private"]) {
+      expect(destination(page, "*/*", without, "POST"), page).toBe("files");
+      expect(destination(page, "*/*", withActions, "POST"), page).toBe(withActions.at(-1)?.dest);
+      expect(destination(page, "*/*", withActions), page).toBe("files");
+    }
+  }, 60_000);
 
   it("sends a request for a page's native views to the server in an app with a mobile block", async () => {
     const native = "application/vnd.farm.native+json";

@@ -67,10 +67,12 @@ describe("Farm's modules on the server", () => {
   it("load through Vite, with the compiler runtime only when the compiler is on", async () => {
     expect((await reactCompat()).config().ssr.noExternal).toEqual([
       "@farm.js/core",
+      "@farm.js/islx",
       "@farm.js/preact",
     ]);
     expect((await reactCompat(true)).config().ssr.noExternal).toEqual([
       "@farm.js/core",
+      "@farm.js/islx",
       "@farm.js/preact",
       "@farm.js/react",
     ]);
@@ -80,6 +82,7 @@ describe("Farm's modules on the server", () => {
     const plugin = await reactCompat();
     for (const id of [
       "/app/node_modules/@farm.js/core/dist/chunk-router.mjs",
+      "/app/node_modules/@farm.js/islx/dist/react/index.mjs",
       "/repo/packages/farm/dist/navigation.mjs",
       "/app/src/app/page.tsx",
     ]) {

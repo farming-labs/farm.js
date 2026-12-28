@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rolldown } from "rolldown";
 import { afterEach, describe, expect, it } from "vitest";
-import { nameCodeSplittingGroups } from "../nitro/universal-build";
+import { nameCodeSplittingGroups } from "../nitro/code-splitting-groups";
 
 const dirs: string[] = [];
 

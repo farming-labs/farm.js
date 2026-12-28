@@ -90,6 +90,10 @@ Everything else keeps revalidating with the platform's default:
 Hashed client files are served at the origin root, so an app with a `basePath` such as `/console`
 still loads them from `/chunks/...`; the policy applies there too.
 
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) keep all of their hashed files in
+`/_farm/assets/`, a directory of their own with the same one-year policy. Set `build.assetsDir` in
+the app's Vite config to use another one.
+
 Farm.js sets the policy through Nitro:
 
 - **A directory that holds only hashed files,** usually `chunks/` and `assets/`, becomes a Nitro
@@ -158,12 +162,27 @@ worker sends the other pages from their files, with the same headers. Requests f
 Functions requests. With the `rsc` server components engine, `headers()` rules then apply to the
 pages but not to their payloads (`<page>.rsc`).
 
+The browser posts a server action to the URL of the page it is on, and Cloudflare Pages refuses a
+POST to a page it serves without the worker. Farm.js therefore leaves a prerendered page that can
+call a server action out of `_routes.json`. The worker sends that page from its file and runs its
+actions, and requests for the page count as Functions requests. Prerendered pages without actions
+are still served without the worker.
+
+On Cloudflare Workers (the `cloudflare-module` preset), the generated Wrangler config names those
+pages in `assets.run_worker_first` for the same reason, after the rules your own config has there.
+
 ### Guarded static pages on Vercel
 
 A page that middleware guards renders on request on every target. On Vercel, a middleware file with
 `export const config = { runtime: "edge" }` runs as routing middleware in front of the pages it
 guards, so those pages prerender and the CDN serves them after the middleware lets a request
 through. See [Edge middleware on Vercel](/docs/middleware#edge-middleware-on-vercel).
+
+### Server actions on static pages on Vercel
+
+The browser posts a server action to the URL of the page it is on, and Vercel refuses a POST to a
+static file. In an app that uses server actions, Farm.js sends the POST requests for its prerendered
+pages to the server function. The CDN still serves the pages themselves.
 
 ### Compressed scripts and stylesheets on Vercel
 
@@ -176,6 +195,13 @@ file's `Cache-Control` and gets `Vary: Accept-Encoding`. Any other browser gets 
 which Vercel compresses as before.
 
 On farmjs.dev this cut a docs page's scripts and stylesheets from 423 KB to 351 KB.
+
+### Server actions on static pages on Azure
+
+Azure Static Web Apps refuses a POST to a static file too. For each prerendered page that can call a
+server action, an `azure-swa` build adds a rule to `staticwebapp.config.json` that sends its POST
+requests to the server function. Azure takes a config file of 20 KB at most. When the rules don't
+fit, the build warns and leaves them out: render those pages on request instead.
 
 ### Static 404 page on Vercel
 
@@ -976,6 +1002,24 @@ boolean. When a parser does more than convert the raw string to a string, number
 value, such as splitting a list or scaling a number, Farm.js cannot repeat it at runtime, so that
 parsed value stays in the build output.
 
+### Cloudflare environments
+
+A build is for one environment of your Wrangler config. Name it with `CLOUDFLARE_ENV`, the variable
+Wrangler reads too:
+
+```bash
+CLOUDFLARE_ENV=staging farm build --preset cloudflare-module
+npx wrangler deploy
+```
+
+The Wrangler config Farm.js generates then has what `env.staging` sets. As with Wrangler, an
+environment doesn't inherit `vars` or bindings from the top level, and the build names the ones it
+leaves out.
+
+Without `CLOUDFLARE_ENV`, a Workers build is for the top level, and Wrangler refuses to deploy it
+with `--env staging`. A Pages build needs the variable when the config has `env.production` or
+`env.preview`: Wrangler refuses to deploy the build until you choose one.
+
 ### Cloudflare vars and secrets
 
 On Cloudflare Pages and Workers, server code reads the worker's vars and secrets through `getEnv`,
@@ -988,6 +1032,65 @@ Farm.js adds the `nodejs_compat_populate_process_env` flag to it.
 
 It leaves the flags alone when your own Wrangler config sets a date from `2025-04-01` on, which
 fills `process.env` already, or opts out with `nodejs_compat_do_not_populate_process_env`.
+
+That date is also from before Workers had most Node.js modules, such as `node:http`, `node:fs` and
+`node:tty`, and before `require("events")` returned the class that packages extend. A package that
+needs one of these, as axios, stripe and ioredis do, stops the whole worker. Farm.js therefore adds
+the flags that turn them on, such as `enable_nodejs_http_modules` and
+`require_returns_default_export`. A config with a date from `2026-03-17` on needs none of them, and
+the opposite flag, such as `disable_nodejs_http_modules`, keeps one off.
+
+To preview the build locally, use Wrangler 4.72 or later: an older one refuses to start with flags
+it doesn't know.
+
+### Cloudflare bindings
+
+`env` from `cloudflare:workers` holds the worker's bindings: D1 databases, KV namespaces, R2 buckets
+and the rest. Pages, API routes, server functions and middleware can import it, and read it at module
+scope too.
+
+Name the bindings in a Wrangler config next to `farm.config.ts`, or in a folder above it. The build
+adds them to the config it generates.
+
+**wrangler.jsonc**
+
+```json
+{
+  "d1_databases": [
+    { "binding": "DB", "database_name": "app", "database_id": "<the id Wrangler printed>" }
+  ]
+}
+```
+
+**src/app/api/users/route.ts**
+
+```ts
+import { env } from "cloudflare:workers";
+
+export async function GET() {
+  const { results } = await env.DB.prepare("SELECT id, name FROM users").all();
+  return Response.json(results);
+}
+```
+
+`npx wrangler types` writes the type of `env`.
+
+`farm dev` runs the bindings on your machine when `wrangler` is installed in the app
+(`npm install -D wrangler`). They share their data with Wrangler's local commands, so this creates
+the tables `farm dev` reads:
+
+```bash
+npx wrangler d1 execute app --local --file schema.sql
+```
+
+A Workers build takes your own Durable Object and Workflow classes from `exports.cloudflare.ts`, next
+to `farm.config.ts`. `farm dev` can't run them, so a call to one fails there. Run `wrangler dev` on a
+build instead.
+
+A page that uses a binding needs `export const dynamic = "force-dynamic"`. The build renders static
+pages in Node.js, where `env` has the build's environment variables and no bindings.
+
+Only Cloudflare builds have this module. A build for another host stops at the import.
 
 ## Preview deployments
 

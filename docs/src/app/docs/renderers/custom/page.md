@@ -464,6 +464,7 @@ Farm.js keeps its client state in stores any renderer can read. Each implements 
 ```ts
 interface FarmClientStore<TSnapshot> {
   getSnapshot(): TSnapshot;
+  getServerSnapshot?(): TSnapshot;
   subscribe(listener: () => void): () => void;
 }
 ```
@@ -531,6 +532,9 @@ export function useServerQuery(query, input, options) {
   unmounts.
 - `getSnapshot()` returns the same value until the state changes, so an identity check is enough to
   skip an update.
+- `getServerSnapshot()` returns what the server rendered, where that can differ from
+  `getSnapshot()` in the browser: a query that hasn't loaded, or a prerendered page's theme. Render
+  it while a component hydrates, and subscribe after that, so the first render matches the HTML.
 - Call `dispose()` on a query store when its component unmounts.
 - On the server, the router store reads the request's URL, so a component renders the same path,
   search params, and route params there as in the browser. This ships in the release after 0.1.81;

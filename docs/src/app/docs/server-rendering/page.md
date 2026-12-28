@@ -694,6 +694,12 @@ Commit the updated `package.json` and lockfile.
 Fast Refresh works in development without more setup; an app that installs `@vitejs/plugin-react`
 gets its own copy instead of Farm.js's.
 
+#### Turning on server actions
+
+`"use server"` functions need `experimental.serverActions: true` here, which islands mode doesn't.
+Without it, forms and client components can't call them, and `farm dev` and `farm build` print a
+warning that names each file with such a function.
+
 #### Vite config and build output
 
 The app's `vite` options and plugins apply as in other Farm.js apps, and so does built-in Tailwind.
@@ -718,7 +724,8 @@ The RSC pipeline (`serverComponents: { mode: "rsc" }`) does not run every Farm.j
 - **Plugins run only some hooks.** Farm.js `plugins` run only their `configure` hook, in `farm dev`
   and `farm build`, and their [`client` hooks](/docs/plugins/client), in the browser, next to the
   app's `src/client.ts`. The rest of a plugin, from its `runtime` hooks to its routes, is ignored,
-  and so are `storage`, `schema`, `cron`, `workflows`, `docs`, and `observability`, with a warning.
+  and so are `storage`, `schema`, `cron`, `workflows`, `docs`, `openapi`, `observability`, and
+  `notFound.component`, with a warning. For a custom 404 page, add `src/app/not-found.tsx`.
 - **Plugins with server hooks still load in production.** The production server still loads the
   plugins that have server hooks, as `farm dev` does, so what such a plugin does when it's created
   runs there: `bot()` keeps its settings for `verifyBot()`, for example. The build takes those
@@ -821,7 +828,8 @@ locale as in other Farm.js apps.
   `useTranslations()`, and `<Link href="/about">`, which renders `/console/fr/about` on a French
   page. A link to another locale loads a new document.
 - **`redirect()`.** `redirect("/about")` from a French page, server action or form sends
-  `/console/fr/about`, as other Farm.js apps localize it.
+  `/console/fr/about`, as other Farm.js apps localize it. A target that names a locale, such as
+  `redirect("/de/about")`, keeps it.
 - **`lang` and `dir`.** Farm.js sets `lang` and `dir` on the document's `<html>`, also on the one a
   root layout returns, in place of the layout's own, as other Farm.js apps do. A root layout that is
   a client component or returns `<html>` inside another component sets them itself, for example

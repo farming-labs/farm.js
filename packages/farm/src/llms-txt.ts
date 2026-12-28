@@ -240,21 +240,23 @@ export function resolveFarmAgentOrigin(metadataBase: unknown, requestOrigin: str
 /**
  * Reads pages linked on `origin` (a configured `metadataBase`) from `readOrigin`, the origin
  * this server was reached at, so llms-full.txt reads stay on this server whatever the links name.
+ * A path, such as `/pricing`, is a page of `origin`.
  */
 export function readFarmLlmsMarkdownFrom(
   readOrigin: string,
   origin: string,
   read: (url: string) => Promise<string | null>,
 ): (url: string) => Promise<string | null> {
-  if (readOrigin === origin) return read;
-  return (url) => {
+  return async (url) => {
     let target: URL;
     try {
-      target = new URL(url);
+      target = new URL(url, origin);
     } catch {
-      return read(url);
+      return null;
     }
-    return read(target.origin === origin ? `${readOrigin}${target.pathname}${target.search}` : url);
+    return read(
+      target.origin === origin ? `${readOrigin}${target.pathname}${target.search}` : target.href,
+    );
   };
 }
 
@@ -381,11 +383,13 @@ export function serializeFarmLlmsTxt(value: unknown): string {
  */
 export function createFarmLlmsMarkdownReader(
   fetchMarkdown: (request: Request) => Promise<Response>,
+  /** The origin a path, such as `/pricing`, is on. */
+  origin?: string,
 ): (url: string) => Promise<string | null> {
   return async (url) => {
     try {
       const response = await fetchMarkdown(
-        new Request(url, {
+        new Request(new URL(url, origin), {
           headers: { accept: "text/markdown", [FARM_INTERNAL_READ_HEADER]: "llms-full" },
         }),
       );

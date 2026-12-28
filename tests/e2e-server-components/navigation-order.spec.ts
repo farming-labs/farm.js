@@ -34,18 +34,37 @@ test("a server action that ends after its page was left keeps the page on screen
   page,
 }) => {
   const errors = collectErrors(page);
-  const action = await hold(page, (request) => request.method() === "POST");
-  await page.goto("/action-element");
-  // Until the page has hydrated, the button does nothing.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Summarize" }).click();
-    await action.held({ timeout: 250 });
-  }).toPass();
+  const posts: string[] = [];
+  const action = await hold(page, (request) => {
+    if (request.method() !== "POST") return false;
+    posts.push(new URL(request.url()).pathname);
+    return true;
+  });
+  // The button gets one click: a retry would queue a second action, which posts to /static/a when
+  // the first one finishes. Islands replay a click made before they hydrate, and RSC loses it, so
+  // there the page is opened from one that has hydrated.
+  if (process.env.FARM_SERVER_COMPONENTS_MODE === "islands") {
+    await page.goto("/action-element");
+  } else {
+    await page.goto("/");
+    await hydrated(page, /count/i);
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/action-element";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    await expect(page.locator("h1")).toHaveText("Action element");
+  }
+  await page.getByRole("button", { name: "Summarize" }).click();
+  await action.held();
 
   await page.getByRole("link", { name: "Static", exact: true }).click();
   await expect(page.locator("h1")).toHaveText("Static a");
   await action.release();
   await expect(page).toHaveURL(/\/static\/a$/);
   await expect(page.locator("h1")).toHaveText("Static a");
+  expect(posts).toEqual(["/action-element"]);
   expect(errors).toEqual([]);
 });

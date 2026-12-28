@@ -60,6 +60,7 @@ const farmI18nRuntime = createFarmI18nRuntime(farmRouteI18n, ${JSON.stringify(ct
   createFarmI18nRuntime,
   getFarmI18nClientSnapshot,
 } from '@farm.js/core/i18n/server';
+import { resolveFarmLocalePath } from '@farm.js/core/i18n';
 import {
   createFarmLocaleCookie,
   getFarmLocaleVaryHeaders,
@@ -112,13 +113,13 @@ async function runFarmLocalizedRequest(request, payloadRequested, render) {
 /**
  * redirect('/about') from a French page sends /fr/about, below the basePath, as core's servers
  * localize a redirect: pages, server actions and form submissions alike. A URL that is not
- * app-relative stays as written.
+ * app-relative stays as written, and one that names a locale ('/de/about') keeps it.
  */
 function localizeFarmRedirectUrl(url) {
   const snapshot = getFarmI18nClientSnapshot();
-  return snapshot && url.startsWith('/') && !url.startsWith('//')
-    ? localizeFarmHref(url, snapshot.locale, snapshot)
-    : url;
+  if (!snapshot || !url.startsWith('/') || url.startsWith('//')) return url;
+  const named = resolveFarmLocalePath(new URL(url, 'http://farm.local').pathname, snapshot).locale;
+  return localizeFarmHref(url, named ?? snapshot.locale, snapshot);
 }
 
 /**
@@ -363,6 +364,7 @@ export function generateRscEntry(ctx: EntryContext): string {
   const setsDocumentProps = Boolean(i18n || (theme && ctx.development));
   const themeOption = theme ? "theme: getFarmThemeDocument(request)" : "";
   const routesBelowPrefix = hasBasePath || i18n !== undefined;
+  const fallbackIcon = JSON.stringify(ctx.publicFavicon ?? "data:,");
   // The config redirects(), rewrites() and headers(). This server applies them in production; in
   // development the dev server does, ahead of Vite and the API routes, as core's dev server does.
   const configRoutes = ctx.development === true ? undefined : ctx.configRoutes;
@@ -371,7 +373,7 @@ export function generateRscEntry(ctx: EntryContext): string {
   // pages out of shared caches, as core's dev server never sends an s-maxage.
   const sharedPageCache = ctx.development !== true;
   // In development, marks the payload of an error.tsx or not-found.tsx shown in place of a page.
-  const standsIn = ctx.development === true ? "\n                standsIn: true," : "";
+  const standsIn = ctx.development === true ? "\n    standsIn: true," : "";
   const pageCacheArg = sharedPageCache ? ", farmPageCacheControl" : "";
   const localRouteCheck = (ctx.configRoutes?.rewrites.length ?? 0) > 0;
   // Build the glob pattern for discovering routes (Farm convention: src/app when routesDir unset)
@@ -825,6 +827,21 @@ const farmDocumentLayoutModules = new Set(
     .filter(([key]) => farmDocumentLayoutKeys.has(key))
     .map(([, module]) => module),
 );
+const farmLayoutFiles = new Map(Object.entries(layouts).map(([key, module]) => [module, key]));
+
+// The browser gets what server components rendered, not which component rendered it. Without a key,
+// React takes the next page for the one on screen wherever the two have the same shape, and its
+// client components keep their state. So a page and its layouts carry their file as a key. The same
+// page with other params updates in place. The root document is the same on every page it renders.
+function keyFarmSegment(file, content) {
+  return React.createElement(React.Fragment, { key: file }, content);
+}
+
+function keyFarmLayout(module, index, content) {
+  return index === 0 && farmDocumentLayoutModules.has(module)
+    ? content
+    : keyFarmSegment(farmLayoutFiles.get(module), content);
+}
 
 const loadings = mergeRouteModules([${routeRoots
     .map((root, index) => `{ base: ${JSON.stringify(root.base)}, modules: loadings${index} }`)
@@ -965,7 +982,15 @@ if (farmNativeMCPPlugin) {
 `
     : ""
 }
-async function handleAPIRequest(request) {
+${
+  ctx.development === true
+    ? `// farm dev asks before it reads a POST body: a server action has rules an API route doesn't.
+export function __farmHasAPIRoute(pathname) {
+  return Boolean(matchAPIRouteAtBasePath(apiRouteMap, pathname, farmApiBasePath));
+}
+`
+    : ""
+}async function handleAPIRequest(request) {
   const url = new URL(request.url);
   const match = matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
   if (!match) return null;
@@ -1411,6 +1436,11 @@ async function resolveFarmRouteMetadata(layoutModules, pageModule, pageProps) {
  * boundaries from a sibling page that the router did not select.
  */
 function getRouteModules(pageFilePath, modules, kind) {
+  return getRouteModulesByDepth(pageFilePath, modules, kind).filter(Boolean);
+}
+
+// The same with a place for every folder, the app folder first, null where one has no such file.
+function getRouteModulesByDepth(pageFilePath, modules, kind) {
   const tryKeys = (...keys) => {
     for (const k of keys) {
       if (modules[k]?.default) return modules[k];
@@ -1433,7 +1463,7 @@ function getRouteModules(pageFilePath, modules, kind) {
       );
       if (matchedModule) break;
     }
-    if (matchedModule) matches.push(matchedModule);
+    matches.push(matchedModule);
   }
 
   return matches;
@@ -1456,6 +1486,19 @@ function getMatchingBoundary(pageFilePath, modules, kind) {
   // boundary applies. Do not guess a route from a partially processed URL.
   const matches = getRouteModules(pageFilePath ?? '/page.tsx', modules, kind);
   return matches.at(-1)?.default ?? null;
+}
+
+// The page's error.tsx files, nearest first, each with the layouts it renders inside: those of its
+// own folder and above, as in core's servers.
+function getErrorBoundaries(pageFilePath) {
+  const layoutModules = getRouteModulesByDepth(pageFilePath ?? '/page.tsx', layouts, 'layout');
+  return getRouteModulesByDepth(pageFilePath ?? '/page.tsx', errors, 'error')
+    .map((module, depth) => module && {
+      ErrorComponent: module.default,
+      layoutModules: layoutModules.slice(0, depth + 1).filter(Boolean),
+    })
+    .filter(Boolean)
+    .reverse();
 }
 
 /**
@@ -1483,6 +1526,7 @@ async function resolveFarmRequest(farmCacheGuard, request, context${configRoutes
   let url = new URL(request.url);
   const isFarmPayloadRequest = farmPayloadRequests.has(request);
   let matchedPage = null;
+  let isInitialApiRequest = false;
   let errorData = new Map();
   let errorContext = new Map();
   let errorHeaders = new Headers();${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}
@@ -1512,7 +1556,7 @@ ${
   }
 
   const initialApiMatch = matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
-  const isInitialApiRequest = Boolean(initialApiMatch) ||
+  isInitialApiRequest = Boolean(initialApiMatch) ||
     isFarmAPIPathname(url.pathname, farmApiBasePath) || isFarmAPIPathname(url.pathname);
 
   ${
@@ -1825,6 +1869,19 @@ ${
     if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, middlewareHeaders);
     return new Response('Not Found', { status: 404 });
   }
+
+  // The browser asks for the error page when the page it shows failed there: in a client component,
+  // or in a part that streamed after the 200 shell. Its error is logged where it was thrown.
+  if (request.headers.get('x-farm-error') === '1') {
+    const errorPage = await renderFarmNearestErrorPage(request, {
+      matchedPage,
+      err: new Error('Internal Server Error'),
+      errorData,
+      errorContext,
+      errorHeaders,
+    });
+    return errorPage ?? new Response(null, { status: 500, headers: { 'cache-control': 'private, no-store' } });
+  }
   
   const { Page, pattern, params, module: pageModule } = matched;
   ${
@@ -1833,7 +1890,8 @@ ${
   if (routeLoadError) throw routeLoadError;
   `
       : ""
-  }const LayoutModules = getLayoutModules(pattern);
+  }if (!Page) throw new Error('Route module ' + pattern + ' does not export a default component');
+  const LayoutModules = getLayoutModules(pattern);
   const configuredRoutesDir = ${ctx.routesDir === undefined ? "undefined" : JSON.stringify(ctx.routesDir)};
   const routesDir = configuredRoutesDir === undefined ? 'app' : configuredRoutesDir.trim();
   const routesPath = routesDir ? '/' + routesDir : '';
@@ -1851,8 +1909,11 @@ ${
   const farmReadsBeforeRender = _getRequestReadCount(request);
   `
       : ""
-  }// Page props passed to components (includes middleware shared data)
-  const pageProps = { params, searchParams, middlewareData };
+  }// The props core's servers pass a page and its generateMetadata(), plus middlewareData, the
+  // middleware's data as a plain object.
+  const routeMiddleware = middlewareResult.data.size > 0 ? { data: middlewareResult.data } : undefined;
+  const routeProps = { params, search: searchParams, searchParams, path: url.pathname };
+  const pageProps = { ...routeProps, middleware: routeMiddleware, middlewareData };
   ${
     ctx.markdown?.enabled
       ? `// The head advertises the page's Markdown mirror as the Link header does, as in core's servers.
@@ -1889,7 +1950,13 @@ ${
   // Route-level loading boundary: wrap in Suspense so async content shows fallback
   const LoadingComponent = getMatchingBoundary(pattern, loadings, 'loading');
   if (LoadingComponent) {
-    const loadingFallback = h(LoadingComponent, { params, path: url.pathname });
+    // Middleware data can hold values the browser can't receive, so only a server component gets it.
+    const loadingFallback = h(
+      LoadingComponent,
+      LoadingComponent.$$typeof === Symbol.for('react.client.reference')
+        ? routeProps
+        : { ...routeProps, middleware: routeMiddleware },
+    );
     pageContent = h(React.Suspense, { fallback: loadingFallback }, pageContent);
   }
   
@@ -1898,7 +1965,7 @@ ${
   if (ErrorComponent) {
     pageContent = h(RouteErrorBoundary, {
       Fallback: ErrorComponent,
-      fallbackProps: { params, path: url.pathname, searchParams },
+      fallbackProps: routeProps,
       children: pageContent,
     });
   }
@@ -1910,7 +1977,7 @@ ${
   }
 
   // Render layouts inside out so every ancestor wraps its descendants.
-  let layoutContent = pageContent;
+  let layoutContent = keyFarmSegment(pattern, pageContent);
   for (let index = LayoutModules.length - 1; index >= 0; index--) {
     const Layout = LayoutModules[index].default;
     const layoutProps = { params: pageProps.params, children: layoutContent };
@@ -1934,6 +2001,7 @@ ${
           : ""
       }h(Layout, layoutProps);
     }
+    layoutContent = keyFarmLayout(LayoutModules[index], index, layoutContent);
   }
   
   // A root layout that renders <html> owns the document, as in Next.js: the head elements below
@@ -1962,7 +2030,7 @@ ${
     root: ownsDocument ? rootInner : h('html', ${i18n ? "farmI18nSnapshot && { lang: farmI18nSnapshot.locale, dir: farmI18nSnapshot.direction }" : "null"},
         h('head', null,
           h('meta', { charSet: 'utf-8' }),
-          renderedHead.hasFavicon ? null : h('link', { rel: 'icon', href: 'data:,' }),
+          renderedHead.hasFavicon ? null : h('link', { rel: 'icon', href: ${fallbackIcon} }),
         ),
       h('body', null,
         h('div', { id: 'root' }, rootInner)
@@ -2047,7 +2115,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     h('head', null,
       h('meta', { charSet: 'utf-8' }),
       h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
-      h('link', { rel: 'icon', href: 'data:,' }),
+      h('link', { rel: 'icon', href: ${fallbackIcon} }),
       metadataTitle ? h('title', null, metadataTitle) : null,
       typeof metadata.description === 'string' ? h('meta', { name: 'description', content: metadata.description }) : null,
       h('link', { rel: 'stylesheet', href: globalsCssPath, as: 'style', precedence: 'default' }),
@@ -2084,6 +2152,12 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       );
       if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, errorHeaders);
       return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    }
+    // Middleware failed an API request: its client gets the JSON a throwing API route answers.
+    if (isInitialApiRequest) {
+      console.error('[API Error] ' + url.pathname + ':', err);
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' };
+      return new Response(JSON.stringify({ error: 'Internal Server Error' }), { status: 500, headers });
     }${
       ctx.development === true
         ? `
@@ -2110,69 +2184,8 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
         },
       });
     }
-    // Render outside the failed page/layout tree, but retain request context.
-    const pathname = url.pathname.replace(/\\/$/, '') || '/';
-    const ErrorComponent = getMatchingBoundary(matchedPage?.pattern, errors, 'error');
-    if (ErrorComponent) {
-      try {
-        return await _runWithCurrentRequest(request, () =>
-          _runWithMiddlewareData(errorData, () =>
-            _runWithMiddlewareContext(errorContext, async () => {
-              const h = React.createElement;
-              const errSearchParams = searchParamsToObject(url.searchParams);
-              const fallbackProps = {
-                params: matchedPage?.params || {},
-                path: pathname,
-                search: url.search,
-                searchParams: errSearchParams,
-                middlewareData: Object.fromEntries(errorData),
-              };
-              // Preserve the original failure in logs, not production payloads.
-              const message = ${ctx.development === true ? "true" : "false"} && err instanceof Error
-                ? err.message : 'Internal Server Error';
-              const isClientBoundary = ErrorComponent.$$typeof === Symbol.for('react.client.reference');
-              const errorElement = isClientBoundary
-                ? h(ServerErrorFallback, { Fallback: ErrorComponent, message, fallbackProps })
-                : h(ErrorComponent, { ...fallbackProps, error: new Error(message), reset: () => {} });
-              const rootInner = h('div', { 'data-farm-root': 'true' }, errorElement);
-              const payload = {
-                root: h('html', null,
-                  h('head', null, h('meta', { charSet: 'utf-8' }), h('title', null, 'Error')),
-                  h('body', null, h('div', { id: 'root' }, rootInner))),
-                rootContent: rootInner,${standsIn}
-                metadata: { title: 'Error' },${
-                  i18n ? "\n                i18n: getFarmI18nClientSnapshot() ?? null," : ""
-                }
-              };
-              const rscStream = renderToReadableStream(payload, { onError: farmRscOnError });
-              const headers = new Headers(errorHeaders);
-              headers.set('cache-control', 'private, no-store');
-              headers.set('x-content-type-options', 'nosniff');
-              applyActionResponseHeaders(headers, request);
-              if ((request.headers.get('accept') || '').includes('text/x-component')) {
-                headers.set('content-type', 'text/x-component');
-                return new Response(rscStream, { status: 500, headers });
-              }
-              let ssr;
-              if (typeof import.meta.viteRsc?.loadModule === 'function') {
-                ssr = await import.meta.viteRsc.loadModule('ssr', 'index');
-              } else if (typeof globalThis.__VITE_RSC_LOAD_SSR__ === 'function') {
-                ssr = await globalThis.__VITE_RSC_LOAD_SSR__();
-              }
-              if (!ssr) {
-                void rscStream.cancel().catch(() => {});
-                throw new Error('SSR environment unavailable');
-              }
-              const html = await ssr.renderHTML({ payload, rscStream }${theme ? `, { ${themeOption} }` : ""});
-              headers.set('content-type', 'text/html; charset=utf-8');
-              return new Response(html, { status: 500, headers });
-            })
-          )
-        );
-      } catch (fallbackError) {
-        console.error('[RSC] Error boundary render failed:', fallbackError);
-      }
-    }
+    const errorPage = await renderFarmNearestErrorPage(request, { matchedPage, err, errorData, errorContext, errorHeaders });
+    if (errorPage) return errorPage;
 ${
   ctx.development === true
     ? "    throw err;"
@@ -2186,7 +2199,7 @@ ${
 ${theme ? "      const themeDocument = getFarmThemeDocument(request);\n" : ""}      return new Response(
         '<!DOCTYPE html><html lang="en"${theme ? "' + themeDocument.attributes + '" : ""}><head><meta charset="utf-8">' +
           '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-          '<link rel="icon" href="data:,"><title>500 - Internal Server Error</title>${theme ? "' + themeDocument.head + '" : ""}${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
+          '<link rel="icon" href=${fallbackIcon}><title>500 - Internal Server Error</title>${theme ? "' + themeDocument.head + '" : ""}${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
           createDefaultErrorMarkup({ statusCode: 500, method: request.method, requestPath: url.pathname }) +
           '</body></html>',
         { status: 500, headers },
@@ -2223,6 +2236,129 @@ const farmBuiltInNotFoundModule = {
 };
 
 /**
+ * A page Farm.js renders in place of the route's, inside these layouts (root first), as the
+ * payload's document and what the browser hydrates of it.
+ */
+function createFarmStandInDocument(key, content, layoutModules, { params, head }) {
+  const h = React.createElement;
+  content = keyFarmSegment(key, content);
+  // A root layout that renders <html> owns the document, as on a page.
+  const ownsDocument = layoutModules.length > 0 && farmDocumentLayoutModules.has(layoutModules[0]);
+  for (let index = layoutModules.length - 1; index >= 0; index--) {
+    const Layout = layoutModules[index].default;
+    const layoutProps = { params, children: content };
+    content = ${
+      setsDocumentProps
+        ? `index === 0 && ownsDocument && Layout.$$typeof !== Symbol.for('react.client.reference')
+      ? h(FarmDocument, { Layout, layoutProps })
+      : `
+        : ""
+    }h(Layout, layoutProps);
+    content = keyFarmLayout(layoutModules[index], index, content);
+  }
+  const rootInner = ownsDocument
+    ? h(React.Fragment, null, h('meta', { charSet: 'utf-8' }), content)
+    : h('div', { 'data-farm-root': 'true' }, content);
+  ${i18n ? "const farmI18nSnapshot = getFarmI18nClientSnapshot() ?? null;\n  " : ""}return {
+    ownsDocument,
+    root: ownsDocument ? rootInner : h('html', ${i18n ? "farmI18nSnapshot && { lang: farmI18nSnapshot.locale, dir: farmI18nSnapshot.direction }" : "null"},
+      h('head', null,
+        h('meta', { charSet: 'utf-8' }),
+        head.hasFavicon ? null : h('link', { rel: 'icon', href: ${fallbackIcon} }),
+      ),
+      h('body', null, h('div', { id: 'root' }, rootInner)),
+    ),
+    rootContent: rootInner,${standsIn}${i18n ? "\n    i18n: farmI18nSnapshot," : ""}
+  };
+}
+
+/**
+ * The page's error.tsx, inside its layouts. One of them can be what failed: an error.tsx further up
+ * renders then, and without one the nearest, outside every layout. Null when none can render.
+ */
+async function renderFarmNearestErrorPage(request, { matchedPage, err, errorData, errorContext, errorHeaders }) {
+  const boundaries = getErrorBoundaries(matchedPage?.pattern);
+  if (boundaries[0]?.layoutModules.length > 0) boundaries.push({ ...boundaries[0], layoutModules: [] });
+  for (const boundary of boundaries) {
+    try {
+      return await _runWithCurrentRequest(request, () =>
+        _runWithMiddlewareData(errorData, () =>
+          _runWithMiddlewareContext(errorContext, () =>
+            renderFarmErrorPage(request, { ...boundary, err, errorData, errorHeaders, params: matchedPage?.params ?? {} })
+          )
+        )
+      );
+    } catch (fallbackError) {
+      console.error('[RSC] Error boundary render failed:', fallbackError);
+    }
+  }
+  return null;
+}
+
+/**
+ * error.tsx for a page that failed, with status 500, inside these layouts. Throws when it, or one of
+ * the layouts, cannot render.
+ */
+async function renderFarmErrorPage(request, { ErrorComponent, layoutModules, err, errorData, errorHeaders, params }) {
+  const h = React.createElement;
+  const url = new URL(request.url);
+  const pathname = url.pathname.replace(/\\/$/, '') || '/';
+  const errSearchParams = searchParamsToObject(url.searchParams);
+  const fallbackProps = {
+    params,
+    path: pathname,
+    search: errSearchParams,
+    searchParams: errSearchParams,
+    middleware: errorData.size > 0 ? { data: errorData } : undefined,
+    middlewareData: Object.fromEntries(errorData),
+  };
+  // Preserve the original failure in logs, not production payloads.
+  const message = ${ctx.development === true ? "true" : "false"} && err instanceof Error
+    ? err.message : 'Internal Server Error';
+  const isClientBoundary = ErrorComponent.$$typeof === Symbol.for('react.client.reference');
+  const errorElement = isClientBoundary
+    ? h(ServerErrorFallback, { Fallback: ErrorComponent, message, fallbackProps })
+    : h(ErrorComponent, { ...fallbackProps, error: new Error(message), reset: () => {} });
+  const head = renderMetadataHead({ title: 'Error' }, { pathname });
+  const payload = {
+    ...createFarmStandInDocument('error', errorElement, layoutModules, { params, head }),
+    metadataHead: '<title>' + head.title + '</title>' + head.viewport + head.tags,
+    metadata: { title: 'Error' },
+  };
+  let failure;
+  const rscStream = renderToReadableStream(payload, {
+    onError(error) {
+      failure ??= { error };
+      return farmRscOnError(error);
+    },
+  });
+  const headers = new Headers(errorHeaders);
+  headers.set('cache-control', 'private, no-store');
+  headers.set('x-content-type-options', 'nosniff');
+  applyActionResponseHeaders(headers, request);
+  if ((request.headers.get('accept') || '').includes('text/x-component')) {
+    // Read whole: a layout that fails is only known once it has rendered.
+    const body = await new Response(rscStream).arrayBuffer();
+    if (failure) throw failure.error;
+    headers.set('content-type', 'text/x-component');
+    return new Response(body, { status: 500, headers });
+  }
+  let ssr;
+  if (typeof import.meta.viteRsc?.loadModule === 'function') {
+    ssr = await import.meta.viteRsc.loadModule('ssr', 'index');
+  } else if (typeof globalThis.__VITE_RSC_LOAD_SSR__ === 'function') {
+    ssr = await globalThis.__VITE_RSC_LOAD_SSR__();
+  }
+  if (!ssr) {
+    void rscStream.cancel().catch(() => {});
+    throw new Error('SSR environment unavailable');
+  }
+  const html = await ssr.renderHTML({ payload, rscStream }${theme ? `, { ${themeOption} }` : ""});
+  headers.set('content-type', 'text/html; charset=utf-8');
+  return new Response(html, { status: 500, headers });
+}
+
+/**
  * The not-found page for a URL no route answers and for notFound(): the app's root not-found file,
  * or Farm.js's page, inside the root layout, titled as core's servers title it, with status 404. A
  * client navigation gets it as a payload, which the browser renders in place, as it renders any
@@ -2241,41 +2377,21 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
     (asPayload || accept.includes('text/html') ? farmBuiltInNotFoundModule : undefined);
   if (!notFoundModule) return null;
   try {
-    const h = React.createElement;
     const pathname = new URL(request.url).pathname;
     const layoutModule = getLayoutModules('/page.tsx')[0] ?? null;
     const notFoundMetadata = await resolveFarmNotFoundMetadata([layoutModule], notFoundModule);
     const notFoundHead = renderMetadataHead(notFoundMetadata, { pathname });
-    const ownsDocument = Boolean(layoutModule && farmDocumentLayoutModules.has(layoutModule));
-    let content = h(notFoundModule.default, { pathname });
-    if (layoutModule) {
-      const Layout = layoutModule.default;
-      const layoutProps = { params: {}, children: content };
-      content = ${
-        setsDocumentProps
-          ? `ownsDocument && Layout.$$typeof !== Symbol.for('react.client.reference')
-        ? h(FarmDocument, { Layout, layoutProps })
-        : `
-          : ""
-      }h(Layout, layoutProps);
-    }
-    const rootInner = ownsDocument
-      ? h(React.Fragment, null, h('meta', { charSet: 'utf-8' }), content)
-      : h('div', { 'data-farm-root': 'true' }, content);
-    ${i18n ? "const farmI18nSnapshot = getFarmI18nClientSnapshot() ?? null;\n    " : ""}const payload = {
-      ownsDocument,
-      root: ownsDocument ? rootInner : h('html', ${i18n ? "farmI18nSnapshot && { lang: farmI18nSnapshot.locale, dir: farmI18nSnapshot.direction }" : "null"},
-        h('head', null,
-          h('meta', { charSet: 'utf-8' }),
-          notFoundHead.hasFavicon ? null : h('link', { rel: 'icon', href: 'data:,' }),
-        ),
-        h('body', null, h('div', { id: 'root' }, rootInner)),
+    const payload = {
+      ...createFarmStandInDocument(
+        'not-found',
+        React.createElement(notFoundModule.default, { pathname }),
+        layoutModule ? [layoutModule] : [],
+        { params: {}, head: notFoundHead },
       ),
-      rootContent: rootInner,${standsIn}
       metadataHead:
         '<title>' + notFoundHead.title + '</title>' + notFoundHead.viewport + notFoundHead.tags +
         (late ? '<meta name="robots" content="noindex">' : ''),
-      metadata: { title: resolveMetadataTitle(notFoundMetadata.title) },${i18n ? "\n      i18n: farmI18nSnapshot," : ""}
+      metadata: { title: resolveMetadataTitle(notFoundMetadata.title) },
     };
     const rscStream = renderToReadableStream(payload, { onError: farmRscOnError });
     if (asPayload) {
@@ -2352,6 +2468,7 @@ function createFarmLlmsTxtContext(request, context, full) {
             clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
             readPrerenderedPage: context && context.readPrerenderedPage,
           }),
+          origin,
         )
       : async () => null,
   };

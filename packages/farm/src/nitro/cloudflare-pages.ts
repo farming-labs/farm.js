@@ -4,8 +4,12 @@ import { FARM_PRERENDERED_PAGES_MODULE_FILE } from "./prerendered-pages";
 /** Cloudflare applies this many rules of a `_headers` file and skips the rest of the file. */
 export const FARM_CLOUDFLARE_HEADER_RULE_LIMIT = 100;
 
+/** Cloudflare reads this many rules of `run_worker_first`, each of this length at most. */
+const WORKER_FIRST_RULE_LIMIT = 100;
+const WORKER_FIRST_RULE_LENGTH = 100;
+
 /**
- * The first handler of a Cloudflare Pages worker.
+ * The first handler of a Cloudflare worker.
  *
  * Nitro's Workers entry exposes the worker's bindings on `globalThis.__env__` for each request;
  * its Pages entry does not. Farm's env reader and unstorage's Cloudflare drivers look for them
@@ -14,7 +18,8 @@ export const FARM_CLOUDFLARE_HEADER_RULE_LIMIT = 100;
  * It also answers prerendered pages from their files. Cloudflare serves a file without the worker
  * only when `_routes.json` names its URL, and that file holds 100 rules. Any other page would
  * render on each request, which fails when it reads files of the build machine. Nitro adds the
- * headers of the page's route rule to the response.
+ * headers of the page's route rule to the response. Workers serves every file without the worker,
+ * except the pages that `run_worker_first` names.
  */
 export const FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE = `import { farmPrerenderedPages } from "./${FARM_PRERENDERED_PAGES_MODULE_FILE}"
 
@@ -89,31 +94,100 @@ function isExcludedFromWorker(page: string, rule: string): boolean {
 }
 
 /**
+ * Adds rules for `pages` to a Wrangler config's `assets.run_worker_first`, which Cloudflare refuses
+ * past its limits, or with a rule that another one covers. Without room for each page, the rules
+ * name the pages' top directories, and then every URL: the worker sends the files under them too.
+ */
+export function addFarmWorkerFirstRules(
+  existing: readonly string[],
+  pages: readonly string[],
+): string[] {
+  const covers = (rule: string, other: string) =>
+    rule === other || (rule.endsWith("*") && other.startsWith(rule.slice(0, -1)));
+  const fitLength = (rule: string) =>
+    rule.length > WORKER_FIRST_RULE_LENGTH
+      ? `${rule.slice(0, WORKER_FIRST_RULE_LENGTH - 1)}*`
+      : rule;
+  const topDirectory = (page: string) => {
+    const end = page.indexOf("/", 1);
+    return end < 0 ? page : `${page.slice(0, end + 1)}*`;
+  };
+  let rules: string[] = [];
+  for (const toRule of [(page: string) => page, topDirectory, () => "/*"]) {
+    rules = [...existing];
+    for (const rule of new Set(pages.map((page) => fitLength(toRule(page))))) {
+      if (rules.some((other) => covers(other, rule))) continue;
+      rules = [...rules.filter((other) => !covers(rule, other)), rule];
+    }
+    if (rules.length <= WORKER_FIRST_RULE_LIMIT) break;
+  }
+  return rules;
+}
+
+/**
  * Applies `fitFarmCloudflareHeaderRules` to the output of a Cloudflare preset. On Pages, a page
  * whose rule found no room also leaves `_routes.json`, so the worker serves it with its headers.
+ *
+ * The worker also gets the pages that post server actions, which the browser posts to the page's
+ * URL: Cloudflare refuses a POST to a file (405). `_routes.json` stops excluding them on Pages, and
+ * the Wrangler config names them on Workers.
  */
 export async function fitFarmCloudflareOutput(options: {
   /** Where the preset wrote `_headers`, and `_routes.json` on Pages. */
   outputDir: string;
+  /** Where the preset wrote `wrangler.json`. */
+  serverDir: string;
   pages: readonly string[];
+  /** Whether a prerendered page can post a server action (`createFarmActionPageTest`). */
+  postsActions?: (page: string) => Promise<boolean>;
   fs: typeof import("fs/promises");
   warn: (message: string) => void;
 }): Promise<void> {
-  const { outputDir, fs, warn } = options;
-  const read = (name: string) =>
-    fs.readFile(path.join(outputDir, name), "utf8").catch((error: NodeJS.ErrnoException) => {
+  const { outputDir, serverDir, pages, postsActions, fs, warn } = options;
+  const read = (name: string, directory = outputDir) =>
+    fs.readFile(path.join(directory, name), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-  const headers = await read("_headers");
-  if (headers === null) return;
   const routesSource = await read("_routes.json");
   const routes = routesSource && (JSON.parse(routesSource) as { exclude?: string[] });
   // Workers has no such file: it looks for an asset before it runs the worker.
   let excluded = routes ? (routes.exclude ?? []) : ["/*"];
   const isStatic = (page: string) => excluded.some((rule) => isExcludedFromWorker(page, rule));
+  const sendToWorker = async (workerPages: readonly string[]) => {
+    if (!routes || workerPages.length === 0) return;
+    // A wildcard is the app's own, or a directory of assets.
+    excluded = excluded.filter(
+      (rule) => rule.endsWith("*") || !workerPages.some((page) => isExcludedFromWorker(page, rule)),
+    );
+    await fs.writeFile(
+      path.join(outputDir, "_routes.json"),
+      JSON.stringify({ ...routes, exclude: excluded }, null, 2),
+    );
+  };
 
-  const fitted = fitFarmCloudflareHeaderRules(headers, new Set(options.pages), isStatic);
+  const runWorkerFirst = async (workerPages: readonly string[]) => {
+    // `cloudflare.deployConfig: false` writes no Wrangler config.
+    const source = workerPages.length > 0 && (await read("wrangler.json", serverDir));
+    if (!source) return;
+    const wrangler = JSON.parse(source) as { assets?: { run_worker_first?: boolean | string[] } };
+    const existing = wrangler.assets?.run_worker_first;
+    if (!wrangler.assets || existing === true) return;
+    wrangler.assets.run_worker_first = addFarmWorkerFirstRules(existing || [], workerPages);
+    await fs.writeFile(path.join(serverDir, "wrangler.json"), JSON.stringify(wrangler, null, 2));
+  };
+
+  if (postsActions) {
+    const actionPages: string[] = [];
+    for (const page of pages) {
+      if (isStatic(page) && (await postsActions(page))) actionPages.push(page);
+    }
+    await (routes ? sendToWorker : runWorkerFirst)(actionPages);
+  }
+
+  const headers = await read("_headers");
+  if (headers === null) return;
+  const fitted = fitFarmCloudflareHeaderRules(headers, new Set(pages), isStatic);
   if (!fitted) return;
   await fs.writeFile(path.join(outputDir, "_headers"), fitted.source);
   if (fitted.otherRules > FARM_CLOUDFLARE_HEADER_RULE_LIMIT) {
@@ -122,16 +196,7 @@ export async function fitFarmCloudflareOutput(options: {
         `Cloudflare applies the first ${FARM_CLOUDFLARE_HEADER_RULE_LIMIT} of _headers and skips the rest.`,
     );
   }
-  if (routes && fitted.unlisted.length > 0) {
-    excluded = excluded.filter(
-      (rule) =>
-        rule.endsWith("*") || !fitted.unlisted.some((page) => isExcludedFromWorker(page, rule)),
-    );
-    await fs.writeFile(
-      path.join(outputDir, "_routes.json"),
-      JSON.stringify({ ...routes, exclude: excluded }, null, 2),
-    );
-  }
+  await sendToWorker(fitted.unlisted);
   const withoutHeaders = fitted.unlisted.filter(isStatic).length;
   if (withoutHeaders > 0) {
     warn(

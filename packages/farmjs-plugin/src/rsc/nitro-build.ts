@@ -26,9 +26,10 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   type PrerenderCompressionQueue,
 } from "@farm.js/core/internal/production-node-env";
-import { resolveCloudflareProcessEnvFlags } from "@farm.js/core/deployment";
+import { hasFarmRscActions, readFarmRscActionCallers } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
+import { standInForWorkerModules } from "./worker-modules.js";
 import {
   farmRscMobileClientManifestPath,
   finalizeFarmRscMobileClient,
@@ -418,12 +419,20 @@ export default defineEventHandler(async (event) => {
   return entryPath;
 }
 
+/**
+ * Where a build writes its hashed files, and their URL. The server caches this whole directory for
+ * a year and answers every miss below it, so it is not Vite's `assets`, where an app may have pages
+ * and files from its public directory.
+ */
+export const RSC_ASSETS_DIR = "_farm/assets";
+
 export type BuildRscNitroOptions = {
   /** Options Farm.js resolves from the app's config, such as Vercel Skew Protection's. */
   nitro?: Pick<NitroConfig, "manifest" | "vercel">;
   rendererPath: string;
   publicDir: string;
   ssrPath?: string;
+  /** An app's own `build.assetsDir`. */
   assetsDir?: string;
   root: string;
   outputDir?: string;
@@ -636,7 +645,11 @@ async function prerenderRscPages(
   // the prebuilt bundles at the Vite output, as the server output's are pointed at their copies.
   nitro.hooks.hook("prerender:init", (prerenderer) => {
     prerenderer.hooks.hook("compiled", () => {
-      rewriteRscEntryImports(prerenderer.options.output.serverDir, viteDistDir);
+      const { serverDir } = prerenderer.options.output;
+      rewriteRscEntryImports(serverDir, viteDistDir);
+      if (isRscWorkersPreset(nitro.options.preset)) {
+        standInForWorkerModules(path.join(serverDir, "index.mjs"));
+      }
     });
   });
   let seedError: { message?: string } | undefined;
@@ -780,18 +793,69 @@ function addRouteHeaders(
 }
 
 /**
- * Fits the header rules of the prerendered pages into Cloudflare's limits, as Farm.js's own build
- * does: the worker sends a page whose rule found no room, with its headers. Loaded here, not with
- * this module, because it came to @farm.js/core with the worker's handler for those pages.
+ * The files that tell whether a page can post an action: its HTML, and its payload, which names its
+ * modules. Actions are posted to the page, never to the payload's own URL.
  */
-async function fitCloudflarePageHeaders(nitro: Nitro, pages: readonly string[]): Promise<void> {
-  const { fitFarmCloudflareOutput } = await import("@farm.js/core/internal/production-node-env");
+function actionPageFiles(page: string, fileNames: ReadonlyMap<string, string>): string[] {
+  if (page.endsWith(".rsc")) return [];
+  return [page, payloadPathname(page)].flatMap((name) => fileNames.get(name) ?? []);
+}
+
+/**
+ * Fits the header rules of the prerendered pages into Cloudflare's limits, as Farm.js's own build
+ * does: the worker sends a page whose rule found no room, with its headers, and a page that posts
+ * server actions, which a file refuses. Loaded here, not with this module, because it came to
+ * @farm.js/core with the worker's handler for those pages.
+ */
+async function fitCloudflarePageHeaders(
+  nitro: Nitro,
+  files: readonly PrerenderedFile[],
+  root: string,
+): Promise<void> {
+  const { createFarmActionPageTest, fitFarmCloudflareOutput } =
+    await import("@farm.js/core/internal/production-node-env");
   if (typeof fitFarmCloudflareOutput !== "function") return;
-  const { dir, publicDir } = nitro.options.output;
+  const { dir, publicDir, serverDir } = nitro.options.output;
+  const fileNames = new Map(files.map(({ pathname, fileName }) => [pathname, fileName]));
   await fitFarmCloudflareOutput({
     // Pages reads the rules beside its worker, and Workers from the assets directory.
     outputDir: nitro.options.preset === "cloudflare-pages" ? dir : publicDir,
-    pages,
+    serverDir,
+    pages: [...fileNames.keys()],
+    postsActions:
+      typeof createFarmActionPageTest === "function"
+        ? createFarmActionPageTest({
+            callers: await readFarmRscActionCallers(root),
+            publicDir,
+            filesOf: (page) => actionPageFiles(page, fileNames),
+          })
+        : undefined,
+    fs,
+    warn: (message) => console.warn(message),
+  });
+}
+
+/**
+ * Azure Static Web Apps answers every method of a prerendered page's URL from its file, which
+ * refuses a POST. As in Farm.js's own build, send the server the actions such a page posts.
+ */
+async function routeAzureActionsAsCore(
+  nitro: Nitro,
+  files: readonly PrerenderedFile[],
+  root: string,
+): Promise<void> {
+  const { createFarmActionPageTest, routeFarmAzureActions } =
+    await import("@farm.js/core/internal/production-node-env");
+  if (typeof routeFarmAzureActions !== "function") return;
+  const fileNames = new Map(files.map(({ pathname, fileName }) => [pathname, fileName]));
+  await routeFarmAzureActions({
+    rootDir: nitro.options.rootDir,
+    files: fileNames,
+    postsActions: createFarmActionPageTest({
+      callers: await readFarmRscActionCallers(root),
+      publicDir: nitro.options.output.publicDir,
+      filesOf: (page) => actionPageFiles(page, fileNames),
+    }),
     fs,
     warn: (message) => console.warn(message),
   });
@@ -818,6 +882,20 @@ async function serveStaticFilesAsCore(
   nitro.hooks.hook("rollup:before", (_nitro, config) => {
     config.plugins = [config.plugins, plugin];
   });
+}
+
+/**
+ * Names Nitro's chunk groups in the server's build and the prerenderer's, as Farm.js's own build
+ * does: the bundler prints a notice about unnamed ones. An older @farm.js/core has no such helper.
+ */
+async function nameChunkGroupsAsCore(nitro: Nitro): Promise<void> {
+  const { nameCodeSplittingGroups } = await import("@farm.js/core/internal/production-node-env");
+  if (typeof nameCodeSplittingGroups !== "function") return;
+  const nameGroups = (build: Nitro) => {
+    build.hooks.hook("rollup:before", (_nitro, config) => nameCodeSplittingGroups(config));
+  };
+  nameGroups(nitro);
+  nitro.hooks.hook("prerender:init", nameGroups);
 }
 
 interface PrerenderedFilesModule {
@@ -871,7 +949,8 @@ async function writePrerenderedFilesModule(
  * Cloudflare Pages serves a file without the worker only when `_routes.json` names its URL, and
  * that file holds 100 rules, which an app with 50 prerendered pages and their payloads fills. As in
  * Farm.js's own build, the worker answers the others from their files too, instead of rendering
- * them. The handler reads their list from the module above.
+ * them. So it does on Workers for the pages that post server actions, which alone reach the worker
+ * there. The handler reads their list from the module above.
  */
 async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
   const { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE } =
@@ -885,15 +964,18 @@ async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
 /**
  * Vercel answers a prerendered page's URL with its file before the server runs. As in Farm.js's own
  * build, send the server the requests a file can't answer: one that asks for the page's Markdown
- * or native views, and one for the page's other slash spelling, which redirects.
+ * or native views, one that posts a server action, and one for the page's other slash spelling,
+ * which redirects.
  */
 async function routeVercelPagesAsCore(
   nitro: Nitro,
   pages: Map<string, PrerenderedPage>,
   nativeScreens: boolean,
+  root: string,
 ): Promise<void> {
   if (nitro.options.preset !== "vercel" || pages.size === 0) return;
   const {
+    createFarmVercelActionRoutes,
     createFarmVercelCanonicalSlashRoutes,
     createFarmVercelMarkdownRoutes,
     orderFarmVercelSourceRoutes,
@@ -913,9 +995,14 @@ async function routeVercelPagesAsCore(
   );
   const toServer = <T extends object>(route: T) => ({ ...route, dest });
   const sourceRoutes = config.routes.slice(0, files);
-  const markdownRoutes = createFarmVercelMarkdownRoutes(negotiatedPages, {
-    nativeScreens,
-  }).map(toServer);
+  const actionRoutes =
+    typeof createFarmVercelActionRoutes === "function" && (await hasFarmRscActions(root))
+      ? createFarmVercelActionRoutes([...pages.keys()])
+      : [];
+  const markdownRoutes = [
+    ...createFarmVercelMarkdownRoutes(negotiatedPages, { nativeScreens }),
+    ...actionRoutes,
+  ].map(toServer);
   const canonicalSlashRoutes = createFarmVercelCanonicalSlashRoutes([...pages.keys()]).map(
     toServer,
   );
@@ -973,15 +1060,37 @@ async function startFromCodeCacheAsCore(serverDir: string): Promise<void> {
 }
 
 /**
- * Puts the worker's vars and secrets in `process.env`, as core's Cloudflare builds do: Nitro writes
- * a compatibility date from before Workers did that by default.
+ * Makes the Wrangler config one for the environment the build is for, as core's Cloudflare builds
+ * do. Loaded here, not with this module: older versions of @farm.js/core don't have it.
  */
-function populateWorkerProcessEnv(serverDir: string): void {
+async function writeWorkerEnvironmentAsCore(nitro: Nitro): Promise<void> {
+  const core = await import("@farm.js/core/internal/production-node-env");
+  await core.writeFarmCloudflareEnvironment?.(nitro.options, {
+    info: (message) => console.log(`[FARM] ${message}`),
+    warn: (message) => console.warn(message),
+  });
+}
+
+/**
+ * Adds the compatibility flags core's Cloudflare builds add, since Nitro writes a compatibility date
+ * from before Workers did these by default: the worker's vars and secrets in `process.env`, and the
+ * Node.js modules that packages import. Loaded here, not with this module: older versions of
+ * @farm.js/core have fewer of them.
+ */
+async function addWorkerCompatibilityFlagsAsCore(serverDir: string): Promise<void> {
   const wranglerPath = path.join(serverDir, "wrangler.json");
   // `cloudflare.deployConfig: false` writes no Wrangler config.
   if (!existsSync(wranglerPath)) return;
+  const core = await import("@farm.js/core/deployment");
   const wrangler = JSON.parse(readFileSync(wranglerPath, "utf-8")) as Record<string, unknown>;
-  const flags = resolveCloudflareProcessEnvFlags(wrangler);
+  let flags: string[] | undefined;
+  for (const resolve of [
+    core.resolveCloudflareProcessEnvFlags,
+    core.resolveCloudflareNodeModuleFlags,
+  ]) {
+    if (typeof resolve !== "function") continue;
+    flags = resolve({ ...wrangler, ...(flags ? { compatibility_flags: flags } : {}) }) ?? flags;
+  }
   if (!flags) return;
   writeFileSync(
     wranglerPath,
@@ -1010,7 +1119,11 @@ async function writeAzureEntry(buildDir: string): Promise<Pick<NitroConfig, "ent
 }
 
 export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void> {
-  const { rendererPath, publicDir, ssrPath, assetsDir, root, preset = "vercel" } = options;
+  const { rendererPath, publicDir, ssrPath, root, preset = "vercel" } = options;
+  // A post-build script may pass Vite's default, or nothing.
+  const assetsDir = existsSync(path.join(publicDir, RSC_ASSETS_DIR))
+    ? RSC_ASSETS_DIR
+    : options.assetsDir;
   const outputDir = options.outputDir ?? path.join(root, ".output");
 
   const { build, copyPublicAssets, createNitro, prepare, prerender } =
@@ -1039,9 +1152,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   const entryPath = writeRscEntryFile(buildDir, rendererPath, ssrPath, prerenderedFiles?.id);
   const azure = preset === "azure-swa" ? await writeAzureEntry(buildDir) : undefined;
   const cloudflarePagesHandler =
-    prerenderedFiles && preset === "cloudflare-pages"
-      ? await writeCloudflarePagesHandler(buildDir)
-      : undefined;
+    prerenderedFiles && workers ? await writeCloudflarePagesHandler(buildDir) : undefined;
   const registeredRuntimePackages = new Map(runtimePackagesByRoot.get(path.resolve(root)) ?? []);
   for (const [packageName, packageRoot] of detectBundledRscRuntimes(rendererPath)) {
     registeredRuntimePackages.set(packageName, packageRoot);
@@ -1151,6 +1262,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   let nitro: Nitro;
   try {
     nitro = await createNitro(config);
+    await nameChunkGroupsAsCore(nitro);
     if (azure) {
       // The prerender server takes requests from the build, not from Azure.
       nitro.hooks.hook("prerender:config", (prerendererConfig) => {
@@ -1179,13 +1291,11 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     // The final build indexes the files in Nitro's public output.
     await pendingClientBrotli?.writeTo([nitro.options.output.publicDir]);
     await build(nitro);
-    await routeVercelPagesAsCore(nitro, pages, nativeScreens);
+    await routeVercelPagesAsCore(nitro, pages, nativeScreens, root);
     if (workers) {
-      await fitCloudflarePageHeaders(
-        nitro,
-        files.map(({ pathname }) => pathname),
-      );
+      await fitCloudflarePageHeaders(nitro, files, root);
     }
+    if (azure) await routeAzureActionsAsCore(nitro, files, root);
     // Only pages with a Markdown URL are read there.
     await prerenderedFiles?.copyPages(
       nitro,
@@ -1227,7 +1337,10 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   // Nitro may group the entry differently by builder. Make copied-dist imports
   // relative to the emitted chunk so output survives moving away from the project.
   rewriteRscEntryImports(serverDir, serverDistDir);
-  if (workers) populateWorkerProcessEnv(serverDir);
+  if (workers) {
+    await writeWorkerEnvironmentAsCore(nitro);
+    await addWorkerCompatibilityFlagsAsCore(serverDir);
+  }
   // Last, once the server's files are as they will run.
   if (preset === "node-server") await startFromCodeCacheAsCore(serverDir);
 

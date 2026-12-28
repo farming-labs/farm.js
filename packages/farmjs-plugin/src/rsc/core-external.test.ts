@@ -380,7 +380,7 @@ export const schema = z.string();`;
           writeRoute(
             "middleware.ts",
             `export function middleware(request, context) {
-            if (new URL(request.url).pathname === "/middleware-failure") throw new Error("private middleware failure");
+            if (new URL(request.url).pathname.endsWith("/middleware-failure")) throw new Error("private middleware failure");
             context.headers.set("cache-control", "public, max-age=60");
           }`,
           );
@@ -683,7 +683,11 @@ export default function sitemap({ path }) {
           );
           writeRoute(
             "llms-full.ts",
-            `export default function llmsFull({ defaults }) { return { ...defaults, title: "Custom full" }; }`,
+            `export default async function llmsFull({ defaults, markdown }) {
+  // A path reads the page's Markdown, as its full URL does.
+  const about = await markdown("/console/about");
+  return { ...defaults, title: about?.includes("route file app") ? "Custom full" : "No page" };
+}`,
           );
           // manifest.ts, a static opengraph-image with its alt text, and a generated image in a
           // dynamic segment, which renders with the app's @vercel/og.
@@ -1314,6 +1318,17 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
           });
           expect(postFailure.status).toBe(500);
           expect(await postFailure.text()).toBe("Server function failed");
+          // An API client gets the JSON a throwing API route answers, never a page.
+          for (const init of [
+            { headers: { accept: "text/html,*/*;q=0.8" } },
+            { method: "POST", headers: { origin }, body: "x" },
+          ]) {
+            const apiFailure = await fetch(`${origin}${mount}/middleware-failure`, init);
+            expect(apiFailure.status, logs).toBe(500);
+            expect(apiFailure.headers.get("content-type")).toBe("application/json");
+            expect(apiFailure.headers.get("cache-control")).toBe("private, no-store");
+            expect(await apiFailure.json()).toEqual({ error: "Internal Server Error" });
+          }
           if (name === "default") {
             const flight = await fetch(origin + "/broken", {
               headers: { accept: "text/x-component" },
@@ -1333,7 +1348,10 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
               signal: AbortSignal.timeout(10_000),
             });
             expect(badBoundary.status).toBe(500);
-            expect(await badBoundary.json()).toMatchObject({ message: "Internal Server Error" });
+            // The next error.tsx above it answers.
+            const badBoundaryPage = await badBoundary.text();
+            expect(badBoundaryPage, logs).toContain("Route error rendered");
+            expect(badBoundaryPage).not.toMatch(/private (?:original|boundary) failure/);
           }
         }
         const aliasedResponse = await fetch(`${origin}${mount}/root-runtime`);
