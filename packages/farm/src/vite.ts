@@ -9001,7 +9001,12 @@ async function tryHydrateImportedPage(
       : null;
     if (signal?.aborted || !container?.isConnected) return false;
     pageElement = serverTree
-      ? createLayoutPageBoundary(false, islandStrategy, serverTree)
+      ? // The tree names no component, so its page is the key: another page starts with its own state.
+        createLayoutPageBoundary(
+          false,
+          islandStrategy,
+          React.createElement(React.Fragment, { key: modulePath }, serverTree),
+        )
       : createLayoutPageBoundary(
           false,
           islandStrategy,

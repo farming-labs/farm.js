@@ -2030,6 +2030,32 @@ test("the next page of a layout that hydrates as one root updates the page on sc
   expect(errors).toEqual([]);
 });
 
+test("another page with the same elements starts with its own state, and the layout keeps its own", async ({
+  page,
+}) => {
+  const errors = collectErrors(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  await page.goto("/context/a");
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("clicker-item").click();
+  await expect(page.getByTestId("clicker-item")).toHaveText("item: 1");
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+  for (const heading of ["Twin", "Item a"]) {
+    await page.click("[data-twin]");
+    await expect(page.locator("h1")).toHaveText(heading);
+    await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+    await expect(page.getByTestId("clicker-item")).toHaveText("item: 0");
+    await page.getByTestId("clicker-item").click();
+    await expect(page.getByTestId("clicker-item")).toHaveText("item: 1");
+  }
+  expect(documents).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 test("once the page is idle, the boot fetches what a link runs and runs none of it", async ({
   page,
 }) => {
