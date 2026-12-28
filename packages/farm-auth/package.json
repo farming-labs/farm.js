@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/auth",
-  "version": "0.2.19",
+  "version": "0.2.20",
   "description": "Farm-native authentication with email/password, server helpers, and React hooks",
   "license": "MIT",
   "repository": {
