@@ -13,7 +13,7 @@ import {
 } from "./router-runtime";
 import type { FarmNavigationBlockerContext, FarmNavigationState } from "./spa-router";
 import { notifyHistoryChange, subscribeHistoryChange } from "./history-sync";
-import { readFarmRenderedUrl } from "./rendered-url";
+import { useRenderedUrl } from "./use-rendered-url";
 import { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { getFarmI18nClientState } from "../i18n/client-state";
@@ -354,16 +354,6 @@ export function useScrollRestoration<TElement extends HTMLElement = HTMLElement>
 }
 
 const subscribeNever = () => () => {};
-const readNoRenderedUrl = () => null;
-
-/**
- * While a component hydrates, the URL the server rendered it with, if a rewrite shows the page at
- * another one. A hook starts with it, so the first render matches the HTML, and moves on to the
- * address bar's in its effect. Null in any other render.
- */
-function useRenderedUrl(): string | null {
-  return useSyncExternalStore(subscribeNever, readNoRenderedUrl, readFarmRenderedUrl);
-}
 
 const readFalse = () => false;
 const hasPageState = () => readPageState() !== null;
