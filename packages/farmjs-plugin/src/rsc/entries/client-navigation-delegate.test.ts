@@ -67,13 +67,14 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
   const { location, history } = browser();
   const refetch = vi.fn(async () => {});
   const scrollMemory = { move: vi.fn() };
+  const scrollToFarmHash = vi.fn();
   const notifyRouterHistoryChange = vi.fn();
   const farmRouter = {
     blocks: vi.fn((_context: object): false | Promise<boolean> => false),
     begin: vi.fn(),
   };
   const runFarmNavigationDelegates = vi.fn(async (ctx: unknown) => options.delegate(ctx));
-  const navigate = extract(
+  const [navigate, routerNavigate] = extract(
     generateClientEntry(context),
     "async function navigate(href, action, options) {",
     "farmNavigateRef.current = navigate;",
@@ -86,27 +87,72 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
       isFarmBlockedNavigationURL,
       URL,
       scrollMemory,
+      scrollToFarmHash,
       scrollToFarmPageStart,
       notifyRouterHistoryChange,
       hasFarmNavigationDelegates: () => true,
       farmRouter,
     },
-  )("return navigate;") as (
-    href: string,
-    action: "push" | "replace",
-    options?: { scroll?: boolean },
-  ) => Promise<void>;
+  )("return [navigate, routerNavigate];") as Array<
+    (href: string, action: "push" | "replace", options?: { scroll?: boolean }) => Promise<void>
+  >;
   return {
-    navigate,
+    navigate: navigate!,
+    routerNavigate: routerNavigate!,
     location,
     history,
     refetch,
     runFarmNavigationDelegates,
     scrollMemory,
+    scrollToFarmHash,
     notifyRouterHistoryChange,
     farmRouter,
   };
 }
+
+describe("useRouter() moves within the page", () => {
+  it("without a request, and scrolls to the fragment", async () => {
+    const run = createNavigate({ delegate: () => false });
+    await run.routerNavigate("#team", "push");
+    expect(run.history.pushState).toHaveBeenCalledExactlyOnceWith(
+      null,
+      "",
+      "https://app.test/notes?tab=1#team",
+    );
+    expect(run.notifyRouterHistoryChange).toHaveBeenCalledOnce();
+    expect(run.scrollMemory.move).toHaveBeenCalledOnce();
+    expect(run.scrollToFarmHash).toHaveBeenLastCalledWith("#team");
+
+    // The fragment the URL already has: another scroll, but no other entry.
+    await run.routerNavigate("/notes?tab=1#team", "push");
+    expect(run.scrollToFarmHash).toHaveBeenCalledTimes(2);
+    expect(run.history.pushState).toHaveBeenCalledOnce();
+
+    await run.routerNavigate("#", "replace", { scroll: false });
+    expect(run.history.replaceState).toHaveBeenCalledExactlyOnceWith(
+      null,
+      "",
+      "https://app.test/notes?tab=1#",
+    );
+    expect(run.scrollToFarmHash).toHaveBeenCalledTimes(2);
+    expect(run.refetch).not.toHaveBeenCalled();
+    expect(run.farmRouter.begin).not.toHaveBeenCalled();
+  });
+
+  it("but renders another query, its own URL, and the target of a redirect", async () => {
+    const run = createNavigate({ delegate: () => false });
+    await run.routerNavigate("?tab=2#team", "push");
+    expect(run.refetch).toHaveBeenLastCalledWith(
+      "https://app.test/notes?tab=2#team",
+      scrollToFarmPageStart,
+    );
+    await run.routerNavigate("/notes?tab=2", "push");
+    expect(run.refetch).toHaveBeenCalledTimes(2);
+    await run.navigate("/notes?tab=2#new", "push");
+    expect(run.refetch).toHaveBeenCalledTimes(3);
+    expect(run.scrollToFarmHash).not.toHaveBeenCalled();
+  });
+});
 
 describe("the RSC router offers in-app navigations to navigation delegates", () => {
   it("leaves the page and URL alone when a delegate takes the navigation", async () => {

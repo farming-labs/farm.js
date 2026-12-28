@@ -92,6 +92,7 @@ import {
   createFarmScrollMemory,
   hasFarmNavigationDelegates,
   installFarmRscRouter,
+  scrollToFarmHash,
   scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
   loadFarmTraversedPage,
@@ -458,7 +459,7 @@ ${
   let lastHistoryHref = location.href;
   const scrollMemory = createFarmScrollMemory();
   // What useNavigation(), useBlocker(), useRouter() and the other router hooks work with.
-  const farmRouter = installFarmRscRouter({ navigate, refresh }, scrollMemory);
+  const farmRouter = installFarmRscRouter({ navigate: routerNavigate, refresh }, scrollMemory);
   // What scrolls the window once React shows a navigation's payload.
   const payloadScroll = new WeakMap();
 ${
@@ -692,6 +693,23 @@ ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'repla
     farmRouter.begin(from, action);
     const scroll = options?.scroll === false ? undefined : scrollToFarmPageStart;
     await refetch(location.href, scroll${withPlugins(", { action, from: fromHref }")});
+  }
+  // What useRouter() calls. A place on this page needs nothing from the server. Redirects call
+  // navigate() itself: the server renders their target, also when it only adds a fragment.
+  async function routerNavigate(href, action, options) {
+    const url = new URL(href, location.href);
+    const [page, fragment] = url.href.split('#', 2);
+    if (fragment === undefined || page !== location.href.split('#', 1)[0]) {
+      return navigate(href, action, options);
+    }
+    if (url.href !== location.href) {
+      if (action === 'replace') history.replaceState(null, '', url.href);
+      else history.pushState(null, '', url.href);
+      lastHistoryHref = location.href;
+      notifyRouterHistoryChange();
+      scrollMemory.move();
+    }
+    if (options?.scroll !== false) scrollToFarmHash(url.hash);
   }
   function refresh() {
     farmRouter.begin(location.pathname + location.search, 'replace');
