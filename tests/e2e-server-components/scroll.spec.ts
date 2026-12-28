@@ -91,6 +91,52 @@ test("a link scrolls to its fragment each time it is clicked", async ({ page }) 
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
 });
 
+test("the router moves to a place on the page without a request", async ({ page }) => {
+  await open(page, "/next/hash");
+  // Islands mode loads its router for a link the visitor may follow.
+  await page.getByRole("link", { name: "To the bottom" }).hover();
+  await page.waitForFunction(
+    () => "__FARM_RSC_ROUTER__" in window || "__FARM_SPA_ROUTER__" in window,
+  );
+  await page.waitForLoadState("networkidle");
+  // What useRouter()'s push() and replace() call.
+  const navigate = (href: string, replace = false) =>
+    page.evaluate(
+      ([href, replace]) => {
+        const { __FARM_RSC_ROUTER__: rsc, __FARM_SPA_ROUTER__: spa } = window as any;
+        return (rsc ?? spa).navigate(href, { replace });
+      },
+      [href, replace] as const,
+    );
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/next/hash")) requests.push(pathname);
+  });
+  const entries = await page.evaluate(() => history.length);
+  const bottom = page.getByTestId("bottom");
+
+  await navigate("#bottom");
+  await expect(bottom).toBeInViewport();
+  await scrollTo(page, 700);
+  await navigate("/next/hash#bottom");
+  await expect(bottom).toBeInViewport();
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+
+  await navigate("#top", true);
+  await expectScroll(page, 0);
+  await scrollTo(page, 700);
+  await navigate("#missing");
+  await expect(page).toHaveURL(/#missing$/);
+  await expectScroll(page, 700);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 2);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/#top$/);
+  await expect(page.locator("h1")).toHaveText("Hash");
+  expect(requests).toEqual([]);
+});
+
 for (const [change, button, url] of [
   ["a query write", "Write query: none", "/late-address?token=wheat"],
   ["pushState()", "Push state: closed", "/late-address?tab=2"],
