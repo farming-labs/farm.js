@@ -31,8 +31,7 @@ These setup times are factory work, not total process startup or module-import l
 
 JSON includes all pairs, wall/CPU times, source hashes, Git revision, host load and environment.
 Helper-size comparisons bundle the complete transitive matcher, not just the selector wrapper.
-They are not application bundle measurements. `benchmarks/layout-order/run.mjs` remains a separate
-sorting-only diagnostic with the same current matcher in both arms.
+They are not application bundle measurements.
 
 ## Local evidence
 
