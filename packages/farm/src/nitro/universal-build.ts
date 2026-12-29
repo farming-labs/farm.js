@@ -7225,7 +7225,7 @@ function readServerMarkup(shell) {
 ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${
     hasRouteSlots
       ? createFarmNavigationSlotsSource({
-          carriesIslands: islandValues,
+          carriesIslands: islandValues && isolatedHydrationEnabled,
           isolatedHydration: isolatedHydrationEnabled,
           activateScripts: "activateNavigationScripts",
         })
