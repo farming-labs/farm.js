@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// A layout's named slots: an element in a prop with Preact and Solid, a slot with Vue. serve.mjs adds
-// the pages.
+// A layout's named slots: elements in props with Preact and Solid, slots with Vue, and snippets with
+// Svelte. serve.mjs adds the pages.
 
 test.beforeEach(() => {
   const [renderer] = test.info().project.name.split("-");
-  test.skip(!["preact", "solid", "vue"].includes(renderer!), "No layout with slots");
+  test.skip(renderer === "leaf", "No layout with slots");
 });
 
 function collectProblems(page: Page): string[] {

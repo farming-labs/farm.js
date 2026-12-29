@@ -51,6 +51,16 @@ const pageSource = [
   '<button id="page" onclick={() => count++}>page {count}</button>',
 ].join("\n");
 
+const slotLayoutSource = [
+  "<script>",
+  "  let { children, team } = $props();",
+  "  let count = $state(0);",
+  "</script>",
+  '<button id="slot-layout" onclick={() => count++}>layout {count}</button>',
+  "<aside>{#if team}{@render team()}{:else}no team{/if}</aside>",
+  "<main>{@render children?.()}</main>",
+].join("\n");
+
 const pageBoundaryProps = {
   id: "__farm_page__",
   "data-farm-segment": "page",
@@ -115,6 +125,71 @@ describe("svelte layout hydration", () => {
     expect(container.querySelector("#layout")?.textContent).toBe("layout 1");
     expect(container.querySelector("#page")?.textContent).toBe("page 1");
 
+    container.remove();
+  });
+
+  it("hydrates the element of a route slot and follows its changes", async () => {
+    const ServerLayout = await compileComponent("slot-layout", slotLayoutSource, "server");
+    const ServerPage = await compileComponent("slot-page", pageSource, "server");
+    const slotProps = { id: "team-slot", "data-farm-route-slot": "team" };
+    const container = document.createElement("div");
+    container.innerHTML = await renderToString(
+      SvelteServer.createElement(ServerLayout, {
+        team: SvelteServer.createElement(
+          "div",
+          slotProps,
+          SvelteServer.createElement(ServerPage, {}),
+        ),
+        children: "page",
+      }),
+    );
+    document.body.append(container);
+    const serverSlot = container.querySelector("#team-slot")!;
+    const serverButton = container.querySelector("#page")!;
+    expect(serverButton.textContent).toBe("page 0");
+
+    // Core passes a slot as its HTML, with a ref that hydrates or renders what is in it.
+    const refs: string[] = [];
+    const slot = (name: string, html: string) =>
+      SvelteClient.createElement("div", {
+        ...slotProps,
+        key: name,
+        dangerouslySetInnerHTML: { __html: html },
+        ref: (element: Element | null) =>
+          refs.push(`${name} ${element ? (element.isConnected ? "shown" : "detached") : "hidden"}`),
+      });
+    const ClientLayout = await compileComponent("slot-layout", slotLayoutSource, "client");
+    const layout = (team?: unknown) =>
+      SvelteClient.createElement(ClientLayout, { ...(team ? { team } : {}), children: "page" });
+    const first = slot("first", serverSlot.innerHTML);
+    const root = hydrateRoot(container, layout(first));
+    flushSync();
+    expect(container.querySelector("#team-slot")).toBe(serverSlot);
+    expect(container.querySelector("#page")).toBe(serverButton);
+    expect(refs).toEqual(["first shown"]);
+
+    (container.querySelector("#slot-layout") as HTMLButtonElement).click();
+    // The same slot: Svelte leaves its content alone.
+    serverButton.textContent = "changed by its own root";
+    root.render(layout(first));
+    flushSync();
+    expect(container.querySelector("#page")).toBe(serverButton);
+    expect(serverButton.textContent).toBe("changed by its own root");
+    expect(refs).toEqual(["first shown"]);
+
+    root.render(layout(slot("second", "<p>second</p>")));
+    flushSync();
+    expect(container.querySelector("aside")?.textContent).toBe("second");
+    expect(serverSlot.isConnected).toBe(false);
+    expect(refs.slice(1).sort()).toEqual(["first hidden", "second shown"]);
+
+    root.render(layout());
+    flushSync();
+    expect(container.querySelector("aside")?.textContent).toBe("no team");
+    expect(refs.at(-1)).toBe("second hidden");
+    expect(container.querySelector("#slot-layout")?.textContent).toBe("layout 1");
+
+    root.unmount();
     container.remove();
   });
 });

@@ -203,7 +203,8 @@ export default function FeedLayout({
 }
 ```
 
-A Vue layout renders the same slot with `<slot name="modal" />`.
+A Vue layout renders the same slot with `<slot name="modal" />`. A Svelte layout takes it as a
+snippet: `let { children, modal } = $props()` and `{@render modal?.()}`.
 
 `default.tsx` renders when no page in that slot matches. When a client navigation keeps the layout on
 screen, its slots show their pages for the new URL. A slot that shows the same page keeps its state.
