@@ -1,61 +1,68 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-// A layout's named slot, which the layout receives as an element in a prop. serve.mjs adds the pages.
+// A layout's named slots: an element in a prop with Preact and Solid, a slot with Vue. serve.mjs adds
+// the pages.
 
 test.beforeEach(() => {
   const [renderer] = test.info().project.name.split("-");
-  test.skip(renderer !== "preact" && renderer !== "solid", "Layouts written in JSX");
+  test.skip(!["preact", "solid", "vue"].includes(renderer!), "No layout with slots");
 });
 
-test("a layout shows the slot of each page, from the server or a client component", async ({
-  page,
-}) => {
-  const [renderer] = test.info().project.name.split("-");
+function collectProblems(page: Page): string[] {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
-    if (message.text().includes("Could not hydrate route slot")) problems.push(message.text());
+    if (/Could not hydrate route slot|\[Vue warn\]|mismatch/i.test(message.text())) {
+      problems.push(message.text());
+    }
   });
-  const documents: string[] = [];
-  page.on("request", (request) => {
-    if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname);
+  return problems;
+}
+
+/** Clicks until the counter runs, and returns its text. */
+async function clickCounter(page: Page, id: string, initial: string): Promise<string> {
+  await expect(page.locator(id)).toHaveText(initial);
+  await expect(async () => {
+    await page.locator(id).click();
+    await expect(page.locator(id)).not.toHaveText(initial, { timeout: 500 });
+  }).toPass();
+  return (await page.locator(id).textContent())!;
+}
+
+for (const [route, layout] of [
+  ["slot-page", "a layout the server renders"],
+  ["slot-live", "a layout that hydrates"],
+] as const) {
+  test(`${layout} shows the slot of each page`, async ({ page }) => {
+    const [renderer] = test.info().project.name.split("-");
+    const problems = collectProblems(page);
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname);
+    });
+
+    await page.goto(`/${route}/one`);
+    await expect(page.locator("#side")).toHaveText("side one");
+    const tools = await clickCounter(page, "#slot-tools", "tools 0");
+    const count = route === "slot-live" ? await clickCounter(page, "#slot-layout", "0") : "0";
+
+    await page.locator("#slot-two").click();
+    await expect(page.locator("#slot-page")).toHaveText("Two");
+    await clickCounter(page, "#slot-count", "side two 0");
+    await page.locator("#slot-one").click();
+    await expect(page.locator("#side")).toHaveText("side one");
+    await expect(page.locator("#slot-layout")).toHaveText(count);
+    // A slot that shows the same page keeps its state, and starts over in Solid, whose roots rebuild.
+    const kept = renderer === "solid" ? "tools 0" : tools;
+    await clickCounter(page, "#slot-tools", kept);
+    expect(documents).toEqual([`/${route}/one`]);
+    expect(problems).toEqual([]);
   });
 
-  await page.goto("/slot-page/one");
-  await expect(page.locator("#side")).toHaveText("side one");
-  await expect(async () => {
-    await page.locator("#slot-tools").click();
-    await expect(page.locator("#tools")).not.toHaveText("tools 0", { timeout: 500 });
-  }).toPass();
-  const tools = (await page.locator("#tools").textContent())!;
-
-  await page.locator("#slot-two").click();
-  await expect(page.locator("#slot-page")).toHaveText("Two");
-  await expect(page.locator("#side")).toHaveText("side two 0");
-  await expect(async () => {
-    await page.locator("#slot-count").click();
-    await expect(page.locator("#side")).not.toHaveText("side two 0", { timeout: 500 });
-  }).toPass();
-  await page.locator("#slot-one").click();
-  await expect(page.locator("#side")).toHaveText("side one");
-  // A slot that shows the same page keeps its state, and starts over in Solid, whose roots rebuild.
-  await expect(page.locator("#tools")).toHaveText(renderer === "solid" ? "tools 0" : tools);
-  await page.locator("#slot-tools").click();
-  await expect(page.locator("#tools")).not.toHaveText(renderer === "solid" ? "tools 0" : tools);
-  expect(documents).toEqual(["/slot-page/one"]);
-  expect(problems).toEqual([]);
-});
-
-test("a client component in a slot hydrates on a page load", async ({ page }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => {
-    if (message.text().includes("Could not hydrate route slot")) problems.push(message.text());
+  test(`a client component in a slot of ${layout} hydrates on a page load`, async ({ page }) => {
+    const problems = collectProblems(page);
+    await page.goto(`/${route}/two`);
+    await clickCounter(page, "#slot-count", "side two 0");
+    expect(problems).toEqual([]);
   });
-  await page.goto("/slot-page/two");
-  await expect(page.locator("#side")).toHaveText("side two 0");
-  await expect(async () => {
-    await page.locator("#slot-count").click();
-    await expect(page.locator("#side")).not.toHaveText("side two 0", { timeout: 500 });
-  }).toPass();
-  expect(problems).toEqual([]);
-});
+}

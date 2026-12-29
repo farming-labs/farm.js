@@ -119,6 +119,31 @@ describe("Vue renderer", () => {
     expect(html).toContain('<section class="layout"><p>Nested route</p></section>');
   });
 
+  it("passes the elements of a layout's route slots as named slots", async () => {
+    const Layout = defineComponent({
+      setup:
+        (_, { attrs, slots }) =>
+        () =>
+          h("main", { "data-attrs": Object.keys(attrs).join() }, [
+            h("aside", slots.team?.()),
+            slots.default?.(),
+          ]),
+    });
+
+    const html = await renderToString(
+      createElement(Layout, {
+        params: {},
+        team: createElement("div", { "data-farm-route-slot": "team" }, "Team page"),
+        children: createElement("p", null, "Nested route"),
+      }),
+    );
+
+    expect(html).toContain('<aside><div data-farm-route-slot="team">Team page</div></aside>');
+    expect(html).toContain("<p>Nested route</p>");
+    // Otherwise Vue writes team="[object Object]" on the layout's root element.
+    expect(html).toContain('data-attrs="params"');
+  });
+
   it("materializes plain function components before handing them to Vue", async () => {
     const Layout = markFunctionComponent(({ children }: { children?: unknown }) =>
       createElement("section", { class: "function-layout" }, children),

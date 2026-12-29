@@ -66,6 +66,10 @@ defineOptions({ inheritAttrs: false });
 `inheritAttrs: false` prevents Farm.js route props such as `path` from falling through to the root
 DOM element. Declare the props with `defineProps` when the page needs them.
 
+Each `@name` folder beside the layout is a Vue slot of that name. `src/app/@team` renders where the
+layout has `<slot name="team" />`; see
+[Named slots and intercepted routes](/docs/routing#named-slots-and-intercepted-routes).
+
 ## Hydrate interactive routes
 
 Export `hydrate = true` from the route's normal script, then use Vue state and events normally:
