@@ -4,13 +4,8 @@
  * runtime uses, so the rest of Farm's runtime stays the same; apps on isolated hydration without
  * islands mode never load islx.
  */
-import {
-  enhanceForms,
-  hookEventName,
-  setActionInterceptor,
-  setActionNavigator,
-} from "@farm.js/islx/client";
-import { farmIslandsLazyActionInterceptor } from "../islands-action-call";
+import { enhanceForms, hookEventName } from "@farm.js/islx/client";
+import { installFarmIslandsActions } from "../islands-action-call";
 import * as React from "react";
 import {
   IslandsProvider,
@@ -66,11 +61,6 @@ function IslandRenderedUrl({ children }: { children?: React.ReactNode }) {
   return withFarmIslandRenderedUrl(React, React.useContext(getIslxContainerContext()), children);
 }
 
-type Router = {
-  refresh?(options?: { scroll?: boolean }): Promise<void>;
-  navigate?(href: string): Promise<void>;
-};
-
 /**
  * Hydrates islands with Farm's scheduler and providers; actions (from islands, and from forms in
  * server components) refresh through Farm's router.
@@ -88,17 +78,9 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
       if (!isFarmNavigationControl(error)) report(message, error);
     },
   });
-  const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
   // Server functions and queries on islx's calls: their cache entries, invalidations and errors,
   // handled by code the first call imports (RFC 0013).
-  setActionInterceptor(farmIslandsLazyActionInterceptor);
-  setActionNavigator({
-    refresh: () => router()?.refresh?.({ scroll: false }),
-    navigate: (href) => {
-      const current = router();
-      return current?.navigate ? current.navigate(href) : location.assign(href);
-    },
-  });
+  installFarmIslandsActions();
   // A form written in a server component posts its action without a page load once this runs,
   // and the page refreshes keeping island state; before, it posts natively.
   enhanceForms();

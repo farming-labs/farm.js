@@ -554,6 +554,96 @@ export default function Page() { return <main><h1>${name}</h1><Run name="page" /
     120_000,
   );
 
+  it("runs a client page's server actions in an app without islands", async () => {
+    const root = await createProductionFixture();
+    try {
+      const app = path.join(root, "src", "app");
+      await fs.writeFile(
+        path.join(root, "src", "actions.ts"),
+        `
+"use server";
+import { redirect } from "@farm.js/core/navigation";
+export async function save(previous, form) { return "saved " + form.get("name"); }
+export async function leave() { redirect("/done"); }`,
+      );
+      // The only client component of the app is a page, which is no island.
+      await fs.mkdir(path.join(app, "note"), { recursive: true });
+      await fs.writeFile(
+        path.join(app, "note", "page.tsx"),
+        `
+"use client";
+import { useActionState, useState } from "react";
+import { leave, save } from "../../actions";
+export default function Page() {
+  const [count, setCount] = useState(0);
+  const [message, action] = useActionState(save, "none");
+  return (
+    <main>
+      <button id="count" onClick={() => setCount(count + 1)}>{count}</button>
+      <form action={action}><input name="name" defaultValue="wheat" /><button id="save">Save</button></form>
+      <p id="message">{message}</p>
+      <button id="leave" onClick={() => leave()}>Leave</button>
+    </main>
+  );
+}`,
+      );
+      await fs.mkdir(path.join(app, "done"), { recursive: true });
+      await fs.writeFile(
+        path.join(app, "done", "page.tsx"),
+        `export default function Page() { return <h1>done</h1>; }`,
+      );
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          serverComponents: true,
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (error) => errors.push(error.message));
+          const documents: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname);
+          });
+          await page.goto(`${production.origin}/note`, { waitUntil: "networkidle" });
+          await page.locator("#count").click();
+          await page.locator("#save").click();
+          await expect
+            .poll(() => page.locator("#message").textContent(), { timeout: 15_000 })
+            .toBe("saved wheat");
+          expect(await page.locator("#count").textContent()).toBe("1");
+
+          await page.locator("#leave").click();
+          await expect
+            .poll(() => page.locator("h1").textContent(), { timeout: 15_000 })
+            .toBe("done");
+          expect(new URL(page.url()).pathname).toBe("/done");
+          expect(documents).toEqual(["/note"]);
+          expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
     const root = await createProductionFixture();
     try {
