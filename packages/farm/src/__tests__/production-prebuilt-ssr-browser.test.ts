@@ -335,7 +335,7 @@ export default function HoldNextPage() {
             "true",
           );
 
-          // The page a client navigation renders is live at once: none of its clicks are held.
+          // The document's hold ends with the first hydration, so it keeps none of the next page's.
           await page.locator("#hold-next-link").click();
           await page.locator("#hold-next-count").waitFor();
           await page.locator("#hold-next-count").click();
@@ -355,6 +355,105 @@ export default function HoldNextPage() {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it.each([
+    ["the default engine", undefined],
+    ["islands mode", true as const],
+  ])(
+    "keeps what is clicked and submitted before a page a navigation opened hydrates in %s",
+    async (_, serverComponents) => {
+      const root = await createProductionFixture();
+      try {
+        const app = path.join(root, "src", "app");
+        await fs.mkdir(path.join(app, "from"), { recursive: true });
+        await fs.writeFile(
+          path.join(app, "from", "page.tsx"),
+          `export default function Page() { return <a id="open" href="/to">open</a>; }`,
+        );
+        await fs.mkdir(path.join(app, "to"), { recursive: true });
+        await fs.writeFile(
+          path.join(app, "to", "page.tsx"),
+          `
+"use client";
+import { useState } from "react";
+export default function Page() {
+  const [count, setCount] = useState(0);
+  const [saved, setSaved] = useState("");
+  return (
+    <main>
+      <button id="count" onClick={() => setCount(count + 1)}>{count}</button>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSaved(String(new FormData(event.currentTarget).get("name")));
+        }}
+      >
+        <input name="name" defaultValue="wheat" />
+        <button id="save">Save</button>
+      </form>
+      <p id="saved">{saved}</p>
+    </main>
+  );
+}`,
+        );
+        const config = await resolveConfig(
+          { root, srcDir: "src", images: { provider: "none" }, telemetry: false, serverComponents },
+          "production",
+        );
+        await build(config, { root, preset: "node-server" });
+        const production = await startProductionServer(
+          path.join(root, ".farm", ".output", "server"),
+        );
+        try {
+          const executablePath = await resolveInstalledChromiumExecutable();
+          if (!executablePath) return;
+          const browser = await chromium.launch({ headless: true, executablePath });
+          try {
+            const page = await browser.newPage();
+            const navigations: string[] = [];
+            page.on("request", (request) => {
+              if (request.isNavigationRequest()) navigations.push(request.url());
+            });
+            await page.goto(`${production.origin}/from`, { waitUntil: "networkidle" });
+            // The next page's code arrives after its HTML.
+            await page.route("**/*.js", async (route) => {
+              await new Promise((resolve) => setTimeout(resolve, 300));
+              await route.continue();
+            });
+            await page.evaluate(() => {
+              const observer = new MutationObserver(() => {
+                const button = document.querySelector<HTMLElement>("#count");
+                if (!button) return;
+                observer.disconnect();
+                button.click();
+                button.click();
+                document.querySelector<HTMLElement>("#save")!.click();
+              });
+              observer.observe(document, { childList: true, subtree: true });
+            });
+            await page.locator("#open").click();
+
+            await expect
+              .poll(() => page.locator("#saved").textContent(), { timeout: 15_000 })
+              .toBe("wheat");
+            expect(await page.locator("#count").textContent()).toBe("2");
+            // The form never posted natively, which would load the page again.
+            expect(navigations).toEqual([`${production.origin}/from`]);
+            expect(page.url()).toBe(`${production.origin}/to`);
+          } finally {
+            await browser.close();
+          }
+        } catch (error) {
+          throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+        } finally {
+          await production.stop();
+        }
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 
   it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
     const root = await createProductionFixture();

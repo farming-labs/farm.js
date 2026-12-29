@@ -325,8 +325,9 @@ at the route boundary selected by their adapter.
   imports. Deferred routes therefore avoid evaluating their route chunk until its trigger while
   preserving the initial SSR output.
 - **Early input is replayed.** Until a page hydrates, Farm.js holds clicks on its buttons and its
-  form submissions, and replays them once it has, in development and in production builds. An
-  early submit runs the page's own handler instead of going to the server as a native form post.
+  form submissions, and replays them once it has, in development and in production builds, also for
+  a page that a client navigation opened. An early submit runs the page's own handler instead of
+  going to the server as a native form post.
 - **Client navigation does not wait.** These strategies control hydration of the initial
   server-rendered document. During client-side navigation, the navigation itself signals user
   intent, so Farm.js loads and renders a route-wide destination immediately instead of leaving the
