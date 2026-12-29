@@ -1,12 +1,23 @@
 import { expect, test, type Page } from "./fixtures";
 
-/** Clicks a counter once its page is live: a click before that can be lost. */
+/**
+ * Clicks a counter once: clicking until the count changes can count two. Islands mode holds a click
+ * made before the counter hydrates. RSC mode drops it, so it waits until React has the button.
+ */
 async function expectLive(page: Page, label: string) {
   const counter = page.getByRole("button", { name: `${label} clicks` });
-  await expect(async () => {
-    if ((await counter.innerText()) === `${label} clicks: 0`) await counter.click();
-    await expect(counter).toHaveText(`${label} clicks: 1`, { timeout: 250 });
-  }).toPass();
+  await expect(counter).toHaveText(`${label} clicks: 0`);
+  if (process.env.FARM_SERVER_COMPONENTS_MODE !== "islands") {
+    await expect
+      .poll(() =>
+        counter.evaluate((button) =>
+          Object.keys(button).some((key) => key.startsWith("__reactProps$")),
+        ),
+      )
+      .toBe(true);
+  }
+  await counter.click();
+  await expect(counter).toHaveText(`${label} clicks: 1`);
 }
 
 function collectErrors(page: Page) {
