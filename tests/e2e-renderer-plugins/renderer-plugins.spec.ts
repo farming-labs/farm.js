@@ -390,3 +390,23 @@ test("a page that crashes while it hydrates comes back once it is fixed", async 
   await page.locator(".server-demo button").click();
   await expect(page.locator(".server-demo button")).toHaveText(/from the FARMJS server/);
 });
+
+test("an edit to a component that only the server renders shows in the open page", async ({
+  page,
+}) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(isProduction() || (renderer !== "vue" && renderer !== "svelte"), "farm dev edits");
+  const file = path.join(await findServedApp(), `src/app/styled-page/Card.${renderer}`);
+  const original = await readFile(file, "utf8");
+
+  await page.goto("/styled-page");
+  const card = page.locator("#styled-card");
+  await expect(card).toHaveText("Card");
+  try {
+    await writeFile(file, original.replace(">Card<", ">Edited card<"));
+    await expect(card).toHaveText("Edited card");
+  } finally {
+    await writeFile(file, original);
+  }
+  await expect(card).toHaveText("Card");
+});
