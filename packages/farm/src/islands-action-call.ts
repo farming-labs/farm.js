@@ -5,7 +5,11 @@
  * module creates a reference, or with the page when its markup holds one (the server lists them
  * with its other modulepreloads).
  */
-import type { ActionInterceptor } from "@farm.js/islx/client";
+import {
+  setActionInterceptor,
+  setActionNavigator,
+  type ActionInterceptor,
+} from "@farm.js/islx/client";
 import { beginFarmServerQueryAction } from "./server-query-call";
 
 type FarmIslandsActionClient = typeof import("./islands-action-client");
@@ -38,3 +42,26 @@ export const farmIslandsLazyActionInterceptor: ActionInterceptor = (call, next) 
     client.completeFarmIslandsAction(invocation, response),
   );
 };
+
+type Router = {
+  refresh?(options?: { scroll?: boolean }): Promise<void>;
+  navigate?(href: string): Promise<void>;
+};
+
+/**
+ * Handles every action call as Farm does: server queries fill the cache, an invalidation drops what
+ * it names, and the page refreshes or follows a redirect through Farm's router. Runs with the
+ * islands' runtime and with a client module's first reference, since an app whose client components
+ * are all pages has no islands. Safe to call more than once.
+ */
+export function installFarmIslandsActions(): void {
+  const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
+  setActionInterceptor(farmIslandsLazyActionInterceptor);
+  setActionNavigator({
+    refresh: () => router()?.refresh?.({ scroll: false }),
+    navigate: (href) => {
+      const current = router();
+      return current?.navigate ? current.navigate(href) : location.assign(href);
+    },
+  });
+}
