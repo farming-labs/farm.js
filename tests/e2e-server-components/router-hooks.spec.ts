@@ -123,3 +123,35 @@ test("router.refresh() renders the page again and keeps what the browser holds",
   expect(await sameDocument(page)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+for (const [layouts, path] of [
+  ["its layouts stay the same", "/client-refresh"],
+  ["its layout changes", "/client-refresh/counted"],
+]) {
+  test(`router.refresh() keeps the state of a client page when ${layouts}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(path!);
+    await hydrated(page, /^Page clicks/);
+    const clicks = await page.getByRole("button", { name: /^Page clicks/ }).textContent();
+    await page.getByLabel("Note").fill("typed");
+    await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+    const renders = page.getByTestId("layout-renders");
+    const counted = path!.endsWith("counted");
+    const before = counted ? await renders.textContent() : null;
+
+    await page.getByRole("button", { name: "Refreshed: 0" }).click();
+    // The page that asked for the refresh is still there to see it end.
+    await expect(page.getByRole("button", { name: "Refreshed: 1" })).toBeVisible();
+    await page.getByRole("button", { name: "Refreshed: 1" }).click();
+    await expect(page.getByRole("button", { name: "Refreshed: 2" })).toBeVisible();
+
+    if (counted) await expect(renders).not.toHaveText(before!);
+    await expect(page.getByRole("button", { name: /^Page clicks/ })).toHaveText(clicks!);
+    await expect(page.getByLabel("Note")).toHaveValue("typed");
+    await page.getByRole("button", { name: /^Page clicks/ }).click();
+    await expect(page.getByRole("button", { name: /^Page clicks/ })).not.toHaveText(clicks!);
+    expect(await sameDocument(page)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}

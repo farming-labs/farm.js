@@ -32,6 +32,13 @@ interface BoundaryState {
   unavailable: boolean;
 }
 
+const failedBoundaries = new Set<object>();
+
+/** Whether the page on screen threw and shows an error page or message. A refresh starts it over. */
+export function hasFarmPageFailed(): boolean {
+  return failedBoundaries.size > 0;
+}
+
 let boundary: { react: Runtime; Component: React.ComponentClass<BoundaryProps> } | undefined;
 
 // The renderer can load after this module (islands mode), so the class is made with it.
@@ -55,9 +62,15 @@ function getPageBoundary(react: Runtime): React.ComponentClass<BoundaryProps> {
     componentDidUpdate() {
       const { failure, Page } = this.state;
       this.shown = Page && failure;
+      if (!failure) failedBoundaries.delete(this);
+    }
+
+    componentWillUnmount() {
+      failedBoundaries.delete(this);
     }
 
     componentDidCatch(error: unknown) {
+      failedBoundaries.add(this);
       const { load } = this.props;
       if (!load && isFarmNavigationControl(error)) return void this.follow(error);
       // For error monitoring and the error overlay, as an error no boundary caught.
