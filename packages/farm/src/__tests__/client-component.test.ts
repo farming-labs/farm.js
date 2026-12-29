@@ -2024,7 +2024,7 @@ export function Chart() {}
     );
     expect(source).toContain("for (const layout of layouts)");
     expect(source).toContain(
-      "function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages)",
+      "function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages, layoutSlots)",
     );
     expect(source).toContain("for (let index = loadedLayouts.length - 1; index >= 0; index--)");
     expect(source).toContain("const layouts = Array.isArray(window.__FARM_LAYOUTS__)");

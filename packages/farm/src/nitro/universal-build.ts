@@ -132,7 +132,11 @@ import {
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
 } from "../document-layout-client";
 import { FARM_NAVIGATION_SCRIPT_SOURCE } from "../client/navigation-scripts";
-import { createFarmNavigationSlotsSource } from "../client/navigation-slots";
+import { createFarmLayoutSlotsSource } from "../client/layout-slots";
+import {
+  createFarmNavigationSlotsSource,
+  FARM_SAME_SLOT_PAGE_SOURCE,
+} from "../client/navigation-slots";
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
@@ -6135,6 +6139,8 @@ async function createFarmServerTreePageElement() { return null; }
 }`
       : `function wrapFarmRouteClientGraph(element) { return element; }`;
   const hasClientRouteSlots = clientRouteSlots.length > 0;
+  // A layout the browser renders receives its slots there, too.
+  const hasLayoutSlots = hasRouteSlots && layoutRoutes.some((layout) => layout.shouldHydrate);
   clientRouteSlots.forEach((slot, index) => {
     const importPath = toImportPath(slot.modulePath);
     imports.push(`import RouteSlot${index} from "${importPath}";`);
@@ -6259,7 +6265,21 @@ ${generateFarmClientRouteMatchSource({
 ${layoutComponentsRuntime}/*farm-root-start*/
 ${FARM_LAYOUT_ELEMENT_CLIENT_SOURCE}
 // Wrap a page element with applicable layouts
-function wrapWithLayouts(pageElement, pathname, params) {
+${
+  hasLayoutSlots
+    ? createFarmLayoutSlotsSource({
+        clientSlots: hasClientRouteSlots
+          ? {
+              key: "routeSlotKey",
+              render: `const registration = findClientRouteSlot(slot);
+  if (registration) renderClientRouteSlot(slot, registration, mode);`,
+            }
+          : undefined,
+        carriesIslands: islandValues && isolatedHydrationEnabled,
+        isolatedHydration: isolatedHydrationEnabled,
+      })
+    : ""
+}function wrapWithLayouts(pageElement, pathname, params${hasLayoutSlots ? ", layoutSlots" : ""}) {
   const layouts = getApplicableLayouts(pathname);
   let wrapped = pageElement;${
     pageBoundaries
@@ -6271,7 +6291,7 @@ function wrapWithLayouts(pageElement, pathname, params) {
   for (let i = layouts.length - 1; i >= 0; i--) {
     const layout = layouts[i];
     if (layout.Component) {${pageBoundaries ? "\n      wrapped = wrapWithBoundaries(wrapped, layout.pattern);" : ""}
-      wrapped = createFarmLayoutElement(layout.Component, layout.pattern, wrapped, params);
+      wrapped = createFarmLayoutElement(layout.Component, layout.pattern, wrapped, params${hasLayoutSlots ? ", getFarmLayoutSlotProps(layoutSlots, layout.pattern)" : ""});
     }
   }
   
@@ -6334,7 +6354,7 @@ function rerenderFarmTreeLayouts() {
   if (!reactRoot || !route) return;
   renderFarmRoute(
     reactRoot,
-    createFarmRouteState(route.page, route.pathname, route.params, route.includeLayouts),
+    createFarmRouteState(route.page, route.pathname, route.params, route.includeLayouts${hasLayoutSlots ? ", route.layoutSlots" : ""}),
   );
 }
 
@@ -6394,7 +6414,7 @@ function reviveServerPageProps(serverProps) {
     : serverProps;
 }
 
-async function createMatchedHydrationRoute(matched, pathname, searchParams, navigationPage, serverProps, layoutSource, hydrationContainer) {
+async function createMatchedHydrationRoute(matched, pathname, searchParams, navigationPage, serverProps, layoutSource, hydrationContainer${hasLayoutSlots ? ", routeSlots = window.__FARM_ROUTE_SLOTS__" : ""}) {
   const hydrateLayouts = hasHydratableLayout(pathname);
   // The layouts load while the page does.
   const layoutsLoading = hydrateLayouts ? loadFarmClientLayouts(pathname) : null;
@@ -6473,10 +6493,15 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
   if (matched.route.pageShouldHydrate) {
     pageElement = createLayoutPageBoundary(matched.route, pageElement);
   }
-  return createFarmRouteState(pageElement, pathname, params, true);
+  ${
+    hasLayoutSlots
+      ? `const layoutSlots = createFarmLayoutSlots(layoutSource || document, routeSlots, farmLastRouteState?.layoutSlots);
+  `
+      : ""
+  }return createFarmRouteState(pageElement, pathname, params, true${hasLayoutSlots ? ", layoutSlots" : ""});
 }
 
-function createFarmRouteState(page, pathname, params, includeLayouts) {
+function createFarmRouteState(page, pathname, params, includeLayouts${hasLayoutSlots ? ", layoutSlots" : ""}) {
   const layouts = includeLayouts ? getApplicableLayouts(pathname).filter(function(layout) {
     return Boolean(layout.Component);
   }) : [];
@@ -6484,18 +6509,18 @@ function createFarmRouteState(page, pathname, params, includeLayouts) {
     return wrapFarmRouteClientGraph(wrapWithIntegrationProviders(element));
   };
   return {
-    element: wrap(includeLayouts ? wrapWithLayouts(page, pathname, params) : ${pageBoundaries ? "createFarmPageBoundaries(pathname, params, false)(page)" : "page"}),
+    element: wrap(includeLayouts ? wrapWithLayouts(page, pathname, params${hasLayoutSlots ? ", layoutSlots" : ""}) : ${pageBoundaries ? "createFarmPageBoundaries(pathname, params, false)(page)" : "page"}),
     layouts,
     page,
     params,
     pathname,
     includeLayouts,
-    wrap,
+    wrap,${hasLayoutSlots ? "\n    layoutSlots," : ""}
   };
 }
 
 function hydrateFarmRoute(container, route) {
-  farmLastRouteState = route;
+  farmLastRouteState = route;${hasLayoutSlots ? "\n  updateFarmLayoutSlots(route.layoutSlots);" : ""}
   ${
     getFarmRendererCapabilities(renderer).hydrationFallback
       ? `try {
@@ -6513,7 +6538,7 @@ function hydrateFarmRoute(container, route) {
 }
 
 function renderFarmRoute(root, route) {
-  farmLastRouteState = route;
+  farmLastRouteState = route;${hasLayoutSlots ? "\n  updateFarmLayoutSlots(route.layoutSlots);" : ""}
   if (route.layouts.length > 0 && typeof root.renderRoute === "function") root.renderRoute(route);
   else root.render(route.element);
 }
@@ -6637,20 +6662,10 @@ function readFarmDocumentPayload(doc) {
 }
 
 /*farm-router-end*/
-${
-  hasClientRouteSlots
-    ? `const routeSlotRoots = new Map();
+${hasRouteSlots ? FARM_SAME_SLOT_PAGE_SOURCE : ""}${
+    hasClientRouteSlots
+      ? `const routeSlotRoots = new Map();
 const routeSlotContainers = new Map();
-/*farm-router-start*/
-let activeRouteInterception = null;
-
-function resetRouteSlotRoots() {
-  for (const root of routeSlotRoots.values()) {
-    try { root.unmount(); } catch {}
-  }
-  routeSlotRoots.clear();
-  activeRouteInterception = null;
-}
 
 function hasRouteSlotRoot(container) {
   return Array.from(routeSlotRoots.keys()).some(function(key) {
@@ -6661,6 +6676,17 @@ function hasRouteSlotRoot(container) {
 function unmountRouteSlot(key) {
   try { routeSlotRoots.get(key).unmount(); } catch {}
   routeSlotRoots.delete(key);
+}
+
+/*farm-router-start*/
+let activeRouteInterception = null;
+
+function resetRouteSlotRoots() {
+  for (const root of routeSlotRoots.values()) {
+    try { root.unmount(); } catch {}
+  }
+  routeSlotRoots.clear();
+  activeRouteInterception = null;
 }
 
 // Before a navigation swaps: unmounts the slots that show another page next. The others keep
@@ -6802,8 +6828,8 @@ function clearRouteInterception(destination) {
 }
 
 /*farm-router-end*/`
-    : ""
-}
+      : ""
+  }
 // State
 let reactRoot = null;
 let reactRootContainer = null;${
@@ -7806,7 +7832,7 @@ ${
         searchParams,
         nextPage,
         nextPageProps,
-        newRoot,
+        newRoot,${hasLayoutSlots ? "\n        undefined,\n        nextRouteSlots," : ""}
       );
       if (!isNavigationCurrent()) return false;
       if (routeState) {
@@ -15162,6 +15188,7 @@ ${
           return {
             name: slot.name,
             ownerPattern: slot.ownerPattern,
+            ...(slot.ownerDirectory ? { ownerDirectory: slot.ownerDirectory } : {}),
             pattern: slot.pattern,
             containerId: slot.containerId,
             interception: slot.interception,
@@ -15319,7 +15346,9 @@ ${
                             React.createElement(slot.module.default, slot.props),
                           ),
                         )
-                      : React.createElement(slot.module.default, slot.props),
+                      : shouldHydrateLayout
+                        ? isolateFarmRouteServerPage(React.createElement(slot.module.default, slot.props))
+                        : React.createElement(slot.module.default, slot.props),
                   );
                 }
                 // Islands mode: a layout around a client provider, and the server layouts on its

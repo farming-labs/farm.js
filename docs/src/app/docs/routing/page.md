@@ -206,6 +206,10 @@ export default function FeedLayout({
 `default.tsx` renders when no page in that slot matches. When a client navigation keeps the layout on
 screen, its slots show their pages for the new URL. A slot that shows the same page keeps its state.
 
+The layout can be a Client Component, which may hide a slot and show it again. A server slot reaches
+the browser as the HTML the layout rendered, so show it in the first render, or make its page a
+Client Component.
+
 Which page renders for the intercepted URL depends on how it is reached:
 
 - **Client-side navigation.** A navigation from `/feed` to `/feed/photo/42` selects

@@ -1428,6 +1428,8 @@ export class ServerRenderer {
       let slotElement = this.rendererRuntime.createElement(slot.module.default, slot.props);
       if (slot.shouldHydrate !== false) {
         slotElement = this.wrapClientGraph(await this.wrapIslandIntegrationProviders(slotElement));
+      } else if (input.layoutShouldHydrate && this.rendererRuntime.isolateServerPageGraph) {
+        slotElement = await this.isolateServerPage(slotElement, false);
       }
       return this.rendererRuntime.createElement(
         "div",
@@ -2836,6 +2838,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       (req as any).__FARM_ROUTE_SLOTS__ = renderedRouteSlots.map((slot) => ({
         name: slot.name,
         ownerPattern: slot.ownerPattern,
+        ...(slot.ownerDirectory ? { ownerDirectory: slot.ownerDirectory } : {}),
         containerId: slot.containerId,
         interception: slot.interception,
         fallback: slot.fallback,
@@ -3036,6 +3039,9 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                   slotElement = this.wrapClientGraph(
                     await this.wrapIslandIntegrationProviders(slotElement),
                   );
+                } else if (shouldHydrateLayout && this.rendererRuntime.isolateServerPageGraph) {
+                  // As a server page below a hydrating layout: its client components are islands.
+                  slotElement = await this.isolateServerPage(slotElement, false);
                 }
                 slotElement = this.rendererRuntime.createElement(
                   "div",

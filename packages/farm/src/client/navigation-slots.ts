@@ -1,3 +1,14 @@
+/** Tells whether a slot shows the same page, for the source here and in layout-slots.ts. */
+export const FARM_SAME_SLOT_PAGE_SOURCE = `// Whether a slot shows the same page as before. Its client components then keep their state.
+function isSameFarmSlotPage(current, next) {
+  const page = function(slot) {
+    const params = (slot.props && slot.props.params) || {};
+    return JSON.stringify([slot.pattern, slot.modulePath, slot.fallback === true, slot.interception === true, params]);
+  };
+  return Boolean(current && next) && page(current) === page(next);
+}
+`;
+
 /**
  * Route slots on a client navigation, as source. The production client entry
  * (nitro/universal-build.ts) and the `farm dev` client entry (vite.ts) both include it.
@@ -24,15 +35,6 @@ function listFarmRouteSlots(root, target) {
 // A layout stays only with the slots it shows: one that comes or goes changes what it renders.
 function hasSameFarmRouteSlots(current, next) {
   return current.size === next.size && Array.from(current.keys()).every(function(id) { return next.has(id); });
-}
-
-// Whether a slot shows the same page as before. Its client components then keep their state.
-function isSameFarmSlotPage(current, next) {
-  const page = function(slot) {
-    const params = (slot.props && slot.props.params) || {};
-    return JSON.stringify([slot.pattern, slot.modulePath, slot.fallback === true, slot.interception === true, params]);
-  };
-  return Boolean(current && next) && page(current) === page(next);
 }
 
 // The slots that take new content, each with it. One a client component renders in a live root
