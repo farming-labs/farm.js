@@ -124,18 +124,31 @@ async function startApp(config: Record<string, unknown>) {
 }
 
 /**
- * Clicks once. Islands mode holds a click made before the page hydrates and replays each one, so
- * clicking until the page answers can count two. Other pages have to hydrate first.
+ * Opens a page and clicks each counter once, before any script of the page can run. The page holds
+ * the clicks, and each counts once when it hydrates.
  */
-async function expectLive(page: Page, name: string) {
-  await page.waitForFunction(
-    () =>
-      document.documentElement.dataset.farmHydrated === "true" ||
-      "__FARM_PREHYDRATION_CLICK_QUEUE__" in window,
-  );
-  const counter = page.locator(`[data-counter="${name}"]`);
-  await counter.click();
-  await expect.poll(() => counter.textContent(), { timeout: 20_000 }).toBe("1");
+async function openAndClickEarly(page: Page, url: string, names: string[]) {
+  let release!: () => void;
+  const clicked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "script") await clicked;
+    await route.continue();
+  });
+  const counter = (name: string) => page.locator(`[data-counter="${name}"]`);
+  try {
+    const response = await page.goto(url, { waitUntil: "commit" });
+    for (const name of names) await counter(name).click();
+    for (const name of names) expect(await counter(name).textContent()).toBe("0");
+    release();
+    for (const name of names) {
+      await expect.poll(() => counter(name).textContent(), { timeout: 20_000 }).toBe("1");
+    }
+    return response?.status();
+  } finally {
+    release();
+  }
 }
 
 describe("error and not-found pages in farm dev", () => {
@@ -154,18 +167,15 @@ describe("error and not-found pages in farm dev", () => {
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
 
-        expect((await page.goto(`${origin}/broken`))?.status()).toBe(500);
-        await expectLive(page, "page");
-        await expectLive(page, "layout");
+        expect(await openAndClickEarly(page, `${origin}/broken`, ["page", "layout"])).toBe(500);
         expect(await page.locator("[data-error]").textContent()).toBe("TypeError: broken page");
 
         (globalThis as { __farmTestRecovered?: boolean }).__farmTestRecovered = true;
         await page.locator("[data-reset]").click();
         await expect.poll(() => page.locator("main").textContent()).toBe("recovered page");
 
-        expect((await page.goto(`${origin}/no-such-page`))?.status()).toBe(404);
-        await expectLive(page, "page");
-        await expectLive(page, "layout");
+        const missing = `${origin}/no-such-page`;
+        expect(await openAndClickEarly(page, missing, ["page", "layout"])).toBe(404);
         expect(errors).toEqual([]);
       } finally {
         await browser.close();

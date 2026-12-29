@@ -69,12 +69,11 @@ test.describe("Route-level boundaries", () => {
     const response = await page.goto("/boundaries/recover");
     expect(response?.status()).toBe(500);
     // The page is client code inside a layout that is too: both hold state.
+    // A click before they hydrate is held and counts once.
     for (const id of ["recover-error-count", "recover-layout-count"]) {
       const counter = page.getByTestId(id);
-      await expect(async () => {
-        if ((await counter.innerText()) === "0") await counter.click();
-        await expect(counter).toHaveText("1", { timeout: 250 });
-      }).toPass();
+      await counter.click();
+      await expect(counter).toHaveText("1");
     }
     expect(errors).toEqual([]);
 

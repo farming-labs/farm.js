@@ -10798,7 +10798,17 @@ async function renderFarmStatusPage(element, plan, layouts, params) {
 
 function renderFarmStatusHead(html, page) {
   return renderFarmClientStylesheet(html, page && page.clientModules) +
-    renderFarmClientModulePreloads(html, page && page.clientModules, undefined, page && page.hydratesRoot);
+    renderFarmClientModulePreloads(html, page && page.clientModules, undefined, page && page.hydratesRoot)${
+      statusPagesRunInBrowser
+        ? ` +
+    // The clicks and submits made before it hydrates are held, as on an app page.
+    (page && page.route
+      ? stampFarmCspNonce(createPreHydrationClickQueueScript(${
+        farmIslandsMode ? 'page.hydratesRoot ? "document" : "islands"' : '"document"'
+      }))
+      : "")`
+        : ""
+    };
 }${
     farmStaticNotFoundBuild
       ? `

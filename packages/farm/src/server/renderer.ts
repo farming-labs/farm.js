@@ -1674,10 +1674,16 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, params),
       },
     );
+    // The clicks and submits made before it hydrates are held, as on an app page.
+    const hydratesRoot = route.page || treeLayouts.some((layout) => layout.shouldHydrate);
+    const holdScript = createPreHydrationClickQueueScript(
+      hydratesRoot || !islandsMode ? "document" : "islands",
+    );
     return {
       element: await this.wrapWithIntegrationProviders(tree),
       route,
       bootstrap: (pathname, props) =>
+        holdScript +
         this.renderDocumentBootstrap(routeManifest, plannedLayouts, {
           pathname,
           props: { __farmStatus: route, ...props },
