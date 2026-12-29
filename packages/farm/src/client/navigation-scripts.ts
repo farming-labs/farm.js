@@ -65,6 +65,40 @@ function dropFarmKeptLayouts(rest) {
     if (!keeps) node.remove();
   }
 }
+// A redirect() or notFound() after the response started arrives as markup a document recovers with
+// (late-navigation-recovery.ts), after the page: the last children of the root. A swap runs no script
+// there, so a navigation does the same in the parsed page. Returns the target of a redirect, or
+// whether the not-found page took the page's place.
+function takeFarmLateNavigation(doc) {
+  for (const script of Array.from(doc.querySelectorAll("#root > script, body > script"))) {
+    const redirect = (script.textContent || "").match(/^window\\.location\\.replace\\((".*")\\)$/);
+    if (!redirect || (farmDocumentScriptNonce && !(script.nonce || script.getAttribute("nonce")))) continue;
+    return JSON.parse(redirect[1]);
+  }
+  const notFound = doc.getElementById("__farm_late_not_found__");
+  const page = notFound && doc.getElementById("__farm_page__");
+  if (!page) return false;
+  page.replaceChildren(notFound.content);
+  if (notFound.nextElementSibling) notFound.nextElementSibling.remove();
+  notFound.remove();
+  const robots = doc.createElement("meta");
+  robots.name = "robots";
+  robots.content = "noindex";
+  doc.head.appendChild(robots);
+  return true;
+}
+// Ends a navigation whose target loads as a document: where a late redirect() leads, or this page.
+function leaveFarmNavigation(target) {
+  const error = new Error("Farm navigation requires a document load");
+  error.name = "FarmNavigationRedirect";
+  error.target = target;
+  throw error;
+}
+function openFarmDocument(target, push) {
+  if (target === window.location.href) window.location.reload();
+  else if (push) window.location.assign(target);
+  else window.location.replace(target);
+}
 // React streams Suspense content after its fallback, in a hidden segment that a reveal script
 // ($RC for a boundary, $RS for a segment placeholder) moves into place. This makes the same moves
 // in a parsed page, before it goes on screen, and drops the calls it made, so the islands in that

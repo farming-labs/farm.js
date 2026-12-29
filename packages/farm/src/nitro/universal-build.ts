@@ -5695,7 +5695,8 @@ ${generateUniversalRouterStateProperties()}
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       if (error?.name === "FarmNavigationRedirect") {
         this.cancelActiveNavigation();
-        if (action === "pop") window.location.reload();
+        if (error.target) openFarmDocument(error.target, action === "push");
+        else if (action === "pop") window.location.reload();
         else if (action === "replace") window.location.replace(requested.href);
         else window.location.assign(requested.href);
         return;
@@ -5733,6 +5734,8 @@ ${generateUniversalRouterStateProperties()}
     if (isFarmLocaleDocumentChange(doc)) return false;
     requireFarmSameDocument(doc);
     if (doc.getElementById("nd-docs-layout")) return false;
+    const lateRedirect = takeFarmLateNavigation(doc);
+    if (typeof lateRedirect === "string") leaveFarmNavigation(lateRedirect);
     ${
       statusPages.length > 0
         ? `// An error or not-found page that runs in the browser loads as a document, with its client.
@@ -7753,7 +7756,9 @@ ${
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       if (error?.name === "FarmNavigationRedirect") {
         this.cancelActiveNavigation();
-        if (action === "pop") window.location.reload();
+        // This navigation has its history entry by now.
+        if (error.target) openFarmDocument(error.target, false);
+        else if (action === "pop") window.location.reload();
         else if (action === "replace") window.location.replace(requested.href);
         else window.location.assign(requested.href);
         return;
@@ -7791,6 +7796,12 @@ ${
     if (isFarmLocaleDocumentChange(doc)) return false;
     requireFarmSameDocument(doc);
     if (doc.getElementById("nd-docs-layout")) return false;
+    const lateNavigation = takeFarmLateNavigation(doc);
+    if (typeof lateNavigation === "string") leaveFarmNavigation(lateNavigation);
+    // As a document, a page that called notFound() doesn't hydrate.
+    if (lateNavigation && matchRoute(new URL(targetPath || window.location.href, window.location.origin).pathname)?.route.pageShouldHydrate) {
+      leaveFarmNavigation(window.location.href);
+    }
     const isNavigationCurrent = () =>
       this.isCurrentNavigation(navigation, clientNavigation);
     const nextPayload = await readFarmDocumentPayload(doc);

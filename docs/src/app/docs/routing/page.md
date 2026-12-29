@@ -2246,6 +2246,8 @@ Next.js, Farm.js finishes the document so it recovers in the browser:
 - `notFound()` swaps the page for the app's not-found page, marks the document `noindex`, and
   skips hydrating the page that threw.
 
+A page opened with a link recovers the same way. The redirect loads its target as a document.
+
 The layouts are already on screen, so the not-found page renders without them; if it needs context
 a layout provides, Farm.js shows its built-in not-found page instead.
 
