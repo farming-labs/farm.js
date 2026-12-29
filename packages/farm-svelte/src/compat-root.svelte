@@ -13,7 +13,8 @@
   } from "../runtime";
 
   let { element: initialElement } = $props();
-  let element = $state(initialElement);
+  // Raw: a page gets the props it was given, not deep proxies of them. render() replaces them all.
+  let element = $state.raw(initialElement);
 
   export function render(nextElement) {
     element = nextElement;
