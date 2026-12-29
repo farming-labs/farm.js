@@ -260,11 +260,32 @@ export function hydrateRoot(
 }
 
 /**
+ * Solid looks up the data a server render sent by hydration key, and each page counts its keys from
+ * the start. Data of an earlier page would answer for a resource that has none in this one, such as
+ * one that loads only in the browser. Islands of a layout that stays may still need theirs.
+ */
+function forgetSolidDataOfEarlierPages(): void {
+  const data = (globalThis as { _$HY?: { r?: Record<string, unknown> } })._$HY?.r;
+  if (!data) return;
+  const page = '[data-farm-segment="page"]';
+  const kept: string[] = [];
+  for (const root of document.querySelectorAll(`[${FARM_SOLID_RENDER_ID_ATTRIBUTE}]`)) {
+    if (root.closest(page) || root.querySelector(page)) continue;
+    kept.push(root.getAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE)!);
+  }
+  for (const key of Object.keys(data)) {
+    if (!kept.some((renderId) => key.startsWith(renderId))) delete data[key];
+  }
+}
+
+/**
  * Puts streamed `<Suspense>` content into place in a page Farm parsed outside the document. Solid
  * writes it after the page as `<template id="key">`, with a script that puts it where the fallback
  * is: from `<template id="pl-key">` to the comment `pl-key`. That script runs only in the document.
+ * Farm calls this for each page a navigation opens, before the page's own scripts bring its data.
  */
 export function revealStreamedContent(root: ParentNode): void {
+  forgetSolidDataOfEarlierPages();
   for (const content of root.querySelectorAll<HTMLTemplateElement>("template[id]")) {
     const placeholder = `pl-${content.id}`;
     let node: ChildNode | null | undefined = Array.from(root.querySelectorAll("template")).find(

@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, sharedConfig } from "solid-js";
+import { createResource, createSignal, createUniqueId, sharedConfig } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as clientRuntime from "../client";
 import {
@@ -30,6 +30,12 @@ function UniqueIdIsland() {
       count: {count()}
     </button>
   );
+}
+
+// The same shape: createResource takes the id that createUniqueId takes above.
+function ResourceIsland(props: { load(): Promise<string> }) {
+  const [count] = createResource(() => props.load());
+  return <button type="button">count: {count()}</button>;
 }
 
 let removeBootstrap: (() => void) | undefined;
@@ -129,6 +135,55 @@ describe("Solid island hydration", () => {
     expect(host.querySelectorAll("span")).toHaveLength(10);
 
     root.unmount();
+  });
+
+  it("loads what the server left out of a page, instead of taking an earlier page's data", async () => {
+    // Every page counts its keys from the start, so both pages have data by this one.
+    const open = (data?: string) => {
+      // A navigation reveals the parsed page, puts it in the document, and runs its scripts.
+      clientRuntime.revealStreamedContent(document.createElement("div"));
+      const container = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+      const key = container.querySelector("button")!.id;
+      if (data) globalThis._$HY!.r[key] = data;
+      let loads = 0;
+      const load = async () => `${(loads += 1)}, loaded`;
+      const root = clientRuntime.hydrateRoot(
+        container,
+        clientRuntime.createElement(ResourceIsland, { load }),
+      );
+      return { container, root, loads: () => loads };
+    };
+
+    const first = open("0");
+    expect(first.container.textContent).toBe("count: 0");
+    expect(first.loads()).toBe(0);
+    first.root.unmount();
+    first.container.remove();
+
+    const second = open();
+    await expect.poll(() => second.container.textContent).toBe("count: 1, loaded");
+    second.root.unmount();
+  });
+
+  it("keeps the data of islands in a layout that stays when it opens a page", () => {
+    const attribute = "data-farm-solid-render-id";
+    const page = mountServerHtml(
+      `<div><header ${attribute}="001"></header><section ${attribute}="002">` +
+        `<div data-farm-segment="page" ${attribute}="0020"><p ${attribute}="00201"></p></div>` +
+        "</section></div>",
+    );
+    expect(page.isConnected).toBe(true);
+    const data = globalThis._$HY!.r;
+    Object.assign(data, {
+      "0010": "header",
+      "0021": "layout",
+      "00200": "page",
+      "002010": "island",
+    });
+
+    clientRuntime.revealStreamedContent(document.createElement("div"));
+
+    expect(data).toEqual({ "0010": "header" });
   });
 
   it("lets the content of a page opened after an event show, and runs that page", () => {
