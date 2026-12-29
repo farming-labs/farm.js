@@ -73,6 +73,33 @@ const PAGE_FILES = {
   svelte: (markup) => ["page.svelte", markup],
 };
 
+// A page that does not hydrate, with `<style>` blocks of its own and in a component it renders, for
+// component-styles.spec.ts.
+const STYLED_PAGE_FILES = {
+  vue: {
+    "page.vue": `<script setup>
+import Card from "./Card.vue";
+</script>
+<template><main><h1 id="styled-page" class="title">Styled page</h1><Card /></main></template>
+<style scoped>.title { padding-top: 7px; }</style>
+`,
+    "Card.vue": `<template><p id="styled-card" class="card">Card</p></template>
+<style scoped>.card { padding-top: 7px; }</style>
+`,
+  },
+  svelte: {
+    "page.svelte": `<script>
+  import Card from "./Card.svelte";
+</script>
+<main><h1 id="styled-page" class="title">Styled page</h1><Card /></main>
+<style>.title { padding-top: 7px; }</style>
+`,
+    "Card.svelte": `<p id="styled-card" class="card">Card</p>
+<style>.card { padding-top: 7px; }</style>
+`,
+  },
+};
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -133,6 +160,12 @@ export default {
     const directory = path.join(root, "src", "app", route);
     await mkdir(directory, { recursive: true });
     await writeFile(path.join(directory, file), source);
+  }
+
+  const styledPage = path.join(root, "src", "app", "styled-page");
+  for (const [file, source] of Object.entries(STYLED_PAGE_FILES[renderer] ?? {})) {
+    await mkdir(styledPage, { recursive: true });
+    await writeFile(path.join(styledPage, file), source);
   }
 }
 
