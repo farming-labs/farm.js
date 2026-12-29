@@ -203,8 +203,10 @@ export default function FeedLayout({
 }
 ```
 
-`default.tsx` renders when no page in that slot matches. Which page renders for the intercepted URL
-depends on how it is reached:
+`default.tsx` renders when no page in that slot matches. When a client navigation keeps the layout on
+screen, its slots show their pages for the new URL. A slot that shows the same page keeps its state.
+
+Which page renders for the intercepted URL depends on how it is reached:
 
 - **Client-side navigation.** A navigation from `/feed` to `/feed/photo/42` selects
   `@modal/(.)photo/[id]/page.tsx`, places it in the existing modal slot, and keeps the surrounding

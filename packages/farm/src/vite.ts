@@ -178,6 +178,7 @@ import {
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
 } from "./document-layout-client";
 import { FARM_NAVIGATION_SCRIPT_SOURCE } from "./client/navigation-scripts";
+import { createFarmNavigationSlotsSource } from "./client/navigation-slots";
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
@@ -8648,6 +8649,7 @@ const layoutComponentCache = new Map();
 let hasClientTakenOver = false;
 let farmFailedPages = 0;
 const routeSlotRoots = new Map();
+const routeSlotContainers = new Map();
 const routeSlotDefinitions = new Map();
 let activeRouteInterception = null;
 let pendingPageHydrationController = null;
@@ -8698,9 +8700,9 @@ async function renderRouteSlot(slot, mode = 'render') {
   const existingRoot = routeSlotRoots.get(key);
 
   if (mode === 'hydrate') {
-    if (existingRoot) return true;
-    const root = hydrateRoot(container, element);
-    routeSlotRoots.set(key, root);
+    // The slot stayed on screen through a navigation: it takes its new props.
+    if (existingRoot) existingRoot.render(element);
+    else routeSlotRoots.set(key, hydrateRoot(container, element));
   } else {
     if (existingRoot) {
       try { existingRoot.unmount(); } catch (error) {}
@@ -8710,8 +8712,37 @@ async function renderRouteSlot(slot, mode = 'render') {
     routeSlotRoots.set(key, root);
   }
 
+  routeSlotContainers.set(key, container);
   routeSlotDefinitions.set(key, slot);
   return true;
+}
+
+function hasRouteSlotRoot(container) {
+  return Array.from(routeSlotRoots.keys()).some((key) => routeSlotContainers.get(key) === container);
+}
+
+function unmountRouteSlot(key) {
+  try { routeSlotRoots.get(key).unmount(); } catch (error) {}
+  routeSlotRoots.delete(key);
+}
+
+// Before a navigation swaps: unmounts the slots that show another page next. The others keep
+// their root.
+function releaseRouteSlotRoots(nextSlots) {
+  for (const key of Array.from(routeSlotRoots.keys())) {
+    const next = nextSlots.find((slot) => getRouteSlotKey(slot) === key);
+    if (!isSameFarmSlotPage(routeSlotDefinitions.get(key), next)) unmountRouteSlot(key);
+  }
+}
+
+// After it: the slots on screen are the next page's, and those that left with their layout unmount.
+async function showRouteSlots(nextSlots) {
+  for (const key of Array.from(routeSlotRoots.keys())) {
+    if (!routeSlotContainers.get(key).isConnected) unmountRouteSlot(key);
+  }
+  routeSlotDefinitions.clear();
+  window.__FARM_ROUTE_SLOTS__ = nextSlots;
+  await hydrateInitialRouteSlots();
 }
 
 async function hydrateInitialRouteSlots() {
@@ -9347,6 +9378,12 @@ function getLayoutShell(root, keys, index) {
     ? findLayoutBoundary(shell, keys[index + 1])
     : shell.querySelector('#__farm_page__');
   inner?.replaceChildren();
+  // A slot changes on its own.
+  shell.querySelectorAll('[data-farm-route-slot]').forEach((slot) => slot.replaceChildren());
+  return readServerMarkup(shell);
+}
+
+function readServerMarkup(shell) {
   removeSuspenseContent(shell);
   // Each island's props stay, without its id, so new props count as a change.
   shell.querySelectorAll('script').forEach((script) => {
@@ -9362,12 +9399,30 @@ function getLayoutShell(root, keys, index) {
   return shell.innerHTML;
 }
 
-${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceNavigationBoundary(
+${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${createFarmNavigationSlotsSource({
+    carriesIslands: islandValues,
+    isolatedHydration: isolatedHydrationEnabled,
+    activateScripts: "activateFragmentScripts",
+  })}
+// Whether the slots beside a fragment that leaves out the layouts on screen are the ones they
+// show. A layout that gets or loses a slot renders again, from the whole page.
+function fitsFarmFragmentSlots(container, fragment, currentKeys, nextKeys) {
+  const outlet = fragment.querySelector('[data-farm-layout-boundary="true"], #__farm_page__');
+  const start = nextKeys.indexOf(outlet?.getAttribute('data-farm-layout-boundary') ? readLayoutKey(outlet) : '');
+  const current = start !== -1 && start < currentKeys.length
+    ? findLayoutBoundary(container, currentKeys[start])
+    : container.querySelector('#__farm_page__');
+  return Boolean(outlet && current) &&
+    hasSameFarmRouteSlots(listFarmRouteSlots(container, current), listFarmRouteSlots(fragment, outlet));
+}
+
+function replaceNavigationBoundary(
   container,
   fragment,
   currentKeys,
   nextKeys,
-  refresh = false,${islandValues ? "\n  livePage = null," : ""}
+  refresh = false,
+  nextRouteSlots = [],${islandValues ? "\n  livePage = null," : ""}
 ) {
   // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
   if (refresh) revealFarmStreamedContent(fragment);
@@ -9383,18 +9438,30 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceNavigationBound
   ) {
     sharedCount++;
   }
-  // After the comparison: a noscript turned to text serializes escaped in the template's document.
-  adoptFarmParsedNodes(fragment);
-
   const fragmentTreeRoot = nextKeys.length > 0
     ? findLayoutBoundary(fragment, nextKeys[0])
     : fragment.querySelector('#__farm_page__');
-  const currentTarget = sharedCount < currentKeys.length
-    ? findLayoutBoundary(container, currentKeys[sharedCount])
-    : container.querySelector('#__farm_page__');
-  const nextTarget = sharedCount < nextKeys.length
-    ? findLayoutBoundary(fragment, nextKeys[sharedCount])
-    : fragment.querySelector('#__farm_page__');
+  const findTarget = (root, keys) => sharedCount < keys.length
+    ? findLayoutBoundary(root, keys[sharedCount])
+    : root.querySelector('#__farm_page__');
+  let currentTarget = findTarget(container, currentKeys);
+  let nextTarget = findTarget(fragment, nextKeys);
+  let currentSlots = new Map();
+  let nextSlots = new Map();
+  while (currentTarget && nextTarget) {
+    currentSlots = listFarmRouteSlots(container, currentTarget);
+    nextSlots = listFarmRouteSlots(fragment, nextTarget);
+    if (hasSameFarmRouteSlots(currentSlots, nextSlots)) break;
+    // A layout whose slots differ renders again, so it is replaced too.
+    currentTarget = sharedCount-- === 0 ? null : findTarget(container, currentKeys);
+    nextTarget = currentTarget && findTarget(fragment, nextKeys);
+  }
+  const changedSlots = currentTarget && nextTarget
+    ? listFarmChangedSlots(currentSlots, nextSlots, hasRouteSlotRoot, readServerMarkup)
+    : [];
+  // After the comparisons: a noscript turned to text serializes escaped in the template's document.
+  adoptFarmParsedNodes(fragment);
+  swapFarmRouteSlots(changedSlots, nextRouteSlots, refresh);
 
   if (!currentTarget || !nextTarget) {
     ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(container);" : ""}
@@ -9793,6 +9860,17 @@ async function renderPage(pageData, info) {
       fragmentHtml = undefined;
     }
 
+    // The same for a layout on screen that gets or loses a slot.
+    const nextRouteSlots = (pageData.routeSlots || []).filter((slot) => !slot.interception);
+    if (
+      typeof fragmentHtml === 'string' &&${islandValues ? " !pageData.farmDocument &&" : ""}
+      !activeLayoutShouldHydrate && !route.layoutShouldHydrate &&
+      (nextRouteSlots.length > 0 || container.querySelector('[data-farm-route-slot]')) &&
+      !fitsFarmFragmentSlots(container, parseNavigationFragment(fragmentHtml), activeLayoutKeys, layoutKeys)
+    ) {
+      fragmentHtml = undefined;
+    }
+
     if (typeof fragmentHtml !== 'string') {
       const deploymentId = window.__FARM_DEPLOYMENT_ID__;
       const response = await fetch(path, {
@@ -9888,6 +9966,7 @@ async function renderPage(pageData, info) {
       const keepValues = keepFarmIslandValues(container);`
           : ""
       }
+      releaseRouteSlotRoots(nextRouteSlots);
       // A route whose layouts hydrate renders them for its own root (inline client components,
       // islands mode's layout trees), so the HTML of shared layouts is replaced too.
       if (activeLayoutShouldHydrate || layoutShouldHydrate) {
@@ -9904,14 +9983,18 @@ async function renderPage(pageData, info) {
         ${
           isolatedHydrationEnabled
             ? islandValues
-              ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true, livePage) : replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, livePage)) || container;"
-              : "isolatedHydrationScope = replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true) || container;"
+              ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true, nextRouteSlots, livePage) : replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, nextRouteSlots, livePage)) || container;"
+              : "isolatedHydrationScope = replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, nextRouteSlots) || container;"
             : islandValues
-              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true, livePage); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, livePage);"
-              : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true);"
+              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true, nextRouteSlots, livePage); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, nextRouteSlots, livePage);"
+              : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, nextRouteSlots);"
         }
       }
       ${islandValues ? "keepValues();" : ""}
+      if (nextRouteSlots.length > 0 || routeSlotDefinitions.size > 0) {
+        await showRouteSlots(nextRouteSlots);
+        if (generation !== farmPageRenderGeneration) return true;
+      }
 
       const hydrationController = new AbortController();
       if (
