@@ -486,9 +486,9 @@ tree replaces its nodes because there is no virtual DOM to diff. Farm.js therefo
 ordinary root re-rendering for a shared Solid layout.
 
 Instead, the client runtime supplies route state to the adapter's optional `renderRoute()` method.
-The Solid adapter keeps the matching layout chain mounted and updates its page slot and params
-through signals. Changing the layout chain still mounts the new chain, as it does in the other
-renderers.
+The Solid adapter keeps the matching layout chain mounted and updates its page slot, named slots and
+params through signals. Changing the layout chain still mounts the new chain, as it does in the other
+renderers. A Client Component in a named slot starts over on each navigation.
 
 Renderers that do not declare the field are treated as rebuilding, so nothing silently depends on
 reconciliation it will not get. The shared renderer conformance suite asserts the behavior each
@@ -513,8 +513,8 @@ export function hydrateRoot(
 }
 ```
 
-`layouts` arrive outermost first with stable route patterns, `page` is the innermost route slot, and
-`params` is the current route-param snapshot. `element` is the fully composed fallback tree, while
+`layouts` arrive outermost first with stable route patterns and the elements of their named slots in
+`slots`, `page` is the innermost route slot, and `params` is the current route-param snapshot. `element` is the fully composed fallback tree, while
 `wrap()` reapplies framework-owned outer wrappers such as integration providers. Renderers that omit
 `renderRoute()` continue through `render(element)` unchanged.
 

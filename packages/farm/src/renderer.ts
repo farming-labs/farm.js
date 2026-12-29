@@ -243,6 +243,12 @@ export interface FarmRendererRouteLayout {
   pattern: string;
   /** Renderer-native layout component. */
   Component: unknown;
+  /**
+   * The layout's route slots by name, each an element for the prop of that name. A slot's element is
+   * the same object while the slot stays as it is. Its `ref` takes the mounted element, connected to
+   * the document, and `null` once the layout removes it.
+   */
+  slots?: Readonly<Record<string, unknown>>;
 }
 
 /**

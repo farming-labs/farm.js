@@ -879,15 +879,20 @@ the same state as the third argument of `hydrateRoot()`:
 ```ts
 interface FarmRendererRouteState {
   element: unknown; // the whole tree, for a root that only implements render()
-  layouts: readonly { pattern: string; Component: unknown }[]; // outermost first
+  // Outermost first. `slots` holds an element for each named slot, by the layout's prop name.
+  layouts: readonly { pattern: string; Component: unknown; slots?: Record<string, unknown> }[];
   page: unknown; // what goes in the innermost layout's slot
   params: Readonly<Record<string, string>>;
   wrap?: (element: unknown) => unknown; // Farm.js's outer wrappers, such as integration providers
 }
 ```
 
+A slot's element is the same object while the slot stays as it is. Call its `ref` with the element once
+it is in the document, and with `null` when the layout removes it: Farm.js runs the slot's client
+components from there.
+
 The official Solid renderer keeps the layouts whose `pattern` matches mounted and updates the page
-slot and params through signals. See [Re-render behavior](/docs/renderers#re-render-behavior).
+slot, named slots and params through signals. See [Re-render behavior](/docs/renderers#re-render-behavior).
 
 ## Islands
 

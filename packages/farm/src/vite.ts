@@ -9255,7 +9255,11 @@ async function tryHydrateImportedPage(
     wrappedElement = wrapFarmClientRouteGraph(wrappedTree);
     routeState = {
       element: wrappedElement,
-      layouts: loadedLayouts,
+      // With their slots, for a root that renders the layouts itself.
+      layouts: loadedLayouts.map((layout) => ({
+        ...layout,
+        slots: getFarmLayoutSlotProps(layoutSlots, layout.pattern),
+      })),
       layoutSlots,
       page: pageElement,
       params,
