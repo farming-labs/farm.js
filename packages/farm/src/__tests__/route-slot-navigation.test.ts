@@ -32,13 +32,14 @@ export default function Page() { return <main><h1>${name}</h1></main>; }`;
 const text = (value: string) => `export default function Slot() { return <p>${value}</p>; }`;
 
 const FILES = {
-  "src/app/layout.tsx": `export default function RootLayout({ children, side, tools }) {
+  "src/app/layout.tsx": `export default function RootLayout({ children, side, tools, renders }) {
   return (
     <html lang="en">
       <body>
         <a href="/a">a</a> <a href="/b">b</a> <a href="/c">c</a> <a href="/shop/x">x</a> <a href="/shop/y">y</a>
         <aside id="side">{side}</aside>
         <aside id="tools">{tools}</aside>
+        <aside id="renders">{renders}</aside>
         {children}
       </body>
     </html>
@@ -58,6 +59,9 @@ export default function Tools() {
   const [count, setCount] = useState(0);
   return <button id="count" onClick={() => setCount(count + 1)}>{count}</button>;
 }`,
+  // The same server page on every route, with other content for each request.
+  "src/app/@renders/default.tsx": `let renders = 0;
+export default function Renders() { return <p>{(renders += 1)}</p>; }`,
   "src/app/shop/layout.tsx": `export default function ShopLayout({ children, panel }) {
   return <section><aside id="panel">{panel}</aside>{children}</section>;
 }`,
@@ -142,9 +146,11 @@ it.each([
       })
       .toBeGreaterThan(0);
     const count = (await read("#count"))!;
+    const renders = Number(await read("#renders"));
 
     // The slot whose page stays the same keeps its state.
     await open("/b", { "#side": "side b", "#count": count });
+    expect(Number(await read("#renders"))).toBeGreaterThan(renders);
     await open("/shop/x", { "#side": "side x", "#panel": "panel x", "#count": count });
     await open("/shop/y", { "#side": "side y", "#panel": "panel y", "#count": count });
     await open("/shop/x", { "#side": "side x", "#panel": "panel x", "#count": count });
