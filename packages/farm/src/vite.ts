@@ -4975,7 +4975,14 @@ export function farmPlugin(
 
                   let response: Response;
                   try {
-                    response = await apiHandler(handledRequest);
+                    // The route reads what middleware set, as a page does.
+                    const { __FARM_MIDDLEWARE_DATA__, __FARM_MIDDLEWARE_CONTEXT__ } =
+                      req as FarmDevMiddlewareRequest;
+                    response = await _runWithMiddlewareData(__FARM_MIDDLEWARE_DATA__ ?? {}, () =>
+                      _runWithMiddlewareContext(__FARM_MIDDLEWARE_CONTEXT__ ?? {}, () =>
+                        apiHandler(handledRequest),
+                      ),
+                    );
                     apiOutcomeReported = true;
                     emitFarmEvent({
                       type: "api.request.complete",
@@ -7342,7 +7349,8 @@ function runFarmMiddlewareWithNavigation(
   });
 }
 
-type PageDataMiddlewareRequest = IncomingMessage & {
+/** A request that middleware ran for. */
+type FarmDevMiddlewareRequest = IncomingMessage & {
   originalUrl?: string;
   __FARM_MIDDLEWARE_DATA__?: Map<string, unknown>;
   __FARM_MIDDLEWARE_CONTEXT__?: Map<string, unknown>;
@@ -7356,8 +7364,8 @@ type PageDataMiddlewareRequest = IncomingMessage & {
 function createPageDataMiddlewareRequest(
   req: IncomingMessage,
   target: URL,
-): PageDataMiddlewareRequest {
-  const targetNodeRequest = Object.create(req) as PageDataMiddlewareRequest;
+): FarmDevMiddlewareRequest {
+  const targetNodeRequest = Object.create(req) as FarmDevMiddlewareRequest;
   targetNodeRequest.url = `${target.pathname}${target.search}`;
   targetNodeRequest.originalUrl = targetNodeRequest.url;
   targetNodeRequest.method = "GET";

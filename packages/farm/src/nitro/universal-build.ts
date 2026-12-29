@@ -14538,12 +14538,18 @@ ${
   // The rewrite check can supply a match or a miss (null) for the final pathname.
   if (apiMatch === undefined) apiMatch = matchBuiltAPIRoute(pathname);
   if (apiMatch) {
-    const apiResponse = await handleAPIRequest(
+    const callAPIRoute = () => handleAPIRequest(
       cloneFarmRequestWithContext(request),
       adapterContext?.[farmRuntimeErrorSlot],
       pathname,
       apiMatch,
     );
+    // The route reads what middleware set, as a page does.
+    const apiResponse = middlewareData?.size || middlewareContext?.size
+      ? await _runWithMiddlewareData(middlewareData, () =>
+          _runWithMiddlewareContext(middlewareContext, callAPIRoute),
+        )
+      : await callAPIRoute();
     if (apiResponse) {
       return applyProductionMiddlewareHeaders(apiResponse, middlewareHeaders);
     }

@@ -109,8 +109,8 @@ export function getMiddlewareValue<T = any>(key: string): T | undefined {
 
 /**
  * Read server-only values set by route middleware for the current request.
- * The returned store is available to the matched page, layouts, and nested
- * Server Components, but is never added to hydration props.
+ * The returned store is available to the matched page, layouts, nested Server
+ * Components, and API route, but is never added to hydration props.
  */
 export function getMiddlewareContext<
   T extends Record<string, any> = Record<string, any>,
