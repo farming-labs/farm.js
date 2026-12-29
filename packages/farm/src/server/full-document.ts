@@ -206,6 +206,15 @@ export function takeFarmHoistedHead(
   return { head, body };
 }
 
+/** The head elements a render holds: the ones in its own `<head>`, then the ones React hoisted. */
+export function readFarmRenderedHead(markup: string): string {
+  const { inner, hoisted } = peelDocumentPrefix(markup);
+  const own = /^(?:<!doctype[^>]*>\s*)?<html\b[^>]*>\s*<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(
+    inner,
+  );
+  return (own?.[1] ?? "") + hoisted;
+}
+
 // A head element the stream cut in two: its tag, or its text and closing tag, is still coming.
 function endsInsideHoistable(body: string): boolean {
   const open = /^\s*<(meta|link|base|title|script|style)\b/i.exec(body);

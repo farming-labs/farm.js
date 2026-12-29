@@ -5641,9 +5641,9 @@ export function farmPlugin(
                   ),
                 );
                 const renderer = farmApp.getServerRenderer();
-                const fragmentHtml = await _runWithMiddlewareData(middlewareMap, () =>
+                const fragment = await _runWithMiddlewareData(middlewareMap, () =>
                   _runWithMiddlewareContext(middlewareContext, () =>
-                    renderer.renderNavigationFragment({
+                    renderer.renderNavigationFragmentWithHead({
                       PageComponent: (routeModule as any).default,
                       LoadingComponent: (loadingModule as any)?.default,
                       pageProps: routeProps as Record<string, unknown>,
@@ -5710,12 +5710,13 @@ export function farmPlugin(
                   islandStrategy: hydrationIslandStrategy,
                   renderPlan,
                   fragment: {
-                    html: fragmentHtml,
+                    html: fragment.html,
+                    head: fragment.head,
                     layoutPatterns: layouts.map((layout) => layout.pattern),
                     layoutKeys: destinationLayoutKeys,
                     opensDocument:
                       layoutStartIndex === 0 &&
-                      classifyFarmDocumentPrefix(fragmentHtml) === "document",
+                      classifyFarmDocumentPrefix(fragment.html) === "document",
                   },
                   // The full merged metadata, not a title/description
                   // projection: client navigation reconciles the same head
@@ -9707,7 +9708,6 @@ async function fetchFarmNavigationDocument(path, context) {
     throw new Error('The page has no #root');
   }
   const { stream, doc, nextRoot } = result;
-  const description = doc.querySelector('meta[name="description"]')?.getAttribute('content');
   return {
     props: { params: match.params },
     modulePath: match.route.modulePath,
@@ -9723,7 +9723,6 @@ async function fetchFarmNavigationDocument(path, context) {
       layoutPatterns: match.layouts.map((layout) => layout.pattern),
       layoutKeys: readLayoutKeys(doc),
     },
-    metadata: { title: doc.title, ...(description ? { description } : {}) },
     theme: readFarmDocumentTheme(doc),
     layoutModules: match.layouts.map((layout) => layout.modulePath),
     stylesheets: Array.from(doc.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]'), (link) => ({

@@ -30,8 +30,9 @@ export const FARM_NAVIGATION_HEAD_SELECTOR = /* @__PURE__ */ [
  * render stay: React updates them, removes them with the component, and fails to unmount it when
  * they are gone. React marks each with a property of its own.
  */
-export function removeFarmHeadTags(selector: string): void {
-  for (const node of Array.from(document.head.querySelectorAll(selector))) {
+export function removeFarmHeadTags(tags: string | Element[]): void {
+  const nodes = typeof tags === "string" ? Array.from(document.head.querySelectorAll(tags)) : tags;
+  for (const node of nodes) {
     if (!isReactHeadTag(node)) node.remove();
   }
 }

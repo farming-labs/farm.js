@@ -32,6 +32,7 @@ import {
   createFarmStreamedDocumentTransform,
   extractFarmFullDocument,
   markFarmDocumentLayouts,
+  readFarmRenderedHead,
   takeFarmHoistedHead,
   takeFarmNavigationOutlet,
   appendFarmHead,
@@ -1371,6 +1372,13 @@ export class ServerRenderer {
    * common shell and replace only the first changed boundary.
    */
   async renderNavigationFragment(input: FarmNavigationFragmentInput): Promise<string> {
+    return (await this.renderNavigationFragmentWithHead(input)).html;
+  }
+
+  /** The fragment and the head tags that the page and all its layouts render themselves. */
+  async renderNavigationFragmentWithHead(
+    input: FarmNavigationFragmentInput,
+  ): Promise<{ html: string; head: string }> {
     await this.initialize();
     if (this.viteServer) await this.applyRendererAppSetup();
     setFarmBasePath(this.config.basePath);
@@ -1415,9 +1423,12 @@ export class ServerRenderer {
     const layoutStartIndex = dynamicTreeIndex === -1 ? sharedCount : dynamicTreeIndex;
     // Render the changed subtree under its actual providers, then keep only its markup.
     // A per-render tag cannot collide with markup from a layout or the page.
+    const rendersEveryLayout = Boolean(
+      this.reactRenderer || this.rendererRuntime.renderToStringWithHead,
+    );
     const fragmentTag =
-      this.reactRenderer && layoutStartIndex > 0 ? "farm-fragment-" + createFarmFlushToken() : null;
-    const renderFrom = this.reactRenderer ? 0 : sharedCount;
+      rendersEveryLayout && layoutStartIndex > 0 ? "farm-fragment-" + createFarmFlushToken() : null;
+    const renderFrom = rendersEveryLayout ? 0 : sharedCount;
     const slotsOf = (pattern: string) =>
       (input.slots || []).filter(
         (slot) => (slot.ownerDirectory ?? slot.ownerPattern) === pattern && slot.module.default,
@@ -1493,13 +1504,18 @@ export class ServerRenderer {
       element = this.wrapClientGraph(element);
     }
 
-    const html = await this.renderElementToCompleteHTML(
-      await this.wrapWithIntegrationProviders(element),
-      {
-        rejectLateNavigation: true,
-      },
-    );
-    if (fragmentTag) return takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags);
+    element = await this.wrapWithIntegrationProviders(element);
+    let html: string;
+    let head: string;
+    if (this.rendererRuntime.renderToStringWithHead) {
+      ({ html, head } = await this.renderElementToDocumentParts(element));
+    } else {
+      html = await this.renderElementToCompleteHTML(element, { rejectLateNavigation: true });
+      head = readFarmRenderedHead(html);
+    }
+    if (fragmentTag) {
+      return { html: takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags), head };
+    }
     // Other renderers render no layout above the outlet, so its slots render by themselves.
     let slots = "";
     for (const layout of input.layouts.slice(0, renderFrom)) {
@@ -1510,7 +1526,7 @@ export class ServerRenderer {
         );
       }
     }
-    return html + slots;
+    return { html: html + slots, head };
   }
 
   /** The hydration plan an app page reads its layouts from, which production bakes in. */

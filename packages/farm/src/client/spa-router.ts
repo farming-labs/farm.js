@@ -65,6 +65,8 @@ interface PageData {
   renderPlan?: FarmRouteRenderPlan;
   fragment?: {
     html: string;
+    /** The head tags the page and its layouts render themselves, or a fetched document's head. */
+    head?: string;
     layoutPatterns: string[];
     /** The key each layout's boundary carries in `html`: its pattern with the params in it. */
     layoutKeys?: string[];
@@ -741,7 +743,7 @@ export class SPARouter {
     this.currentInterceptFrom = historyState[FARM_INTERCEPT_FROM_KEY];
     notifyRouterHistoryChange();
 
-    this.updateDocumentMetadata(options.pageData.metadata);
+    this.updateDocumentMetadata(options.pageData);
 
     _hydrateFarmI18n(options.pageData.i18n);
     _hydrateFarmTheme(options.pageData.theme);
@@ -1091,7 +1093,7 @@ export class SPARouter {
       }
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
-      this.updateDocumentMetadata(pageData.metadata);
+      this.updateDocumentMetadata(pageData);
 
       _hydrateFarmI18n(pageData.i18n);
       _hydrateFarmTheme(pageData.theme);
@@ -1191,10 +1193,10 @@ export class SPARouter {
     return false;
   }
 
-  private updateDocumentMetadata(metadata: PageData["metadata"]): void {
+  private updateDocumentMetadata({ metadata, fragment }: PageData): void {
     // Both call sites run after the history entry is committed, so the current
     // pathname is the navigated-to page and drives the default canonical.
-    applyFarmMetadataToDocument(metadata, window.location.pathname);
+    applyFarmMetadataToDocument(metadata, window.location.pathname, fragment?.head);
   }
 
   private startNavigation(options: {
