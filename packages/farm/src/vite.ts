@@ -12,6 +12,8 @@ import {
 import {
   getFarmSsrDevEnvironmentOptions,
   invalidateFailedFarmDevModules,
+  FARM_DEV_SERVER_EDIT_EVENT,
+  findFarmDevDependents,
   invalidateFarmDevDependents,
   loadFarmDevModule,
   silenceFarmSsrPreTransformErrors,
@@ -7227,6 +7229,32 @@ if (import.meta.hot) {
         return [];
       }
 
+      // The browser runs this module on some page, and Vite's update below reaches it there. A tab
+      // that shows it as server HTML has no code to update, so it loads its page again. An edit
+      // inside a client boundary reaches the page through that boundary's own hot update.
+      if (source && clientModules.length > 0 && ssr?.moduleGraph && currentFarmConfig) {
+        const root = currentFarmConfig.root || server.config.root;
+        const rendered = getFarmRenderedServerModules();
+        // Only an app that can have islands has boundaries, and its plan is current by now. Asking
+        // for them in another one would rebuild the plan dropped above before the update goes out.
+        const boundaries =
+          clientPlanCurrent || usesFarmRendererIslands(currentFarmConfig)
+            ? planRouteManager?.getIsolatedClientBoundaryModules(currentFarmConfig.root)
+            : undefined;
+        const edited = findFarmDevDependents(ssr.moduleGraph, normalizedFile, rendered, boundaries);
+        if (edited.length > 0) {
+          invalidateFarmDevDependents(server, file, rendered);
+          const pageModules = new Set(
+            Array.from(planRouteManager?.getRoutes().values() ?? [], (route) => route.modulePath),
+          );
+          const pages = edited.filter((modulePath) => pageModules.has(modulePath));
+          client?.hot.send(FARM_DEV_SERVER_EDIT_EVENT, {
+            pages: pages.map((modulePath) => toViteModuleId(modulePath, root)),
+            shared: pages.length < edited.length,
+          });
+        }
+      }
+
       return modules;
     },
   };
@@ -7467,9 +7495,15 @@ function recordFarmIslandInferenceDependency(file: string, island: string): void
 
 /** Islands mode's boot entry in `farm dev` (RFC 0003, section 10); it runs /@farm/client.js. */
 const FARM_DEV_CLIENT_BOOT_ID = "/@farm/client-boot.js";
-const FARM_DEV_CLIENT_BOOT_MODULE =
-  'import { startFarmIslandsBoot } from "@farm.js/core/internal/islands-boot";\n' +
-  "startFarmIslandsBoot();\n";
+const FARM_DEV_CLIENT_BOOT_MODULE = `import { startFarmIslandsBoot } from "@farm.js/core/internal/islands-boot";
+startFarmIslandsBoot();
+if (import.meta.hot) {
+  // The client, once it runs, knows which edits its page needs. Until then the page is server HTML.
+  import.meta.hot.on("${FARM_DEV_SERVER_EDIT_EVENT}", () => {
+    if (!window.__FARM_SPA_ROUTER__) window.location.reload();
+  });
+}
+`;
 
 function isFarmClientVirtualId(id: string): boolean {
   const pathname = id.split("?", 1)[0];
@@ -9602,6 +9636,8 @@ async function streamFarmDevNavigation(stream, root, generation) {
 
 let activeLayoutKeys = readLayoutKeys(document);
 let activeLayoutShouldHydrate = window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
+let activePageModule = window.__FARM_PAGE_MODULE__;
+let activePageShouldHydrate = window.__FARM_PAGE_SHOULD_HYDRATE__ === true;
 
 // Links the stylesheets the next page needs and this document lacks, in the server's order, which
 // is their cascade order. The first load of a page can be a navigation: only then does the server
@@ -9879,6 +9915,8 @@ async function renderPage(pageData, info) {
 
     activeLayoutKeys = layoutKeys;
     activeLayoutShouldHydrate = layoutShouldHydrate;
+    activePageModule = route.modulePath;
+    activePageShouldHydrate = pageShouldHydrate;
     window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
     window.__FARM_ERROR_PAGES__ = route.errorPages;
     ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}
@@ -10207,6 +10245,15 @@ if (import.meta.hot) {
       }
       sheet.textContent = css;
     }
+  });
+
+  // An edit to a module this page shows as server HTML, which browser code elsewhere runs too.
+  // A page around client components loads again only for its own module, which nothing else
+  // updates, so an edit that only a server layout shows does not take their state.
+  import.meta.hot.on('${FARM_DEV_SERVER_EDIT_EVENT}', ({ pages, shared }) => {
+    if (activePageShouldHydrate) return;
+    const live = appRoot || reactRoot || routeSlotRoots.size > 0 || document.querySelector('f-island');
+    if (pages.includes(activePageModule) || (shared && !live)) window.location.reload();
   });
 
   // An error no boundary catches takes the page's root down: React empties its container, and other

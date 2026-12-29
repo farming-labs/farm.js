@@ -422,3 +422,36 @@ test("an edit to a component that only the server renders shows in the open page
   }
   await expect(card).toHaveText("Card");
 });
+
+test("an edit to a component that another page runs shows on a page the server renders", async ({
+  page,
+}) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(isProduction() || renderer === "leaf", "farm dev edits");
+  const extension = renderer === "vue" || renderer === "svelte" ? renderer : "tsx";
+  const file = path.join(await findServedApp(), `src/app/shared-page/Card.${extension}`);
+  const original = await readFile(file, "utf8");
+  const card = page.locator("#shared-card");
+  const count = page.locator("#shared-count");
+
+  // The browser runs the component from here on.
+  await page.goto("/shared-page/live");
+  await count.click();
+  await expect(count).toHaveText("1");
+  try {
+    await page.goto("/shared-page");
+    await expect(card).toHaveText("Card");
+    await writeFile(file, original.replace(">Card<", ">Edited card<"));
+    await expect(card).toHaveText("Edited card");
+
+    // The page that runs it takes the update in place and keeps its state.
+    await page.goto("/shared-page/live");
+    await count.click();
+    await expect(count).toHaveText("1");
+    await writeFile(file, original);
+    await expect(card).toHaveText("Card");
+    await expect(count).toHaveText("1");
+  } finally {
+    await writeFile(file, original);
+  }
+});

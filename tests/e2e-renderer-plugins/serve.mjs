@@ -127,6 +127,77 @@ const count = ref(0);
   },
 };
 
+// A component that a page which hydrates and one the server renders both show.
+const SHARED_PAGE_FILES = {
+  preact: {
+    "Card.tsx": `export const Card = () => <p id="shared-card">Card</p>;
+`,
+    "page.tsx": `import { Card } from "./Card";
+export default function Page() { return <main><Card /></main>; }
+`,
+    "live/page.tsx": `"use client";
+import { useState } from "preact/hooks";
+import { Card } from "../Card";
+export default function Page() {
+  const [count, setCount] = useState(0);
+  return <main><button id="shared-count" onClick={() => setCount(count + 1)}>{count}</button><Card /></main>;
+}
+`,
+  },
+  solid: {
+    "Card.tsx": `export const Card = () => <p id="shared-card">Card</p>;
+`,
+    "page.tsx": `import { Card } from "./Card";
+export default function Page() { return <main><Card /></main>; }
+`,
+    "live/page.tsx": `"use client";
+import { createSignal } from "solid-js";
+import { Card } from "../Card";
+export default function Page() {
+  const [count, setCount] = createSignal(0);
+  return <main><button id="shared-count" onClick={() => setCount(count() + 1)}>{count()}</button><Card /></main>;
+}
+`,
+  },
+  vue: {
+    "Card.vue": `<template><p id="shared-card">Card</p></template>
+`,
+    "page.vue": `<script setup>
+import Card from "./Card.vue";
+</script>
+<template><main><Card /></main></template>
+`,
+    "live/page.vue": `<script>
+export const hydrate = true;
+</script>
+<script setup>
+import { ref } from "vue";
+import Card from "../Card.vue";
+const count = ref(0);
+</script>
+<template><main><button id="shared-count" @click="count++">{{ count }}</button><Card /></main></template>
+`,
+  },
+  svelte: {
+    "Card.svelte": `<p id="shared-card">Card</p>
+`,
+    "page.svelte": `<script>
+  import Card from "./Card.svelte";
+</script>
+<main><Card /></main>
+`,
+    "live/page.svelte": `<script module>
+  export const hydrate = true;
+</script>
+<script>
+  import Card from "../Card.svelte";
+  let count = $state(0);
+</script>
+<main><button id="shared-count" onclick={() => count++}>{count}</button><Card /></main>
+`,
+  },
+};
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -189,10 +260,15 @@ export default {
     await writeFile(path.join(directory, file), source);
   }
 
-  for (const [file, source] of Object.entries(STYLED_PAGE_FILES[renderer] ?? {})) {
-    const target = path.join(root, "src", "app", "styled-page", file);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, source);
+  for (const [route, files] of [
+    ["styled-page", STYLED_PAGE_FILES[renderer]],
+    ["shared-page", SHARED_PAGE_FILES[renderer]],
+  ]) {
+    for (const [file, source] of Object.entries(files ?? {})) {
+      const target = path.join(root, "src", "app", route, file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, source);
+    }
   }
 }
 
