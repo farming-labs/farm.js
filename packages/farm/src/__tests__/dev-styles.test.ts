@@ -63,6 +63,40 @@ describe("collectDevStylesheetUrls", () => {
     expect(urls).toEqual([]);
   });
 
+  it("leaves out a stylesheet the app only reads or links itself", () => {
+    const urls = collectDevStylesheetUrls(
+      [
+        "/src/email.css?inline",
+        "/src/source.css?raw",
+        "/src/print.css?url",
+        // The request of the app's own <link href={printCss}>.
+        "/src/print.css?direct",
+        "/src/widget.module.css?inline",
+        // Imported both ways.
+        "/src/card.css?inline",
+        "/src/card.css",
+      ].map((id) => ({ id, url: id })),
+      undefined,
+      { cssModules: true },
+    );
+    expect(urls).toEqual(["/src/card.css"]);
+
+    // Vite has a module without the query as well where another one watches the file.
+    const file = (id: string, importers: DevStyleModule[] = []): DevStyleModule => ({
+      id,
+      url: id,
+      file: id.split("?")[0],
+      importers,
+    });
+    const listed = file("\0virtual:vite-rsc/css?type=ssr&id=%2Fsrc%2Fcard.tsx&lang.js");
+    expect(
+      collectDevStylesheetUrls([
+        file("/src/source.css", [file("/src/source.css?raw"), listed]),
+        file("/src/card.css", [file("/src/card.css?raw"), listed, file("/src/card.tsx")]),
+      ]),
+    ).toEqual(["/src/card.css"]);
+  });
+
   it("links a CSS module as its compiled stylesheet", () => {
     const urls = collectDevStylesheetUrls(
       [
@@ -123,7 +157,7 @@ describe("the order of dev stylesheets", () => {
     expect(
       collectDevStylesheets(
         [
-          { id: "/app/src/list.module.css?direct", url: "/src/list.module.css?direct" },
+          { id: "/app/src/list.module.css?used", url: "/src/list.module.css?used" },
           { id: "/app/src/card.css", url: "/src/card.css" },
         ],
         undefined,

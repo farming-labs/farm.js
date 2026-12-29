@@ -240,3 +240,34 @@ export default function Page() { return <h1 id="blog">blog</h1>; }`,
     await browser.close();
   }
 }, 60_000);
+
+it("links no stylesheet a page only reads as text or by its address, as a build does", async () => {
+  const { origin } = await startApp({
+    "src/email.css": "h1 { color: rgb(1, 1, 1); }\n",
+    "src/source.css": "h1 { color: rgb(2, 2, 2); }\n",
+    "src/print.css": "h1 { color: rgb(3, 3, 3); }\n",
+    "src/applied.css": "h1 { color: rgb(4, 4, 4); }\n",
+    "src/app/page.tsx": `import "../applied.css";
+import email from "../email.css?inline";
+import source from "../source.css?raw";
+import print from "../print.css?url";
+export default function Page() {
+  return <h1 title={email + source}>home<link rel="stylesheet" href={print} media="print" /></h1>;
+}`,
+    "src/app/other/page.tsx": "export default function Page() { return <h1>other</h1>; }",
+  });
+  const links = async (pathname: string) => {
+    const html = await (await fetch(origin + pathname)).text();
+    return [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(([, href]) => href);
+  };
+
+  const home = await links("/");
+  expect(home).toContain("/src/applied.css");
+  // The page's own link, once.
+  expect(home.filter((href) => href === "/src/print.css")).toHaveLength(1);
+  expect(home.filter((href) => /email|source/.test(href))).toEqual([]);
+
+  // The browser has requested what the page links.
+  await fetch(`${origin}/src/print.css`, { headers: { accept: "text/css" } });
+  expect((await links("/other")).filter((href) => /print|email|source/.test(href))).toEqual([]);
+}, 60_000);
