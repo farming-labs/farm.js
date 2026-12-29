@@ -23,6 +23,7 @@ import {
   renderToString,
 } from "../server";
 import {
+  ELEMENT_PAGE_LAYOUT_HTML,
   LATE_CONTENT_HTML,
   LATE_CONTENT_SCRIPT,
   ROOT_RENDER_HTML,
@@ -478,6 +479,48 @@ describe("Solid renderer", () => {
       );
 
       expect(html).toBe(SERVER_LAYOUT_ISLAND_HTML);
+    });
+
+    it("counts a server page as one id of the layout that hydrates around it", async () => {
+      // Compiled form of the layout in client-island.test.tsx (see above).
+      function Layout(props: { children?: unknown }) {
+        return ssr(
+          template(["<section", "><b>Menu</b><!--$-->", "<!--/--></section>"]),
+          ssrHydrationKey(),
+          escape(props.children),
+        );
+      }
+      // Made of elements, as Farm's own not-found page is.
+      function NotFound() {
+        return createElement(
+          "main",
+          null,
+          createElement("h1", null, "404"),
+          createElement("p", null, "Not found"),
+        );
+      }
+
+      const html = await renderToString(
+        createElement(
+          "div",
+          { "data-farm-layout-boundary": "true", "data-farm-layout-pattern": "/" },
+          createElement(Layout, {
+            children: createElement(
+              "div",
+              {
+                id: "__farm_page__",
+                "data-farm-segment": "page",
+                "data-farm-client": "false",
+                "data-farm-layout-client": "true",
+                "data-farm-island": "page",
+              },
+              createElement(NotFound),
+            ),
+          }),
+        ),
+      );
+
+      expect(html).toBe(ELEMENT_PAGE_LAYOUT_HTML);
     });
   });
 });
