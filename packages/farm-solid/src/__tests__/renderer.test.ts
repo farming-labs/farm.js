@@ -273,6 +273,8 @@ describe("Solid renderer", () => {
     ).text();
 
     expect(streamed.replace(/<script>[^]*?<\/script>/g, "")).toBe(LATE_CONTENT_HTML);
+    // What the script does with it depends on this mark, which client.ts ends with the page load.
+    expect(streamed).toContain("_$HY.done?o.remove():o.replaceWith(n.content)");
   });
 
   describe("server-only segments", () => {
