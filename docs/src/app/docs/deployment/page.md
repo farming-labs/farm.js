@@ -128,9 +128,10 @@ with routes, goes into the app's stylesheet (`/assets/farm-client-h<hash>.css`),
 links.
 
 Server-only pages and layouts put their CSS there too, in route order: the root layout's, then
-nested layouts', then pages'. A page can therefore override its layouts. When such a page sits in a
-layout that hydrates, that layout's CSS goes there as well, ahead of the page's. `farm dev` links
-stylesheets in the same order.
+nested layouts', then pages'. A page can therefore override its layouts. The CSS of server-only
+slot, error and not-found pages comes between the layouts' and the pages'. When a server-only page
+sits in a layout that hydrates, that layout's CSS goes there as well, ahead of the page's. `farm dev`
+links stylesheets in the same order.
 
 A page that hydrates, a layout below the root that hydrates, and an island get their own
 content-hashed stylesheets under `/assets/`:

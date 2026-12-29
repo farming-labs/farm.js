@@ -3046,6 +3046,24 @@ async function buildClient(
   const hydratingPageModules = new Set(
     clientPages.filter((page) => page.pageShouldHydrate).map((page) => page.modulePath),
   );
+  // The pages a layout renders in its named slots, and the app's error and not-found pages. Ahead of
+  // the pages, whose own rules win over these on every other URL.
+  const styledSlotsAndStatusPages = [
+    ...routeSlots.map((slot) => ({
+      modulePath: slot.modulePath,
+      directory: slot.ownerDirectory ?? slot.ownerPattern,
+      hydrates: clientRouteSlots.includes(slot),
+    })),
+    ...statusPages.flatMap(({ key, pattern, modulePath }) =>
+      modulePath
+        ? {
+            modulePath,
+            directory: pattern,
+            hydrates: clientStatusPages.some((page) => page.key === key && page.pageShouldHydrate),
+          }
+        : [],
+    ),
+  ];
   // Islands mode rebuilds the server layouts it hydrates from their trees, without their modules.
   const treeLayouts = islandsMode
     ? getFarmServerTreeLayoutPatterns(clientLayouts)
@@ -3058,13 +3076,16 @@ async function buildClient(
   const serverStylesheets = plan(() =>
     collectFarmEntryStylesheets(
       styledLayouts,
-      pageRoutes
-        .filter((route) => !isAdapterDocsRoute(route.pattern))
-        .map((route) => ({
-          modulePath: route.modulePath,
-          directory: routeDirectory(route),
-          hydrates: !islandsMode && hydratingPageModules.has(route.modulePath),
-        })),
+      [
+        ...styledSlotsAndStatusPages,
+        ...pageRoutes
+          .filter((route) => !isAdapterDocsRoute(route.pattern))
+          .map((route) => ({
+            modulePath: route.modulePath,
+            directory: routeDirectory(route),
+            hydrates: !islandsMode && hydratingPageModules.has(route.modulePath),
+          })),
+      ],
       root,
       { reactServer: islandsMode },
     ),

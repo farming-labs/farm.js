@@ -271,3 +271,19 @@ export default function Page() {
   await fetch(`${origin}/src/print.css`, { headers: { accept: "text/css" } });
   expect((await links("/other")).filter((href) => /print|email|source/.test(href))).toEqual([]);
 }, 60_000);
+
+it("links the not-found page's styles before those of the pages, as a build does", async () => {
+  const { origin } = await startApp({
+    "src/missing.css": "h1 { color: rgb(1, 1, 1); }\n",
+    "src/home.css": "h1 { color: rgb(2, 2, 2); }\n",
+    "src/app/not-found.tsx": `import "../missing.css";
+export default function NotFound() { return <h1>missing</h1>; }`,
+    "src/app/page.tsx": `import "../home.css";
+export default function Page() { return <h1>home</h1>; }`,
+  });
+  const read = async (pathname: string) => (await fetch(origin + pathname)).text();
+  await read("/");
+  await read("/nowhere");
+  const links = [...(await read("/")).matchAll(/<link rel="stylesheet" href="([^"]+)"/g)];
+  expect(links.map(([, href]) => href)).toEqual(["/src/missing.css", "/src/home.css"]);
+}, 60_000);

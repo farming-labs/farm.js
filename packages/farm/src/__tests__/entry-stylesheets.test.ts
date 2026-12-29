@@ -117,8 +117,12 @@ describe("the stylesheets the client entry imports", () => {
 });
 
 describe("a production build", () => {
-  /** The classes of these route files, in the order `/blog/post` links their CSS. */
-  async function readLinkedClasses(root: string, serverComponents = ""): Promise<string[]> {
+  /** The classes of the route files, in the order each of these pages links their CSS. */
+  async function readLinkedClasses(
+    root: string,
+    serverComponents = "",
+    pathnames = ["/blog/post"],
+  ): Promise<string[][]> {
     await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
     // Junctions need no Windows privilege; the type is ignored on POSIX.
     await fs.symlink(packageRoot, path.join(root, "node_modules/@farm.js/core"), "junction");
@@ -138,16 +142,22 @@ describe("a production build", () => {
 
     const production = await startProductionServer(path.join(root, ".farm/.output/server"));
     try {
-      const html = await (await fetch(`${production.origin}/blog/post`)).text();
-      const hrefs = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(
-        (match) => match[1],
+      return await Promise.all(
+        pathnames.map(async (pathname) => {
+          const html = await (await fetch(`${production.origin}${pathname}`)).text();
+          const hrefs = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(
+            (match) => match[1],
+          );
+          const css = await Promise.all(
+            hrefs.map(async (href) => (await fetch(`${production.origin}${href}`)).text()),
+          );
+          return [
+            ...css
+              .join("\n")
+              .matchAll(/\.from-(globals|root|blog|post|slot|fallback|failed|missing)\b/g),
+          ].map((match) => match[1]!);
+        }),
       );
-      const css = (
-        await Promise.all(
-          hrefs.map(async (href) => (await fetch(`${production.origin}${href}`)).text()),
-        )
-      ).join("\n");
-      return [...css.matchAll(/\.from-(globals|root|blog|post)\b/g)].map((match) => match[1]!);
     } finally {
       await production.stop();
     }
@@ -162,7 +172,42 @@ describe("a production build", () => {
     "links a layout's styles before those of the page inside it, %s",
     async (_name, hydrates, serverComponents) => {
       const root = await blogApp(hydrates);
-      expect(await readLinkedClasses(root, serverComponents)).toEqual(["root", "blog", "post"]);
+      expect(await readLinkedClasses(root, serverComponents)).toEqual([["root", "blog", "post"]]);
+    },
+    180_000,
+  );
+
+  it.each([
+    ["the default engine", undefined],
+    ["islands mode", "serverComponents: true,"],
+  ])(
+    "links the styles of server-only slots, error pages and the not-found page in %s",
+    async (_name, serverComponents) => {
+      const root = await blogApp({});
+      const names = ["slot", "fallback", "failed", "missing"];
+      const page = (name: string, up: string) =>
+        routeFile(name, up, { hydrates: false, layout: false });
+      for (const [file, content] of Object.entries({
+        ...Object.fromEntries(
+          names.map((name) => [`src/${name}.css`, `.from-${name} { color: red; }`]),
+        ),
+        "src/app/blog/layout.tsx": `import "../../blog.css";
+export default function Blog({ children, side }) { return <div>{children}{side}</div>; }`,
+        "src/app/blog/@side/post/page.tsx": page("slot", "../../../../"),
+        "src/app/blog/@side/default.tsx": page("fallback", "../../../"),
+        "src/app/blog/error.tsx": page("failed", "../../"),
+        "src/app/not-found.tsx": page("missing", "../"),
+      })) {
+        await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+        await fs.writeFile(path.join(root, file), content);
+      }
+      const classes = await readLinkedClasses(root, serverComponents, ["/blog/post", "/nowhere"]);
+      for (const linked of classes) {
+        // A page's own styles come last, so these don't override them.
+        expect(linked.slice(0, 2)).toEqual(["root", "blog"]);
+        expect(linked.slice(2, -1).sort()).toEqual([...names].sort());
+        expect(linked.at(-1)).toBe("post");
+      }
     },
     180_000,
   );
@@ -200,10 +245,7 @@ describe("a production build", () => {
       const file = path.join(root, layout);
       await fs.writeFile(file, `"use client";\n${await fs.readFile(file, "utf8")}`);
       expect(await readLinkedClasses(root, "serverComponents: true,")).toEqual([
-        "globals",
-        "root",
-        "blog",
-        "post",
+        ["globals", "root", "blog", "post"],
       ]);
     },
     180_000,
