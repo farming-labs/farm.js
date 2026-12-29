@@ -342,6 +342,30 @@ function slotPageFiles(route) {
   };
 }
 
+// A page that waits for its data while it renders, on the server and again in the browser.
+const WAITING_PAGE_FILES = {
+  vue: {
+    "page.vue": `<script lang="ts">
+export const hydrate = true;
+export default {};
+</script>
+
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+
+const count = ref(0);
+const mounted = ref(false);
+onMounted(() => (mounted.value = true));
+const name = await new Promise<string>((resolve) => setTimeout(resolve, 100, "Data"));
+</script>
+
+<template>
+  <button id="waiting-count" type="button" :data-mounted="mounted" @click="count += 1">{{ name }} {{ count }}</button>
+</template>
+`,
+  },
+};
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -409,6 +433,7 @@ export default {
     ["shared-page", SHARED_PAGE_FILES[renderer]],
     ["slot-page", slotPageFiles("slot-page")],
     ["slot-live", slotPageFiles("slot-live")],
+    ["waiting-page", WAITING_PAGE_FILES[renderer]],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {

@@ -2,6 +2,7 @@ import {
   createApp,
   createSSRApp,
   defineComponent,
+  h,
   shallowRef,
   type App,
   type ShallowRef,
@@ -20,6 +21,19 @@ import { validateFarmVueAppSetup, type FarmVueAppSetup } from "./app-setup";
 export { Fragment, Suspense, ErrorBoundary, createElement, isValidElement, markFunctionComponent };
 
 let appSetup: FarmVueAppSetup | undefined;
+
+/**
+ * The route inside a `<Suspense>`. Vue's server renderer waits for a component whose setup awaits,
+ * such as a page with `await` in `<script setup>`. The browser needs a boundary for that: without
+ * one, Vue never renders the component, so a hydrated page stayed the server's markup.
+ */
+function renderFarmVueRoute(element: unknown) {
+  const route = materializeVueElement(element);
+  return h(Suspense, null, {
+    // The boundary shows one root node.
+    default: () => (Array.isArray(route) ? h(Fragment, null, route) : route),
+  });
+}
 
 /** Install the app's `app` setup module; Farm calls this before hydrating. */
 export function configureApp(setup: unknown): void {
@@ -43,7 +57,7 @@ function createManagedRoot(
     current = shallowRef(element);
     const Root = defineComponent({
       name: "FarmVueClientRoot",
-      setup: () => () => materializeVueElement(current!.value),
+      setup: () => () => renderFarmVueRoute(current!.value),
     });
     app = hydrate ? createSSRApp(Root) : createApp(Root);
     appSetup?.(app, { ssr: false });
