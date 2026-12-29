@@ -10222,7 +10222,7 @@ async function hydrate() {
 
     // A notFound() after the streamed shell swapped the page for the
     // not-found UI (late-navigation-recovery): never hydrate the page that
-    // threw. Islands outside the page still hydrate.
+    // threw. The layouts and islands around it still hydrate.
     const lateNotFound = document.documentElement.dataset.farmLateNotFound === 'true';
     const pageShouldHydrate =
       !lateNotFound &&
@@ -10230,10 +10230,11 @@ async function hydrate() {
         ? window.__FARM_PAGE_SHOULD_HYDRATE__
         : isClientComponent ||
           findRoute(window.location.pathname)?.route?.shouldHydrate === true);
-    const layoutShouldHydrate = !lateNotFound && window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
+    const layoutShouldHydrate = window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
     const shouldHydrate =
-      !lateNotFound &&
-      (window.__FARM_SHOULD_HYDRATE__ === true || pageShouldHydrate || layoutShouldHydrate);
+      (!lateNotFound && window.__FARM_SHOULD_HYDRATE__ === true) ||
+      pageShouldHydrate ||
+      layoutShouldHydrate;
     const hydratedSlots = await hydrateInitialRouteSlots();
     ${
       isolatedHydrationEnabled
@@ -10258,7 +10259,8 @@ async function hydrate() {
         : ""
     }
     if (!shouldHydrate) {
-      if (hydratedSlots) replayPreHydrationClicks();
+      // The page that called notFound() was to hydrate, so its document holds clicks and submits.
+      if (hydratedSlots || lateNotFound) replayPreHydrationClicks();
       return
     }
     // Layouts that hydrate around server HTML need no page module: a docs runtime page has none.
