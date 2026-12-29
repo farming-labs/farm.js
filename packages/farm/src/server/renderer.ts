@@ -1116,6 +1116,11 @@ export class ServerRenderer {
     return stylesheets.map(({ href }) => href);
   }
 
+  /** The stylesheets a development document links now, for a navigation that loads none. */
+  getDevStylesheets(): Array<{ href: string; id?: string }> {
+    return this.collectDevStyleHrefs().map((href) => ({ href, id: this.devStyleIds.get(href) }));
+  }
+
   private collectDevStyleLinks(styleHrefs = this.collectDevStyleHrefs()): string[] {
     if (styleHrefs.length === 0) return [];
     return styleHrefs.map((href) => renderDevStylesheetLink(href, this.devStyleIds.get(href)));
