@@ -273,7 +273,12 @@ export function removeFarmDocumentTitles(markup: string): string {
 }
 
 export interface FarmFullDocumentAssets {
-  /** Farm-managed `<head>` markup (styles, client/runtime scripts, metadata). */
+  /**
+   * The app's stylesheets, which open the head: those of the layout's own `<head>` and of the page
+   * follow, and win over them. Matches the production build.
+   */
+  stylesheets?: string;
+  /** Farm-managed `<head>` markup (client/runtime scripts, metadata). */
   headAssets: string;
   /** Markup injected just before `</body>` (client bootstrap / entry scripts). */
   bodyFooter: string;
@@ -367,7 +372,11 @@ export function composeFarmFullDocument(
   documentHtml: string,
   assets: FarmFullDocumentAssets,
 ): string {
-  let html = ensureFarmDocumentMeta(ensureFarmDocumentHead(documentHtml), assets.viewport);
+  let html = ensureFarmDocumentHead(documentHtml);
+  if (assets.stylesheets) {
+    html = html.replace(/<head\b[^>]*>/i, (open) => `${open}\n  ${assets.stylesheets}`);
+  }
+  html = ensureFarmDocumentMeta(html, assets.viewport);
 
   if (assets.htmlAttributes) {
     html = html.replace(/<html\b([^>]*)>/i, (_match, attrs: string) => {

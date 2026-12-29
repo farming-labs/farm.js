@@ -537,6 +537,21 @@ describe("full-document composition", () => {
     expect(html.indexOf("/@farm/client.js")).toBeLessThan(html.indexOf("</body>"));
   });
 
+  it("puts the app's stylesheets before those of the layout and the page", () => {
+    const html = composeFarmFullDocument(
+      '<html><head><link rel="stylesheet" href="/layout.css"/></head><body>hi</body></html>',
+      {
+        stylesheets: '<link rel="stylesheet" href="/globals.css?$&">',
+        headAssets: '<script src="/runtime.js"></script>',
+        bodyFooter: "",
+      },
+    );
+
+    expect(
+      Array.from(html.matchAll(/(?:charset|href|src)="([^"]+)"/g), ([, value]) => value),
+    ).toEqual(["utf-8", "/globals.css?$&", "/layout.css", "/runtime.js"]);
+  });
+
   it("keeps Farm's head assets when the layout renders no <head>", () => {
     // <head> is optional; without one the client props and runtime were dropped
     // and the page never hydrated in development.

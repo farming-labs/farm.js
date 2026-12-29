@@ -13966,6 +13966,14 @@ ${
     // Function replacement: rendered markup may contain $-sequences ($&, $', $$).
     function() { return "<body" + bodyMatch[1] + ">" + rootMarkup + "</body>"; },
   );
+  if (farmClientStylesheetHref && !html.includes('href="' + farmClientStylesheetHref + '"')) {
+    const clientStylesheet = '  ' + renderFarmClientStylesheet() + '\\n';
+    const firstStyleIndex = html.search(/<style(?:\\s|>)/i);
+    html =
+      firstStyleIndex >= 0
+        ? html.slice(0, firstStyleIndex) + clientStylesheet + html.slice(firstStyleIndex)
+        : html.replace(/<[/]head>/i, clientStylesheet + "</head>");
+  }
   if (renderedRoot.head) {
     // Renderer-emitted head markup (e.g. <svelte:head>). First <title> wins,
     // so the prebuilt shell's fallback title yields when the renderer
@@ -13974,14 +13982,6 @@ ${
       html = html.replace(/<title>Farm\\.js App<[/]title>/i, "");
     }
     html = html.replace(/<[/]head>/i, function() { return renderedRoot.head + "\\n</head>"; });
-  }
-  if (farmClientStylesheetHref && !html.includes('href="' + farmClientStylesheetHref + '"')) {
-    const clientStylesheet = '  ' + renderFarmClientStylesheet() + '\\n';
-    const firstStyleIndex = html.search(/<style(?:\\s|>)/i);
-    html =
-      firstStyleIndex >= 0
-        ? html.slice(0, firstStyleIndex) + clientStylesheet + html.slice(firstStyleIndex)
-        : html.replace(/<[/]head>/i, clientStylesheet + "</head>");
   }
   if (!html.includes('id="__farm_route_slots_data__"')) {
     html = html.replace(/<[/]body>/i, function() { return renderFarmClientBootstrapScript(undefined, undefined, undefined, pathname) + "\\n</body>"; });
@@ -15972,9 +15972,10 @@ ${
             '  <meta charset="utf-8">\\n' +
             '  ' + viewportTags + '\\n' +
             (hasFavicon ? '' : '  ' + farmFallbackIconLink + '\\n') +
-            (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags +
-            (rendererHead ? '\\n  ' + rendererHead : '') + '\\n' +
+            (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags + '\\n' +
             '  ' + renderFarmClientStylesheet(null, farmRouteClientModules) + '\\n' +
+            // After the app's stylesheet, so one that the page brings wins over it.
+            (rendererHead ? '  ' + rendererHead + '\\n' : '') +
             '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, farmRouteClientModules, false, farmHydratesRoot, false, farmHeadPreloads) + '\\n' +
             renderFarmRendererHydrationScript() + '\\n' +
             renderFarmPreHydrationHoldScript() +
@@ -16145,8 +16146,8 @@ ${
   <meta charset="utf-8">
   \${viewportTags}
   \${hasFavicon ? "" : farmFallbackIconLink}
-  \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}\${rendererHead ? "\\n  " + rendererHead : ""}
-  \${renderFarmClientStylesheet(html, farmRouteClientModules)}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer)}
+  \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}
+  \${renderFarmClientStylesheet(html, farmRouteClientModules)}\${rendererHead ? "\\n  " + rendererHead : ""}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer)}
   \${renderFarmRendererHydrationScript()}
 \${renderFarmPreHydrationHoldScript()}</head>
 <body>
