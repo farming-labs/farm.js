@@ -215,6 +215,50 @@ const NESTED_PAGE_FILES = {
   "two/page.tsx": component('<h1 id="nested-title">Two</h1>'),
 };
 
+// A layout with a slot that the server renders on one page and the browser runs on the next, for
+// route-slots.spec.ts.
+const SLOT_LAYOUT = `export default function Layout(props: any) {
+  return (
+    <main>
+      <a id="slot-one" href="/slot-page/one">One</a>
+      <a id="slot-two" href="/slot-page/two">Two</a>
+      <aside id="side">{props.side}</aside>
+      <aside id="tools">{props.tools}</aside>
+      {props.children}
+    </main>
+  );
+}
+`;
+const slotFiles = (counter) => ({
+  // The same page beside both.
+  "@tools/default.tsx": counter("slot-tools", "tools"),
+  "layout.tsx": SLOT_LAYOUT,
+  "one/page.tsx": component('<h1 id="slot-page">One</h1>'),
+  "two/page.tsx": component('<h1 id="slot-page">Two</h1>'),
+  "@side/one/page.tsx": component("<p>side one</p>"),
+  "@side/two/page.tsx": counter("slot-count", "side two"),
+});
+const SLOT_PAGE_FILES = {
+  preact: slotFiles(
+    (id, label) => `"use client";
+import { useState } from "preact/hooks";
+export default function Page() {
+  const [count, setCount] = useState(0);
+  return <button id="${id}" onClick={() => setCount(count + 1)}>${label} {count}</button>;
+}
+`,
+  ),
+  solid: slotFiles(
+    (id, label) => `"use client";
+import { createSignal } from "solid-js";
+export default function Page() {
+  const [count, setCount] = createSignal(0);
+  return <button id="${id}" onClick={() => setCount(count() + 1)}>${label} {count()}</button>;
+}
+`,
+  ),
+};
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -280,6 +324,7 @@ export default {
   for (const [route, files] of [
     ["styled-page", STYLED_PAGE_FILES[renderer]],
     ["shared-page", SHARED_PAGE_FILES[renderer]],
+    ["slot-page", SLOT_PAGE_FILES[renderer]],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {

@@ -33,21 +33,25 @@ function createFarmLayoutSlots(source, slots, current) {
   for (const slot of slots || []) {
     const container = containers.find(function(candidate) { return candidate.id === slot.containerId; });
     const html = container ? container.innerHTML : "";
+    // The server's attributes, too: Solid names on them the id the slot hydrates with.
+    const attributes = {};
+    for (const attribute of container ? container.attributes : []) attributes[attribute.name] = attribute.value;
     const shown = current && current.get(slot.containerId);
     const same = shown && shown.view.container && shown.view.container.isConnected && isSameFarmSlotPage(shown.slot, slot);
     const keeps = same && (${clientSlots ? "hasRouteSlotRoot(shown.view.container) || " : ""}shown.view.html === html);
     next.set(slot.containerId, {
       slot: slot,
-      view: keeps ? shown.view : createFarmLayoutSlotView(slot, html${options.carriesIslands ? ", same ? shown.view.container : null" : ""}),
+      view: keeps ? shown.view : createFarmLayoutSlotView(slot, html, attributes${options.carriesIslands ? ", same ? shown.view.container : null" : ""}),
     });
   }
   return next;
 }
 
-function createFarmLayoutSlotView(slot, html${options.carriesIslands ? ", previous" : ""}) {
+function createFarmLayoutSlotView(slot, html, attributes${options.carriesIslands ? ", previous" : ""}) {
   const view = { slot: slot, html: html, container: null, shown: false };
   farmLayoutSlotCount += 1;
   view.element = React.createElement("div", {
+    ...attributes,
     key: "farm-slot-" + farmLayoutSlotCount,
     id: slot.containerId,
     "data-farm-route-slot": slot.name,

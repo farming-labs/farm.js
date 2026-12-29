@@ -1,5 +1,5 @@
 import type { FarmRendererRouteState } from "@farm.js/core/renderer";
-import { createSignal, sharedConfig, type Setter } from "solid-js";
+import { createMemo, createSignal, sharedConfig, type Setter } from "solid-js";
 import { hydrate as solidHydrate, render as solidRender } from "solid-js/web";
 import SolidCompat, {
   FARM_SOLID_RENDER_ID_ATTRIBUTE,
@@ -8,6 +8,7 @@ import SolidCompat, {
   ErrorBoundary,
   createElement,
   isValidElement,
+  materializeSolidElement,
   materializeSolidRoot,
 } from "./runtime";
 
@@ -32,11 +33,15 @@ function hasSameLayouts(
     current.length === next.length &&
     current.every(
       (layout, index) =>
-        layout.pattern === next[index]?.pattern && layout.Component === next[index]?.Component,
+        layout.pattern === next[index]?.pattern &&
+        layout.Component === next[index]?.Component &&
+        // A mounted layout has a prop for each slot it was mounted with.
+        Object.keys(next[index]?.slots ?? {}).every((name) => name in (layout.slots ?? {})),
     )
   );
 }
 
+/** Called in the root that renders the route: it owns the memos of the layouts' slots. */
 function createSolidRouteElement(readState: () => FarmRendererRouteState): unknown {
   const initialState = readState();
   let wrapped: unknown = null;
@@ -57,6 +62,15 @@ function createSolidRouteElement(readState: () => FarmRendererRouteState): unkno
         get: () => readState().params,
       },
     });
+    for (const name of Object.keys(layout.slots ?? {})) {
+      // Core passes the same element while a slot stays, so its DOM stays, too.
+      const slot = createMemo(() => readState().layouts[index]?.slots?.[name]);
+      Object.defineProperty(props, name, {
+        configurable: true,
+        enumerable: true,
+        get: () => materializeSolidElement(slot()),
+      });
+    }
     wrapped = createElement(layout.Component, props);
     wrapped = createElement(
       "div",
@@ -176,10 +190,9 @@ function createManagedRoot(
   const mountRoute = (state: FarmRendererRouteState, shouldHydrate: boolean) => {
     dispose?.();
     const [readState, setState] = createSignal(state, { equals: false });
-    const routeElement = createSolidRouteElement(readState);
     activeRoute = { layouts: state.layouts, setState };
     if (!shouldHydrate) container.replaceChildren();
-    const factory = () => materializeSolidRoot(routeElement) as any;
+    const factory = () => materializeSolidRoot(createSolidRouteElement(readState)) as any;
     if (!shouldHydrate) {
       dispose = solidRender(factory, container);
       return;

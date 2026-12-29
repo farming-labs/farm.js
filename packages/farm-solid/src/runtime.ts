@@ -3,6 +3,8 @@ import {
   Suspense as SolidSuspense,
   createComponent,
   createUniqueId,
+  onCleanup,
+  onMount,
   sharedConfig,
 } from "solid-js";
 import { Dynamic, isServer } from "solid-js/web";
@@ -203,16 +205,26 @@ function normalizeProps(element: FarmSolidElement): Record<string, unknown> {
     });
   } else if ("children" in props) {
     // Children can also arrive as a prop rather than positionally: core wraps
-    // every layout as `createElement(Layout, { children: element, ... })`, and
-    // route slots pass their element through a prop too. The spread copied the
-    // raw Farm element(s), which Solid would escape to the string "undefined",
-    // so materialize them the same way as positional children.
+    // every layout as `createElement(Layout, { children: element, ... })`. The
+    // spread copied the raw Farm element(s), which Solid would escape to the
+    // string "undefined", so materialize them the same way as positional
+    // children.
     Object.defineProperty(props, "children", {
       configurable: true,
       enumerable: true,
       get() {
         return materializeSolidElement(element.props?.children);
       },
+    });
+  }
+
+  // A layout's route slots are elements in props of their own names.
+  for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(props))) {
+    if (!isFarmSolidElement(value)) continue;
+    Object.defineProperty(props, name, {
+      configurable: true,
+      enumerable: true,
+      get: () => materializeSolidElement(value),
     });
   }
 
@@ -347,6 +359,30 @@ function skipServerContentId(props: Record<string, unknown>): void {
   if (element?.hasAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE)) createUniqueId();
 }
 
+/**
+ * The element of a route slot in a layout the browser renders. Core hydrates the slot's content
+ * from its ref, which it expects as React calls it: with the element once it is in the document,
+ * and with null when it leaves. Solid calls a ref before the element is in the document.
+ */
+function materializeClientSlot(
+  tag: string,
+  props: Record<string, unknown>,
+  ref: (element: Element | null) => void,
+): unknown {
+  let mounted: Element | null = null;
+  onMount(() => {
+    ref(mounted);
+    onCleanup(() => ref(null));
+  });
+  return createComponent(Dynamic, {
+    ...props,
+    ref: (element: Element) => {
+      mounted = element;
+    },
+    component: tag,
+  });
+}
+
 export function materializeSolidElement(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(materializeSolidElement);
   if (!isFarmSolidElement(value)) return value;
@@ -355,19 +391,23 @@ export function materializeSolidElement(value: unknown): unknown {
     return value.children.map(materializeSolidElement);
   }
 
-  if (isServer && typeof value.type === "string" && value.props?.["data-farm-island"] != null) {
-    return materializeServerIsland(value.type, value);
-  }
-
-  // A route slot hydrates in its own root, so it keeps its data even inside a
+  // A route slot hydrates in its own root, as an island does, so it keeps its data even inside a
   // server-only layout.
-  if (isServer && typeof value.type === "string" && value.props?.["data-farm-route-slot"] != null) {
-    return createComponent(Dynamic, { ...serverHostProps(value, false), component: value.type });
+  if (
+    isServer &&
+    typeof value.type === "string" &&
+    (value.props?.["data-farm-island"] ?? value.props?.["data-farm-route-slot"]) != null
+  ) {
+    return materializeServerIsland(value.type, value);
   }
 
   const props = normalizeProps(value);
   if (typeof value.type === "string") {
     if (!isServer) skipServerContentId(props);
+    const ref = props.ref;
+    if (!isServer && value.props?.["data-farm-route-slot"] != null && typeof ref === "function") {
+      return materializeClientSlot(value.type, props, ref as (element: Element | null) => void);
+    }
     return createComponent(Dynamic, {
       ...props,
       component: value.type,

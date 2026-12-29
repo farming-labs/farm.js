@@ -133,7 +133,32 @@ describe("Solid renderer", () => {
     expect(generateHydrationScript()).toContain("window._$HY");
   });
 
-  it("renders children passed as a prop, as core wraps layouts and slots", async () => {
+  it("renders the elements a layout receives for its route slots", async () => {
+    // What vite-plugin-solid compiles `<main><aside>{props.side}</aside>{props.children}</main>` to.
+    function Layout(props: { children?: unknown; side?: unknown }) {
+      return ssr(
+        ["<main><aside>", "</aside>", "</main>"] as unknown as TemplateStringsArray,
+        escape(props.side) as string,
+        escape(props.children) as string,
+      );
+    }
+    const slot = createElement(
+      "div",
+      { id: "__farm_slot_side__", "data-farm-route-slot": "side" },
+      createElement("p", null, "side page"),
+    );
+
+    const html = await renderToString(
+      createElement(Layout, { side: slot, children: createElement("p", null, "page body") }),
+    );
+
+    expect(html).toContain('data-farm-route-slot="side"');
+    expect(html).toContain("side page");
+    expect(html).toContain("page body");
+    expect(html).not.toContain("undefined");
+  });
+
+  it("renders children passed as a prop, as core wraps layouts", async () => {
     // vite-plugin-solid compiles `<main class="shell"><nav>nav</nav>{props.children}</main>`
     // to this ssr()/escape() shape. Core wraps every layout as
     // createElement(Layout, { children: element }), so the child arrives as a

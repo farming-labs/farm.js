@@ -6510,7 +6510,14 @@ function createFarmRouteState(page, pathname, params, includeLayouts${hasLayoutS
   };
   return {
     element: wrap(includeLayouts ? wrapWithLayouts(page, pathname, params${hasLayoutSlots ? ", layoutSlots" : ""}) : ${pageBoundaries ? "createFarmPageBoundaries(pathname, params, false)(page)" : "page"}),
-    layouts,
+    ${
+      hasLayoutSlots && !isReactRenderer(renderer)
+        ? `// For a root that renders the layouts itself.
+    layouts: layouts.map(function(layout) {
+      return { ...layout, slots: getFarmLayoutSlotProps(layoutSlots, layout.pattern) };
+    }),`
+        : "layouts,"
+    }
     page,
     params,
     pathname,

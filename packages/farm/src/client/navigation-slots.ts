@@ -60,6 +60,8 @@ function swapFarmRouteSlots(changed, nextSlots, refresh) {
     }`
       : ""
   }${options.isolatedHydration ? "\n    disposeFarmIsolatedClientBoundaries(slot);" : ""}
+    // Solid names on the element the id its content hydrates with.
+    for (const attribute of Array.from(next.attributes)) slot.setAttribute(attribute.name, attribute.value);
     slot.replaceChildren(...next.childNodes);
     ${options.activateScripts}(slot);${
       options.isolatedHydration
