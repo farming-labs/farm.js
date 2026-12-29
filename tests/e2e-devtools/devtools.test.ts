@@ -458,7 +458,11 @@ test("Traffic filters requests to the development server and keeps private value
   expect(snapshot.features.trafficClassification).toBe(true);
   expect(snapshot.traffic.recent).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ pathname: "/api/status", traffic: { category: "script" } }),
+      expect.objectContaining({
+        pathname: "/api/status",
+        client: "curl",
+        traffic: { category: "script" },
+      }),
       expect.objectContaining({
         pathname: "/api/status",
         traffic: { category: "agent", agent: "MistralAI-User" },
@@ -477,12 +481,67 @@ test("Traffic filters requests to the development server and keeps private value
   );
   const filter = panel.getByRole("searchbox", { name: "Filter traffic requests" });
   await filter.fill("/api/status");
+  await panel.getByRole("button", { name: /This session/ }).click();
+  await expect(panel.locator(".fd-traffic-counts")).toContainText("Training crawler");
+  await panel.getByRole("button", { name: /This session/ }).click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await panel.getByRole("button", { name: "curl", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await rows.locator("summary").press("Enter");
+  await expect(rows).toHaveAttribute("open", "");
+  await expect(rows).toContainText("command-line tool");
+  await expect(rows).not.toContainText("private=secret");
+  await info.attach("traffic-details", { body: await page.screenshot(), contentType: "image/png" });
+  await panel.getByRole("button", { name: "Remove curl filter" }).click();
+  await expect(filter).toHaveValue("/api/status");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const region of [panel.locator("body"), panel.getByRole("main")]) {
       expect(await region.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
+    await panel.getByRole("button", { name: "Crawler pages", exact: true }).click();
+    const crawlers = panel.getByRole("table", { name: "AI crawler pages" });
+    await expect(crawlers.locator("tbody tr")).toHaveCount(2);
+    await expect(crawlers).not.toContainText("MistralAI-User");
+    await expect(crawlers).not.toContainText("private=secret");
+    await expect(rows).toHaveCount(2);
+    expect(await panel.getByRole("main").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await info.attach("crawler-pages-" + width, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+    await crawlers
+      .getByRole("button", { name: "View GPTBot requests to /api/status" })
+      .press("Enter");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.locator("summary")).toBeFocused();
+    await expect(rows).toContainText("GPTBot");
+    await panel.getByRole("button", { name: "Remove GPTBot filter" }).click();
+    await expect(rows).toHaveCount(2);
+    await panel.getByRole("button", { name: "All traffic", exact: true }).click();
+    await expect(filter).toHaveValue("/api/status");
+    await expect(rows).toHaveCount(4);
+    // The duration belongs in a single cell even on a phone.
+    const duration = rows.first().locator("summary > :last-child");
+    expect(
+      await duration.evaluate((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+    await info.attach("traffic-summary-" + width, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
     if (width === 390) {
+      await panel.getByRole("button", { name: "Named clients" }).click();
+      await panel.getByRole("button", { name: "GPTBot", exact: true }).click();
+      await expect(rows).toHaveCount(1);
+      await panel.getByRole("button", { name: "Remove GPTBot filter" }).click();
+      await panel.getByRole("button", { name: "Purpose", exact: true }).click();
       await rows.filter({ hasText: "GPTBot" }).first().scrollIntoViewIfNeeded();
       await expect(rows.filter({ hasText: "GPTBot" }).first()).toBeInViewport();
     }

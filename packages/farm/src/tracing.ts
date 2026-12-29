@@ -1,6 +1,7 @@
 import type { Attributes, Context, Span, SpanKind } from "@opentelemetry/api";
 import {
-  classifyFarmTraffic,
+  classifyFarmClient,
+  trafficForClient,
   type FarmTrafficCategory,
   type FarmTrafficClassification,
 } from "./agent-identity";
@@ -93,6 +94,8 @@ export interface FarmTracedRequestRecord {
   route?: string;
   status: number;
   durationMs: number;
+  /** Recognized client name, when available. Never the raw User-Agent. */
+  client?: string;
   traffic: FarmTrafficClassification;
   traceId?: string;
 }
@@ -415,7 +418,8 @@ export async function _runWithFarmRequestSpan<T>(
     }
   }
 
-  const traffic = tracingState.classifyTraffic ? classifyFarmTraffic(request) : undefined;
+  const client = tracingState.classifyTraffic ? classifyFarmClient(request) : undefined;
+  const traffic = client && trafficForClient(client);
   const history = traffic && trafficHistory(options[TRAFFIC_RUNTIME], url.pathname);
   const otel = await loadOtelApi();
   const extractedContext = otel.propagation.extract(otel.context.active(), request.headers, {
@@ -476,6 +480,7 @@ export async function _runWithFarmRequestSpan<T>(
             status,
             durationMs: Date.now() - startedAt,
             traffic,
+            ...(client?.name ? { client: client.name } : {}),
             ...(traceId ? { traceId } : {}),
           });
         }

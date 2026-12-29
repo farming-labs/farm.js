@@ -24,6 +24,40 @@ app without `FARMJS_API_KEY` sends nothing.
 
 The key `farm login` saves is for [previews](/docs/preview) only and can't send analytics.
 
+## Explore production traffic
+
+Open the [dashboard](https://app.farmjs.dev/dashboard), choose **Projects**, open your project
+and select **Agent traffic**. Set the environment to **Production** and choose a time range.
+
+Choose **Crawler pages** to see which AI crawlers requested each path. For example,
+`/docs/routing` and `/docs/install` appear separately even if both use `/docs/[slug]`.
+
+- Select `/docs/routing` to see every AI crawler that requested that page.
+- Select **GPTBot** to see the paths it requested. Choose **Errors** to find 4xx and 5xx responses.
+- Select a request count to see the requests from that crawler to that path. Open a request
+  to inspect its HTTP status and route. A 404 means the page wasn't found. A 503 means the
+  service was unavailable.
+
+The busiest paths come first. **Last seen** shows when Farm.js Infra last received a matching
+request. **Path unavailable** means the sender omitted the path. **Unnamed crawler** means it
+reported a crawler without a name. Shared links include the selected path. Check it before sharing.
+
+**Clear filters** keeps the current view. Choose **All traffic** to include other clients.
+
+- **AI requests** includes AI crawlers, agents and coding clients. **AI search crawler** covers
+  clients that index pages for answers. An on-demand fetch such as `ChatGPT-User` is an **AI agent**.
+- The breakdown shows the five busiest named clients and routes. Search for a client name,
+  path or route to find less frequent requests.
+- **Routes** groups requests by the route template. Selecting `/products/[id]` includes all
+  matching products. **Errors** includes both 4xx and 5xx responses.
+- Counts cover all requests that match the filters and time range, across every page.
+  Copy the URL to share the filters with another project member. Select a row again to remove it,
+  or choose **Clear filters** to keep the environment and time range.
+
+The labels describe what the client reports. They cannot establish who sent the request or
+whether a model trained on a page. This dashboard works independently of [local DevTools](/docs/plugins/devtools#inspect-local-traffic)
+and `observability.tracing.classifyTraffic`.
+
 ## Keys for several projects
 
 A key whose scope is a whole organization or several projects also needs the project to report
@@ -218,7 +252,7 @@ for a client Farm.js doesn't list.
 `https://shop.example/users/42?ref=mail`. Farm.js Infra shows it in the request log and keeps the
 template for grouping, so Top routes still count `/users/[id]` once.
 
-Anything in your paths reaches Farm.js Infra and is kept for seven days. If your paths carry what
+Farm.js Infra keeps recorded paths with their events for 365 days from receipt. If your paths carry what
 shouldn't leave the app, such as a token in a reset link (`/reset/<token>`) or an email address,
 set `analytics: false`.
 

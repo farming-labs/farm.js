@@ -15,15 +15,25 @@ its routes and `/api/status` metadata. In **Inspect**, select `src/app/counter.t
 the interactive counter's TSX source with Vite's served JavaScript. Both plugins are absent
 from production.
 
-The demo enables `observability.tracing.classifyTraffic`. To try **Traffic**, send a request to
+The demo enables `observability.tracing.classifyTraffic`. To try **Traffic**, send these requests to
 the development server (use the port printed by `farm dev`), then select **Refresh**.
 
 ```bash
 curl -A "ChatGPT-User/1.0" http://localhost:3000/api/status
+curl -A "GPTBot/1.2" http://localhost:3000/api/status
+curl -A "OAI-SearchBot/1.0" http://localhost:3000/api/status
 ```
 
-Filter by **Agent** to find the request. This history belongs to the development server.
-In production, the labels are available on request spans if you configure an OpenTelemetry exporter.
+Choose **Crawler pages** and select `/api/status`. GPTBot and OAI-SearchBot appear
+separately. Select a count to inspect one crawler's requests to that path.
+
+For the user-triggered fetch, switch to **All traffic**. Choose **Agent** under
+**Purpose**, then **ChatGPT-User** under **Named clients**. Open the request to inspect its
+path, status and duration. Select **Clear filters** to see all recent requests.
+
+This history belongs to the development server. Production spans go to your configured
+OpenTelemetry exporter. [Farm.js Infra analytics](https://farmjs.dev/docs/infra-analytics#explore-production-traffic)
+provides a separate production dashboard.
 
 Run the browser regression suite from the repository root:
 

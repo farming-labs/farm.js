@@ -171,6 +171,124 @@ describe("Traffic view", () => {
     expect(root.textContent).toContain("observability.tracing.classifyTraffic");
   });
 
+  it("keeps the trace ID with its own request after filtering and supports a slow request cutoff", async () => {
+    const request = {
+      timestamp: "2026-12-20T10:00:00.000Z",
+      pathname: "/docs",
+      method: "GET",
+      status: 200,
+      durationMs: 500,
+      traffic: { category: "unknown" },
+      traceId: "a".repeat(32),
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(window.navigator, "clipboard");
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      const root = await openTraffic({
+        enabled: true,
+        counts: { unknown: 2 },
+        recent: [request, { ...request, traceId: "b".repeat(32), durationMs: 501 }],
+      });
+      root.querySelector<HTMLButtonElement>("[data-traffic-slow]")!.click();
+      expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(1);
+      root.querySelector<HTMLButtonElement>("[data-copy]")!.click();
+      expect(writeText).toHaveBeenCalledWith("b".repeat(32));
+      expect(root.textContent).toContain("Unclassified");
+      root.querySelector<HTMLButtonElement>("[data-traffic-slow]")!.click();
+      expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(2);
+    } finally {
+      if (original) Object.defineProperty(window.navigator, "clipboard", original);
+      else Reflect.deleteProperty(window.navigator, "clipboard");
+    }
+  });
+
+  it("isolates crawler requests by exact page, name and status under a shared route", async () => {
+    const hit = {
+      timestamp: "2026-12-20T10:00:00.000Z",
+      method: "GET",
+      pathname: "/products/42",
+      route: "/products/:id",
+      status: 200,
+      durationMs: 42,
+      traffic: { category: "training-crawler", agent: "GPTBot" },
+    };
+    const root = await openTraffic({
+      enabled: true,
+      counts: { "training-crawler": 3, "search-crawler": 1, agent: 1, search: 1, crawler: 1 },
+      recent: [
+        hit,
+        { ...hit, status: 503 },
+        { ...hit, pathname: "/products/420" },
+        { ...hit, traffic: { category: "search-crawler", agent: "OAI-SearchBot" } },
+        { ...hit, traffic: { category: "agent", agent: "ChatGPT-User" } },
+        { ...hit, traffic: { category: "search", agent: "Googlebot" } },
+        { ...hit, pathname: '/<script>"', traffic: { category: "crawler" } },
+      ],
+    });
+    const click = (selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click();
+    const rows = () => root.querySelectorAll(".fd-traffic-row");
+    click('[data-traffic-view="crawlers"]');
+    expect(rows()).toHaveLength(5);
+    expect(root.querySelectorAll(".fd-crawl-row")).toHaveLength(4);
+    expect(root.querySelector(".fd-crawl-row")?.textContent).toMatch(
+      /GPTBotTraining crawler\s*2\s*1/,
+    );
+    expect(root.querySelector(".fd-crawl-row script")).toBeNull();
+    expect(root.querySelector(".fd-crawl-report")?.textContent).toContain("Unnamed crawler");
+    click('[data-crawl-path="/products/42"]');
+    expect(rows()).toHaveLength(3);
+    click('[data-crawl-client="GPTBot"]');
+    expect(rows()).toHaveLength(2);
+    click("[data-traffic-errors]");
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.textContent).toContain("503");
+    click("[data-traffic-clear]");
+    expect(rows()).toHaveLength(5);
+    click('[data-crawl-path="/products/42"][data-crawl-client="GPTBot"]');
+    expect(rows()).toHaveLength(2);
+    click('[data-traffic-view="all"]');
+    expect(rows()).toHaveLength(7);
+  });
+
+  it("combines a named client, route and failed status, explains the match and clears all filters", async () => {
+    const request = {
+      timestamp: "2026-12-20T10:00:00.000Z",
+      method: "GET",
+      pathname: "/products/42",
+      route: "/products/:id",
+      status: 503,
+      durationMs: 240,
+      client: "curl",
+      traffic: { category: "script" },
+    };
+    const root = await openTraffic({
+      enabled: true,
+      counts: { script: 4 },
+      recent: [
+        request,
+        { ...request, status: 200 },
+        { ...request, client: "HTTPie" },
+        { ...request, route: "/other" },
+      ],
+    });
+    const click = (selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-traffic-client="curl"]');
+    click('[data-traffic-route="/products/:id"]');
+    click("[data-traffic-errors]");
+    const rows = root.querySelectorAll(".fd-traffic-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain("503");
+    expect(rows[0]?.textContent).toContain("curl");
+    click(".fd-traffic-row summary");
+    expect(root.querySelector(".fd-traffic-row[open]")?.textContent).toContain("/products/42");
+    click("[data-traffic-clear]");
+    expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(4);
+  });
+
   it("renders counts, escapes values, and filters by category and query", async () => {
     const root = await openTraffic({
       enabled: true,
