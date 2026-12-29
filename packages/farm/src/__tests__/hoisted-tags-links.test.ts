@@ -70,23 +70,56 @@ const CLIENT_FILES = {
 ${SERVER_FILES["src/app/layout.tsx"]}`,
 };
 
-async function serve(root: string, mode: "development" | "production") {
+async function serve(root: string, mode: "development" | "production", serverComponents?: true) {
+  const options = {
+    root,
+    images: { provider: "none" as const },
+    telemetry: false,
+    serverComponents,
+  };
   if (mode === "development") {
-    const server = await createServer({ root, images: { provider: "none" }, telemetry: false });
+    const server = await createServer(options);
     closers.push(() => server.close());
     await server.listen(await getAvailablePort());
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("Missing dev server address");
     return `http://localhost:${address.port}`;
   }
-  const config = await resolveConfig(
-    { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
-    "production",
-  );
+  const config = await resolveConfig({ ...options, srcDir: "src" }, "production");
   await build(config, { root, preset: "node-server" });
   const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
   closers.push(() => server.stop());
   return server.origin;
+}
+
+/** Serves the app and opens a browser tab for it, unless there is no browser to test with. */
+async function start(
+  files: Record<string, string>,
+  mode: "development" | "production",
+  serverComponents?: true,
+) {
+  const executablePath = await resolveInstalledChromiumExecutable();
+  if (!executablePath) return null;
+  const root = await createProductionFixture("hoisted-tags-links");
+  closers.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  for (const [file, source] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await fs.writeFile(path.join(root, file), source);
+  }
+  // One React for the app and the dev server.
+  for (const name of ["react", "react-dom"]) {
+    const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
+    await fs.symlink(target, path.join(root, "node_modules", name), "junction");
+  }
+  const origin = await serve(root, mode, serverComponents);
+  const browser = await chromium.launch({ headless: true, executablePath });
+  closers.push(() => browser.close());
+  const tab = await browser.newPage();
+  const documents: string[] = [];
+  tab.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  return { tab, origin, documents };
 }
 
 it.each([
@@ -97,29 +130,9 @@ it.each([
 ] as const)(
   "shows a page opened with a link with its hoisted styles and scripts, in %s with %s",
   async (mode, _, files) => {
-    const executablePath = await resolveInstalledChromiumExecutable();
-    if (!executablePath) return;
-    const root = await createProductionFixture("hoisted-tags-links");
-    closers.push(() =>
-      fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
-    );
-    for (const [file, source] of Object.entries(files)) {
-      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
-      await fs.writeFile(path.join(root, file), source);
-    }
-    // One React for the app and the dev server.
-    for (const name of ["react", "react-dom"]) {
-      const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
-      await fs.symlink(target, path.join(root, "node_modules", name), "junction");
-    }
-    const origin = await serve(root, mode);
-    const browser = await chromium.launch({ headless: true, executablePath });
-    closers.push(() => browser.close());
-    const tab = await browser.newPage();
-    const documents: string[] = [];
-    tab.on("request", (request) => {
-      if (request.isNavigationRequest()) documents.push(request.url());
-    });
+    const app = await start(files, mode);
+    if (!app) return;
+    const { tab, origin, documents } = app;
     // Slow enough to see a page that shows before its stylesheet.
     await tab.route("**/linked.css", async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -162,6 +175,74 @@ it.each([
     await expect.poll(() => tab.locator("h1").innerText()).toBe("script");
     expect(await widgets()).toBe(1);
     expect(await tab.locator("[data-precedence]").count()).toBe(3);
+    expect(documents).toHaveLength(1);
+  },
+  300_000,
+);
+
+it.each(["development", "production"] as const)(
+  "keeps an island in late content with a stylesheet of its own on a refresh, in %s",
+  async (mode) => {
+    const app = await start(
+      {
+        "public/late.css": "b { color: rgb(1, 2, 3); }",
+        "src/app/layout.tsx": `import Refresh from "./refresh";
+export default function RootLayout({ children }) { return <div><Refresh />{children}</div>; }`,
+        "src/app/refresh.tsx": `"use client";
+import { useRouter } from "@farm.js/core/navigation";
+export default function Refresh() {
+  const router = useRouter();
+  return <button id="refresh" onClick={() => router.refresh()}>refresh</button>;
+}`,
+        "src/app/count.tsx": `"use client";
+import { useState } from "react";
+export default function Count() {
+  const [count, setCount] = useState(0);
+  return <button id="count" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+        "src/app/page.tsx": `import { Suspense } from "react";
+import Count from "./count";
+export const dynamic = "force-dynamic";
+let renders = 0;
+async function Late() {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  return (
+    <b>
+      <link rel="stylesheet" href="/late.css" precedence="default" />
+      <style href="late" precedence="default">{"b { background: rgb(4, 5, 6); }"}</style>
+      <i>{++renders}</i>
+      <Count />
+    </b>
+  );
+}
+export default function Page() {
+  return <main><Suspense fallback={<p>waiting</p>}><Late /></Suspense></main>;
+}`,
+      },
+      mode,
+      true,
+    );
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const read = () => tab.locator("#count").innerText({ timeout: 1_000 });
+    const renders = async () => Number(await tab.locator("i").innerText({ timeout: 1_000 }));
+
+    await tab.goto(origin, { waitUntil: "networkidle" });
+    for (let count = 1; count <= 3; count++) {
+      await tab.locator("#count").click();
+      await expect.poll(read, { timeout: 15_000 }).toBe(String(count));
+      const before = await renders();
+      await tab.locator("#refresh").click();
+      await expect.poll(renders, { timeout: 15_000 }).toBe(before + 1);
+      expect(await read()).toBe(String(count));
+    }
+    expect(
+      await tab.locator("b").evaluate((element) => {
+        const { color, backgroundColor } = getComputedStyle(element);
+        return [color, backgroundColor];
+      }),
+    ).toEqual(["rgb(1, 2, 3)", "rgb(4, 5, 6)"]);
+    expect(await tab.locator("[data-precedence]").count()).toBe(2);
     expect(documents).toHaveLength(1);
   },
   300_000,

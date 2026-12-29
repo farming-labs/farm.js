@@ -7691,7 +7691,7 @@ ${
         });
       } else {
         // A refresh renders every layout again; other navigations keep the ones on screen.
-        const html = await this.fetchPage(
+        let html = await this.fetchPage(
           url.pathname + url.search,
           undefined,
           options.refresh === true,
@@ -7702,7 +7702,11 @@ ${
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await farmClientRuntime.markNavigationLoaded(clientNavigation, html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-        await addFarmHoistedTags(html);
+        // A refresh, and a page whose layouts hydrate, arrive whole (fetchPrefetchedDocument).
+        html = await addFarmHoistedTags(
+          html,
+          options.refresh === true || hasHydratableLayout(url.pathname),
+        );
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;

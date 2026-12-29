@@ -161,16 +161,20 @@ function revealFarmStreamedContent(root) {
 /**
  * Adds the stylesheets with a precedence and the async scripts of a page that a navigation opens.
  * React writes them into the document's head (a fragment starts with them), so a swap of the page
- * leaves them out. The first page that has any loads the code (hoisted-tags.ts). Other renderers
- * hoist nothing.
+ * leaves them out. A page that shows when it is `whole`, with its late content in place, needs the
+ * stylesheets of that content too. Returns the page's HTML. The first page that has any loads the
+ * code (hoisted-tags.ts). Other renderers hoist nothing.
  */
 export function createFarmHoistedTagsSource(isReact: boolean): string {
-  if (!isReact) return "async function addFarmHoistedTags() {}";
-  return `async function addFarmHoistedTags(html) {
+  if (!isReact) return "async function addFarmHoistedTags(html) { return html; }";
+  return `async function addFarmHoistedTags(html, whole) {
   const end = html.indexOf("</head>");
   const head = end === -1 ? html : html.slice(0, end);
-  if (!/<(?:link|style)\\b[^>]*\\sdata-precedence=|<script\\b[^>]*\\sasync\\b/i.test(head)) return;
+  const hoisted = /<(?:link|style)\\b[^>]*\\sdata-precedence=|<script\\b[^>]*\\sasync\\b/i.test(head);
+  const late = whole && html.includes('$RR("');
+  if (!hoisted && !late) return html;
   const hoistedTags = await import("@farm.js/core/internal/hoisted-tags");
-  await hoistedTags.addFarmHoistedTags(head, createFarmNavigationScript);
+  if (hoisted) await hoistedTags.addFarmHoistedTags(head, createFarmNavigationScript);
+  return late ? hoistedTags.settleFarmLateStylesheets(html) : html;
 }`;
 }
