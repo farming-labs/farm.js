@@ -247,6 +247,7 @@ import {
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
+import { farmComponentStylesPlugin } from "./component-styles";
 import { collectFarmEntryStylesheets } from "./entry-stylesheets";
 import { skipImportAttributesParse } from "./import-attributes";
 import {
@@ -3372,6 +3373,7 @@ async function buildClient(
           farmDocsClientConfigPlugin(
             adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
           ),
+          farmComponentStylesPlugin(serverStylesheets),
           // Plugin to redirect @farm.js/core imports to client-only exports
           {
             name: "farm-client-only-imports",
