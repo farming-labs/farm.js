@@ -495,6 +495,49 @@ export default function StreamedClientPage() {
 }
 `;
 
+// A page that waits for its data with a loading file as its only boundary, and an interactive page
+// below the same file.
+function loadingPageFiles() {
+  const markup =
+    '<main><h1 id="loading-title">Slow page</h1><a id="to-live" href="/loading-page/live">Live</a></main>';
+  const slowPage = {
+    preact: `export const dynamic = "force-dynamic";
+let wait: { ready: boolean; promise: Promise<void> } | undefined;
+
+export default function SlowPage() {
+  if (!wait) {
+    const next = { ready: false, promise: Promise.resolve() };
+    next.promise = new Promise((resolve) => setTimeout(resolve, 200)).then(() => {
+      next.ready = true;
+    });
+    wait = next;
+  }
+  if (!wait.ready) throw wait.promise;
+  wait = undefined;
+  return ${markup.replace("Slow page", "Slow page loaded")};
+}
+`,
+    solid: `import { createResource } from "solid-js";
+
+export const dynamic = "force-dynamic";
+const load = () => new Promise<string>((resolve) => setTimeout(resolve, 200, "loaded"));
+
+export default function SlowPage() {
+  const [data] = createResource(load);
+  return ${markup.replace("Slow page", "Slow page {data()}")};
+}
+`,
+  }[renderer];
+  if (!SLOT_FIXTURES[renderer]) return {};
+  const [file, plainPage] = PAGE_FILES[renderer](markup.replace("Slow page", "Slow page loaded"));
+  const extension = path.extname(file);
+  return {
+    [`loading${extension}`]: PAGE_FILES[renderer]('<p id="loading-state">Loading the page</p>')[1],
+    [`page${extension}`]: slowPage ?? plainPage,
+    [`live/page${extension}`]: SLOT_FIXTURES[renderer].counter("loading-count", "live"),
+  };
+}
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -563,6 +606,7 @@ export default {
     ["slot-page", slotPageFiles("slot-page")],
     ["slot-live", slotPageFiles("slot-live")],
     ["waiting-page", WAITING_PAGE_FILES[renderer]],
+    ["loading-page", loadingPageFiles()],
     ["streamed-page", streamedPageFiles("streamed-page")],
     ["streamed-live", streamedPageFiles("streamed-live", STREAMED_LAYOUT)],
     [

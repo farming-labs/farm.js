@@ -267,6 +267,9 @@ default export. [Custom renderers](/docs/renderers/custom) walks through each mo
 - Farm.js composes every route tree with `createElement()`: layouts, the page, loading boundaries,
   and the error and not-found pages. The server and client modules must build the same tree from
   the same calls.
+- A page below a `loading.*` file renders inside the renderer's `Suspense`, with that file as its
+  fallback, in development and in production. Preact and Solid send the loading file first and the
+  page once its data is there. Vue and Svelte send the page whole.
 - A page that throws under an `error.*` file renders that file inside its layouts as the route's
   error page, with the error's status, in development and in production. Farm.js no longer reads an
   `ErrorBoundary` export from the server module.

@@ -254,6 +254,7 @@ import {
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
 import { farmComponentStylesPlugin } from "./component-styles";
 import { collectFarmEntryStylesheets } from "./entry-stylesheets";
+import { FARM_PAGE_LOADING_CLIENT_SOURCE, findFarmPageLoadingModule } from "./page-loading";
 import { skipImportAttributesParse } from "./import-attributes";
 import {
   createPrerenderCompressionQueue,
@@ -510,6 +511,11 @@ type UniversalPageRoute = {
   markdownSourcePath?: string;
   /** The page's `search.preserve`, which Farm links honor (see `getSearchPreserveRoutes`). */
   searchPreserve?: FarmSearchPreserveRoute;
+  /**
+   * The loading file the page renders inside. Not set for React, whose server renderer waits for
+   * a page that suspends: other renderers fail there, or send the page without its data.
+   */
+  loadingModulePath?: string;
 };
 type UniversalBoundaryRoute = {
   pattern: string;
@@ -1970,6 +1976,9 @@ export async function buildUniversal(
       routeManager.getSearchPreserveRoutes().map((route) => [route.pattern, route]),
     );
     const buildSourceSnapshot = routeManager.peekBuildSourceSnapshot();
+    const loadings = isReactRenderer(config.renderer)
+      ? []
+      : [...routeManager.getLoadings().values()];
     const collectPageRoutes = () => {
       for (const [pattern, entry] of routeManager.getRoutes()) {
         const markdownSourcePath =
@@ -1984,11 +1993,13 @@ export async function buildUniversal(
         if (markdownSource !== undefined && markdownSourcePath === entry.modulePath) {
           routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
         }
+        const loadingModulePath = findFarmPageLoadingModule(entry.directory || pattern, loadings);
         pageRoutes.push({
           pattern,
           ...(entry.directory ? { directory: entry.directory } : {}),
           modulePath: entry.modulePath,
           ...(searchPreserve ? { searchPreserve } : {}),
+          ...(loadingModulePath ? { loadingModulePath } : {}),
           ...(markdownSourcePath && markdownSource !== undefined
             ? {
                 source: markdownSource,
@@ -3067,6 +3078,12 @@ async function buildClient(
             directory: pattern,
             hydrates: clientStatusPages.some((page) => page.key === key && page.pageShouldHydrate),
           }
+        : [],
+    ),
+    // Loading files show before the page's own modules load.
+    ...pageRoutes.flatMap((route) =>
+      route.loadingModulePath
+        ? { modulePath: route.loadingModulePath, directory: routeDirectory(route), hydrates: false }
         : [],
     ),
   ];
@@ -5232,6 +5249,7 @@ export function generateClientHydrationEntry(
     isolatedBoundaries: IsolatedClientBoundaryReference[];
     serverTree?: true;
     docs?: true;
+    loadingModulePath?: string;
   }>,
   layoutRoutes: Array<{
     pattern: string;
@@ -5884,11 +5902,20 @@ installFarmLinkPrefetch();
       );
     }
     if (page.pageShouldHydrate) {
+      const pageImport = `import(${JSON.stringify(toImportPath(page.modulePath))})`;
       routeLoaders.push(
-        `  () => import(${JSON.stringify(toImportPath(page.modulePath))}).then((module) => module.default),`,
+        page.loadingModulePath
+          ? `  () => Promise.all([${pageImport}, import(${JSON.stringify(toImportPath(page.loadingModulePath))})]).then(withFarmPageLoading),`
+          : `  () => ${pageImport}.then((module) => module.default),`,
       );
     }
   });
+  const hasPageLoadings = clientPages.some(
+    (page) => page.pageShouldHydrate && page.loadingModulePath,
+  );
+  const pageElementSource = hasPageLoadings
+    ? "createFarmPageElement(Component, props, pathname)"
+    : "React.createElement(Component, props)";
   for (const page of statusPages) {
     for (const boundary of page.isolatedBoundaries) {
       isolatedBoundaryModules.set(
@@ -6203,7 +6230,7 @@ installChunkErrorRecovery();
 const farmLoadsAnotherPage = loadFarmTraversedPage();
 ${clientCachePersistence.init}
 
-// The page modules that hydrate, by their route's \`loader\` index
+${hasPageLoadings ? `${FARM_PAGE_LOADING_CLIENT_SOURCE}\n\n` : ""}// The page modules that hydrate, by their route's \`loader\` index
 const farmClientRouteLoaders = [
 ${routeLoaders.join("\n")}
 ];
@@ -6443,7 +6470,7 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
         ...reviveServerPageProps(serverProps),
         searchParams: createFarmSearchParams(serverProps.search ?? searchParams),
       };
-      pageElement = React.createElement(Component, props);
+      pageElement = ${pageElementSource};
     } else if (typeof Component === "function" && Component.constructor && Component.constructor.name === "AsyncFunction") {
       console.warn(
         "[Farm.js] Skipping hydration for " + pathname +
@@ -6458,7 +6485,7 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
         params: params,
         searchParams: createFarmSearchParams(searchParams),
       };
-      pageElement = React.createElement(Component, props);
+      pageElement = ${pageElementSource};
     }
   } else if (hydrateLayouts) {
     // A navigation passes the page element of the document it fetched, read as it is rather
@@ -9725,6 +9752,21 @@ function generateVirtualEntryCode(
     collectFarmBundledMarkdownPages(pageRoutes, preset),
   );
 
+  // The loading files pages render inside (UniversalPageRoute.loadingModulePath).
+  const pageLoadingNames = new Map<string, string>();
+  const renderPageLoadingField = (route: UniversalPageRoute): string => {
+    if (!route.loadingModulePath) return "";
+    let name = pageLoadingNames.get(route.loadingModulePath);
+    if (!name) {
+      name = `pageLoading${pageLoadingNames.size}`;
+      pageLoadingNames.set(route.loadingModulePath, name);
+      pageImports.push(
+        `import * as ${name} from ${toVirtualEntryImportSpecifier(route.loadingModulePath)};`,
+      );
+    }
+    return `\n    loading: ${name},`;
+  };
+
   runWithEntrySnapshot(() => {
     orderedPageRoutes.forEach((route, index) => {
       const varName = `pageRoute${index}`;
@@ -9751,7 +9793,7 @@ function generateVirtualEntryCode(
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
     }${renderingDirective ? `\n    rendering: ${JSON.stringify(renderingDirective)},` : ""}${
       markdownServerTree ? "\n    serverTree: true," : ""
-    }
+    }${renderPageLoadingField(route)}
     module: createFarmMarkdownRouteModule({
       source: ${JSON.stringify(route.source ?? "")},
       filePath: ${JSON.stringify(toBakedMarkdownSourcePath(config.root, route.modulePath))},
@@ -9785,10 +9827,16 @@ function generateVirtualEntryCode(
     pattern: ${JSON.stringify(route.pattern)},${
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
     }
-    module: ${varName},
+    module: ${varName},${renderPageLoadingField(route)}
     shouldHydrate: ${JSON.stringify(clientMetadata.shouldHydrate)},${
       clientMetadata.shouldHydrate
-        ? `\n    clientModule: ${JSON.stringify(toViteModuleId(route.modulePath, config.root))},`
+        ? `\n    clientModule: ${JSON.stringify(
+            route.loadingModulePath
+              ? [route.modulePath, route.loadingModulePath].map((modulePath) =>
+                  toViteModuleId(modulePath, config.root),
+                )
+              : toViteModuleId(route.modulePath, config.root),
+          )},`
         : ""
     }
     islandStrategy: ${JSON.stringify(clientMetadata.islandStrategy)},${
@@ -14992,7 +15040,7 @@ ${
       // a layout hydrates, the layouts the client loads for it (those below the root, which the
       // entry leaves out; the others have no entry in the manifest's modules).
       const farmRouteClientModules = shouldHydrateLayout
-        ? [...applicableLayouts.map((layout) => layout.clientModule), route.clientModule]
+        ? applicableLayouts.map((layout) => layout.clientModule).concat(route.clientModule)
         : route.clientModule;
       const hydrationStrategies = [
         ...(route.shouldHydrate && route.islandStrategy ? [route.islandStrategy] : []),
@@ -15301,6 +15349,19 @@ ${
             } else {
               // Sync component - create element directly
               pageElement = React.createElement(PageComponent, pageProps);
+            }${
+              pageRoutes.some((page) => page.loadingModulePath)
+                ? `
+
+            // As in development, and as the browser builds a page that hydrates.
+            if (route.loading?.default) {
+              pageElement = React.createElement(
+                React.Suspense,
+                { fallback: React.createElement(route.loading.default, pageProps) },
+                pageElement,
+              );
+            }`
+                : ""
             }
 
             if (route.shouldHydrate && !shouldHydrateLayout) {
