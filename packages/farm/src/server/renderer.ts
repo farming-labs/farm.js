@@ -1096,11 +1096,21 @@ export class ServerRenderer {
     const byDepth = [...this.routeManager.getLayouts().values()].sort(
       (a, b) => getRouteDirectoryDepth(a.pattern) - getRouteDirectoryDepth(b.pattern),
     );
+    const notFound = resolveFarmNotFoundComponentPath(
+      this.config,
+      getFarmAppDirectories(this.config),
+      this.getRendererNotFoundPath(),
+    );
     const stylesheets = collectDevStylesheets(modules, globalHref ?? undefined, {
       cssModules: true,
-      routeFiles: [...byDepth, ...this.routeManager.getRoutes().values()].map((route) =>
-        toPosixPath(route.modulePath),
-      ),
+      // As a production build orders them (nitro/entry-stylesheets.ts).
+      routeFiles: [
+        ...byDepth.map((layout) => layout.modulePath),
+        ...[...this.routeManager.getRouteSlots().values()].map((slot) => slot.modulePath),
+        ...[...this.routeManager.getErrors().values()].map((error) => error.modulePath),
+        ...(notFound ? [notFound] : []),
+        ...[...this.routeManager.getRoutes().values()].map((route) => route.modulePath),
+      ].map(toPosixPath),
     });
     for (const { href, id } of stylesheets) this.devStyleIds.set(href, id);
     return stylesheets.map(({ href }) => href);
