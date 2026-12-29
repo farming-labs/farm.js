@@ -17,6 +17,7 @@ export interface DevStyleModule {
   file?: string | null;
   /** What the module imports, in import order. */
   importedModules?: Iterable<DevStyleModule>;
+  importers?: Iterable<DevStyleModule>;
 }
 
 /** A stylesheet the document links. */
@@ -56,9 +57,24 @@ export function resolveDevGlobalStylesheetId(root: string, srcDir = "src"): stri
  * `.svelte` file with a `lang.css` query) comes with the component's own JavaScript. */
 const STYLE_EXTENSIONS = /\.(css|scss|sass|less|styl|stylus)$/;
 
+/** Queries of a request for a stylesheet's text or address, which applies nothing: a module's
+ * `?inline`, `?raw` and `?url` imports, and the `?direct` request of a `<link>`, the app's own too. */
+const UNAPPLIED_STYLE_QUERY = /[?&](?:inline|raw|url|direct)(?:[&=]|$)/;
+
 /** The stylesheet link the shell already emits by default; its own `@import`s
  * resolve inside that response, so neither it nor its query variants repeat here. */
 const ALREADY_LINKED = "/src/app/globals.css";
+
+/**
+ * Whether `importer` has the stylesheet among its imports only to hear of edits to the file: the
+ * stylesheet's own `?raw` module, or the list `@vitejs/plugin-rsc` makes of a module's stylesheets.
+ */
+function onlyWatches(importer: DevStyleModule, stylesheet: DevStyleModule): boolean {
+  return (
+    (importer.file != null && importer.file === stylesheet.file) ||
+    importer.id?.startsWith("\0virtual:vite-rsc/css?") === true
+  );
+}
 
 interface CollectDevStylesheetsOptions {
   cssModules?: boolean;
@@ -87,6 +103,11 @@ export function collectDevStylesheets(
     const queryIndex = rawFile.indexOf("?");
     const file = queryIndex === -1 ? rawFile : rawFile.slice(0, queryIndex);
     if (!STYLE_EXTENSIONS.test(file)) return null;
+    if (queryIndex !== -1 && UNAPPLIED_STYLE_QUERY.test(rawFile)) return null;
+    const importers = [...(mod.importers ?? [])];
+    if (importers.length > 0 && importers.every((importer) => onlyWatches(importer, mod))) {
+      return null;
+    }
     const cssModule = file.includes(".module.");
     if (cssModule && !options.cssModules) return null;
     const url = mod.url;
