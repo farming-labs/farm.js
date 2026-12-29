@@ -7728,23 +7728,28 @@ ${
             console.error("[Farm.js] Hydration error:", error);
           },
         );
-      } else {
-        const searchParams = searchParamsToObject(targetUrl.searchParams);
-        // Without a page or layout root to hydrate, there is no route state.
-        const routeState = farmRoot && await farmRoot.createMatchedHydrationRoute(
-          matched,
-          newPathname,
-          searchParams,
-          undefined,
-          nextPageProps,
-          undefined,
-          pageContainer,
-        );
+      } else if (farmRoot) {
+        // The server's HTML shows before the page's code has loaded. As on a first load, clicks and
+        // submits made meanwhile wait for the root, instead of doing nothing or posting natively.
+        await scheduleFarmIslandHydration({
+          container: pageContainer,
+          signal: navigation?.controller.signal,
+          hydrate: async function() {
+            const routeState = await farmRoot.createMatchedHydrationRoute(
+              matched,
+              newPathname,
+              searchParamsToObject(targetUrl.searchParams),
+              undefined,
+              nextPageProps,
+              undefined,
+              pageContainer,
+            );
+            if (!routeState || !isNavigationCurrent()) return;
+            setFarmReactRoot(farmRoot.hydrateFarmRoute(pageContainer, routeState), pageContainer);
+            setFarmHydrated();
+          },
+        });
         if (!isNavigationCurrent()) return false;
-        if (routeState) {
-          setFarmReactRoot(farmRoot.hydrateFarmRoute(pageContainer, routeState), pageContainer);
-          setFarmHydrated();
-        }
       }
       ${
         isolatedHydrationEnabled

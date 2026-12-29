@@ -344,6 +344,32 @@ test("reduced motion disables the transition", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a click made as soon as a navigation shows a page waits for it to hydrate", async ({
+  page,
+}) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(renderer === "leaf", "Its page hydrates as islands");
+  const errors = collectErrors(page);
+  await openProbe(page);
+
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const button = document.querySelector<HTMLButtonElement>(".server-demo button");
+      if (!button) return;
+      observer.disconnect();
+      button.click();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+    const link = document.querySelector<HTMLAnchorElement>("#probe-link")!;
+    link.href = "/";
+    link.click();
+  });
+
+  await expect(page.locator(".server-demo")).toContainText("server invocation");
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
 test("a page that crashes while it hydrates comes back once it is fixed", async ({ page }) => {
   const renderer = test.info().project.name.split("-")[0];
   test.skip(isProduction() || renderer === "leaf", "Edits while farm dev hydrates the whole page");
