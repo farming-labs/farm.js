@@ -2352,6 +2352,7 @@ export function farmPlugin(
   let refreshRouteDiscovery: ((reason: string) => Promise<void>) | null = null;
   // Creates the docs runtime again when `file` is the docs config module or one it imports.
   let refreshFarmDocsConfig: ((file: string) => boolean) | null = null;
+  let reloadFarmDocsContent: ((file: string) => void) | null = null;
   // Creates a docs adapter's runtime again. It keeps the docs config module and the app's
   // stylesheets it was created with.
   let recreateFarmDocsAdapterRuntime: (() => void) | null = null;
@@ -3346,26 +3347,34 @@ export function farmPlugin(
         });
         // A content directory outside the project root is outside Vite's watch.
         server.watcher.add(docsContentDirs);
+        const findContentDirs = (file: string) => {
+          const normalizedFile = toPosixPath(file);
+          // Files under the app directories keep their own handling, which reloads for a docs
+          // `page.md` there as for any route module.
+          if (appDirSlugs.some((appDir) => normalizedFile.startsWith(`${appDir}/`))) return [];
+          return docsContentDirs.filter((contentDir) =>
+            farmDocsDevRuntime.isFarmDocsContentFile(contentDir, file),
+          );
+        };
+        const reload = (action: string, file: string) => {
+          logUpdate("PAGE", `${action} ${toPosixPath(path.relative(farmConfig.root, file))}`);
+          server.ws.send({ type: "full-reload", path: "*" });
+        };
         for (const event of ["add", "change", "unlink"] as const) {
           server.watcher.on(event, (file: string) => {
-            const normalizedFile = toPosixPath(file);
-            // Files under the app directories keep their own handling, which reloads for a docs
-            // `page.md` there as for any route module.
-            if (appDirSlugs.some((appDir) => normalizedFile.startsWith(`${appDir}/`))) return;
-            const contentDirs = docsContentDirs.filter((contentDir) =>
-              farmDocsDevRuntime.isFarmDocsContentFile(contentDir, file),
-            );
-            if (contentDirs.length === 0) return;
+            const contentDirs = findContentDirs(file);
             for (const contentDir of contentDirs) {
               farmDocsDevRuntime.invalidateFarmDocsLastModified(contentDir);
             }
-            logUpdate(
-              "PAGE",
-              `${event === "add" ? "added" : event === "unlink" ? "removed" : "updated"} ${toPosixPath(path.relative(farmConfig.root, file))}`,
-            );
-            server.ws.send({ type: "full-reload", path: "*" });
+            if (contentDirs.length === 0 || event === "change") return;
+            reload(event === "add" ? "added" : "removed", file);
           });
         }
+        // An edit reloads from handleHotUpdate, after farmDevSavedFilesPlugin has held the update
+        // of a file that is still empty. From the watcher, the page reloaded into the empty file.
+        reloadFarmDocsContent = (file) => {
+          if (findContentDirs(file).length > 0) reload("updated", file);
+        };
       }
       // A docs page under layouts that hydrate renders in an app page's tree, with its client.
       const wrapFarmDocsResponseWithLayouts = (request: Request, response: Response) =>
@@ -7074,6 +7083,7 @@ if (import.meta.hot) {
         reloadAfterEdit();
         return [];
       }
+      reloadFarmDocsContent?.(file);
 
       const isolatedHydrationMode = currentFarmConfig?.experimental?.isolatedClientHydration;
       const planRouteManager = farmApp?.getRouteManager();
