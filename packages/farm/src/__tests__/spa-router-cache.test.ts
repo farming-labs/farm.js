@@ -83,6 +83,29 @@ describe("SPA router page-data cache eviction", () => {
     document.body.innerHTML = "";
   });
 
+  it("asks for every layout but the document's own on a refresh, and drops older data", async () => {
+    document.documentElement.setAttribute("data-farm-document-layouts", '["/"]');
+    document.body.innerHTML = `<div data-farm-layout-boundary="true" data-farm-layout-pattern="/shop"></div>`;
+    const router = new SPARouter({ scrollRestoration: false, cacheMaxAge: 30_000 });
+    const requested = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([, init]) => new Headers(init?.headers).get("x-farm-layout-chain"));
+    const path = window.location.pathname + window.location.search;
+    const cache = (router as unknown as { cache: Map<string, unknown> }).cache;
+    cache.set(`${path}\nlayouts:["/","/shop"]`, { data: {}, timestamp: Date.now() });
+    cache.set(`${path}-other\nlayouts:["/","/shop"]`, { data: {}, timestamp: Date.now() });
+
+    await router.refresh();
+    expect(requested()).toEqual(['["/"]']);
+    expect([...cache.keys()]).toEqual([
+      `${path}-other\nlayouts:["/","/shop"]`,
+      `${path}\nlayouts:["/"]`,
+    ]);
+    document.documentElement.removeAttribute("data-farm-document-layouts");
+    document.body.innerHTML = "";
+  });
+
   it("does not cache deferred page data until its stream completes", async () => {
     let resolveValue!: (value: string) => void;
     const pending = new Promise<string>((resolve) => {

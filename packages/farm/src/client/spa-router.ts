@@ -204,12 +204,16 @@ const IDLE_NAVIGATION_STATE: FarmNavigationState = {
   startedAt: null,
 };
 
-function getActiveLayoutChainHeader(): string | undefined {
+/** The layouts the server may leave out. A refresh renders each one again but the document's own. */
+function getActiveLayoutChainHeader(refresh = false): string | undefined {
   if (typeof document === "undefined") return undefined;
+  const boundaries = refresh
+    ? []
+    : Array.from(document.querySelectorAll<HTMLElement>('[data-farm-layout-boundary="true"]'));
   const keys = [
     // A layout that renders the document itself has no boundary element: the document names it.
     ...readDocumentLayoutKeys(),
-    ...Array.from(document.querySelectorAll<HTMLElement>('[data-farm-layout-boundary="true"]'))
+    ...boundaries
       .map((element) => element.dataset.farmLayoutKey || element.dataset.farmLayoutPattern)
       .filter((key): key is string => Boolean(key)),
   ];
@@ -576,8 +580,8 @@ export class SPARouter {
   }
 
   /**
-   * Re-render the active route from the server while preserving the document,
-   * shared layouts, client runtime, and browser history entry.
+   * Re-render the active route and its layouts from the server while preserving the document,
+   * client runtime, and browser history entry.
    */
   refresh(options: Omit<FarmNavigateOptions, "replace" | "refresh"> = {}): Promise<void> {
     return this.navigate(window.location.href, {
@@ -791,8 +795,10 @@ export class SPARouter {
   ): Promise<PageData> {
     // The active layout chain lets the server omit shared shell HTML from the fragment without
     // inspecting component source. The fragment then fits only pages that show those layouts.
-    const activeLayoutChain = getActiveLayoutChainHeader();
+    const activeLayoutChain = getActiveLayoutChainHeader(fresh);
     const cacheKey = getPageDataCacheKey(path, interceptFrom, activeLayoutChain);
+    // An explicit refresh must not reuse, or later be overwritten by, old work.
+    if (fresh) this.discardPageData(path);
     // Check cache first
     const cached = fresh ? undefined : this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.options.cacheMaxAge) {
@@ -803,21 +809,14 @@ export class SPARouter {
     let generation = this.cacheGeneration;
     const pending = this.pendingPrefetches.get(cacheKey);
     if (pending && recover) {
-      if (fresh) {
-        // An explicit refresh must not reuse, or later be overwritten by, old work.
-        pending.cacheable = false;
-        pending.resolve(undefined);
-        this.pendingPrefetches.delete(cacheKey);
-      } else {
-        // Cancelling this navigation must not cancel the background prefetch.
-        const cancellation = createClientCancellation(signal);
-        try {
-          const data = await cancellation.run(() => pending.data);
-          cancellation.check();
-          if (data && pending.cacheable && generation === this.cacheGeneration) return data;
-        } finally {
-          cancellation.dispose();
-        }
+      // Cancelling this navigation must not cancel the background prefetch.
+      const cancellation = createClientCancellation(signal);
+      try {
+        const data = await cancellation.run(() => pending.data);
+        cancellation.check();
+        if (data && pending.cacheable && generation === this.cacheGeneration) return data;
+      } finally {
+        cancellation.dispose();
       }
     }
 
@@ -939,6 +938,18 @@ export class SPARouter {
     if (streamCompleted) cacheData(data);
 
     return data;
+  }
+
+  /** Drop what was fetched for a path, for whichever layouts, and what is still on its way. */
+  private discardPageData(path: string): void {
+    const isForPath = (key: string) => key === path || key.startsWith(`${path}\n`);
+    for (const key of this.cache.keys()) if (isForPath(key)) this.cache.delete(key);
+    for (const [key, pending] of this.pendingPrefetches) {
+      if (!isForPath(key)) continue;
+      pending.cacheable = false;
+      pending.resolve(undefined);
+      this.pendingPrefetches.delete(key);
+    }
   }
 
   private cachePageData(cacheKey: string, data: PageData): void {
