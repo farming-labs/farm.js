@@ -5903,7 +5903,9 @@ installFarmLinkPrefetch();
           : [],
       )
     : [];
-  const isolatedHydrationEnabled = isolatedBoundaryModules.size > 0;
+  // A server layout around a client one rebuilds from its tree with the same runtime, also in an
+  // app without islands.
+  const isolatedHydrationEnabled = isolatedBoundaryModules.size > 0 || hasServerTreeLayouts;
   // The lazy renderer holds interactions until it loads (loadFarmRenderer). Without it, the entry
   // holds them until it has scheduled the islands.
   const holdsInteractions = islandValues && isolatedHydrationEnabled && !lazyRenderer;
@@ -9440,11 +9442,6 @@ function generateVirtualEntryCode(
       ? findFarmPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
       : undefined,
   );
-  const hasIsolatedClientGraphRuntime =
-    isReactRenderer(config.renderer) && isolatedClientBoundaryModules.size > 0;
-  // A renderer that declares `islands` marks client trees with its own hooks, as in development.
-  const hasRendererIslandsGraph =
-    isolatedClientBoundaryModules.size > 0 && usesFarmRendererIslands(config);
   const rendererStreamingCapabilities = getFarmRendererStreamingCapabilitiesForRuntime(
     config.renderer,
     getFarmPresetRuntime(preset),
@@ -9452,70 +9449,6 @@ function generateVirtualEntryCode(
   // React renders a page that does not suspend in one synchronous pass with
   // renderToString; see renderFarmElementSync.
   const hasReactSyncRender = isReactRenderer(config.renderer);
-  const rendererServerImports = isReactRenderer(config.renderer)
-    ? `import * as React from "react";\nimport * as ReactDOMServer from "react-dom/server";\nimport { markPagePosition, markLayoutPosition } from "@farm.js/core/internal/production-runtime";${
-        hasIsolatedClientGraphRuntime
-          ? farmIslandsMode
-            ? '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout, withFarmIslandsRender } from "@farm.js/core/internal/islands-runtime";'
-            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage } from "@farm.js/core/internal/server-tree";'
-          : ""
-      }`
-    : // The renderer contract is the server module's named exports, which the development
-      // server reads too; a renderer needs no default export. The entry feature-checks optional
-      // exports (streaming, `capabilities`, `generateHydrationScript`) on a copy of the
-      // namespace, because Rolldown warns about each such read off the namespace itself.
-      `import * as __farmRendererServer from ${JSON.stringify(config.renderer.server)};\nconst ReactDOMServer = { ...__farmRendererServer };\nconst React = ReactDOMServer;${generateFarmRendererAppSetupServerCode(config)}`;
-  const routeClientGraphServerRuntime = hasIsolatedClientGraphRuntime
-    ? `function wrapFarmRouteClientGraph(element) {
-  return wrapFarmIsolatedClientGraph(React, element);
-}
-
-// A hydrating layout keeps a page that does not hydrate as server HTML, so the page's client
-// components render as their own islands instead of joining the layout's React tree.
-function isolateFarmRouteServerPage(element) {
-  return isolateFarmServerPageGraph(React, element);
-}
-
-${
-  farmIslandsMode
-    ? `// One islands render (renderFarmElement): its own record of the values it wrote.
-function farmIslandsRender(element) {
-  return withFarmIslandsRender(element);
-}
-
-`
-    : ""
-}// An async page below a hydrating layout renders as a serialized tree the browser rebuilds in
-// the layout's React root, so its client components read the layout's context.
-function renderFarmRouteServerTree(element, extra) {
-  return renderFarmServerTreePage(React, element, {
-    isolate: isolateFarmRouteServerPage,${farmIslandsMode ? "\n    values: true," : ""}
-    ...extra,
-  });
-}`
-    : hasRendererIslandsGraph
-      ? `function wrapFarmRouteClientGraph(element) {
-  return typeof ReactDOMServer.wrapClientGraph === "function" ? ReactDOMServer.wrapClientGraph(element) : element;
-}
-
-function isolateFarmRouteServerPage(element) {
-  return typeof ReactDOMServer.isolateServerPageGraph === "function" ? ReactDOMServer.isolateServerPageGraph(element) : element;
-}
-
-function renderFarmRouteServerTree(element, extra) { return element; }
-
-function renderFarmServerTreeLayout(Layout, props, outlets) {
-  return React.createElement(Layout, { ...props, ...outlets });
-}`
-      : `function wrapFarmRouteClientGraph(element) { return element; }
-
-function isolateFarmRouteServerPage(element) { return element; }
-
-function renderFarmRouteServerTree(element, extra) { return element; }
-
-function renderFarmServerTreeLayout(Layout, props, outlets) {
-  return React.createElement(Layout, { ...props, ...outlets });
-}`;
   const hasGeneratedMetadataImages = metadataImageRoutes.some(
     (image) => image.sourceType === "module",
   );
@@ -9842,6 +9775,77 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
         })),
       )
     : new Set<string>();
+  // A layout tree also needs the runtime that writes it in an app without islands.
+  const hasIsolatedClientGraphRuntime =
+    isReactRenderer(config.renderer) &&
+    (isolatedClientBoundaryModules.size > 0 || treeLayoutPatterns.size > 0);
+  // A renderer that declares `islands` marks client trees with its own hooks, as in development.
+  const hasRendererIslandsGraph =
+    isolatedClientBoundaryModules.size > 0 && usesFarmRendererIslands(config);
+  const rendererServerImports = isReactRenderer(config.renderer)
+    ? `import * as React from "react";\nimport * as ReactDOMServer from "react-dom/server";\nimport { markPagePosition, markLayoutPosition } from "@farm.js/core/internal/production-runtime";${
+        hasIsolatedClientGraphRuntime
+          ? farmIslandsMode
+            ? '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout, withFarmIslandsRender } from "@farm.js/core/internal/islands-runtime";'
+            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage } from "@farm.js/core/internal/server-tree";'
+          : ""
+      }`
+    : // The renderer contract is the server module's named exports, which the development
+      // server reads too; a renderer needs no default export. The entry feature-checks optional
+      // exports (streaming, `capabilities`, `generateHydrationScript`) on a copy of the
+      // namespace, because Rolldown warns about each such read off the namespace itself.
+      `import * as __farmRendererServer from ${JSON.stringify(config.renderer.server)};\nconst ReactDOMServer = { ...__farmRendererServer };\nconst React = ReactDOMServer;${generateFarmRendererAppSetupServerCode(config)}`;
+  const routeClientGraphServerRuntime = hasIsolatedClientGraphRuntime
+    ? `function wrapFarmRouteClientGraph(element) {
+  return wrapFarmIsolatedClientGraph(React, element);
+}
+
+// A hydrating layout keeps a page that does not hydrate as server HTML, so the page's client
+// components render as their own islands instead of joining the layout's React tree.
+function isolateFarmRouteServerPage(element) {
+  return isolateFarmServerPageGraph(React, element);
+}
+
+${
+  farmIslandsMode
+    ? `// One islands render (renderFarmElement): its own record of the values it wrote.
+function farmIslandsRender(element) {
+  return withFarmIslandsRender(element);
+}
+
+`
+    : ""
+}// An async page below a hydrating layout renders as a serialized tree the browser rebuilds in
+// the layout's React root, so its client components read the layout's context.
+function renderFarmRouteServerTree(element, extra) {
+  return renderFarmServerTreePage(React, element, {
+    isolate: isolateFarmRouteServerPage,${farmIslandsMode ? "\n    values: true," : ""}
+    ...extra,
+  });
+}`
+    : hasRendererIslandsGraph
+      ? `function wrapFarmRouteClientGraph(element) {
+  return typeof ReactDOMServer.wrapClientGraph === "function" ? ReactDOMServer.wrapClientGraph(element) : element;
+}
+
+function isolateFarmRouteServerPage(element) {
+  return typeof ReactDOMServer.isolateServerPageGraph === "function" ? ReactDOMServer.isolateServerPageGraph(element) : element;
+}
+
+function renderFarmRouteServerTree(element, extra) { return element; }
+
+function renderFarmServerTreeLayout(Layout, props, outlets) {
+  return React.createElement(Layout, { ...props, ...outlets });
+}`
+      : `function wrapFarmRouteClientGraph(element) { return element; }
+
+function isolateFarmRouteServerPage(element) { return element; }
+
+function renderFarmRouteServerTree(element, extra) { return element; }
+
+function renderFarmServerTreeLayout(Layout, props, outlets) {
+  return React.createElement(Layout, { ...props, ...outlets });
+}`;
   layoutHydrationPlans.forEach((layout, index) => {
     const varName = `layoutRoute${index}`;
     const clientMetadata = layout.hydration;

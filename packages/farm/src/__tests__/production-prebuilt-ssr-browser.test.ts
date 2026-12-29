@@ -644,6 +644,95 @@ export default function Page() {
     }
   }, 120_000);
 
+  it("hydrates a client layout under a server layout in an app without islands", async () => {
+    const root = await createProductionFixture();
+    try {
+      const app = path.join(root, "src", "app");
+      await fs.writeFile(
+        path.join(app, "layout.tsx"),
+        `
+import { Link } from "@farm.js/core";
+export default function Layout({ children }) {
+  return (
+    <html lang="en">
+      <head />
+      <body>
+        <nav><Link id="to-one" href="/desk/one">One</Link><Link id="to-two" href="/desk/two">Two</Link></nav>
+        {children}
+      </body>
+    </html>
+  );
+}`,
+      );
+      // The only client component of the app is a layout, which is no island.
+      await fs.mkdir(path.join(app, "desk", "one"), { recursive: true });
+      await fs.mkdir(path.join(app, "desk", "two"), { recursive: true });
+      await fs.writeFile(
+        path.join(app, "desk", "layout.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function Layout({ children }) {
+  const [count, setCount] = useState(0);
+  return <section><button id="count" onClick={() => setCount(count + 1)}>{count}</button>{children}</section>;
+}`,
+      );
+      for (const name of ["one", "two"]) {
+        await fs.writeFile(
+          path.join(app, "desk", name, "page.tsx"),
+          `export default function Page() { return <h1>${name}</h1>; }`,
+        );
+      }
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          serverComponents: true,
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (error) => errors.push(error.message));
+          page.on("console", (message) => {
+            if (message.type() === "error") errors.push(message.text());
+          });
+          await page.goto(`${production.origin}/desk/one`, { waitUntil: "networkidle" });
+          const count = page.locator("#count");
+          await count.click();
+          await expect.poll(() => count.textContent(), { timeout: 15_000 }).toBe("1");
+
+          // The next page keeps the layout, with its state.
+          await page.locator("#to-two").click();
+          await expect
+            .poll(() => page.locator("h1").textContent(), { timeout: 15_000 })
+            .toBe("two");
+          expect(await count.textContent()).toBe("1");
+          await count.click();
+          expect(await count.textContent()).toBe("2");
+          expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
     const root = await createProductionFixture();
     try {
