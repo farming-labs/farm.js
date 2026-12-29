@@ -1,4 +1,5 @@
 import type {
+  EnvironmentModuleGraph,
   EnvironmentModuleNode,
   EnvironmentOptions,
   Plugin,
@@ -231,6 +232,43 @@ export async function compileFarmDevModule(server: FarmDevModuleServer, id: stri
 }
 
 /**
+ * @internal Sent to the dev client after an edit to a module that both browser code and a page or
+ * layout the server renders import: `{ pages, shared }`, the page modules that render it, and
+ * whether a layout or another module that is not a page does.
+ */
+export const FARM_DEV_SERVER_EDIT_EVENT = "farm:server-edit";
+
+const toPosixFile = (filePath: string) => filePath.replace(/\\/g, "/");
+
+/**
+ * @internal The `targets` that import `file` in a graph, directly or through other modules. An
+ * import through one of `boundaries` does not count.
+ */
+export function findFarmDevDependents(
+  graph: Pick<EnvironmentModuleGraph, "getModulesByFile">,
+  file: string,
+  targets: ReadonlySet<string>,
+  boundaries?: ReadonlySet<string>,
+): string[] {
+  const byFile = new Map([...targets].map((target) => [toPosixFile(target), target]));
+  const stops = new Set([...(boundaries ?? [])].map(toPosixFile));
+  const reached = new Set<string>();
+  const seen = new Set<EnvironmentModuleNode>();
+  const queue = [...(graph.getModulesByFile(toPosixFile(file)) ?? [])];
+  while (queue.length > 0) {
+    const node = queue.pop()!;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    const nodeFile = node.file ? toPosixFile(node.file) : undefined;
+    if (nodeFile && stops.has(nodeFile)) continue;
+    const target = nodeFile ? byFile.get(nodeFile) : undefined;
+    if (target) reached.add(target);
+    queue.push(...node.importers);
+  }
+  return [...reached];
+}
+
+/**
  * @internal Invalidates `file` and the SSR modules that import it, up to an importer that accepts
  * its updates, when that chain reaches one of `targets` (modules whose exports something still
  * holds, such as API route handlers), so importing a target next runs the new code. Returns the
@@ -245,24 +283,12 @@ export function invalidateFarmDevDependents(
   const environment = server.environments[environmentName] as RunnableDevEnvironment | undefined;
   const graph = environment?.moduleGraph;
   if (!graph || targets.size === 0) return [];
-  const posix = (filePath: string) => filePath.replace(/\\/g, "/");
-  const byFile = new Map([...targets].map((target) => [posix(target), target]));
-  const reached = new Set<string>();
-  const seen = new Set<EnvironmentModuleNode>();
-  const queue = [...(graph.getModulesByFile(posix(file)) ?? [])];
-  while (queue.length > 0) {
-    const node = queue.pop()!;
-    if (seen.has(node)) continue;
-    seen.add(node);
-    const target = node.file ? byFile.get(posix(node.file)) : undefined;
-    if (target) reached.add(target);
-    queue.push(...node.importers);
-  }
-  if (reached.size === 0) return [];
+  const reached = findFarmDevDependents(graph, file, targets);
+  if (reached.length === 0) return [];
   // Stop where Vite's own invalidation stops: an importer that accepts the module's updates (an
   // HMR boundary) keeps its state, so a content index that only loads pages stays evaluated.
   const stale = new Set<EnvironmentModuleNode>();
-  const staleQueue = [...(graph.getModulesByFile(posix(file)) ?? [])];
+  const staleQueue = [...(graph.getModulesByFile(toPosixFile(file)) ?? [])];
   while (staleQueue.length > 0) {
     const node = staleQueue.pop()!;
     if (stale.has(node)) continue;
@@ -277,7 +303,7 @@ export function invalidateFarmDevDependents(
     const evaluated = node.id ? evaluatedModules?.getModuleById(node.id) : undefined;
     if (evaluated) evaluatedModules!.invalidateModule(evaluated);
   }
-  return [...reached];
+  return reached;
 }
 
 /**
