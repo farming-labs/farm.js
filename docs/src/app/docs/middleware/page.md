@@ -222,7 +222,8 @@ as written, like `ctx.redirect()`.
 ### Server Component context
 
 Values written with `context.set()` are request-scoped and server-only. A sibling page, layout,
-loading state, error state, or nested Server Component can read them without prop drilling.
+loading state, error state, or nested Server Component can read them without prop drilling. So can
+an [API route](#in-api-routes).
 
 **src/app/dashboard/user-menu.tsx**
 
@@ -241,9 +242,26 @@ export function UserMenu() {
 The legacy chain style can write to the same store with `ctx.locals.set("session", session)`.
 Nested middleware inherits the parent context, and concurrent requests receive isolated stores.
 
+#### In API routes
+
+An API route that the middleware ran for reads the same stores:
+
+**src/app/api/projects/route.ts**
+
+```ts
+import { getMiddlewareContext } from "@farm.js/core/middleware";
+import type { ApiMiddlewareContext } from "../middleware";
+
+export function GET() {
+  const session = getMiddlewareContext<ApiMiddlewareContext>().get("session");
+  if (!session) return Response.json({ error: "Sign in first" }, { status: 401 });
+  return Response.json({ owner: session.user.id });
+}
+```
+
 Keep the two data channels distinct:
 
-| Channel                                 | Read in a Server Component                       | Browser visibility                | Good values                                          |
+| Channel                                 | Read on the server                               | Browser visibility                | Good values                                          |
 | --------------------------------------- | ------------------------------------------------ | --------------------------------- | ---------------------------------------------------- |
 | `context.set()` / `ctx.locals.set()`    | `getMiddlewareContext()`                         | Never added to hydration props    | Full sessions, service clients, authorization state  |
 | `context.data.set()` / `ctx.data.set()` | `getMiddlewareData()` or `props.middleware.data` | Can be serialized with page props | Request IDs, safe user display fields, feature flags |
