@@ -3,7 +3,11 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { RouteManager } from "../routing/route-manager";
-import { collectDevStylesheetUrls } from "../server/dev-styles";
+import {
+  collectDevStylesheets,
+  collectDevStylesheetUrls,
+  type DevStyleModule,
+} from "../server/dev-styles";
 import { ServerRenderer } from "../server/renderer";
 
 describe("collectDevStylesheetUrls", () => {
@@ -70,6 +74,65 @@ describe("collectDevStylesheetUrls", () => {
       { cssModules: true },
     );
     expect(urls).toEqual(["/src/badge.module.css?direct", "/src/page.css"]);
+  });
+});
+
+describe("the order of dev stylesheets", () => {
+  /** Vite's nodes for these files, each with what it imports, listed by name. */
+  function graph(files: Record<string, string[]>): DevStyleModule[] {
+    const nodes = new Map<string, DevStyleModule & { importedModules: DevStyleModule[] }>();
+    const node = (id: string) => {
+      const file = id.split("?")[0]!;
+      const existing = nodes.get(id) ?? { id, url: id, file, importedModules: [] };
+      nodes.set(id, existing);
+      return existing;
+    };
+    for (const [id, imports] of Object.entries(files)) node(id).importedModules = imports.map(node);
+    return [...nodes.values()].sort((a, b) => (a.id! < b.id! ? -1 : 1));
+  }
+
+  const modules = graph({
+    "/src/app/layout.tsx": ["/node_modules/lib/styles.css", "/src/header.tsx", "/src/app/root.css"],
+    "/src/header.tsx": ["/src/header.css", "/src/app/layout.tsx"],
+    "/src/app/blog/layout.tsx": ["/src/app/blog/blog.css"],
+    "/src/app/blog/page.tsx": ["/src/card.tsx", "/src/app/blog/list.module.css?used"],
+    "/src/card.tsx": ["/src/card.css", "/src/header.css"],
+    "/src/client.ts": ["/src/analytics.css"],
+  });
+  const routeFiles = [
+    "/src/app/layout.tsx",
+    "/src/app/blog/layout.tsx",
+    "/src/app/blog/page.tsx",
+    "/src/app/not-loaded/page.tsx",
+  ];
+
+  it("follows the layouts from the root down, then the pages, each in import order", () => {
+    expect(collectDevStylesheetUrls(modules, undefined, { cssModules: true, routeFiles })).toEqual([
+      "/node_modules/lib/styles.css",
+      "/src/header.css",
+      "/src/app/root.css",
+      "/src/app/blog/blog.css",
+      "/src/card.css",
+      "/src/app/blog/list.module.css?direct",
+      // No route imports it.
+      "/src/analytics.css",
+    ]);
+  });
+
+  it("names each stylesheet by its module id, which Vite's client looks a link up by", () => {
+    expect(
+      collectDevStylesheets(
+        [
+          { id: "/app/src/list.module.css?direct", url: "/src/list.module.css?direct" },
+          { id: "/app/src/card.css", url: "/src/card.css" },
+        ],
+        undefined,
+        { cssModules: true },
+      ),
+    ).toEqual([
+      { href: "/src/card.css", id: "/app/src/card.css" },
+      { href: "/src/list.module.css?direct", id: "/app/src/list.module.css" },
+    ]);
   });
 });
 

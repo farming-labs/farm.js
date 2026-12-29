@@ -47,10 +47,8 @@ async function resolveChromium(): Promise<string | null> {
 const colorOf = (page: Page, selector: string) =>
   page.locator(selector).evaluate((element) => getComputedStyle(element).color);
 
-it("styles a server-only page's CSS module in dev and updates both kinds of page on an edit", async () => {
-  const executablePath = await resolveChromium();
-  if (!executablePath) return;
-
+/** A dev server for an app with these files. */
+async function startApp(files: Record<string, string>) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-css-modules-")));
   temporaryRoots.add(root);
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
@@ -62,22 +60,14 @@ it("styles a server-only page's CSS module in dev and updates both kinds of page
       "junction",
     );
   }
-  const files: Record<string, string> = {
+  const appFiles: Record<string, string> = {
     "package.json": '{"type":"module","private":true}',
     "src/app/layout.tsx": `export default function RootLayout({ children }) {
   return <html lang="en"><body>{children}</body></html>;
 }`,
-    // Server-only: nothing on the page hydrates.
-    "src/app/plain/plain.module.css": ".scoped { color: rgb(1, 2, 3); }\n",
-    "src/app/plain/page.tsx": `import styles from "./plain.module.css";
-export default function Page() { return <h1 id="plain" className={styles.scoped}>plain</h1>; }`,
-    // Hydrating: its JavaScript brings the CSS module too.
-    "src/app/client/client.module.css": ".card { color: rgb(4, 5, 6); }\n",
-    "src/app/client/page.tsx": `"use client";
-import styles from "./client.module.css";
-export default function Page() { return <h1 id="client" className={styles.card}>client</h1>; }`,
+    ...files,
   };
-  for (const [relativePath, source] of Object.entries(files)) {
+  for (const [relativePath, source] of Object.entries(appFiles)) {
     await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
     await fs.writeFile(path.join(root, relativePath), source);
   }
@@ -93,6 +83,23 @@ export default function Page() { return <h1 id="client" className={styles.card}>
     // Chokidar can drop a quick second write to one file; tell Vite directly.
     server.watcher.emit("change", file);
   };
+  return { origin, edit };
+}
+
+it("styles a server-only page's CSS module in dev and updates both kinds of page on an edit", async () => {
+  const executablePath = await resolveChromium();
+  if (!executablePath) return;
+  const { origin, edit } = await startApp({
+    // Server-only: nothing on the page hydrates.
+    "src/app/plain/plain.module.css": ".scoped { color: rgb(1, 2, 3); }\n",
+    "src/app/plain/page.tsx": `import styles from "./plain.module.css";
+export default function Page() { return <h1 id="plain" className={styles.scoped}>plain</h1>; }`,
+    // Hydrating: its JavaScript brings the CSS module too.
+    "src/app/client/client.module.css": ".card { color: rgb(4, 5, 6); }\n",
+    "src/app/client/page.tsx": `"use client";
+import styles from "./client.module.css";
+export default function Page() { return <h1 id="client" className={styles.card}>client</h1>; }`,
+  });
 
   const browser = await chromium.launch({ executablePath });
   try {
@@ -109,8 +116,11 @@ export default function Page() { return <h1 id="client" className={styles.card}>
     await clientPage.goto(`${origin}/client`);
     await clientPage.waitForFunction(() => Boolean((window as any).__FARM_SPA_ROUTER__));
     expect(await colorOf(clientPage, "#client")).toBe("rgb(4, 5, 6)");
-    // The document links the module too, beside the copy its JavaScript adds.
+    // The document links the module, so its JavaScript adds no second copy.
     expect(await clientPage.locator('link[href$="client.module.css?direct"]').count()).toBe(1);
+    expect(await clientPage.locator('style[data-vite-dev-id$="client.module.css"]').count()).toBe(
+      0,
+    );
     // A rule removed from the module is gone after the update, from every copy on the page.
     await edit("src/app/client/client.module.css", ".card { background: rgb(0, 0, 0); }\n");
     await expect
@@ -120,3 +130,45 @@ export default function Page() { return <h1 id="client" className={styles.card}>
     await browser.close();
   }
 }, 120_000);
+
+it("applies a root layout's styles before a nested layout's and the page's, as a build does", async () => {
+  const executablePath = await resolveChromium();
+  if (!executablePath) return;
+  // By name, the page's stylesheet comes first and the root layout's last.
+  const { origin } = await startApp({
+    "src/app/globals.css": "h1 { color: rgb(1, 1, 1); margin: 1px; padding: 1px; top: 1px; }\n",
+    "src/app/root.css": "h1 { margin: 2px; padding: 2px; top: 2px; }\n",
+    "src/app/blog/nested.css": "h1 { padding: 3px; top: 3px; }\n",
+    "src/app/blog/a.css": "h1 { top: 4px; }\n",
+    // The root layout hydrates, so the browser loads its module and what that imports.
+    "src/button.tsx": `"use client";
+export function Button() { return <button type="button">Button</button>; }`,
+    "src/app/layout.tsx": `import "./globals.css";
+import "./root.css";
+import { Button } from "../button";
+export default function RootLayout({ children }) { return <div><Button />{children}</div>; }`,
+    "src/app/blog/layout.tsx": `import "./nested.css";
+export default function BlogLayout({ children }) { return <section>{children}</section>; }`,
+    "src/app/blog/page.tsx": `import "./a.css";
+export default function Page() { return <h1 id="blog">blog</h1>; }`,
+  });
+
+  const browser = await chromium.launch({ executablePath });
+  try {
+    for (const javaScriptEnabled of [false, true]) {
+      const page = await (await browser.newContext({ javaScriptEnabled })).newPage();
+      await page.goto(`${origin}/blog`);
+      if (javaScriptEnabled) {
+        await page.waitForFunction(() => Boolean((window as any).__FARM_SPA_ROUTER__));
+      }
+      expect(
+        await page.locator("#blog").evaluate((element) => {
+          const { color, margin, padding, top } = getComputedStyle(element);
+          return { color, margin, padding, top };
+        }),
+      ).toEqual({ color: "rgb(1, 1, 1)", margin: "2px", padding: "3px", top: "4px" });
+    }
+  } finally {
+    await browser.close();
+  }
+}, 60_000);

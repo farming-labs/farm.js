@@ -18,9 +18,14 @@ import type {
   MatchedRouteSlot,
   RouteManager,
 } from "../routing/route-manager";
-import { logger, toViteModuleId } from "../utils";
+import { logger, toPosixPath, toViteModuleId } from "../utils";
 import { createFarmDevClientManifest, type FarmDevClientManifest } from "./dev-client-manifest";
-import { collectDevStylesheetUrls, resolveDevGlobalStylesheetHref } from "./dev-styles";
+import {
+  collectDevStylesheets,
+  type DevStyleModule,
+  resolveDevGlobalStylesheetHref,
+  resolveDevGlobalStylesheetId,
+} from "./dev-styles";
 import {
   composeFarmFullDocument,
   classifyFarmDocumentPrefix,
@@ -81,7 +86,7 @@ import {
   resolveFarmRequestURL,
 } from "./request";
 import { _peekCurrentRequest, _resolveCurrentCspNonce } from "./request-bridge";
-import { routeBoundaryCoversDirectory } from "../routing/route-groups";
+import { getRouteDirectoryDepth, routeBoundaryCoversDirectory } from "../routing/route-groups";
 import { _setFarmSearchPreserveRoutes } from "../client/search-preserve-routes";
 import {
   createFarmCacheKey,
@@ -533,6 +538,16 @@ function serializeInlineValue(value: unknown): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
+/**
+ * A stylesheet link. Vite's client adds a `<style>` at the end of the head for each stylesheet a
+ * browser module imports, unless a link has its id: a second copy, which would win over the
+ * stylesheets linked after the first one.
+ */
+function renderDevStylesheetLink(href: string, id: string | undefined, end = ">"): string {
+  const marker = id === undefined ? "" : ` data-vite-dev-id="${escapeHtmlAttribute(id)}"`;
+  return `<link rel="stylesheet" href="${escapeHtmlAttribute(href)}"${marker}${end}`;
+}
+
 function escapeHtmlAttribute(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -849,6 +864,8 @@ export class ServerRenderer {
   private globalStylesheetWatcherAttached = false;
   private devStyleHrefsVersion = 0;
   private devStyleHrefsWatcherAttached = false;
+  /** The module ids of the stylesheets dev documents link, by URL. */
+  private readonly devStyleIds = new Map<string, string>();
   private cachedDevStyleHrefs?: {
     graph: ViteDevServer["moduleGraph"];
     moduleCount: number;
@@ -1023,7 +1040,8 @@ export class ServerRenderer {
     href = this.devGlobalStylesheetHref(),
   ): string {
     if (!href) return "";
-    return `<link rel="stylesheet" href="${escapeHtmlAttribute(href)}"${selfClosing ? " /" : ""}>`;
+    const id = resolveDevGlobalStylesheetId(this.config.root || process.cwd(), this.config.srcDir);
+    return renderDevStylesheetLink(href, id, selfClosing ? " />" : ">");
   }
 
   private devGlobalStylesheetAssets(
@@ -1058,13 +1076,7 @@ export class ServerRenderer {
       ) {
         return cached.hrefs;
       }
-      const hrefs = collectDevStylesheetUrls(
-        graph.idToModuleMap.values(),
-        globalHref ?? undefined,
-        {
-          cssModules: true,
-        },
-      );
+      const hrefs = this.readDevStyleHrefs(graph.idToModuleMap.values(), globalHref);
       this.cachedDevStyleHrefs = {
         graph,
         moduleCount,
@@ -1074,14 +1086,29 @@ export class ServerRenderer {
       };
       return hrefs;
     }
-    return collectDevStylesheetUrls(graph.idToModuleMap.values(), globalHref ?? undefined, {
+    return this.readDevStyleHrefs(graph.idToModuleMap.values(), globalHref);
+  }
+
+  private readDevStyleHrefs(
+    modules: Iterable<DevStyleModule>,
+    globalHref: string | null,
+  ): readonly string[] {
+    const byDepth = [...this.routeManager.getLayouts().values()].sort(
+      (a, b) => getRouteDirectoryDepth(a.pattern) - getRouteDirectoryDepth(b.pattern),
+    );
+    const stylesheets = collectDevStylesheets(modules, globalHref ?? undefined, {
       cssModules: true,
+      routeFiles: [...byDepth, ...this.routeManager.getRoutes().values()].map((route) =>
+        toPosixPath(route.modulePath),
+      ),
     });
+    for (const { href, id } of stylesheets) this.devStyleIds.set(href, id);
+    return stylesheets.map(({ href }) => href);
   }
 
   private collectDevStyleLinks(styleHrefs = this.collectDevStyleHrefs()): string[] {
     if (styleHrefs.length === 0) return [];
-    return styleHrefs.map((href) => `<link rel="stylesheet" href="${escapeHtmlAttribute(href)}">`);
+    return styleHrefs.map((href) => renderDevStylesheetLink(href, this.devStyleIds.get(href)));
   }
 
   /**
