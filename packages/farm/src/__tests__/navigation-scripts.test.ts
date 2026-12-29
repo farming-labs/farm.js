@@ -56,6 +56,18 @@ describe("navigation scripts", () => {
     expect(script.getAttribute("nonce")).toBeNull();
   });
 
+  it("define the element of Preact's streamed content once", () => {
+    const { createFarmNavigationScript } = load();
+    const [define] = navigationScripts(
+      '<script>(function(){class e extends HTMLElement{}customElements.define("preact-island",e);}())</script>',
+    );
+    const source = define!.textContent!;
+    expect(createFarmNavigationScript(define!).textContent).toBe(source);
+
+    new Function(source)();
+    expect(createFarmNavigationScript(define!).textContent).toBe("");
+  });
+
   it("keep the nonce the page loaded with after a navigation adds scripts with another", () => {
     boot("page-nonce");
     const { createFarmNavigationScript } = load();

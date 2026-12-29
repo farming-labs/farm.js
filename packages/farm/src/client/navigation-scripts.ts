@@ -8,6 +8,10 @@
  * response that loaded the document, and each navigation response carries a nonce of its own. The
  * server stamps that nonce on the scripts it trusts and strips it from every other script, so a
  * script from a navigation response runs with the page's nonce only when the response nonced it.
+ *
+ * Preact streams Suspense content with a script that defines the `preact-island` element, so every
+ * streamed page brings one. The source matches that name with a pattern: a client without a renderer
+ * includes it too, and must not name one (status-page.test.ts).
  */
 export const FARM_NAVIGATION_SCRIPT_SOURCE = `// The nonce the page's Content Security Policy trusts: the one of the response that loaded the
 // document, read once, before a navigation adds scripts that carry another response's nonce.
@@ -27,7 +31,11 @@ function createFarmNavigationScript(script) {
   if (farmDocumentScriptNonce && (script.nonce || script.getAttribute("nonce"))) {
     freshScript.nonce = farmDocumentScriptNonce;
   }
-  freshScript.textContent = script.textContent || "";
+  const source = script.textContent || "";
+  // The page keeps the element a streaming script defined for an earlier response, and defining it
+  // again throws.
+  const element = source.match(/customElements\\.define\\("(p\\w+-island)"/);
+  freshScript.textContent = element && customElements.get(element[1]) ? "" : source;
   return freshScript;
 }
 // Readies nodes parsed outside the page (DOMParser, a <template>) for the page they move into.
