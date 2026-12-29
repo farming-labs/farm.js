@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import type {
   EnvironmentModuleGraph,
   EnvironmentModuleNode,
@@ -329,6 +330,43 @@ export function farmDevDeletedEntriesPlugin(): Plugin {
       },
     },
   };
+}
+
+/**
+ * @internal Holds an update while the saved file is empty. An editor that saves in place empties
+ * the file first, and the watcher can report the edit before the new content lands. The page then
+ * reloads into the empty file: an error page, or an element without the classes it composes. The
+ * content sends a second reload, but one that arrives before that page's socket opens is lost, and
+ * the page stays that way. Vite's read() waits up to 100ms for the content.
+ *
+ * Any other update has to go on without waiting. Vite has dropped the file's modules by now, and
+ * the module runner hears of it only after the hooks. A request that starts in between renders
+ * while the runner's reload clears its modules, and fails.
+ */
+export function farmDevSavedFilesPlugin(): Plugin {
+  return {
+    name: "farm:dev-saved-files",
+    hotUpdate: {
+      // Before any other plugin, and Vite's own update, reads the file.
+      order: "pre",
+      handler({ type, file, read }) {
+        if (type !== "update" || !isEmptyFile(file)) return;
+        // A file that is gone again has its own `delete` update.
+        return Promise.resolve(read()).then(
+          () => {},
+          () => {},
+        );
+      },
+    },
+  };
+}
+
+function isEmptyFile(file: string): boolean {
+  try {
+    return statSync(file).size === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** @internal Retry failed imports after a file appears, preserving healthy modules. */

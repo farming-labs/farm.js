@@ -48,7 +48,7 @@ import {
   isPolyrouteRouteDeclarationFileName,
   isPolyrouteRouteFileName,
 } from "../api/route-files";
-import { farmDevDeletedEntriesPlugin } from "../dev-module";
+import { farmDevDeletedEntriesPlugin, farmDevSavedFilesPlugin } from "../dev-module";
 import { getFarmAppClientEntryFiles } from "../client-plugin-build";
 import {
   getFarmAppDirectories,
@@ -551,6 +551,7 @@ export async function createServer(
                 if (mounted) return [];
               },
             },
+            farmDevSavedFilesPlugin(),
             farmDevDeletedEntriesPlugin(),
             farmDesktopDevGuardPlugin(finalConfig.basePath),
             createFarmThemeCssPlugin(finalConfig.theme, finalConfig.basePath),

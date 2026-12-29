@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
 import { farmCloudflareModulesPlugin } from "./cloudflare-modules";
-import { farmDevDeletedEntriesPlugin } from "./dev-module";
+import { farmDevDeletedEntriesPlugin, farmDevSavedFilesPlugin } from "./dev-module";
 import { warnFarmBundledServerEnv } from "./build/bundled-env";
 import { farmConfigDirnamePlugin } from "./build/source-location";
 import { loadTailwindVitePlugin } from "./build/tailwind";
@@ -353,7 +353,11 @@ export async function createFarmRscViteConfig(
       }),
       // Farm.js imports API routes and middleware itself here too, so deleting one reloads nothing.
       ...(options.command === "serve"
-        ? [farmDevDeletedEntriesPlugin(), farmCloudflareModulesPlugin("node", { devRoot: root })]
+        ? [
+            farmDevSavedFilesPlugin(),
+            farmDevDeletedEntriesPlugin(),
+            farmCloudflareModulesPlugin("node", { devRoot: root }),
+          ]
         : []),
     ],
   });
