@@ -6977,6 +6977,13 @@ ${
     return;
   }
 
+  // A late notFound() put the not-found page in this page's place (late-navigation-recovery.ts).
+  // The page stays server HTML, so only the layouts and islands around it hydrate.
+  const lateNotFound = document.documentElement.dataset.farmLateNotFound === "true";
+  if (lateNotFound) {
+    matched.route = { ...matched.route, pageShouldHydrate: false, hasIsolatedClientBoundaries: true };
+  }
+
   ${
     isolatedHydrationEnabled
       ? `if (
@@ -6995,7 +7002,7 @@ ${
     await farmClientRuntime.completeHydration(hydrationSession);
     return;
   }`
-      : ""
+      : `if (lateNotFound && !hasHydratableLayout(pathname)) return;`
   }
   
   const rootContainer = document.getElementById("root");
