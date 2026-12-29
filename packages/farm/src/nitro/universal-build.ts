@@ -7830,8 +7830,12 @@ ${
     if (!isNavigationCurrent()) return false;
 
     // If React already owns the shared layout, update that root. React keeps
-    // matching layout component instances and their state mounted.
-    if (matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot) {
+    // matching layout component instances and their state mounted. It takes the page's HTML
+    // without the scripts after it, so streamed content moves into the page first.
+    if (
+      matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot &&
+      revealFarmStreamedContent(newRoot)
+    ) {
       const searchParams = searchParamsToObject(targetUrl.searchParams);
       const routeState = await farmRoot.createMatchedHydrationRoute(
         matched,
