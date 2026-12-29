@@ -229,6 +229,12 @@ const HEAD_PAGE_FILES = {
   "two/page.svelte": `<svelte:head><meta name="keywords" content="two" /></svelte:head>
 <h1 id="head-title">Two</h1>
 `,
+  // The app's globals.css sets this too.
+  "styled/page.svelte": `<svelte:head>
+  <link rel="stylesheet" href="data:text/css,body%7Bmin-width:12px%7D" />
+</svelte:head>
+<h1 id="head-title">Styled</h1>
+`,
 };
 
 // A layout with slots, for route-slots.spec.ts: one that the server renders on one page and the browser

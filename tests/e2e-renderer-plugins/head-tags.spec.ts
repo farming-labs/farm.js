@@ -20,3 +20,9 @@ test("a page opened with a link has the head tags its components write", async (
   await expect(tag("keywords")).toHaveAttribute("content", "one");
   await expect(tag("author")).toHaveAttribute("content", "layout");
 });
+
+test("a stylesheet that a page writes wins over the app's", async ({ page }) => {
+  test.skip(!test.info().project.name.startsWith("svelte-"), "<svelte:head>");
+  await page.goto("/head-page/styled");
+  await expect(page.locator("body")).toHaveCSS("min-width", "12px");
+});

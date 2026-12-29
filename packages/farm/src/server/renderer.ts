@@ -4383,6 +4383,7 @@ window.__FARM_I18N__ = ${serializedI18n};
             ...(i18nSnapshot ? ["lang", "dir"] : []),
             ...(themeDocument.attributes ? ["data-theme"] : []),
           ],
+          stylesheets: [globalStylesheetLink, ...devStyleLinks].filter(Boolean).join("\n  "),
           headAssets: [
             themeDocument.head,
             `<meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">`,
@@ -4391,8 +4392,6 @@ window.__FARM_I18N__ = ${serializedI18n};
             alternateTags,
             effectiveRendererHead,
             renderFarmFontDevHead(this.config.root || process.cwd()),
-            globalStylesheetLink,
-            ...devStyleLinks,
             viteClientScript,
             rendererHydrationScript,
             bootstrapScript,
@@ -4413,11 +4412,11 @@ window.__FARM_I18N__ = ${serializedI18n};
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">
   ${fallbackIcon}
-  ${documentTitleTag}${metaTags}${alternateTags}${rendererHead ? `\n  ${rendererHead}` : ""}
+  ${documentTitleTag}${metaTags}${alternateTags}
   ${renderFarmFontDevHead(this.config.root || process.cwd())}
   ${globalStylesheetLink}${
     devStyleLinks.length > 0 ? devStyleLinks.map((l) => `\n  ${l}`).join("") : ""
-  }
+  }${rendererHead ? `\n  ${rendererHead}` : ""}
   ${viteClientScript}
   ${rendererHydrationScript}
   ${bootstrapScript}${holdScript ? `\n  ${holdScript}` : ""}
@@ -4844,6 +4843,9 @@ window.__FARM_I18N__ = ${serializedI18n};
                         ...(i18nSnapshot ? ["lang", "dir"] : []),
                         ...(themeDocument.attributes ? ["data-theme"] : []),
                       ],
+                      stylesheets: stampDocumentHTML(
+                        [globalStylesheetLink, ...devStyleLinks].filter(Boolean).join("\n  "),
+                      ),
                       headAssets: stampDocumentHTML(
                         [
                           themeDocument.head,
@@ -4852,8 +4854,6 @@ window.__FARM_I18N__ = ${serializedI18n};
                           metaTags,
                           i18nAlternateTags,
                           fontHead,
-                          globalStylesheetLink,
-                          ...devStyleLinks,
                           `<script type="module" src="/@vite/client"></script>`,
                           rendererHydrationScript,
                           propsScript,
@@ -5536,14 +5536,13 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
             ...(i18nSnapshot ? ["lang", "dir"] : []),
             ...(themeDocument.attributes ? ["data-theme"] : []),
           ],
+          stylesheets: [globalStylesheetLink, ...devStyleLinks].filter(Boolean).join("\n  "),
           headAssets: [
             themeDocument.head,
             `<meta name="farm-deployment-id" content="${escapeHtmlAttribute(this.getDeploymentId())}">`,
             metadataHead,
             alternateLinks,
             fontHead,
-            globalStylesheetLink,
-            ...devStyleLinks,
             viteClientScript,
             rendererHydrationScript,
             integrationManifestScript,

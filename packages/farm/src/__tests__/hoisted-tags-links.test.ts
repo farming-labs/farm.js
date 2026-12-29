@@ -247,3 +247,72 @@ export default function Page() {
   },
   300_000,
 );
+
+it.each([
+  ["development", "div"],
+  ["development", "html"],
+  ["production", "div"],
+  ["production", "html"],
+] as const)(
+  "lets the stylesheets of a page win over the app's, in %s below a root layout with a <%s>",
+  async (mode, root) => {
+    const styled = (dynamic: string) => `export const dynamic = "${dynamic}";
+export default function Page() {
+  return (
+    <main>
+      <link rel="stylesheet" href="/page.css" precedence="default" />
+      <style href="page" precedence="default">{"h1 { background: rgb(4, 5, 6); }"}</style>
+      <h1>${dynamic}</h1>
+    </main>
+  );
+}`;
+    const app = await start(
+      {
+        "public/page.css": "h1 { color: rgb(1, 2, 3); }",
+        "public/layout.css": "nav { color: rgb(7, 8, 9); }",
+        "src/app/globals.css": "h1, nav { color: rgb(9, 9, 9); background: rgb(9, 9, 9); }",
+        "src/app/layout.tsx": `import "./globals.css";
+export default function RootLayout({ children }) {
+  const page = <><nav><a href="/">home</a> <a href="/dynamic">dynamic</a></nav>{children}</>;
+  return ${
+    root === "div"
+      ? "<div>{page}</div>"
+      : `(
+    <html>
+      <head><link rel="stylesheet" href="/layout.css" /></head>
+      <body>{page}</body>
+    </html>
+  )`
+  };
+}`,
+        "src/app/page.tsx": page("home"),
+        "src/app/static/page.tsx": styled("force-static"),
+        "src/app/dynamic/page.tsx": styled("force-dynamic"),
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const read = (selector: string) =>
+      tab.locator(selector).evaluate((element) => {
+        const { color, backgroundColor } = getComputedStyle(element);
+        return [element.textContent, color, backgroundColor];
+      });
+
+    for (const name of ["static", "dynamic"]) {
+      await tab.goto(`${origin}/${name}`, { waitUntil: "networkidle" });
+      expect(await read("h1")).toEqual([`force-${name}`, "rgb(1, 2, 3)", "rgb(4, 5, 6)"]);
+    }
+    const nav = root === "div" ? "rgb(9, 9, 9)" : "rgb(7, 8, 9)";
+    expect((await read("nav"))[1]).toBe(nav);
+    // A link shows the page as a load does.
+    await tab.goto(origin, { waitUntil: "networkidle" });
+    await tab.locator('a[href="/dynamic"]').click();
+    await expect
+      .poll(() => read("h1"), { timeout: 15_000 })
+      .toEqual(["force-dynamic", "rgb(1, 2, 3)", "rgb(4, 5, 6)"]);
+    expect((await read("nav"))[1]).toBe(nav);
+    expect(documents).toHaveLength(3);
+  },
+  300_000,
+);
