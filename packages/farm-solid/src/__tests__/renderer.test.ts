@@ -24,6 +24,7 @@ import {
 } from "../server";
 import {
   LATE_CONTENT_HTML,
+  LATE_CONTENT_SCRIPT,
   ROOT_RENDER_HTML,
   SERVER_LAYOUT_ISLAND_HTML,
   UNIQUE_ID_ISLAND_HTML,
@@ -273,8 +274,9 @@ describe("Solid renderer", () => {
     ).text();
 
     expect(streamed.replace(/<script>[^]*?<\/script>/g, "")).toBe(LATE_CONTENT_HTML);
-    // What the script does with it depends on this mark, which client.ts ends with the page load.
-    expect(streamed).toContain("_$HY.done?o.remove():o.replaceWith(n.content)");
+    // What the script does with it depends on `_$HY.done`, which client.ts ends with the page load.
+    expect(streamed).toContain(LATE_CONTENT_SCRIPT);
+    expect(LATE_CONTENT_SCRIPT).toContain("_$HY.done?o.remove():o.replaceWith(n.content)");
   });
 
   describe("server-only segments", () => {

@@ -9940,7 +9940,14 @@ async function renderPage(pageData, info) {
     }
 
     const fragment = parseNavigationFragment(fragmentHtml);
-    const nextPage = fragment.querySelector('#__farm_page__');
+    ${
+      isReactRenderer(renderer)
+        ? ""
+        : `// Content the renderer streamed after the page moves into it before it shows. Its own script
+    // moves it later, which could be after the page hydrates, and never in a layout that stays.
+    React.revealStreamedContent?.(fragment);
+    `
+    }const nextPage = fragment.querySelector('#__farm_page__');
     const pageShouldHydrate = route.pageShouldHydrate || route.isClientComponent;
     const layoutShouldHydrate = route.layoutShouldHydrate;
     ${
@@ -9958,14 +9965,7 @@ async function renderPage(pageData, info) {
     // A React-owned layout can update in place. Rendering the same layout
     // component chain preserves its state while changing only the route child.
     if (activeLayoutShouldHydrate && layoutShouldHydrate && (appRoot || reactRoot)) {
-      ${
-        isReactRenderer(renderer)
-          ? ""
-          : `// The layout takes the page's HTML without the scripts after it, so streamed content moves
-      // into the page first.
-      React.revealStreamedContent?.(fragment);
-      `
-      }await tryHydrateImportedPage(
+      await tryHydrateImportedPage(
         container,
         route,
         params,

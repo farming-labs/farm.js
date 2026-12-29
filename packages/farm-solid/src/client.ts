@@ -276,8 +276,8 @@ export function revealStreamedContent(root: ParentNode): void {
       node.remove();
       node = next;
     }
+    // The script still runs when the page moves into the document, and removes the empty template.
     node?.replaceWith(content.content);
-    content.remove();
   }
 }
 
