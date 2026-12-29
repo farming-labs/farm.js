@@ -136,6 +136,78 @@ describe("Preact renderer", () => {
     expect(unsecured).toContain("<script>(function(){class e extends HTMLElement");
   });
 
+  it("reports an error in late content, and finishes the rest of the page", async () => {
+    const failure = new Error("late failure");
+    // Content that waits once, then renders or throws.
+    const late = (delay: number, finish: () => unknown) => {
+      let ready = false;
+      let wait: Promise<void> | undefined;
+      return () => {
+        if (ready) return finish();
+        wait ??= new Promise((resolve) => setTimeout(resolve, delay)).then(() => {
+          ready = true;
+        });
+        throw wait;
+      };
+    };
+    const fail = () => {
+      throw failure;
+    };
+    const waiting = (name: string, content: unknown) =>
+      createElement(
+        Suspense,
+        { fallback: createElement("i", null, `waiting for ${name}`) },
+        content as never,
+      );
+    const Page = () => {
+      const Direct = late(5, fail);
+      const Nested = late(10, () => createElement("p", null, createElement(fail as never, null)));
+      const Fine = late(20, () => createElement("b", null, "late content"));
+      return createElement(
+        "main",
+        null,
+        waiting("direct", createElement(Direct as never, null)),
+        waiting("nested", createElement("div", null, createElement(Nested as never, null))),
+        waiting("fine", createElement(Fine as never, null)),
+      );
+    };
+    const expectFinished = (html: string, errors: unknown[]) => {
+      expect(errors).toEqual([failure, failure]);
+      expect(html).toContain("waiting for direct");
+      expect(html).toContain("<b>late content</b>");
+      // Only the content that rendered arrives.
+      expect(html.match(/<preact-island /g)).toHaveLength(1);
+      expect(html.endsWith("</div>")).toBe(true);
+    };
+
+    const errors: unknown[] = [];
+    const onError = (error: unknown) => void errors.push(error);
+    const html = await new Response(
+      renderToReadableStream(createElement(Page, null), { onError }),
+    ).text();
+    expectFinished(html, errors);
+
+    errors.length = 0;
+    const piped = await new Promise<string>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const destination = new Writable({
+        write(chunk, _encoding, callback) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          callback();
+        },
+      });
+      destination.once("finish", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      const stream = renderToPipeableStream(createElement(Page, null), {
+        onShellReady() {
+          stream.pipe(destination);
+        },
+        onShellError: reject,
+        onError,
+      });
+    });
+    expectFinished(piped, errors);
+  });
+
   it("fails the shell when a page throws under the route error boundary", async () => {
     // Farm wraps a route with an error.tsx this way and renders the error page
     // itself, with its status, once the shell fails.

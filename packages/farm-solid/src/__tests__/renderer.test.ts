@@ -279,6 +279,67 @@ describe("Solid renderer", () => {
     expect(LATE_CONTENT_SCRIPT).toContain("_$HY.done?o.remove():o.replaceWith(n.content)");
   });
 
+  it("reports an error in late content, and finishes the rest of the page", async () => {
+    const late = (name: string, delay: number, finish: () => string) => {
+      const Late = () => {
+        const [ready] = createResource(
+          () => new Promise<boolean>((resolve) => setTimeout(resolve, delay, true)),
+        );
+        return ssr(["<b>", "</b>"] as never, ready() ? finish() : "") as never;
+      };
+      return createComponent(Suspense, {
+        fallback: ssr(["<i>waiting for ", "</i>"] as never, name) as never,
+        get children() {
+          return createComponent(Late, {}) as never;
+        },
+      });
+    };
+    const missing = Object.assign(new Error("FARM_NOT_FOUND"), { digest: "FARM_NOT_FOUND" });
+    const failure = new Error("late failure");
+    const fail = (error: Error) => () => {
+      throw error;
+    };
+    const page = () =>
+      createElement(
+        "main",
+        null,
+        createElement(() => late("missing", 5, fail(missing)) as never),
+        createElement(() => late("failure", 10, fail(failure)) as never),
+        createElement(() => late("fine", 20, () => "late content") as never),
+      );
+    const expectFinished = (html: string, errors: unknown[]) => {
+      expect(errors).toEqual([missing, failure]);
+      expect(html).toContain("<b>late content</b>");
+      // The browser hears about an app error, for its error boundaries. Farm answers the other.
+      expect(html).toContain("late failure");
+      expect(html).not.toContain("FARM_NOT_FOUND");
+    };
+
+    const errors: unknown[] = [];
+    const onError = (error: unknown) => void errors.push(error);
+    expectFinished(await new Response(renderToReadableStream(page(), { onError })).text(), errors);
+
+    errors.length = 0;
+    const piped = await new Promise<string>((resolve, reject) => {
+      let html = "";
+      const destination = new Writable({
+        write(chunk, _encoding, callback) {
+          html += String(chunk);
+          callback();
+        },
+      });
+      destination.once("finish", () => resolve(html));
+      const stream = renderToPipeableStream(page(), {
+        onShellReady() {
+          stream.pipe(destination);
+        },
+        onShellError: reject,
+        onError,
+      });
+    });
+    expectFinished(piped, errors);
+  });
+
   describe("server-only segments", () => {
     const template = (strings: string[]) => strings as unknown as TemplateStringsArray;
 

@@ -538,6 +538,79 @@ export default function SlowPage() {
   };
 }
 
+// Server pages that call notFound() or redirect() after their data arrived, when the response has
+// started.
+const LATE_PAGE_SOURCES = {
+  preact: (call) => `import { ${call.split("(")[0]} } from "@farm.js/core";
+import { Suspense } from "preact/compat";
+
+export const dynamic = "force-dynamic";
+let wait: { ready: boolean; promise: Promise<void> } | undefined;
+
+function Data() {
+  if (!wait) {
+    const next = { ready: false, promise: Promise.resolve() };
+    next.promise = new Promise((resolve) => setTimeout(resolve, 200)).then(() => {
+      next.ready = true;
+    });
+    wait = next;
+  }
+  if (!wait.ready) throw wait.promise;
+  wait = undefined;
+  ${call};
+  return null;
+}
+
+export default function LatePage() {
+  return <main id="late-page"><Suspense fallback={<i>Loading</i>}><Data /></Suspense></main>;
+}
+`,
+  solid: (call) => `import { ${call.split("(")[0]} } from "@farm.js/core";
+import { createResource, Suspense } from "solid-js";
+
+export const dynamic = "force-dynamic";
+const load = () => new Promise<boolean>((resolve) => setTimeout(resolve, 200, true));
+
+function Answer(props: { ready?: boolean }) {
+  if (props.ready) ${call};
+  return null;
+}
+
+function Data() {
+  const [ready] = createResource(load);
+  return <Answer ready={ready()} />;
+}
+
+export default function LatePage() {
+  return <main id="late-page"><Suspense fallback={<i>Loading</i>}><Data /></Suspense></main>;
+}
+`,
+  vue: (call) => `<script lang="ts">
+export const dynamic = "force-dynamic";
+export default {};
+</script>
+
+<script setup lang="ts">
+import { ${call.split("(")[0]} } from "@farm.js/core";
+
+await new Promise((resolve) => setTimeout(resolve, 200));
+${call};
+</script>
+
+<template><main id="late-page"></main></template>
+`,
+};
+
+function latePageFiles() {
+  const source = LATE_PAGE_SOURCES[renderer];
+  if (!source) return {};
+  const [file] = PAGE_FILES[renderer]("");
+  return {
+    [`missing/${file}`]: source("notFound()"),
+    [`moved/${file}`]: source('redirect("/shared-page?from=late")'),
+  };
+}
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -607,6 +680,7 @@ export default {
     ["slot-live", slotPageFiles("slot-live")],
     ["waiting-page", WAITING_PAGE_FILES[renderer]],
     ["loading-page", loadingPageFiles()],
+    ["late-page", latePageFiles()],
     ["streamed-page", streamedPageFiles("streamed-page")],
     ["streamed-live", streamedPageFiles("streamed-live", STREAMED_LAYOUT)],
     [
