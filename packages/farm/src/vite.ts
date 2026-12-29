@@ -37,6 +37,7 @@ import type {
   AliasOptions,
   ConfigEnv,
   Plugin,
+  ResolvedConfig,
   UserConfig,
   ViteDevServer,
   HmrContext,
@@ -2366,6 +2367,9 @@ export function farmPlugin(
   // MCP servers the docs runtime lists in the AI catalog, removed when the dev server closes.
   const docsMCPServerDisposers = new Set<() => void>();
   let devtoolsTraffic: ReturnType<typeof startFarmDevtoolsTraffic> | undefined;
+  // Ends each dev server's type generation. A Vite restart can run this plugin for the next server
+  // before it closes the last one, so each server's config finds its own.
+  const typeArtifactStops = new WeakMap<ResolvedConfig, () => Promise<unknown>>();
   const releaseDocsMCPServers = () => {
     for (const dispose of docsMCPServerDisposers) dispose();
     docsMCPServerDisposers.clear();
@@ -2800,6 +2804,15 @@ export function farmPlugin(
         );
       const isI18nCatalogFile = (file: string) => isFarmI18nCatalogFile(farmConfig.i18n, file);
       let typeArtifactGenScheduled: ReturnType<typeof setTimeout> | null = null;
+      let typeArtifactGenStopped = false;
+      const typeArtifactGens = new Set<Promise<void>>();
+      // A generation that outlives its server would write its config's types over the next
+      // server's, or into a directory the caller has removed.
+      typeArtifactStops.set(server.config, () => {
+        typeArtifactGenStopped = true;
+        if (typeArtifactGenScheduled) clearTimeout(typeArtifactGenScheduled);
+        return Promise.all(typeArtifactGens);
+      });
       let pendingTypeArtifacts = createEmptyTypeArtifactSelection();
       let pendingTypeArtifactReason = "";
       let queuedRouteFiles: Set<string> | undefined;
@@ -2808,6 +2821,7 @@ export function farmPlugin(
         event: string,
         selection: TypeArtifactSelection,
       ) => {
+        if (typeArtifactGenStopped) return;
         const normalizedFile = toPosixPath(file);
         for (const [artifact, enabled] of Object.entries(selection)) {
           if (enabled) {
@@ -2822,7 +2836,10 @@ export function farmPlugin(
           const reason = pendingTypeArtifactReason;
           pendingTypeArtifacts = createEmptyTypeArtifactSelection();
           pendingTypeArtifactReason = "";
-          generateTypeArtifacts(reason, artifacts, true).catch(() => {});
+          const generation = generateTypeArtifacts(reason, artifacts, true)
+            .catch(() => {})
+            .finally(() => typeArtifactGens.delete(generation));
+          typeArtifactGens.add(generation);
         }, 100);
       };
       ["add", "change", "unlink"].forEach((ev) => {
@@ -6753,6 +6770,7 @@ if (import.meta.hot) {
       if (!isBuild) {
         devtoolsTraffic?.dispose();
         releaseDocsMCPServers();
+        await typeArtifactStops.get(this.environment.getTopLevelConfig())?.();
       }
       if (!farmApp || !isBuild) return;
 
