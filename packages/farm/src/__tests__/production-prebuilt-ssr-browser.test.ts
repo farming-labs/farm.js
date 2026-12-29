@@ -455,6 +455,105 @@ export default function Page() {
     120_000,
   );
 
+  it.each([
+    ["the default engine", undefined],
+    ["islands mode", true as const],
+  ])(
+    "runs a document layout's scripts and loads its frame once in %s",
+    async (_, serverComponents) => {
+      const root = await createProductionFixture();
+      try {
+        const app = path.join(root, "src", "app");
+        // Counts each run by name.
+        await fs.writeFile(
+          path.join(root, "src", "runs.tsx"),
+          `
+const source = (name) => "(window.runs ??= {})." + name + " = (window.runs." + name + " ?? 0) + 1";
+export const Run = ({ name }) => <script dangerouslySetInnerHTML={{ __html: source(name) }} />;`,
+        );
+        await fs.writeFile(
+          path.join(app, "layout.tsx"),
+          `
+import { Run } from "../runs";
+export default function Layout({ children }) {
+  return (
+    <html>
+      <body>
+        <Run name="top" />
+        <header><Run name="header" /><a id="one" href="/one">one</a><a id="two" href="/two">two</a></header>
+        <iframe id="frame" src="/frame" title="chat" />
+        {children}
+        <Run name="end" />
+      </body>
+    </html>
+  );
+}`,
+        );
+        for (const name of ["one", "two"]) {
+          await fs.mkdir(path.join(app, name), { recursive: true });
+          await fs.writeFile(
+            path.join(app, name, "page.tsx"),
+            `
+import { Run } from "../../runs";
+export default function Page() { return <main><h1>${name}</h1><Run name="page" /></main>; }`,
+          );
+        }
+        // One page that hydrates, so the app has the router that keeps shared layouts.
+        await fs.mkdir(path.join(app, "client"), { recursive: true });
+        await fs.writeFile(
+          path.join(app, "client", "page.tsx"),
+          `"use client";\nexport default function Page() { return <button>client</button>; }`,
+        );
+        const config = await resolveConfig(
+          { root, srcDir: "src", images: { provider: "none" }, telemetry: false, serverComponents },
+          "production",
+        );
+        await build(config, { root, preset: "node-server" });
+        const production = await startProductionServer(
+          path.join(root, ".farm", ".output", "server"),
+        );
+        try {
+          const executablePath = await resolveInstalledChromiumExecutable();
+          if (!executablePath) return;
+          const browser = await chromium.launch({ headless: true, executablePath });
+          try {
+            const page = await browser.newPage();
+            const documents: string[] = [];
+            await page.route("**/frame", (route) =>
+              route.fulfill({ contentType: "text/html", body: "<p>chat</p>" }),
+            );
+            page.on("request", (request) => {
+              if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname);
+            });
+            await page.goto(`${production.origin}/one`, { waitUntil: "networkidle" });
+            const runs = () => page.evaluate(() => (window as any).runs);
+            expect(await runs()).toEqual({ top: 1, header: 1, page: 1, end: 1 });
+
+            for (const [index, name] of ["two", "one", "two"].entries()) {
+              await page.locator(`#${name}`).click();
+              await expect
+                .poll(() => page.locator("h1").textContent(), { timeout: 15_000 })
+                .toBe(name);
+              // The page's own script runs with the page. The layout stayed, so its scripts do not.
+              await expect.poll(runs).toEqual({ top: 1, header: 1, page: index + 2, end: 1 });
+            }
+            await page.waitForLoadState("networkidle");
+            expect(documents).toEqual(["/one", "/frame"]);
+          } finally {
+            await browser.close();
+          }
+        } catch (error) {
+          throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+        } finally {
+          await production.stop();
+        }
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+
   it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
     const root = await createProductionFixture();
     try {

@@ -6,12 +6,13 @@ type NavigationScripts = {
   createFarmNavigationScript(script: Element): HTMLScriptElement;
   revealFarmStreamedContent(root: ParentNode): void;
   adoptFarmParsedNodes(root: ParentNode): void;
+  dropFarmKeptLayouts(rest: ParentNode): void;
 };
 
 /** Evaluates the source as the client entry does: once, with the document as it is now. */
 function load(): NavigationScripts {
   return new Function(
-    `${FARM_NAVIGATION_SCRIPT_SOURCE}\nreturn { createFarmNavigationScript, revealFarmStreamedContent, adoptFarmParsedNodes };`,
+    `${FARM_NAVIGATION_SCRIPT_SOURCE}\nreturn { createFarmNavigationScript, revealFarmStreamedContent, adoptFarmParsedNodes, dropFarmKeptLayouts };`,
   )();
 }
 
@@ -125,5 +126,26 @@ describe("nodes a navigation moves in from a parsed page", () => {
     expect(noscript.children).toHaveLength(0);
     expect(noscript.textContent).toBe('<img src="/pixel" alt=""><iframe src="/frame"></iframe>');
     expect(root.querySelector("p")!.textContent).toBe("Page");
+  });
+
+  it("leave out a kept layout, but not what the renderer streamed beside it", () => {
+    const { dropFarmKeptLayouts } = load();
+    const streamed = [
+      '<script type="f/props" id="p1">{}</script>',
+      '<div hidden="" id="S:0"><p>late</p></div>',
+      "<script>requestAnimationFrame(function(){$RT=performance.now()});</script>",
+      '<script>$RC("B:0","S:0")</script>',
+      "<script>addEventListener('submit',function(){this.$$reactFormReplay})</script>",
+      '<template id="0-1"><p>late</p></template>',
+      '<script>_$HY.r["0-1"]=1;$df("0-1")</script>',
+      '<div hidden=""><script>customElements.define("preact-island",e)</script></div>',
+    ].join("");
+    const root = document.createElement("div");
+    root.innerHTML =
+      "<script>analytics()</script><header>Shop <script>menu()</script></header> text " +
+      '<iframe src="/chat"></iframe><script src="/widget.js"></script>' +
+      `<script type="module">widget()</script>${streamed}<!-- end -->`;
+    dropFarmKeptLayouts(root);
+    expect(root.innerHTML).toBe(streamed);
   });
 });
