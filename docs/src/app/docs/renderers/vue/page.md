@@ -106,6 +106,9 @@ A `redirect()`, `notFound()`, or error thrown:
 - **before that** sets the response status, in development and production.
 - **after it** arrives once the response has started, so the status stays 200.
 
+In a page or layout that hydrates, an `await` in `<script setup>` runs on the server and again in the
+browser. Vue keeps the server's markup in the meantime and makes it interactive once the wait ends.
+
 ## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
