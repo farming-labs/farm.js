@@ -131,6 +131,74 @@ export default function Page() { return <h1 id="client" className={styles.card}>
   }
 }, 120_000);
 
+it("applies an edit to a CSS module in place and reloads the page when its class names change", async () => {
+  const executablePath = await resolveChromium();
+  if (!executablePath) return;
+  const page = (name: string, directive = "") => `${directive}import styles from "./x.module.css";
+export default function Page() { return <h1 id="${name}" className={styles.title}>${name}</h1>; }`;
+  const { origin, edit } = await startApp({
+    "src/app/plain/x.module.css": ".title { color: rgb(1, 1, 1); }\n",
+    "src/app/plain/page.tsx": page("plain"),
+    "src/app/client/x.module.css": ".title { color: rgb(2, 2, 2); }\n",
+    "src/app/client/page.tsx": page("client", '"use client";\n'),
+    "src/app/next/x.module.css": ".title { color: rgb(3, 3, 3); }\n",
+    "src/app/next/page.tsx": page("next", '"use client";\n'),
+    "src/base.module.css": ".base { color: rgb(4, 4, 4); }\n",
+    "src/app/composed/x.module.css": '.title { composes: base from "../../base.module.css"; }\n',
+    "src/app/composed/page.tsx": page("composed", '"use client";\n'),
+  });
+  const browser = await chromium.launch({ executablePath });
+  const open = async (name: string) => {
+    const tab = await browser.newPage();
+    await tab.goto(`${origin}/${name}`);
+    await tab.waitForFunction(() => Boolean((window as any).__FARM_SPA_ROUTER__));
+    // A reload drops the mark.
+    await tab.evaluate(() => Object.assign(window, { marked: true }));
+    return tab;
+  };
+  const marked = (tab: Page) => tab.evaluate(() => (window as any).marked === true);
+  const color = async (tab: Page, selector: string, value: string) =>
+    expect.poll(() => colorOf(tab, selector).catch(() => ""), { timeout: 10_000 }).toBe(value);
+
+  try {
+    for (const name of ["plain", "client"]) {
+      const tab = await open(name);
+      await edit(`src/app/${name}/x.module.css`, ".title { color: rgb(9, 9, 9); }\n");
+      await color(tab, `#${name}`, "rgb(9, 9, 9)");
+      expect(await marked(tab), name).toBe(true);
+      await tab.close();
+    }
+
+    // An in-app navigation brings the next page's stylesheet as a <style> element.
+    const tab = await open("client");
+    await tab.evaluate(() => (window as any).__FARM_SPA_ROUTER__.navigate("/next"));
+    await color(tab, "#next", "rgb(3, 3, 3)");
+    expect(await tab.locator('style[data-vite-dev-id$="next/x.module.css"]').count()).toBe(1);
+    await edit("src/app/next/x.module.css", ".title { color: rgb(9, 9, 9); }\n");
+    await color(tab, "#next", "rgb(9, 9, 9)");
+    expect(await marked(tab)).toBe(true);
+
+    // The page's HTML has the old name.
+    await edit("src/app/next/x.module.css", ".renamed { color: rgb(9, 9, 9); }\n");
+    await color(tab, "#next", "rgb(0, 0, 0)");
+    expect(await marked(tab)).toBe(false);
+    await tab.close();
+
+    // The rules of a composed class are in the stylesheet that composes it.
+    const composed = await open("composed");
+    await color(composed, "#composed", "rgb(4, 4, 4)");
+    await edit("src/base.module.css", ".base { color: rgb(9, 9, 9); }\n");
+    await color(composed, "#composed", "rgb(9, 9, 9)");
+
+    // Vite reports CSS it can't compile. The edit that fixes it brings the page back.
+    await edit("src/base.module.css", ".base { color: rgb(8, 8, 8);\n");
+    await edit("src/base.module.css", ".base { color: rgb(7, 7, 7); }\n");
+    await color(composed, "#composed", "rgb(7, 7, 7)");
+  } finally {
+    await browser.close();
+  }
+}, 120_000);
+
 it("applies a root layout's styles before a nested layout's and the page's, as a build does", async () => {
   const executablePath = await resolveChromium();
   if (!executablePath) return;

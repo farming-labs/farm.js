@@ -458,6 +458,10 @@ export default defineConfig({
 });
 ```
 
+In `farm dev`, the default engine and islands mode name the classes of a CSS module after the file's
+path, so an edit to its rules updates the page in place. If you set `css.modules.generateScopedName`,
+leave the file's content out of the name, or each edit reloads the page.
+
 Farm.js keeps the options it needs to produce its production output:
 
 - `root`, `base`, `mode`, `appType`, and `publicDir`

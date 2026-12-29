@@ -164,6 +164,7 @@ import {
 import { farmPathGuardCoversEndpoint, farmPathGuardCoversPage } from "./middleware/may-handle";
 import { resolveFarmAppPackages } from "./app-manifest-packages";
 import { collectFarmWebMCPTools } from "./app-manifest-webmcp";
+import { FARM_DEV_CSS_MODULE_EVENT } from "./server/dev-css-modules";
 import {
   getFarmAppGlobalStylesheetFile,
   isFarmStylesheetFile,
@@ -10120,6 +10121,13 @@ if (import.meta.hot) {
     // Clear module cache on HMR to pick up changes
     pageModuleCache.clear();
   })
+
+  // New rules of a CSS module. Vite updates the stylesheets the document links itself.
+  import.meta.hot.on('${FARM_DEV_CSS_MODULE_EVENT}', ({ id, css }) => {
+    for (const style of document.querySelectorAll('style[data-vite-dev-id]')) {
+      if (style.getAttribute('data-vite-dev-id') === id) style.textContent = css;
+    }
+  });
 
   // An error no boundary catches takes the page's root down: React empties its container, and other
   // renderers and islands fail to hydrate. An update has nothing to render into then, so the page
