@@ -851,6 +851,99 @@ export default function Page() {
     120_000,
   );
 
+  it("shows the streamed content of each page in an app without client components", async () => {
+    const root = await createProductionFixture();
+    try {
+      const app = path.join(root, "src", "app");
+      await fs.writeFile(
+        path.join(app, "layout.tsx"),
+        `
+export default function Layout({ children }) {
+  return (
+    <section>
+      <script dangerouslySetInnerHTML={{ __html: "window.layoutRuns = (window.layoutRuns || 0) + 1" }} />
+      <a id="to-one" href="/one">One</a>
+      <a id="to-two" href="/two">Two</a>
+      <a id="to-styled" href="/styled">Styled</a>
+      {children}
+    </section>
+  );
+}`,
+      );
+      await fs.writeFile(
+        path.join(app, "page.tsx"),
+        `export default function Page() { return <main id="home">Home</main>; }`,
+      );
+      for (const [name, link] of [
+        ["one", ""],
+        ["two", ""],
+        // Content with a stylesheet of its own, which React waits for.
+        ["styled", '<link rel="stylesheet" href="/late.css" precedence="default" />'],
+      ]) {
+        await fs.mkdir(path.join(app, name!), { recursive: true });
+        await fs.writeFile(
+          path.join(app, name!, "page.tsx"),
+          `
+import { Suspense } from "react";
+export const dynamic = "force-dynamic";
+async function Data() {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  return <>${link}<p id="data">${name} data</p></>;
+}
+export default function Page() {
+  return <main><Suspense fallback={<p>Loading</p>}><Data /></Suspense></main>;
+}`,
+        );
+      }
+      await fs.mkdir(path.join(root, "public"), { recursive: true });
+      await fs.writeFile(path.join(root, "public", "late.css"), "#data { color: rgb(1, 2, 3); }");
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (error) => errors.push(error.message));
+          const documents: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname);
+          });
+          // The first document streams nothing, so it brings none of React's scripts.
+          await page.goto(`${production.origin}/`, { waitUntil: "networkidle" });
+          for (const name of ["one", "two", "one", "styled"]) {
+            await page.locator(`#to-${name}`).click();
+            // The visible page: React's hidden copy of the content is outside <main>.
+            await expect
+              .poll(() => page.locator("main").textContent(), { timeout: 15_000 })
+              .toBe(`${name} data`);
+          }
+          expect(
+            await page.locator("#data").evaluate((element) => getComputedStyle(element).color),
+          ).toBe("rgb(1, 2, 3)");
+          // A navigation doesn't run the layout's own script again.
+          expect(await page.evaluate(() => (window as any).layoutRuns)).toBe(1);
+          expect(documents).toEqual(["/"]);
+          expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
     const root = await createProductionFixture();
     try {
