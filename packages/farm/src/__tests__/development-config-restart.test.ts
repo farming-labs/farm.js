@@ -328,8 +328,10 @@ describe("development server on a Farm config edit", () => {
 
     await fs.rename(saved, app);
     await fs.writeFile(path.join(root, "farm.config.ts"), config("light"));
-    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
-    expect(await theme()).toBe("light");
+    // A watcher can report the broken save twice. If the fix is saved while that report's config
+    // loads, the server starts with it and restarts once more: wait for what it serves in the end.
+    await vi.waitFor(() => expect(restarts).not.toHaveLength(0), { timeout: 30_000 });
+    await vi.waitFor(async () => expect(await theme()).toBe("light"), { timeout: 30_000 });
   }, 90_000);
 
   it("retries after a failed start for an edit saved before the retry watched", async () => {
@@ -351,8 +353,9 @@ describe("development server on a Farm config edit", () => {
 
     await fs.rename(saved, app);
     await fs.writeFile(path.join(root, "farm.config.ts"), config("dark"));
-    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
-    expect(await theme()).toBe("dark");
+    // As above, the fix can start the server and restart it once more.
+    await vi.waitFor(() => expect(restarts).not.toHaveLength(0), { timeout: 30_000 });
+    await vi.waitFor(async () => expect(await theme()).toBe("dark"), { timeout: 30_000 });
   }, 90_000);
   it("applies a .env edit to the config and server code", async () => {
     const root = await createProject();
