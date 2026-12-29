@@ -198,6 +198,23 @@ const count = ref(0);
   },
 };
 
+// A layout below the example's root layout, around pages that do not hydrate, for
+// nested-layout.spec.ts.
+const NESTED_PAGE_FILES = {
+  "layout.tsx": `export default function Layout(props: any) {
+  return (
+    <main>
+      <a id="nested-one" href="/nested-page/one">One</a>
+      <a id="nested-two" href="/nested-page/two">Two</a>
+      {props.children}
+    </main>
+  );
+}
+`,
+  "one/page.tsx": component('<h1 id="nested-title">One</h1>'),
+  "two/page.tsx": component('<h1 id="nested-title">Two</h1>'),
+};
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -263,6 +280,7 @@ export default {
   for (const [route, files] of [
     ["styled-page", STYLED_PAGE_FILES[renderer]],
     ["shared-page", SHARED_PAGE_FILES[renderer]],
+    ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {
       const target = path.join(root, "src", "app", route, file);
