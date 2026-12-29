@@ -55,10 +55,16 @@ function reportLateErrors(onError: ((error: unknown) => void) | undefined): void
   const { registerFragment } = context;
   context.registerFragment = function (key) {
     const complete = registerFragment.call(this, key);
+    let reported = false;
     return (value, error) => {
       if (error === undefined) return complete(value);
-      onError(error);
-      return complete(value, isFarmNavigation(error) ? undefined : error);
+      if (!reported) onError(error);
+      reported = true;
+      if (!isFarmNavigation(error)) return complete(value, error);
+      complete(value);
+      // Before the shell is sent, Solid throws an error that is not taken care of again. It then
+      // lands in the resource the content waited for, which sends it to the browser.
+      return true;
     };
   };
 }
