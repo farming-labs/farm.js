@@ -355,6 +355,9 @@ jobs:
           pnpm lint
           pnpm format:check
 
+      - name: Check Mermaid diagrams parse
+        uses: jasonworden/mermaid-lint-action@b211fd780d35f652d4f36e9667fbe835b11ca3a3 # v1.6.1
+
       # The Benchmark Harness job runs these checks on Windows.
       - name: Setup Node.js 24
         if: ${{ !cancelled() }}
