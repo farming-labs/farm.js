@@ -186,6 +186,34 @@ describe("Solid island hydration", () => {
     expect(data).toEqual({ "0010": "header" });
   });
 
+  // farm dev renders the page a link opens, inside the element the server rendered for it.
+  it.each([
+    ["renderRoute", "after"],
+    ["render", "after"],
+    ["renderRoute", "before"],
+  ] as const)("runs a page that %s() puts in %s something hydrated", (method, order) => {
+    const hydrateFirstPage = () =>
+      clientRuntime.hydrateRoot(
+        mountServerHtml(UNIQUE_ID_ISLAND_HTML),
+        clientRuntime.createElement(UniqueIdIsland),
+      );
+    let first = order === "after" ? hydrateFirstPage() : undefined;
+    const container = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+    const root = clientRuntime.createRoot(container);
+    const page = clientRuntime.createElement(UniqueIdIsland);
+    if (method === "render") root.render(page);
+    else root.renderRoute({ page, layouts: [], params: {} } as never);
+    first ??= hydrateFirstPage();
+
+    const button = container.querySelector("button")!;
+    button.click();
+    button.click();
+    expect(button.textContent).toBe("count: 2");
+
+    root.unmount();
+    first.unmount();
+  });
+
   it("lets the content of a page opened after an event show, and runs that page", () => {
     const first = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
     const firstRoot = clientRuntime.hydrateRoot(first, clientRuntime.createElement(UniqueIdIsland));
