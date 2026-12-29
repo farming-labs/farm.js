@@ -149,11 +149,12 @@ function keepSolidContentOfLaterPages(): void {
 /**
  * Solid's hydration script queues every delegated event whose nearest
  * `data-hk` element has not hydrated, and replays the queue only as hydrated
- * nodes complete. Nodes from a fallback render never complete, so clear what
- * the fallback can no longer replay and stop queueing events inside it.
+ * nodes complete. Nodes the browser rendered itself never complete, so clear
+ * what nothing can replay and stop queueing events inside them.
  */
 function releaseSolidHydrationEvents(container: Element): void {
-  const { events, completed } = sharedConfig as typeof sharedConfig & SolidHydrationEvents;
+  // Solid takes both over from the script when it hydrates something, which may come later.
+  const { events, completed } = (globalThis as { _$HY?: SolidHydrationEvents })._$HY ?? {};
   if (!events) return;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const target = events[index]![0];
@@ -161,6 +162,14 @@ function releaseSolidHydrationEvents(container: Element): void {
   }
   const owner = container.closest("[data-hk]");
   if (owner) completed?.add(owner);
+}
+
+/** Replaces what the container shows with DOM the browser renders itself. */
+function renderNewDom(factory: () => any, container: Element): () => void {
+  container.replaceChildren();
+  const dispose = solidRender(factory, container);
+  releaseSolidHydrationEvents(container);
+  return dispose;
 }
 
 function hydrateOrRender(factory: () => any, container: Element): () => void {
@@ -182,10 +191,7 @@ function hydrateOrRender(factory: () => any, container: Element): () => void {
     if (!firstHydratableElement || container.contains(firstHydratableElement)) return dispose;
     dispose();
   }
-  container.replaceChildren();
-  const disposeRender = solidRender(factory, container);
-  releaseSolidHydrationEvents(container);
-  return disposeRender;
+  return renderNewDom(factory, container);
 }
 
 function createManagedRoot(
@@ -200,28 +206,16 @@ function createManagedRoot(
   const mount = (next: unknown, shouldHydrate: boolean) => {
     dispose?.();
     activeRoute = undefined;
-    if (!shouldHydrate) container.replaceChildren();
     const factory = () => materializeSolidRoot(next) as any;
-    if (!shouldHydrate) {
-      dispose = solidRender(factory, container);
-      return;
-    }
-
-    dispose = hydrateOrRender(factory, container);
+    dispose = (shouldHydrate ? hydrateOrRender : renderNewDom)(factory, container);
   };
 
   const mountRoute = (state: FarmRendererRouteState, shouldHydrate: boolean) => {
     dispose?.();
     const [readState, setState] = createSignal(state, { equals: false });
     activeRoute = { layouts: state.layouts, setState };
-    if (!shouldHydrate) container.replaceChildren();
     const factory = () => materializeSolidRoot(createSolidRouteElement(readState)) as any;
-    if (!shouldHydrate) {
-      dispose = solidRender(factory, container);
-      return;
-    }
-
-    dispose = hydrateOrRender(factory, container);
+    dispose = (shouldHydrate ? hydrateOrRender : renderNewDom)(factory, container);
   };
 
   if (initialRouteState) mountRoute(initialRouteState, hydration);
