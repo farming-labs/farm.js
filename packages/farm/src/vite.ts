@@ -9962,6 +9962,8 @@ async function renderPage(pageData, info) {
       layoutKeys = readLayoutKeys(doc);
     }
     await addFarmHoistedTags(hoistedHtml);
+    // A refresh arrives whole. The fragment has its late content.
+    if (info?.refresh === true) fragmentHtml = await addFarmHoistedTags(fragmentHtml, true);
     // A newer navigation rendered its page meanwhile.
     if (generation !== farmPageRenderGeneration) return true;
 

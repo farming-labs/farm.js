@@ -32,6 +32,44 @@ export async function addFarmHoistedTags(
   await Promise.all(loading);
 }
 
+/**
+ * Content that streamed after the page waits for its own stylesheets: React's script names the links
+ * (`$RR`), and the styles come beside the content. Adds them, and returns the page with that content
+ * ready to show, as content without a stylesheet is (`$RC`). For a page that shows when it is whole.
+ *
+ * @internal
+ */
+export async function settleFarmLateStylesheets(html: string): Promise<string> {
+  let tags = "";
+  const settled = html.replace(
+    /\$RR\(("[^"]+","[^"]+"),(\[(?:\[[^\]]*\],?)*\])\)/g,
+    (_, content: string, sheets: string) => {
+      for (const [href, precedence, ...attributes] of JSON.parse(sheets) as string[][]) {
+        // One without a precedence came earlier in the response.
+        if (precedence === undefined) continue;
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.setAttribute("href", href!);
+        link.setAttribute("data-precedence", precedence);
+        for (let index = 0; index < attributes.length; index += 2) {
+          link.setAttribute(attributes[index]!, attributes[index + 1]!);
+        }
+        tags += link.outerHTML;
+      }
+      return `$RC(${content})`;
+    },
+  );
+  const page = settled.replace(
+    /<style((?: nonce="[^"]*")?) media="not all"( data-precedence=[^>]*>[^]*?<\/style>)/g,
+    (_, nonce: string, rest: string) => {
+      tags += `<style${nonce}${rest}`;
+      return "";
+    },
+  );
+  await addFarmHoistedTags(tags, (script) => script);
+  return page;
+}
+
 /** The stylesheet of this document that has the rules of `sheet`. */
 function findPresent(sheet: Element): Element | undefined {
   // The server writes the styles of one precedence as one element, which names each of them.

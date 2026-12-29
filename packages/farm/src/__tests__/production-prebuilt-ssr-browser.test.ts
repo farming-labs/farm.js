@@ -835,6 +835,9 @@ export default function Page() {
             expect(await data.evaluate((element) => getComputedStyle(element).color)).toBe(
               "rgb(1, 2, 3)",
             );
+            await page.locator("#refresh").click();
+            await shows("styled 2");
+            expect(await page.locator("#count").textContent()).toBe("1");
             expect(documents).toEqual(["/one"]);
           } finally {
             await browser.close();
