@@ -248,6 +248,16 @@ describe("hot updates of island modules", () => {
     expect(reachesSharedFarmRendererIsland(modules, "/app/src/lib/seed.ts", islands)).toBe(false);
   });
 
+  it("takes the update in place when a stylesheet only watches the island module's file", () => {
+    // With Tailwind, globals.css watches every source file. Vite gives those entries no id.
+    const file = "/app/src/components/planter.leaf";
+    const stylesheet = { file: "/app/src/app/globals.css", importers: new Set<Node>() };
+    const watched = { id: null, file, importers: new Set<Node>([stylesheet]) };
+    const loaded = { id: file, file, importers: new Set<Node>() };
+    const modules = { getModulesByFile: () => new Set([loaded, watched]) };
+    expect(reachesSharedFarmRendererIsland(modules, file, islands)).toBe(false);
+  });
+
   it("reloads when other browser code imports the island module too", () => {
     const modules = graph({
       "/app/src/components/planter.leaf": ["/app/src/app/layout.leaf"],

@@ -2127,8 +2127,20 @@ export function shouldEmitFarmClientRootHmr(renderer?: FarmRenderer | false): bo
 }
 
 interface FarmHotModuleNode {
+  id?: string | null;
   file: string | null;
   importers: Set<FarmHotModuleNode>;
+}
+
+/**
+ * The modules of `file` in a graph. A file that a module only watches is in the graph too, without
+ * an id: with `@tailwindcss/vite`, the app's stylesheet watches every source file Tailwind scans.
+ */
+function getLoadedModulesByFile<T extends { id?: string | null }>(
+  graph: { getModulesByFile(file: string): Set<T> | undefined } | undefined,
+  file: string,
+): T[] {
+  return [...(graph?.getModulesByFile(file) ?? [])].filter(({ id }) => id !== null);
 }
 
 /**
@@ -2141,7 +2153,7 @@ export function reachesSharedFarmRendererIsland(
   file: string,
   islandModules: ReadonlySet<string>,
 ): boolean {
-  const queue = Array.from(graph?.getModulesByFile(file) ?? []);
+  const queue = getLoadedModulesByFile(graph, file);
   const seen = new Set(queue);
   for (const node of queue) {
     if (node.file && islandModules.has(path.resolve(node.file))) {
@@ -7188,14 +7200,19 @@ if (import.meta.hot) {
       // the open page, which kept the old server output until a manual reload. Run the new code
       // on the next render and reload the page, as an edit to the page itself does. The same goes
       // for a stylesheet the server reads as text (`?inline`), next to the one a page links.
-      const clientModules =
-        server.environments.client?.moduleGraph.getModulesByFile(normalizedFile);
+      const { client, ssr } = server.environments;
+      const clientModules = getLoadedModulesByFile(client?.moduleGraph, normalizedFile);
+      // A renderer adds its own component files, such as `.vue` and `.svelte`.
+      const source =
+        /\.[cm]?[jt]sx?$/.test(normalizedFile) ||
+        resolveFarmComponentExtensions(currentFarmConfig?.renderer?.componentExtensions).includes(
+          path.extname(normalizedFile).toLowerCase(),
+        );
       const serverOnly = stylesheet
-        ? [...(server.environments.ssr?.moduleGraph.getModulesByFile(normalizedFile) ?? [])].some(
-            ({ id }) =>
-              id?.includes("?") && ![...(clientModules ?? [])].some((mod) => mod.id === id),
+        ? getLoadedModulesByFile(ssr?.moduleGraph, normalizedFile).some(
+            ({ id }) => id?.includes("?") && !clientModules.some((mod) => mod.id === id),
           )
-        : /\.[cm]?[jt]sx?$/.test(normalizedFile) && !clientModules?.size;
+        : source && clientModules.length === 0;
       if (
         serverOnly &&
         invalidateFarmDevDependents(server, file, getFarmRenderedServerModules()).length > 0
