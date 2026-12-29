@@ -27,12 +27,23 @@ type VitePendingRequest = {
   request: Promise<unknown>;
 };
 
+/**
+ * Vite starts an environment's dependency optimizer when the server listens. Until then nothing
+ * processes the dependencies a transform discovers, and the requests that load them wait for the
+ * optimizer's own close to release them. Waiting for those before Vite's close would never end.
+ */
+function startedEnvironments(server: ViteDevServer) {
+  return Object.values(server.environments ?? {}).filter(
+    ({ depsOptimizer }) => depsOptimizer?.initState !== "idle",
+  );
+}
+
 async function settleViteDepsOptimizers(server: ViteDevServer): Promise<void> {
   // Vite 8 can cancel an optimizer without awaiting its active Rolldown write.
   // Let discovery finish before collecting processing promises: the scan can
   // add dependencies that have no pending transform in the request registry.
   await Promise.allSettled(
-    Object.values(server.environments ?? {}).map(async ({ depsOptimizer }) => {
+    startedEnvironments(server).map(async ({ depsOptimizer }) => {
       await depsOptimizer?.scanProcessing;
       await Promise.allSettled(
         Object.values(depsOptimizer?.metadata.discovered ?? {}).map((dep) => dep.processing),
@@ -66,7 +77,7 @@ async function settleViteDepsOptimizersBeforeRestart(server: ViteDevServer): Pro
 }
 
 async function drainVitePendingWork(server: ViteDevServer): Promise<void> {
-  const environments = Object.values(server.environments ?? {});
+  const environments = startedEnvironments(server);
   await settleViteDepsOptimizers(server);
   // Each Vite environment waits for this registry while it closes its plugin
   // container and dependency optimizer. That order can strand

@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ViteDevServer } from "vite";
 import { createServer } from "../server/create-server";
+import { logger } from "../utils";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const temporaryRoots = new Set<string>();
@@ -100,5 +101,28 @@ describe("development server close lifecycle", () => {
 
     // The failure must not vanish into an event listener.
     await expect(server.close()).rejects.toThrow(/queue drain failed|shutdown failed/i);
+  }, 60_000);
+
+  it("does not wait for a dependency optimizer that never started", async () => {
+    const { root } = await createProject("");
+    const server = await createServer({ root, images: { provider: "none" } });
+    servers.add(server);
+    const { client } = server.environments;
+
+    // The transform discovers React's JSX runtime, and Vite then requests it ahead of the browser.
+    // A server that does not listen never starts the optimizer that request waits for.
+    await client.transformRequest("/src/app/layout.tsx");
+    await expect
+      .poll(() => Object.keys(client.depsOptimizer!.metadata.discovered))
+      .toContain("react/jsx-dev-runtime");
+    expect(client.depsOptimizer!.initState).toBe("idle");
+
+    const error = vi.spyOn(logger, "error");
+    try {
+      await server.close();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
   }, 60_000);
 });
