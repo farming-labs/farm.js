@@ -2,7 +2,7 @@ import React, { act, useEffect, useState, type ComponentType, type ReactNode } f
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setFarmRedirectLocalizer } from "../client/navigation-control";
-import { createFarmPageBoundaryWrapper } from "../client/error-page-boundary";
+import { createFarmPageBoundaryWrapper, hasFarmPageFailed } from "../client/error-page-boundary";
 import { notFound, redirect } from "../navigation";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -109,6 +109,20 @@ describe("the error pages around a page in the browser", () => {
     await click("fail");
     expect(container.textContent).toBe("/(/shop(shop: page failed))");
     expect(reported).toHaveLength(2);
+  });
+
+  it("tells a refresh that the page failed, until it shows again or goes", async () => {
+    const options = { errorPages: { "/shop": namedErrorPage("shop") } };
+    await render(<Page />, options);
+    expect(hasFarmPageFailed()).toBe(false);
+    await click("fail");
+    expect(hasFarmPageFailed()).toBe(true);
+    await click("reset");
+    expect(hasFarmPageFailed()).toBe(false);
+    await click("fail");
+    expect(hasFarmPageFailed()).toBe(true);
+    await act(async () => root.render(null));
+    expect(hasFarmPageFailed()).toBe(false);
   });
 
   it("covers a page that fails while it first renders, without layouts of its own", async () => {

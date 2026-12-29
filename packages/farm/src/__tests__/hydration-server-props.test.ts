@@ -135,8 +135,8 @@ return pageProps;`,
       .map((call) => call.split(",")[5]?.trim());
 
     expect(revive).not.toBeNull();
-    expect(propsArguments).toHaveLength(2);
-    expect(propsArguments).toEqual([revive![1], revive![1]]);
+    // A layout's live root, a page's live root on a refresh, and a page that hydrates.
+    expect(propsArguments).toEqual([revive![1], revive![1], revive![1]]);
   });
 });
 

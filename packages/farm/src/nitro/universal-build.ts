@@ -6156,7 +6156,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? '\nimport { createFarmPageBoundaryWrapper } from "@farm.js/core/internal/client-runtime";' : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -6461,7 +6461,7 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
   if (!pageElement) return null;
   if (layoutsLoading) await layoutsLoading;
   if (!hydrateLayouts) {
-    ${isReactRenderer(renderer) ? "if (hydrationContainer) pageElement = restorePagePosition(React, hydrationContainer, pageElement);" : ""}
+    ${pageBoundaries && islandValues ? "// A page that failed starts over from its HTML.\n    if (hydrationContainer && hasFarmPageFailed()) return null;\n    " : ""}${isReactRenderer(renderer) ? "if (hydrationContainer) pageElement = restorePagePosition(React, hydrationContainer, pageElement);" : ""}
     return createFarmRouteState(pageElement, pathname, params, false);
   }
   if (matched.route.pageShouldHydrate) {
@@ -6763,13 +6763,22 @@ function clearRouteInterception(destination) {
 }
 // State
 let reactRoot = null;
-let reactRootContainer = null;
+let reactRootContainer = null;${
+    islandValues
+      ? `
+// The page a page root shows, for a refresh to render again in it.
+let farmPageRootKey = null;
+function getFarmPageRootKey(matched, pathname) {
+  return JSON.stringify([matched.route.pattern, pathname]);
+}`
+      : ""
+  }
 let isHydrated = false;
 let pendingPageHydrationController = null;
 
-function setFarmReactRoot(root, container) {
+function setFarmReactRoot(root, container${islandValues ? ", pageKey = null" : ""}) {
   reactRoot = root;
-  reactRootContainer = container;
+  reactRootContainer = container;${islandValues ? "\n  farmPageRootKey = pageKey;" : ""}
 }
 
 function setFarmHydrated() {
@@ -6953,7 +6962,11 @@ function scheduleFarmRouteHydration(matched, pathname, container, serverProps) {
         if (hydrationController.signal.aborted || !container.isConnected) return;
         if (shouldHydrate) {
           reactRoot = farmRoot.hydrateFarmRoute(container, routeState);
-          reactRootContainer = container;
+          reactRootContainer = container;${
+            islandValues
+              ? "\n          farmPageRootKey = getFarmPageRootKey(matched, pathname);"
+              : ""
+          }
           isHydrated = true;
         } else {
           if (!reactRoot) {
@@ -7158,7 +7171,7 @@ function getLayoutShell(root, patterns, index) {
   return shell.innerHTML;
 }
 
-${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceSharedLayoutBoundary(currentRoot, nextRoot, refresh = false) {
+${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceSharedLayoutBoundary(currentRoot, nextRoot, refresh = false${islandValues ? ", livePage = null" : ""}) {
   // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
   if (refresh) revealFarmStreamedContent(nextRoot);
   const currentPatterns = getLayoutPatterns(currentRoot);
@@ -7187,6 +7200,14 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceSharedLayoutBou
   if (!currentTarget || !nextTarget) return false;${
     islandValues
       ? `
+  if (livePage && currentTarget === livePage) {
+    // No layout changed, and the page renders again in the root it has: nothing moves.
+    nextRoot.replaceChildren();
+    return livePage;
+  }
+  // The page's new HTML gives its place in the new layout to the page on screen.
+  const pagePlace = livePage ? nextTarget.querySelector("#__farm_page__") : null;
+  if (pagePlace) pagePlace.replaceChildren();
   // A refresh renders the same layouts again: their fields keep what was typed, and the focus.
   const fields = refresh ? captureFarmServerFields(currentTarget) : null;`
       : ""
@@ -7204,8 +7225,18 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceSharedLayoutBou
   }
   // After the comparison: a noscript turned to text serializes escaped in the parsed document.
   adoptFarmParsedNodes(nextRoot);
-  currentTarget.replaceWith(nextTarget);${islandValues ? "\n  if (fields) restoreFarmServerFields(fields, nextTarget);" : ""}
-  activateNavigationScripts(nextTarget);
+  currentTarget.replaceWith(nextTarget);${
+    islandValues
+      ? `
+  if (pagePlace) {
+    // Its scripts ran when it loaded.
+    activateNavigationScripts(nextTarget);
+    pagePlace.replaceWith(livePage);
+  }
+  if (fields) restoreFarmServerFields(fields, nextTarget);
+  if (!pagePlace) `
+      : "\n  "
+  }activateNavigationScripts(nextTarget);
   if (nextTreeRoot && nextTreeRoot !== nextTarget) nextTreeRoot.remove();
   dropFarmKeptLayouts(nextRoot);
 
@@ -7653,12 +7684,29 @@ ${
       preloadFarmNavigationRenderer();
     }
     const nextPage = newRoot.querySelector("#__farm_page__");
-    // A root that hydrates on load, or one React already renders, renders with code that loads
+    ${
+      islandValues
+        ? `// A refresh renders the page on screen again. A client page takes its new props in the root it
+    // has, as an island does, so its state stays, and so does the result of the action it called.
+    let livePage =
+      navigation?.refresh === true &&
+      matched?.route.pageShouldHydrate &&
+      !hydrateLayouts &&
+      nextPage &&
+      reactRoot &&
+      reactRootContainer.id === "__farm_page__" &&
+      reactRootContainer.isConnected &&
+      farmPageRootKey === getFarmPageRootKey(matched, newPathname)
+        ? reactRootContainer
+        : null;
+    `
+        : ""
+    }// A root that hydrates on load, or one React already renders, renders with code that loads
     // with the navigation to it (RFC 0013). One that waits for its trigger loads it then.
     const farmRoot =
       matched &&
       (hydrateLayouts || matched.route.pageShouldHydrate) &&
-      ((matched.route.islandStrategy || "load") === "load" ||
+      ((matched.route.islandStrategy || "load") === "load" ||${islandValues ? "\n        livePage ||" : ""}
         (hydrateLayouts && reactRoot && reactRootContainer === currentRoot))
         ? await loadFarmRoot()
         : null;
@@ -7691,19 +7739,45 @@ ${
     if (nextPage?.querySelector('script[type="f/tree"][partial]')) return "segment-mismatch";`
         : ""
     }
-    ${islandValues ? "const keepValues = keepFarmIslandValues(currentRoot);" : ""}
+    ${
+      islandValues
+        ? `const livePageState = livePage
+      ? await farmRoot.createMatchedHydrationRoute(
+          matched,
+          newPathname,
+          searchParamsToObject(targetUrl.searchParams),
+          undefined,
+          nextPageProps,
+          undefined,
+          livePage,
+        )
+      : null;
+    if (!isNavigationCurrent()) return false;
+    // A page that failed, or that the server resolved no props for, shows its HTML instead.
+    if (!livePageState) livePage = null;
+    const keepValues = keepFarmIslandValues(currentRoot);`
+        : ""
+    }
     const rootWasReactOwned = reactRootContainer === currentRoot;
-    resetReactRoot();
+    ${islandValues ? "if (!livePage) resetReactRoot();" : "resetReactRoot();"}
     ${hasClientRouteSlots ? "resetRouteSlotRoots();" : ""}
     // A route whose layouts hydrate renders them for its own root (inline client components,
     // islands mode's layout trees), so the HTML of shared layouts is replaced too.
     const replacedSharedBoundary = rootWasReactOwned || hydrateLayouts
       ? null
-      : replaceSharedLayoutBoundary(currentRoot, newRoot, navigation?.refresh === true);
+      : replaceSharedLayoutBoundary(currentRoot, newRoot, navigation?.refresh === true${islandValues ? ", livePage" : ""});
     let isolatedHydrationScope = replacedSharedBoundary || currentRoot;
     ${islandValues ? 'if (!replacedSharedBoundary && isSegment) return "segment-mismatch";' : ""}
     if (!replacedSharedBoundary) {
-      ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(currentRoot);" : ""}
+      ${
+        islandValues
+          ? `if (livePage) {
+        resetReactRoot();
+        livePage = null;
+      }
+      `
+          : ""
+      }${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(currentRoot);" : ""}
       // The parsed nodes themselves, not markup the page parses again.
       adoptFarmParsedNodes(newRoot);
       currentRoot.replaceChildren(...newRoot.childNodes);
@@ -7718,7 +7792,14 @@ ${
     if (matched) {
       const pageContainer =
         hydrateLayouts ? currentRoot : document.getElementById("__farm_page__") || currentRoot;
-      if (
+      ${
+        islandValues
+          ? `if (livePage) {
+        // In a transition, so data the page still waits for keeps what it showed.
+        React.startTransition(function() { farmRoot.renderFarmRoute(reactRoot, livePageState); });
+      } else `
+          : ""
+      }if (
         (hydrateLayouts || matched.route.pageShouldHydrate) &&
         (matched.route.islandStrategy || "load") !== "load"
       ) {
@@ -7746,7 +7827,7 @@ ${
               pageContainer,
             );
             if (!routeState || !isNavigationCurrent()) return;
-            setFarmReactRoot(farmRoot.hydrateFarmRoute(pageContainer, routeState), pageContainer);
+            setFarmReactRoot(farmRoot.hydrateFarmRoute(pageContainer, routeState), pageContainer${islandValues ? ", getFarmPageRootKey(matched, newPathname)" : ""});
             setFarmHydrated();
           },
         });

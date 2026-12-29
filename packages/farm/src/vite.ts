@@ -8100,7 +8100,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
 import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, rememberFarmRenderedPage, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
-${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
+${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, hasFarmPageFailed, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
   createFarmDeploymentRequestHeaders,
@@ -9208,7 +9208,17 @@ async function tryHydrateImportedPage(
 
   if (routeState) routeState.element = wrappedElement;
 
-  if (useHydrate) {
+  ${
+    islandValues
+      ? `if (hydrationOptions.livePage) {
+    // In a transition, so data the page still waits for keeps what it showed.
+    React.startTransition(() => { (appRoot || reactRoot).render(wrappedElement); });
+    return true;
+  }
+
+  `
+      : ""
+  }if (useHydrate) {
     try {
       reactRoot = routeState
         ? hydrateFarmRoute(container, routeState)
@@ -9357,7 +9367,7 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceNavigationBound
   fragment,
   currentKeys,
   nextKeys,
-  refresh = false,
+  refresh = false,${islandValues ? "\n  livePage = null," : ""}
 ) {
   // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
   if (refresh) revealFarmStreamedContent(fragment);
@@ -9395,6 +9405,14 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceNavigationBound
 ${
   islandValues
     ? `
+  if (livePage && currentTarget === livePage) {
+    // No layout changed, and the page renders again in the root it has: nothing moves.
+    fragment.replaceChildren();
+    return livePage;
+  }
+  // The page's new HTML gives its place in the new layout to the page on screen.
+  const pagePlace = livePage ? nextTarget.querySelector('#__farm_page__') : null;
+  if (pagePlace) pagePlace.replaceChildren();
   // A refresh renders the same layouts again: their fields keep what was typed, and the focus.
   const fields = refresh ? captureFarmServerFields(currentTarget) : null;`
     : ""
@@ -9410,8 +9428,18 @@ ${
         }disposeFarmIsolatedClientBoundaries(currentTarget);`
       : ""
   }
-  currentTarget.replaceWith(nextTarget);${islandValues ? "\n  if (fields) restoreFarmServerFields(fields, nextTarget);" : ""}
-  activateFragmentScripts(nextTarget);
+  currentTarget.replaceWith(nextTarget);${
+    islandValues
+      ? `
+  if (pagePlace) {
+    // Its scripts ran when it loaded.
+    activateFragmentScripts(nextTarget);
+    pagePlace.replaceWith(livePage);
+  }
+  if (fields) restoreFarmServerFields(fields, nextTarget);
+  if (!pagePlace) `
+      : "\n  "
+  }activateFragmentScripts(nextTarget);
   if (fragmentTreeRoot && fragmentTreeRoot !== nextTarget) fragmentTreeRoot.remove();
   dropFarmKeptLayouts(fragment);
 
@@ -9632,7 +9660,9 @@ async function streamFarmDevNavigation(stream, root, generation) {
 let activeLayoutKeys = readLayoutKeys(document);
 let activeLayoutShouldHydrate = window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
 let activePageModule = window.__FARM_PAGE_MODULE__;
-let activePageShouldHydrate = window.__FARM_PAGE_SHOULD_HYDRATE__ === true;
+let activePageShouldHydrate = window.__FARM_PAGE_SHOULD_HYDRATE__ === true;${
+    islandValues ? "\nlet activePagePathname = window.location.pathname;" : ""
+  }
 
 // Links the stylesheets the next page needs and this document lacks, in the server's order, which
 // is their cascade order. The first load of a page can be a navigation: only then does the server
@@ -9822,7 +9852,42 @@ async function renderPage(pageData, info) {
       ${rendererIslands ? "await hydrateFarmLayoutPageIslands(container);" : ""}
     } else {
       ${isolatedHydrationEnabled ? "let isolatedHydrationScope = container;" : ""}
-      ${islandValues ? "const keepValues = keepFarmIslandValues(container);" : ""}
+      ${
+        islandValues
+          ? `// A refresh renders the page on screen again. A client page takes its new props in the root it
+      // has, as an island does, so its state stays, and so does the result of the action it called.
+      let livePage =
+        info?.refresh === true &&
+        pageShouldHydrate &&
+        !layoutShouldHydrate &&
+        !activeLayoutShouldHydrate &&
+        activePageShouldHydrate &&
+        activePageModule === route.modulePath &&
+        activePagePathname === window.location.pathname &&
+        nextPage &&
+        (appRoot || reactRoot) &&
+        // A page that failed starts over from its HTML.
+        !hasFarmPageFailed()
+          ? container.querySelector('#__farm_page__')
+          : null;
+      // The server resolved no props for the page this time: its HTML shows instead.
+      if (
+        livePage &&
+        !(await tryHydrateImportedPage(livePage, route, params, layouts, true, pageProps, null, {
+          livePage: true,
+          pageShouldHydrate,
+          layoutShouldHydrate,
+          islandStrategy: route.islandStrategy,
+          loadingModulePath: route.loadingModulePath,
+          errorPages: route.errorPages,
+        }))
+      ) {
+        livePage = null;
+      }
+      if (generation !== farmPageRenderGeneration) return true;
+      const keepValues = keepFarmIslandValues(container);`
+          : ""
+      }
       // A route whose layouts hydrate renders them for its own root (inline client components,
       // islands mode's layout trees), so the HTML of shared layouts is replaced too.
       if (activeLayoutShouldHydrate || layoutShouldHydrate) {
@@ -9833,16 +9898,16 @@ async function renderPage(pageData, info) {
         container.replaceChildren(fragment);
         activateFragmentScripts(container);
       } else {
-        if (appRoot) { try { appRoot.unmount(); } catch (error) {} appRoot = null; }
+        ${islandValues ? "if (!livePage) {\n        " : ""}if (appRoot) { try { appRoot.unmount(); } catch (error) {} appRoot = null; }
         if (reactRoot) { try { reactRoot.unmount(); } catch (error) {} reactRoot = null; }
-        delete window.__FARM_REACT_ROOT__;
+        delete window.__FARM_REACT_ROOT__;${islandValues ? "\n        }" : ""}
         ${
           isolatedHydrationEnabled
             ? islandValues
-              ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true) : replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true)) || container;"
+              ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true, livePage) : replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, livePage)) || container;"
               : "isolatedHydrationScope = replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true) || container;"
             : islandValues
-              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true);"
+              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true, livePage); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, livePage);"
               : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true);"
         }
       }
@@ -9860,7 +9925,7 @@ async function renderPage(pageData, info) {
       ) {
         pendingPageHydrationController = hydrationController;
       }
-      if (shouldHydrate) {
+      if (shouldHydrate${islandValues ? " && !livePage" : ""}) {
         const hydrationContainer = layoutShouldHydrate
           ? container
           : document.getElementById('__farm_page__') || container;
@@ -9911,7 +9976,7 @@ async function renderPage(pageData, info) {
     activeLayoutKeys = layoutKeys;
     activeLayoutShouldHydrate = layoutShouldHydrate;
     activePageModule = route.modulePath;
-    activePageShouldHydrate = pageShouldHydrate;
+    activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n    activePagePathname = window.location.pathname;" : ""}
     window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
     window.__FARM_ERROR_PAGES__ = route.errorPages;
     ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}

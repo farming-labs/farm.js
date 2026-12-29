@@ -173,7 +173,9 @@ server tree:
 
 **Forms.** A form posts its action without a page load, or without JavaScript. The page refreshes
 with its islands' state kept, including islands in Suspense content that streams in after the
-page. A redirect returned by an action navigates to its destination instead.
+page. A `"use client"` page keeps its state too, so `useActionState` can show the action's result
+in it. `router.refresh()` keeps the same state. A redirect returned by an action navigates to its
+destination instead.
 
 **Order.** The browser sends action calls one at a time, in the order it receives them. A server
 query that calls a server function uses the same queue and refreshes the page when the call
