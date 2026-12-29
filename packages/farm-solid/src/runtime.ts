@@ -2,6 +2,7 @@ import {
   ErrorBoundary as SolidErrorBoundary,
   Suspense as SolidSuspense,
   createComponent,
+  createUniqueId,
   sharedConfig,
 } from "solid-js";
 import { Dynamic, isServer } from "solid-js/web";
@@ -335,6 +336,17 @@ function materializeServerIsland(tag: string, element: FarmSolidElement): unknow
   return createComponent(Dynamic, props);
 }
 
+/**
+ * A hydrating layout keeps a page that does not hydrate as the server's HTML. On the server, the
+ * page's component took an id before the element around it (`materializeServerIsland`). Nothing
+ * takes that id here, and the element would claim one of its own children by it, so skip it.
+ */
+function skipServerContentId(props: Record<string, unknown>): void {
+  if (!sharedConfig.context || !("innerHTML" in props) || typeof props.id !== "string") return;
+  const element = document.getElementById(props.id);
+  if (element?.hasAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE)) createUniqueId();
+}
+
 export function materializeSolidElement(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(materializeSolidElement);
   if (!isFarmSolidElement(value)) return value;
@@ -355,6 +367,7 @@ export function materializeSolidElement(value: unknown): unknown {
 
   const props = normalizeProps(value);
   if (typeof value.type === "string") {
+    if (!isServer) skipServerContentId(props);
     return createComponent(Dynamic, {
       ...props,
       component: value.type,
