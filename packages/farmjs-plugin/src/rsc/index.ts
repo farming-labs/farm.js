@@ -32,6 +32,7 @@ import {
   parseAst,
   version as viteVersion,
   type ConfigEnv,
+  type EnvironmentModuleNode,
   type Plugin,
   type UserConfig,
   type ViteDevServer,
@@ -446,6 +447,20 @@ const RSC_MOBILE_CLIENT_ENTRY = "./.farm/rsc-entries/entry.mobile.tsx";
 const VIRTUAL_HYDRATE_ENTRY = "virtual:@farm.js/rsc/hydrate";
 /** Sent to the browser after an edit to a module the server runs. */
 const RSC_EDIT_EVENT = "farm:rsc-edit";
+
+/**
+ * Whether a module is in the graph only because the module of a `?raw` import of its file watches
+ * that file. Nothing imports it as code, and a Markdown or SQL file does not compile as code.
+ */
+function isWatchedFileModule(mod: EnvironmentModuleNode): boolean {
+  return (
+    mod.type === "js" &&
+    !mod.transformResult &&
+    !mod.url.includes("?") &&
+    mod.importers.size > 0 &&
+    [...mod.importers].every((importer) => importer !== mod && importer.file === mod.file)
+  );
+}
 const OPTIMIZED_BOUNDARY_ADAPTER = "@farm.js/plugin/rsc/optimized-boundary";
 const STRATA_PACKAGE = "@farming-labs/strata";
 const RSC_MIDDLEWARE_CONFIG_QUERY = "?farm-rsc-middleware";
@@ -2537,6 +2552,20 @@ if (document.readyState === 'loading') {
         }
 
         return modules;
+      },
+    },
+    {
+      // Before `@vitejs/plugin-rsc`, which compiles every module of an edited file and drops the
+      // update when one fails.
+      name: "@farm.js/plugin/rsc:hmr-watched-files",
+
+      hotUpdate: {
+        order: "pre",
+        handler({ modules }) {
+          if (!rscEnabled || this.environment.name !== "rsc") return;
+          const loaded = modules.filter((mod) => !isWatchedFileModule(mod));
+          if (loaded.length < modules.length) return loaded;
+        },
       },
     },
     {
