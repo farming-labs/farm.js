@@ -123,18 +123,19 @@ async function startApp(config: Record<string, unknown>) {
   return `http://localhost:${address.port}`;
 }
 
-/** Clicks until the page answers: a click before it hydrates can be lost. */
+/**
+ * Clicks once. Islands mode holds a click made before the page hydrates and replays each one, so
+ * clicking until the page answers can count two. Other pages have to hydrate first.
+ */
 async function expectLive(page: Page, name: string) {
+  await page.waitForFunction(
+    () =>
+      document.documentElement.dataset.farmHydrated === "true" ||
+      "__FARM_PREHYDRATION_CLICK_QUEUE__" in window,
+  );
   const counter = page.locator(`[data-counter="${name}"]`);
-  await expect
-    .poll(
-      async () => {
-        if ((await counter.textContent()) === "0") await counter.click();
-        return counter.textContent();
-      },
-      { timeout: 20_000 },
-    )
-    .toBe("1");
+  await counter.click();
+  await expect.poll(() => counter.textContent(), { timeout: 20_000 }).toBe("1");
 }
 
 describe("error and not-found pages in farm dev", () => {
