@@ -1,6 +1,8 @@
 import { createBundledEnv } from "../env";
 import { warnFarmBundledServerEnv } from "./bundled-env";
 import type { ResolvedFarmConfig } from "../config";
+import { mayUseFarmNodeAdapter } from "../nitro/node-adapter";
+import type { RouteManager } from "../routing/route-manager";
 import {
   getDefaultDeployOutputDir,
   getDeployTargetForPreset,
@@ -56,6 +58,8 @@ interface BuildOptions {
   universal?: boolean; // Use universal build pattern (TanStack Start style)
   /** @internal Production Vite preload started by the CLI. */
   productionVite?: FarmProductionViteRuntime | Promise<FarmProductionViteRuntime>;
+  /** @internal Where this package's own build saves the Node adapter that it ships. */
+  nodeAdapterTemplateDir?: string;
 }
 
 interface BuildTargetBaseline {
@@ -71,6 +75,23 @@ interface BuildTargetBaseline {
 export async function build(config: ResolvedFarmConfig, options: BuildOptions = {}) {
   return withProductionNodeEnv(() =>
     withPackageClientBoundaryCache(() => buildWithProductionNodeEnv(config, options)),
+  );
+}
+
+/**
+ * Whether a page's source looks prerendered, which takes Nitro. It only decides when Nitro starts
+ * to load: the build finds out for certain later, and loads it then if this was wrong.
+ */
+async function hasLikelyStaticPage(routeManager: RouteManager): Promise<boolean> {
+  const sources = await Promise.all(
+    [...routeManager.getRoutes().values()].map((route) =>
+      routeManager.readRouteSourceForConfig(route.modulePath),
+    ),
+  );
+  return sources.some(
+    (source) =>
+      source === undefined ||
+      /force-static|getStaticPaths|generateStaticParams|revalidate|\bppr\b/.test(source),
   );
 }
 
@@ -141,6 +162,12 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
   let buildCacheSession: FarmBuildCacheSession | undefined;
   let typeArtifacts: Promise<void> | undefined;
   const rendererBuild = new AbortController();
+  const preloadNitroBuilder = () => {
+    nitroBuilderResultPromise = import("nitro/builder").then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason) => ({ status: "rejected" as const, reason }),
+    );
+  };
 
   try {
     await pluginManager.runHookParallel("init");
@@ -193,14 +220,13 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       return;
     }
     buildCacheSession = beginFarmBuildCache(buildCacheContext);
+    const changesNitro =
+      pluginManager.hasHook("beforeNitroBuild") || options.nodeAdapterTemplateDir !== undefined;
     if (options.universal !== false) {
       if (!productionViteResultPromise) {
         productionViteResultPromise = Promise.allSettled([loadFarmProductionVite()]);
       }
-      nitroBuilderResultPromise = import("nitro/builder").then(
-        (value) => ({ status: "fulfilled" as const, value }),
-        (reason) => ({ status: "rejected" as const, reason }),
-      );
+      if (!mayUseFarmNodeAdapter({ config, preset, root, changesNitro })) preloadNitroBuilder();
       universalBuildModulePromise = import("../nitro/universal-build");
     }
     usePackageClientBoundaryCacheFile(resolvePackageClientBoundaryCacheFile(root, distDir));
@@ -248,6 +274,13 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
 
     const routeManager = farmApp.getRouteManager();
     const serverRenderer = farmApp.getServerRenderer();
+    if (
+      options.universal !== false &&
+      !nitroBuilderResultPromise &&
+      (await hasLikelyStaticPage(routeManager))
+    ) {
+      preloadNitroBuilder();
+    }
     const buildSourceSnapshot = routeManager.peekBuildSourceSnapshot();
 
     typeArtifacts = (async () => {
@@ -316,6 +349,8 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         pluginManager,
         productionVite,
         nitroBuilderResult: nitroBuilderResultPromise,
+        deferNitroBuilder: nitroBuilderResultPromise === undefined,
+        nodeAdapterTemplateDir: options.nodeAdapterTemplateDir,
         rendererBuildLifetime: rendererBuild.signal,
       });
     } else {

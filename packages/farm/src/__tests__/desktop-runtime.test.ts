@@ -501,12 +501,13 @@ async function outputManifest(dir: string): Promise<Record<string, string>> {
       contents = Buffer.from(contents.toString("utf8").replace(/"date": "[^"]+"/, '"date": ""'));
     } else if (
       relative === path.join("server", "farm-server.mjs") ||
-      relative === path.join("server", "_chunks", "app.mjs")
+      relative === path.join("server", "_chunks", "app.mjs") ||
+      relative === path.join("server", "farm-node-data.mjs")
     ) {
       const lines = contents.toString("utf8").split("\n");
       contents = Buffer.from(
         lines
-          .filter((line) => !/^\s*mtime: /.test(line))
+          .filter((line) => !/^\s*"?mtime"?: /.test(line))
           .sort()
           .join("\n"),
       );

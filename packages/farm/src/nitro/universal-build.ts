@@ -36,6 +36,14 @@ import {
 import { resolveFarmIslxActionsMode } from "../server-actions-mode";
 import { createBundledEnv } from "../env";
 import { generateNativeMCPPluginSource } from "./native-mcp-source";
+import {
+  createFarmNodeAdapterBuilder,
+  createFarmNodeAdapterTemplatePlugin,
+  findFarmNodeAdapter,
+  hasOwnNitroConfiguration,
+  signFarmNodeAdapter,
+  writeFarmNodeAdapter,
+} from "./node-adapter";
 import { createNitroStaticRangePlugin } from "./static-range";
 import { FARM_MOBILE_SESSION_PLUGIN } from "../mobile/session";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "../mobile/native-server-fn-names";
@@ -371,6 +379,7 @@ import {
   farmBuildRecordPlugin,
   recordFarmBuildOutputDir,
   recordFarmBuildPrerender,
+  recordFarmBuildModule,
 } from "../build/build-record";
 import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "../package-imports";
 import {
@@ -1969,6 +1978,10 @@ export async function buildUniversal(
     productionVite?: FarmProductionViteRuntime | Promise<FarmProductionViteRuntime>;
     /** @internal Settled `nitro/builder` preload started by the outer build. */
     nitroBuilderResult?: Promise<PromiseSettledResult<FarmNitroBuilder>>;
+    /** @internal Load Nitro only if the shipped Node adapter turns out not to cover the app. */
+    deferNitroBuilder?: boolean;
+    /** @internal Where this package's own build saves the Node adapter that it ships. */
+    nodeAdapterTemplateDir?: string;
     /** @internal Lifetime owned by the outer build, including discovery. */
     rendererBuildLifetime?: AbortSignal;
   } = {},
@@ -1984,10 +1997,12 @@ export async function buildUniversal(
   const productionViteResultPromise = Promise.allSettled([
     Promise.resolve(options.productionVite ?? loadFarmProductionVite()),
   ]);
-  // Nitro is guaranteed to be needed for every universal production build.
+  // Every universal production build needs Nitro, unless the shipped Node adapter covers the app.
   // Start resolving it while route metadata and the client/SSR bundles are
   // prepared, then consume the settled result at the adapter stage.
-  const nitroBuilderResultPromise = options.nitroBuilderResult ?? preloadFarmNitroBuilder();
+  const nitroBuilderResultPromise =
+    options.nitroBuilderResult ??
+    (options.deferNitroBuilder ? undefined : preloadFarmNitroBuilder());
 
   logger.info(`🚜 Building Farm.js application (universal) with preset: ${preset}...`);
 
@@ -2289,6 +2304,7 @@ export async function buildUniversal(
         usesFarmImage,
         ssrResult.middlewareRoutes,
         compileCacheWarmer,
+        options.nodeAdapterTemplateDir,
       );
     } finally {
       compileCacheWarmer?.stop();
@@ -17951,22 +17967,18 @@ async function buildNitroUniversal(
   clientOutputDir: string,
   routeRuntimeManifest: FarmRouteRuntimeManifest,
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
-  nitroBuilderResultPromise: Promise<PromiseSettledResult<FarmNitroBuilder>>,
+  nitroBuilderResultPromise: Promise<PromiseSettledResult<FarmNitroBuilder>> | undefined,
   pluginManager?: PluginManager,
   markdownPrecompiledPages?: Promise<Map<string, string>>,
   usesFarmImage = false,
   preloadedMiddlewareRoutes?: readonly UniversalMiddlewareRoute[],
   compileCacheWarmer?: FarmCompileCacheWarmer,
+  nodeAdapterTemplateDir?: string,
 ) {
   // Nitro is only needed while producing the deployment artifact. Keeping the
   // import lazy prevents this build-only dependency from leaking into an
   // application's standalone server bundle through @farm.js/core's root entry.
-  const [fs, nitroBuilderResult] = await Promise.all([
-    import("fs/promises"),
-    nitroBuilderResultPromise,
-  ]);
-  if (nitroBuilderResult.status === "rejected") throw nitroBuilderResult.reason;
-  const nitroBuilder = nitroBuilderResult.value;
+  const fs = await import("fs/promises");
 
   const isVercel = preset === "vercel";
   const isCloudflareWorker = preset === "cloudflare-module";
@@ -19286,6 +19298,59 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
 
   nitroConfig.minify = useFarmServerMinifier ? false : shouldMinify;
 
+  // Nothing of the app's own reaches the adapter, so the one this package ships may be the one
+  // Nitro would bundle. The signature decides.
+  const nodeAdapterSignature =
+    canReusePrebuiltSSR &&
+    isDirectNodeFetchEligible &&
+    useFarmServerMinifier &&
+    keepServerNames &&
+    requestedBuilder === undefined &&
+    !useExternalMetadataImageRuntime &&
+    !pluginManager?.hasHook("beforeNitroBuild")
+      ? signFarmNodeAdapter({
+          entries: {
+            server: await fs.readFile(farmNodeServerEntryPath, "utf8"),
+            // The adapter imports the app's entry by a package import, whatever its file is named.
+            direct: directRuntimeCode.replace(
+              `'./${ssrEntryFile}'`,
+              `'${FARM_SSR_PACKAGE_IMPORT}'`,
+            ),
+            nitro: nitroEntryCode,
+          },
+          modulePaths: {
+            [nodeAdapterModule!]: "srvx/node",
+            [resolveNitroRuntimeDependency(root, "crossws/adapters/node")]: "crossws/adapters/node",
+          },
+          nitroConfig,
+          nativeScreens: Boolean(config.mobileClient),
+        })
+      : null;
+  let nodeAdapterTemplate: ReturnType<typeof createFarmNodeAdapterTemplatePlugin> | undefined;
+  if (nodeAdapterTemplateDir) {
+    if (!nodeAdapterSignature) throw new Error("This app cannot be the shipped Node adapter.");
+    nodeAdapterTemplate = createFarmNodeAdapterTemplatePlugin();
+    (nitroConfig.rollupConfig.plugins as unknown[]).push(nodeAdapterTemplate);
+  }
+  const nodeAdapter =
+    nodeAdapterSignature && !nodeAdapterTemplateDir && !hasOwnNitroConfiguration(root, process.env)
+      ? findFarmNodeAdapter({
+          coreRoot: farmCoreRoot,
+          signature: nodeAdapterSignature,
+          nitroEntry: resolveNitroPackageEntry(root),
+        })
+      : null;
+  let nitroBuilder: FarmNitroBuilder;
+  if (nodeAdapter) {
+    // The build cache compares what a build read, and Nitro's bundle would have read these.
+    for (const source of nodeAdapter.sources) recordFarmBuildModule(source);
+    nitroBuilder = createFarmNodeAdapterBuilder(nodeAdapter) as unknown as FarmNitroBuilder;
+  } else {
+    const nitroBuilderResult = await (nitroBuilderResultPromise ?? preloadFarmNitroBuilder());
+    if (nitroBuilderResult.status === "rejected") throw nitroBuilderResult.reason;
+    nitroBuilder = nitroBuilderResult.value;
+  }
+
   // Build with Nitro
   const nitroInstance = await nitroBuilder.createNitro(nitroConfig);
   // Nitro lists prerendered routes as they finish, and presets serialize that list
@@ -19796,8 +19861,21 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     await registerPrebuiltSSRPackageImport(expectedServerDir, ssrEntryFile, fs);
     logger.info("⚡ Reused Farm's prebuilt SSR bundle for the Node output");
   }
-  if (useRolldownBuilder) {
+  if (nodeAdapter) {
+    logger.info("⚡ Used the Node adapter that ships with Farm.js");
+  } else if (useRolldownBuilder) {
     logger.info("⚡ Built the Node adapter with Rolldown");
+  }
+  if (nodeAdapterTemplateDir && nodeAdapterSignature && nodeAdapterTemplate) {
+    await writeFarmNodeAdapter({
+      dir: nodeAdapterTemplateDir,
+      root,
+      outputDir,
+      serverDir: expectedServerDir,
+      signature: nodeAdapterSignature,
+      nitroEntry: resolveNitroPackageEntry(root),
+      modules: nodeAdapterTemplate.modules,
+    });
   }
 
   // `index.mjs` becomes the launcher that primes V8's code cache, with Nitro's
