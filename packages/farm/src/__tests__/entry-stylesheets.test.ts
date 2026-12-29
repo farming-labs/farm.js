@@ -106,11 +106,53 @@ describe("the stylesheets the client entry imports", () => {
 
   it("leave a hydrating layout with only hydrating routes inside to its own chunk", async () => {
     expect(await collect({ blog: true, post: true })).toEqual(["root", "about"]);
-    expect(await collect({ root: true, blog: true, post: true }, ["blog/post"])).toEqual([]);
+  });
+
+  it("include a hydrating root layout's in any case", async () => {
+    expect(await collect({ root: true, blog: true, post: true }, ["blog/post"])).toEqual([
+      "root",
+      "button",
+    ]);
   });
 });
 
 describe("a production build", () => {
+  /** The classes of these route files, in the order `/blog/post` links their CSS. */
+  async function readLinkedClasses(root: string, serverComponents = ""): Promise<string[]> {
+    await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
+    // Junctions need no Windows privilege; the type is ignored on POSIX.
+    await fs.symlink(packageRoot, path.join(root, "node_modules/@farm.js/core"), "junction");
+    await fs.writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ private: true, type: "module" }),
+    );
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      `export default { images: { provider: "none" }, ${serverComponents} };`,
+    );
+    const config = await resolveConfig(
+      { ...(await loadConfig(root, undefined, "production")), root },
+      "production",
+    );
+    await build(config, { root, preset: "node-server" });
+
+    const production = await startProductionServer(path.join(root, ".farm/.output/server"));
+    try {
+      const html = await (await fetch(`${production.origin}/blog/post`)).text();
+      const hrefs = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(
+        (match) => match[1],
+      );
+      const css = (
+        await Promise.all(
+          hrefs.map(async (href) => (await fetch(`${production.origin}${href}`)).text()),
+        )
+      ).join("\n");
+      return [...css.matchAll(/\.from-(globals|root|blog|post)\b/g)].map((match) => match[1]!);
+    } finally {
+      await production.stop();
+    }
+  }
+
   it.each([
     ["with server-only layouts", {}, undefined],
     ["with a root layout that hydrates", { root: true }, undefined],
@@ -118,41 +160,51 @@ describe("a production build", () => {
     ["in islands mode", { root: true }, "serverComponents: true,"],
   ])(
     "links a layout's styles before those of the page inside it, %s",
-    async (_name, hydrates, serverComponents = "") => {
+    async (_name, hydrates, serverComponents) => {
       const root = await blogApp(hydrates);
-      await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
-      // Junctions need no Windows privilege; the type is ignored on POSIX.
-      await fs.symlink(packageRoot, path.join(root, "node_modules/@farm.js/core"), "junction");
-      await fs.writeFile(
-        path.join(root, "package.json"),
-        JSON.stringify({ private: true, type: "module" }),
-      );
-      await fs.writeFile(
-        path.join(root, "farm.config.ts"),
-        `export default { images: { provider: "none" }, ${serverComponents} };`,
-      );
-      const config = await resolveConfig(
-        { ...(await loadConfig(root, undefined, "production")), root },
-        "production",
-      );
-      await build(config, { root, preset: "node-server" });
+      expect(await readLinkedClasses(root, serverComponents)).toEqual(["root", "blog", "post"]);
+    },
+    180_000,
+  );
 
-      const production = await startProductionServer(path.join(root, ".farm/.output/server"));
-      try {
-        const html = await (await fetch(`${production.origin}/blog/post`)).text();
-        const hrefs = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(
-          (match) => match[1],
-        );
-        const css = (
-          await Promise.all(
-            hrefs.map(async (href) => (await fetch(`${production.origin}${href}`)).text()),
-          )
-        ).join("\n");
-        const classes = [...css.matchAll(/\.from-(root|blog|post)\b/g)].map((match) => match[1]);
-        expect(classes).toEqual(["root", "blog", "post"]);
-      } finally {
-        await production.stop();
+  // The client loads these layouts' modules only when the page hydrates, on the first interaction
+  // here, so their styles must come with the document.
+  it.each([
+    ["root", "src/app/layout.tsx"],
+    ["nested", "src/app/blog/layout.tsx"],
+    ["grouped root", "src/app/(site)/layout.tsx"],
+  ])(
+    'links the styles of a "use client" %s layout in islands mode',
+    async (_name, layout) => {
+      const root = await blogApp({});
+      await fs.writeFile(path.join(root, "src/app/globals.css"), ".from-globals { color: red; }");
+      if (layout.includes("(site)")) {
+        const app = path.join(root, "src/app");
+        await fs.mkdir(path.join(app, "(site)"));
+        for (const entry of ["layout.tsx", "blog", "about"]) {
+          await fs.rename(path.join(app, entry), path.join(app, "(site)", entry));
+        }
+        for (const file of [
+          "layout.tsx",
+          "blog/layout.tsx",
+          "blog/post/page.tsx",
+          "about/page.tsx",
+        ]) {
+          const moved = path.join(app, "(site)", file);
+          await fs.writeFile(
+            moved,
+            (await fs.readFile(moved, "utf8")).replace('import "', 'import "../'),
+          );
+        }
       }
+      const file = path.join(root, layout);
+      await fs.writeFile(file, `"use client";\n${await fs.readFile(file, "utf8")}`);
+      expect(await readLinkedClasses(root, "serverComponents: true,")).toEqual([
+        "globals",
+        "root",
+        "blog",
+        "post",
+      ]);
     },
     180_000,
   );

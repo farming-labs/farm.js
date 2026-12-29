@@ -3046,13 +3046,18 @@ async function buildClient(
   const hydratingPageModules = new Set(
     clientPages.filter((page) => page.pageShouldHydrate).map((page) => page.modulePath),
   );
+  // Islands mode rebuilds the server layouts it hydrates from their trees, without their modules.
+  const treeLayouts = islandsMode
+    ? getFarmServerTreeLayoutPatterns(clientLayouts)
+    : new Set<string>();
+  const styledLayouts = clientLayouts.map((layout) => ({
+    modulePath: layout.modulePath,
+    directory: layout.pattern,
+    hydrates: layout.shouldHydrate && !treeLayouts.has(layout.pattern),
+  }));
   const serverStylesheets = plan(() =>
     collectFarmEntryStylesheets(
-      clientLayouts.map((layout) => ({
-        modulePath: layout.modulePath,
-        directory: layout.pattern,
-        hydrates: !islandsMode && layout.shouldHydrate,
-      })),
+      styledLayouts,
       pageRoutes
         .filter((route) => !isAdapterDocsRoute(route.pattern))
         .map((route) => ({
@@ -3318,6 +3323,15 @@ async function buildClient(
           createFarmClientChunksPlugin({
             inlineCommonChunks: platform === "web",
             islandsReact: islandsMode && isReactRenderer(config.renderer),
+            ...(platform === "web" && islandsMode && styledLayouts.some((layout) => layout.hydrates)
+              ? {
+                  entryStylesheets: new Set(
+                    [path.join(root, srcDir, "app", "globals.css"), ...serverStylesheets].map(
+                      toPosixPath,
+                    ),
+                  ),
+                }
+              : {}),
             ...(platform === "web" && islandRoutes
               ? {
                   islandRoutes,

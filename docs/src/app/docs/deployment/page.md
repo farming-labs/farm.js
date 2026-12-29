@@ -147,7 +147,8 @@ CSS with a class or a CSS module to avoid this.
 Some modes split CSS differently:
 
 - **Islands mode** (`serverComponents: true`) puts the CSS that server pages and layouts import in
-  the app's stylesheet, so only its islands' CSS is split.
+  the app's stylesheet, so only its islands' CSS is split. A root layout with `"use client"` counts
+  as part of the app there, not as an island.
 - **The mobile client** keeps one stylesheet.
 - **The RSC pipeline** (`serverComponents: { mode: "rsc" }`) builds its CSS separately.
 
