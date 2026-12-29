@@ -9841,8 +9841,8 @@ async function renderPage(pageData, info) {
               ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true) : replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true)) || container;"
               : "isolatedHydrationScope = replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true) || container;"
             : islandValues
-              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment)); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys);"
-              : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys);"
+              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true);"
+              : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true);"
         }
       }
       ${islandValues ? "keepValues();" : ""}
