@@ -764,7 +764,7 @@ jobs:
           FARM_REQUIRE_TEST_BROWSER: "1"
 
       - name: Verify core layout and navigation tests in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/dev-docs-layout-hydration.test.ts src/__tests__/dev-status-page-hydration.test.ts src/__tests__/dev-document-layout-navigation.test.ts src/__tests__/link-search-preserve.test.ts src/__tests__/production-navigation-canonical-search.test.ts src/__tests__/dev-server-page-css-modules.test.ts src/__tests__/dev-server-tailwind-edits.test.ts src/__tests__/dev-server-shared-edits.test.ts src/__tests__/dev-server-refresh-layouts.test.ts src/__tests__/route-slot-navigation.test.ts src/__tests__/late-navigation-links.test.ts src/__tests__/hoisted-tags-links.test.ts
+        run: pnpm --dir packages/farm exec vitest run src/__tests__/dev-docs-layout-hydration.test.ts src/__tests__/dev-status-page-hydration.test.ts src/__tests__/dev-document-layout-navigation.test.ts src/__tests__/link-search-preserve.test.ts src/__tests__/production-navigation-canonical-search.test.ts src/__tests__/dev-server-page-css-modules.test.ts src/__tests__/dev-server-tailwind-edits.test.ts src/__tests__/dev-server-shared-edits.test.ts src/__tests__/dev-server-refresh-layouts.test.ts src/__tests__/route-slot-navigation.test.ts src/__tests__/late-navigation-links.test.ts src/__tests__/hoisted-tags-links.test.ts src/__tests__/client-head-tags-links.test.ts
         env:
           NODE_OPTIONS: --max-old-space-size=12288
           FARM_REQUIRE_TEST_BROWSER: "1"
