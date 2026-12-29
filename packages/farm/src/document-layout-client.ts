@@ -82,7 +82,7 @@ function farmLayoutBoundaryElement(pattern, content) {
 
 function FarmLayoutBoundary(props) {
   const Component = props.component;
-  const layoutProps = { children: props.children, params: props.params };
+  const layoutProps = { children: props.children, params: props.params, ...props.slots };
   const boundary = function (content) {
     return farmLayoutBoundaryElement(props.pattern, content);
   };
@@ -99,16 +99,17 @@ function FarmLayoutBoundary(props) {
   return boundary(React.createElement(Component, layoutProps));
 }
 
-function createFarmLayoutElement(Component, pattern, children, params) {
+// slots: the route slots the layout receives, by name (client/layout-slots.ts).
+function createFarmLayoutElement(Component, pattern, children, params, slots) {
   if (typeof React.markFunctionComponent === "function") {
     return farmLayoutBoundaryElement(
       pattern,
-      React.createElement(Component, { children: children, params: params }),
+      React.createElement(Component, { children: children, params: params, ...slots }),
     );
   }
   return React.createElement(
     FarmLayoutBoundary,
-    { key: farmLayoutComponentKey(Component), component: Component, pattern: pattern, params: params },
+    { key: farmLayoutComponentKey(Component), component: Component, pattern: pattern, params: params, slots: slots },
     children,
   );
 }
@@ -133,7 +134,8 @@ function getFarmTreeLayoutComponent(pattern) {
   if (!Component) {
     Component = function FarmTreeLayout(props) {
       const entry = farmTreeLayouts && farmTreeLayouts.get(pattern);
-      return entry ? entry.layout.render({ children: props.children }) : null;
+      const { params, ...outlets } = props;
+      return entry ? entry.layout.render(outlets) : null;
     };
     farmTreeLayoutComponents.set(pattern, Component);
   }
