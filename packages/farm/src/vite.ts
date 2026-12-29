@@ -9958,7 +9958,14 @@ async function renderPage(pageData, info) {
     // A React-owned layout can update in place. Rendering the same layout
     // component chain preserves its state while changing only the route child.
     if (activeLayoutShouldHydrate && layoutShouldHydrate && (appRoot || reactRoot)) {
-      await tryHydrateImportedPage(
+      ${
+        isReactRenderer(renderer)
+          ? ""
+          : `// The layout takes the page's HTML without the scripts after it, so streamed content moves
+      // into the page first.
+      React.revealStreamedContent?.(fragment);
+      `
+      }await tryHydrateImportedPage(
         container,
         route,
         params,

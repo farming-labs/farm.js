@@ -368,7 +368,7 @@ const name = await new Promise<string>((resolve) => setTimeout(resolve, 100, "Da
 
 // Server pages whose <Suspense> content arrives after the rest of the page, for every request.
 const STREAMED_PAGE_SOURCES = {
-  preact: (name, next) => `import { Suspense } from "preact/compat";
+  preact: (route, name, next) => `import { Suspense } from "preact/compat";
 
 export const dynamic = "force-dynamic";
 let data: { ready: boolean; promise: Promise<void> } | undefined;
@@ -392,7 +392,30 @@ export default function StreamedPage() {
       <Suspense fallback={<i>Loading</i>}>
         <Data />
       </Suspense>
-      <a id="streamed-next" href="/streamed-page/${next}">
+      <a id="streamed-next" href="/${route}/${next}">
+        ${next}
+      </a>
+    </main>
+  );
+}
+`,
+  solid: (route, name, next) => `import { createResource, Suspense } from "solid-js";
+
+export const dynamic = "force-dynamic";
+const load = () => new Promise<string>((resolve) => setTimeout(resolve, 200, "${name} data"));
+
+function Data() {
+  const [data] = createResource(load);
+  return <b id="streamed-data">{data()}</b>;
+}
+
+export default function StreamedPage() {
+  return (
+    <main>
+      <Suspense fallback={<i>Loading</i>}>
+        <Data />
+      </Suspense>
+      <a id="streamed-next" href="/${route}/${next}">
         ${next}
       </a>
     </main>
@@ -401,11 +424,38 @@ export default function StreamedPage() {
 `,
 };
 
-function streamedPageFiles() {
+function streamedPageFiles(route, files) {
   const source = STREAMED_PAGE_SOURCES[renderer];
   if (!source) return {};
-  return { "one/page.tsx": source("one", "two"), "two/page.tsx": source("two", "one") };
+  return {
+    ...files,
+    "one/page.tsx": source(route, "one", "two"),
+    "two/page.tsx": source(route, "two", "one"),
+  };
 }
+
+// A layout the browser keeps, with a counter that shows its state.
+const STREAMED_LAYOUT = {
+  "layout.tsx": `"use client";
+${
+  renderer === "solid"
+    ? 'import { createSignal as useState } from "solid-js";'
+    : 'import { useState } from "preact/hooks";'
+}
+
+export default function StreamedLayout(props: any) {
+  const [count, setCount] = useState(0);
+  return (
+    <section>
+      <button id="streamed-count" type="button" onClick={() => setCount((value: number) => value + 1)}>
+        {${renderer === "solid" ? "count()" : "count"}}
+      </button>
+      {props.children}
+    </section>
+  );
+}
+`,
+};
 
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
@@ -475,7 +525,8 @@ export default {
     ["slot-page", slotPageFiles("slot-page")],
     ["slot-live", slotPageFiles("slot-live")],
     ["waiting-page", WAITING_PAGE_FILES[renderer]],
-    ["streamed-page", streamedPageFiles()],
+    ["streamed-page", streamedPageFiles("streamed-page")],
+    ["streamed-live", streamedPageFiles("streamed-live", STREAMED_LAYOUT)],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {

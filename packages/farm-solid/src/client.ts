@@ -236,4 +236,26 @@ export function hydrateRoot(
   return createManagedRoot(container, element, true, routeState);
 }
 
+/**
+ * Puts streamed `<Suspense>` content into place in a page Farm parsed outside the document. Solid
+ * writes it after the page as `<template id="key">`, with a script that puts it where the fallback
+ * is: from `<template id="pl-key">` to the comment `pl-key`. That script runs only in the document.
+ */
+export function revealStreamedContent(root: ParentNode): void {
+  for (const content of root.querySelectorAll<HTMLTemplateElement>("template[id]")) {
+    const placeholder = `pl-${content.id}`;
+    let node: ChildNode | null | undefined = Array.from(root.querySelectorAll("template")).find(
+      (template) => template.id === placeholder,
+    );
+    if (!node) continue;
+    while (node && !(node instanceof Comment && node.data === placeholder)) {
+      const next: ChildNode | null = node.nextSibling;
+      node.remove();
+      node = next;
+    }
+    node?.replaceWith(content.content);
+    content.remove();
+  }
+}
+
 export default SolidCompat;

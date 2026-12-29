@@ -26,3 +26,12 @@ export const ROOT_RENDER_HTML =
   '<div data-hk="a100" id="root" >' +
   Array.from({ length: 10 }, (_, index) => `<span data-hk="${index}0" >${index}</span>`).join("") +
   "</div>";
+
+/**
+ * What Solid streams for content that arrives late, with more late content inside it, without the
+ * scripts. renderer.test.ts asserts it; client-island.test.tsx puts the content into place.
+ */
+export const LATE_CONTENT_HTML =
+  '<main data-hk="20" ><template id="pl-000"></template><i>Loading outer</i><!--pl-000--><p data-hk="10" >After</p></main>' +
+  '<template id="000"><b>outer</b><template id="pl-000010"></template><i>Loading inner</i><!--pl-000010--></template>' +
+  '<template id="000010"><b>inner</b></template>';

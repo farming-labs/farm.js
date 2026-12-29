@@ -7836,7 +7836,7 @@ ${
       matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot &&
       revealFarmStreamedContent(newRoot)
     ) {
-      const searchParams = searchParamsToObject(targetUrl.searchParams);
+      ${isReactRenderer(renderer) ? "" : "React.revealStreamedContent?.(newRoot);\n      "}const searchParams = searchParamsToObject(targetUrl.searchParams);
       const routeState = await farmRoot.createMatchedHydrationRoute(
         matched,
         newPathname,
