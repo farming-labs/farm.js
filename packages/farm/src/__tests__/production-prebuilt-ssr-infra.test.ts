@@ -568,6 +568,7 @@ export default {
       { public: false, resources: [{ name: "audit", uri: "admin://audit" }] },
     );`;
 
+    const infra = await startInfraStub();
     try {
       await fs.writeFile(
         path.join(root, "farm.config.ts"),
@@ -627,7 +628,7 @@ export const listTodos = defineWebMCPTool({
       const serverDir = path.join(root, ".farm", ".output", "server");
       // Reading WebMCP tools is build work: the server never loads the parser's native binary.
       await expect(fs.stat(path.join(serverDir, "node_modules", "rolldown"))).rejects.toThrow();
-      const linked = { FARMJS_API_KEY: key, FARMJS_API_URL: "http://127.0.0.1:9" };
+      const linked = { FARMJS_API_KEY: key, FARMJS_API_URL: infra.origin };
       const bodies = new Set<string>();
 
       // Anyone, linked to Farm Infra or not, signed or not: the one public document.
@@ -709,6 +710,7 @@ export const listTodos = defineWebMCPTool({
         "/.well-known/farmjs",
       );
     } finally {
+      infra.close();
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
@@ -810,6 +812,7 @@ export default {
   it("serves no /.well-known/farmjs.json at either path with agent.manifest: false", async () => {
     const root = await createProductionFixture();
     const key = `fti_${"o".repeat(43)}`;
+    const infra = await startInfraStub();
     try {
       const config = await resolveConfig(
         {
@@ -832,10 +835,11 @@ export default {
           },
           pathname,
           { headers: { "farmjs-infra-signature": legacyFarmInfraSignature(key) } },
-          { FARMJS_API_KEY: key, FARMJS_API_URL: "http://127.0.0.1:9" },
+          { FARMJS_API_KEY: key, FARMJS_API_URL: infra.origin },
         );
       }
     } finally {
+      infra.close();
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
@@ -898,3 +902,17 @@ export default function Page() {
     }
   }, 120_000);
 });
+
+/**
+ * Farm Infra for a test that does not look at what the app sends it. It accepts everything: an app
+ * that stops retries what it could not deliver for up to 5 seconds, so an unreachable address made
+ * every linked server take that long to stop.
+ */
+async function startInfraStub() {
+  const server = createHttpServer((request, response) => {
+    request.resume().on("end", () => response.writeHead(202).end());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  return { origin: `http://127.0.0.1:${port}`, close: () => void server.close() };
+}
