@@ -1231,7 +1231,6 @@ export class ServerRenderer {
   private async renderElementToCompleteHTML(
     element: unknown,
     options: {
-      rejectLateRedirects?: boolean;
       rejectLateNavigation?: boolean;
       rejectLateErrors?: boolean;
     } = {},
@@ -1293,7 +1292,6 @@ export class ServerRenderer {
             else if (
               lateNavigation === undefined &&
               (options.rejectLateErrors ||
-                (options.rejectLateRedirects && isFarmRedirectError(error)) ||
                 (options.rejectLateNavigation &&
                   (isFarmRedirectError(error) || isFarmNotFoundError(error))))
             ) {
@@ -1498,7 +1496,7 @@ export class ServerRenderer {
     const html = await this.renderElementToCompleteHTML(
       await this.wrapWithIntegrationProviders(element),
       {
-        rejectLateRedirects: true,
+        rejectLateNavigation: true,
       },
     );
     if (fragmentTag) return takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags);
@@ -1508,7 +1506,7 @@ export class ServerRenderer {
       for (const slot of slotsOf(layout.pattern)) {
         slots += await this.renderElementToCompleteHTML(
           await this.wrapWithIntegrationProviders(await createSlot(slot)),
-          { rejectLateRedirects: true },
+          { rejectLateNavigation: true },
         );
       }
     }

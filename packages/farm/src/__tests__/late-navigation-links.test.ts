@@ -1,0 +1,162 @@
+// @vitest-environment node
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "@playwright/test";
+import { afterEach, expect, it } from "vitest";
+import { build } from "../build";
+import { resolveConfig } from "../config";
+import { createServer } from "../server/create-server";
+import { getAvailablePort } from "./dev-server-port";
+import {
+  createProductionFixture,
+  resolveInstalledChromiumExecutable,
+} from "./production-prebuilt-ssr-fixture";
+import { startProductionServer } from "./production-server";
+
+/**
+ * A `redirect()` or `notFound()` below a Suspense boundary can come after the response started. A
+ * document then recovers with a script, which a client navigation doesn't run: a page opened with a
+ * link stayed on its fallback.
+ */
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const closers: (() => Promise<unknown>)[] = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+const latePage = (name: string, call: string) => `import { Suspense } from "react";
+import { notFound, redirect } from "@farm.js/core/navigation";
+export const dynamic = "force-dynamic";
+async function Late() {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  ${call};
+}
+export default function Page() {
+  return <main><h1>${name}</h1><Suspense fallback={<p>waiting</p>}><Late /></Suspense></main>;
+}`;
+
+const SERVER_FILES = {
+  // The document is Farm.js's, so a navigation takes the page out of its layout.
+  "src/app/layout.tsx": `export default function RootLayout({ children }) {
+  return (
+    <div>
+      <a href="/">home</a> <a href="/gone">gone</a> <a href="/moved">moved</a> <a href="/lost">lost</a>
+      {children}
+    </div>
+  );
+}`,
+  "src/app/not-found.tsx": `export default function NotFound() { return <main><h1>nothing here</h1></main>; }`,
+  "src/app/page.tsx": `export default function Page() { return <main><h1>home</h1></main>; }`,
+  "src/app/target/page.tsx": `export default function Page() { return <main><h1>target</h1></main>; }`,
+  "src/app/gone/page.tsx": latePage("gone", "notFound()"),
+  "src/app/moved/page.tsx": latePage("moved", 'redirect("/target?from=moved")'),
+};
+const CLIENT_FILES = {
+  ...SERVER_FILES,
+  // A page that hydrates, where only the server finds nothing.
+  "src/app/lost/page.tsx": `"use client";
+import { Suspense, use } from "react";
+import { notFound } from "@farm.js/core/navigation";
+export const dynamic = "force-dynamic";
+let data;
+function Late() {
+  data ??= new Promise((resolve) => setTimeout(resolve, 150)).then(() => setTimeout(() => (data = undefined), 50));
+  use(data);
+  notFound();
+}
+export default function Page() {
+  return <main><h1>lost</h1><Suspense fallback={<p>waiting</p>}><Late /></Suspense></main>;
+}`,
+};
+
+async function serve(root: string, mode: "development" | "production") {
+  if (mode === "development") {
+    const server = await createServer({ root, images: { provider: "none" }, telemetry: false });
+    closers.push(() => server.close());
+    await server.listen(await getAvailablePort());
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Missing dev server address");
+    return `http://localhost:${address.port}`;
+  }
+  const config = await resolveConfig(
+    { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+    "production",
+  );
+  await build(config, { root, preset: "node-server" });
+  const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+  closers.push(() => server.stop());
+  return server.origin;
+}
+
+it.each([
+  ["development", "an app without client components", SERVER_FILES],
+  ["development", "an app with a page that hydrates", CLIENT_FILES],
+  ["production", "an app without client components", SERVER_FILES],
+  ["production", "an app with a page that hydrates", CLIENT_FILES],
+] as const)(
+  "follows a late redirect or not-found after a link, in %s in %s",
+  async (mode, _, files) => {
+    const executablePath = await resolveInstalledChromiumExecutable();
+    if (!executablePath) return;
+    const root = await createProductionFixture("late-navigation-links");
+    closers.push(() =>
+      fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    );
+    for (const [file, source] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), source);
+    }
+    // One React for the app and the dev server.
+    for (const name of ["react", "react-dom"]) {
+      const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
+      await fs.symlink(target, path.join(root, "node_modules", name), "junction");
+    }
+    const origin = await serve(root, mode);
+    const browser = await chromium.launch({ headless: true, executablePath });
+    closers.push(() => browser.close());
+    const tab = await browser.newPage();
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const documents: string[] = [];
+    tab.on("request", (request) => {
+      if (request.isNavigationRequest()) documents.push(request.url());
+    });
+    const main = () => tab.locator("main").innerText({ timeout: 1_000 });
+    const address = () => tab.url().slice(origin.length);
+    const robots = tab.locator('meta[name="robots"][content="noindex"]');
+    const open = async (href: string, text: string) => {
+      await tab.locator(`a[href="${href}"]`).click();
+      await expect.poll(main, { message: href, timeout: 15_000 }).toBe(text);
+    };
+
+    await tab.goto(origin, { waitUntil: "networkidle" });
+    await open("/moved", "target");
+    expect(address()).toBe("/target?from=moved");
+    // The page that redirected is not in the history.
+    await tab.goBack();
+    await expect.poll(main, { timeout: 15_000 }).toBe("home");
+    expect(address()).toBe("/");
+
+    await tab.waitForLoadState("networkidle");
+    const loaded = documents.length;
+    await open("/gone", "nothing here");
+    expect(address()).toBe("/gone");
+    await expect.poll(() => robots.count()).toBe(1);
+    // farm dev loads a document instead.
+    if (mode === "production") expect(documents).toHaveLength(loaded);
+    await open("/", "home");
+    expect(await robots.count()).toBe(0);
+
+    if ("src/app/lost/page.tsx" in files) {
+      await open("/lost", "nothing here");
+      expect(address()).toBe("/lost");
+      await tab.waitForLoadState("networkidle");
+      expect(await main()).toBe("nothing here");
+    }
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);

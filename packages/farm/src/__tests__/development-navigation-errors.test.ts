@@ -234,6 +234,9 @@ describe("development redirect() and notFound()", () => {
     }
     expect(errors).not.toHaveBeenCalledWith("[Farm.js] Page data error:", expect.anything());
 
+    // A late notFound() is a 404 here, so the browser loads the document.
+    expect((await pageData("/late-missing")).status).toBe(404);
+
     // Ordinary page data is unchanged.
     const home = await pageData("/");
     expect(home.status).toBe(200);
