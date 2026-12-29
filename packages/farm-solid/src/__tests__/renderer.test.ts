@@ -23,6 +23,7 @@ import {
   renderToString,
 } from "../server";
 import {
+  LATE_CONTENT_HTML,
   ROOT_RENDER_HTML,
   SERVER_LAYOUT_ISLAND_HTML,
   UNIQUE_ID_ISLAND_HTML,
@@ -239,6 +240,39 @@ describe("Solid renderer", () => {
     );
 
     expect(html).toBe(ROOT_RENDER_HTML);
+  });
+
+  it("streams late content after the page", async () => {
+    const html = (parts: string[], ...values: unknown[]) =>
+      ssr(parts as unknown as TemplateStringsArray, ...(values as string[]));
+    const Late = (props: { name: string; delay: number; children?: unknown }) => {
+      const [text] = createResource(
+        () => new Promise<string>((resolve) => setTimeout(resolve, props.delay, props.name)),
+      );
+      return html(["<b>", "</b>", ""], escape(text()), escape(props.children));
+    };
+    const late = (name: string, delay: number, inner?: () => unknown) =>
+      createComponent(Suspense, {
+        fallback: html(["<i>Loading ", "</i>"], name) as never,
+        get children() {
+          return createComponent(Late, {
+            name,
+            delay,
+            get children() {
+              return inner?.();
+            },
+          }) as never;
+        },
+      });
+    const Page = () => late("outer", 20, () => late("inner", 80));
+
+    const streamed = await new Response(
+      renderToReadableStream(
+        createElement("main", null, createElement(Page), createElement("p", null, "After")),
+      ),
+    ).text();
+
+    expect(streamed.replace(/<script>[^]*?<\/script>/g, "")).toBe(LATE_CONTENT_HTML);
   });
 
   describe("server-only segments", () => {

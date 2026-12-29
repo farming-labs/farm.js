@@ -267,6 +267,10 @@ export function createRoot(container) {
   `container`: the elements already there stay, and gain their event listeners and state. The third
   argument is the route state described under [Route updates](#route-updates).
 - **`configureApp(setup)`**: required when the descriptor sets `appSetup`.
+- **`revealStreamedContent(root)`**: optional, for a renderer that streams `Suspense` content after
+  the page with a script that moves it into place. When a hydrating layout stays on screen, Farm.js
+  gives it the next page's HTML from a parsed response, where scripts don't run. This export makes
+  the same moves in `root`. Without it, such a page keeps showing its `fallback`.
 
 If `hydrateRoot()` throws in development, Farm.js logs
 `[Farm.js] Hydration error; rendering the page on the client instead:` with the error and renders

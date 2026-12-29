@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, sharedConfig } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as clientRuntime from "../client";
 import {
+  LATE_CONTENT_HTML,
   ROOT_RENDER_HTML,
   SERVER_LAYOUT_ISLAND_HTML,
   UNIQUE_ID_ISLAND_HTML,
@@ -146,5 +147,24 @@ describe("Solid island hydration", () => {
     expect(button.textContent).toBe("count: 2");
 
     root.unmount();
+  });
+});
+
+describe("Solid content that arrives late in a parsed page", () => {
+  it("replaces each fallback, one inside another too", () => {
+    const { body } = new DOMParser().parseFromString(LATE_CONTENT_HTML, "text/html");
+    clientRuntime.revealStreamedContent(body);
+    expect(body.innerHTML).toBe(
+      '<main data-hk="20"><b>outer</b><b>inner</b><p data-hk="10">After</p></main>',
+    );
+  });
+
+  it("leaves other templates and a fallback whose content is missing", () => {
+    const markup =
+      '<main><template id="mine"><p>Mine</p></template>' +
+      '<template id="pl-000"></template><i>Loading</i><!--pl-000--></main>';
+    const { body } = new DOMParser().parseFromString(markup, "text/html");
+    clientRuntime.revealStreamedContent(body);
+    expect(body.innerHTML).toBe(markup);
   });
 });

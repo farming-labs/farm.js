@@ -51,3 +51,50 @@ describe("preact roots", () => {
     container.remove();
   });
 });
+
+describe("Preact content that arrives late in a parsed page", () => {
+  const { createElement, Suspense } = serverRuntime;
+
+  it("replaces each fallback, one inside another too", async () => {
+    // Content that suspends once, as with a data library's cache.
+    const late = (name: string, delay: number, inner?: unknown) => {
+      let ready = false;
+      let wait: Promise<void> | undefined;
+      const Late = () => {
+        if (!ready) {
+          wait ??= new Promise((resolve) => setTimeout(resolve, delay)).then(() => {
+            ready = true;
+          });
+          throw wait;
+        }
+        return createElement(serverRuntime.Fragment, null, createElement("b", null, name), inner);
+      };
+      const fallback = createElement("i", null, `Loading ${name}`);
+      return createElement(Suspense, { fallback }, createElement(Late, null));
+    };
+    const page = createElement(
+      "main",
+      null,
+      late("outer", 5, late("inner", 20)),
+      createElement("p", null, "After"),
+    );
+
+    const html = await new Response(serverRuntime.renderToReadableStream(page)).text();
+    const { body } = new DOMParser().parseFromString(html, "text/html");
+    expect(body.querySelector("main")!.textContent).toBe("Loading outerAfter");
+    expect(body.querySelectorAll("preact-island")).toHaveLength(2);
+
+    clientRuntime.revealStreamedContent(body);
+    expect(body.querySelector("main")!.innerHTML.replace(/<!--.*?-->/g, "")).toBe(
+      "<b>outer</b><b>inner</b><p>After</p>",
+    );
+    expect(body.querySelector("preact-island")).toBeNull();
+  });
+
+  it("leaves a fallback whose content is missing", () => {
+    const markup = "<main><!--$s:1--><i>Loading</i><!--/$s:1--></main>";
+    const { body } = new DOMParser().parseFromString(markup, "text/html");
+    clientRuntime.revealStreamedContent(body);
+    expect(body.innerHTML).toBe(markup);
+  });
+});

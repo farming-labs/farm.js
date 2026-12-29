@@ -44,4 +44,27 @@ export function hydrateRoot(container: Element, element: unknown): FarmPreactRoo
   return createManagedRoot(container);
 }
 
+/**
+ * Puts streamed `<Suspense>` content into place in a page Farm parsed outside the document. Preact
+ * writes it after the page as `<preact-island data-target="id">`, an element whose own code moves it
+ * between the boundary's two comments. That code runs only in the document.
+ */
+export function revealStreamedContent(root: ParentNode & Node): void {
+  for (const island of root.querySelectorAll("preact-island[data-target]")) {
+    const id = island.getAttribute("data-target");
+    let start: Comment | undefined;
+    let end: Comment | undefined;
+    const comments = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    while (!end && comments.nextNode()) {
+      const comment = comments.currentNode as Comment;
+      if (comment.data === `$s:${id}`) start = comment;
+      else if (comment.data === `/$s:${id}`) end = comment;
+    }
+    if (!start || !end) continue;
+    while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
+    start.after(...island.childNodes);
+    island.remove();
+  }
+}
+
 export default PreactCompat;
