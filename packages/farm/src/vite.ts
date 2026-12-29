@@ -7200,26 +7200,20 @@ if (import.meta.hot) {
         return [];
       }
 
-      // A server component a page or layout renders, such as one imported only by server
-      // modules in islands mode: the browser holds none of its code, so no hot update reached
-      // the open page, which kept the old server output until a manual reload. Run the new code
-      // on the next render and reload the page, as an edit to the page itself does. The same goes
-      // for a stylesheet the server reads as text (`?inline`), next to the one a page links.
+      // A module a page or layout renders on the server only: a component, data such as JSON, or
+      // text (`?raw`). The browser holds none of it, so no hot update reached the open page, which
+      // kept the old server output until a manual reload. Run the new code on the next render and
+      // reload the page, as an edit to the page itself does. The same goes for a stylesheet the
+      // server reads as text (`?inline`), next to the one a page links.
       const { client, ssr } = server.environments;
       const clientModules = getLoadedModulesByFile(client?.moduleGraph, normalizedFile).filter(
         ({ id }) => !isFarmDevLinkedStyleBlock(id),
       );
-      // A renderer adds its own component files, such as `.vue` and `.svelte`.
-      const source =
-        /\.[cm]?[jt]sx?$/.test(normalizedFile) ||
-        resolveFarmComponentExtensions(currentFarmConfig?.renderer?.componentExtensions).includes(
-          path.extname(normalizedFile).toLowerCase(),
-        );
       const serverOnly = stylesheet
         ? getLoadedModulesByFile(ssr?.moduleGraph, normalizedFile).some(
             ({ id }) => id?.includes("?") && !clientModules.some((mod) => mod.id === id),
           )
-        : source && clientModules.length === 0;
+        : clientModules.length === 0;
       if (
         serverOnly &&
         invalidateFarmDevDependents(server, file, getFarmRenderedServerModules()).length > 0
@@ -7232,7 +7226,7 @@ if (import.meta.hot) {
       // The browser runs this module on some page, and Vite's update below reaches it there. A tab
       // that shows it as server HTML has no code to update, so it loads its page again. An edit
       // inside a client boundary reaches the page through that boundary's own hot update.
-      if (source && clientModules.length > 0 && ssr?.moduleGraph && currentFarmConfig) {
+      if (!stylesheet && clientModules.length > 0 && ssr?.moduleGraph && currentFarmConfig) {
         const root = currentFarmConfig.root || server.config.root;
         const rendered = getFarmRenderedServerModules();
         // Only an app that can have islands has boundaries, and its plan is current by now. Asking
