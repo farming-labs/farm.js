@@ -131,7 +131,10 @@ import {
   FARM_LAYOUT_ELEMENT_CLIENT_SOURCE,
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
 } from "../document-layout-client";
-import { FARM_NAVIGATION_SCRIPT_SOURCE } from "../client/navigation-scripts";
+import {
+  createFarmHoistedTagsSource,
+  FARM_NAVIGATION_SCRIPT_SOURCE,
+} from "../client/navigation-scripts";
 import { createFarmLayoutSlotsSource } from "../client/layout-slots";
 import {
   createFarmNavigationSlotsSource,
@@ -5573,7 +5576,7 @@ mountFarmDocsSearch();
 
 ${generateUniversalRouterStateRuntime(false, islandValues && platform !== "mobile")}
 
-${FARM_NAVIGATION_SCRIPT_SOURCE}
+${FARM_NAVIGATION_SCRIPT_SOURCE}${createFarmHoistedTagsSource(isReactRenderer(renderer))}
 
 // SPA Router for server-rendered pages (HTML swap)
 const spaRouter = {
@@ -5666,6 +5669,8 @@ ${generateUniversalRouterStateProperties()}
       );
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       await farmClientRuntime.markNavigationLoaded(clientNavigation, html);
+      if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+      await addFarmHoistedTags(html);
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       await this.runViewTransition(options.viewTransition, async () => {
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
@@ -7174,7 +7179,7 @@ function fitsSegmentResponse(currentRoot, nextRoot) {
     : ""
 }
 
-${FARM_NAVIGATION_SCRIPT_SOURCE}
+${FARM_NAVIGATION_SCRIPT_SOURCE}${createFarmHoistedTagsSource(isReactRenderer(renderer))}
 
 function activateNavigationScripts(root) {
   for (const script of Array.from(root?.querySelectorAll?.("script") || [])) {
@@ -7696,6 +7701,8 @@ ${
         );
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await farmClientRuntime.markNavigationLoaded(clientNavigation, html);
+        if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+        await addFarmHoistedTags(html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
