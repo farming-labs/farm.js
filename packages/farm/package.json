@@ -209,6 +209,9 @@
       "internal/viewport-prefetch": [
         "./dist/internal/viewport-prefetch.d.ts"
       ],
+      "internal/hoisted-tags": [
+        "./dist/internal/hoisted-tags.d.ts"
+      ],
       "internal/client-error-overlay": [
         "./dist/internal/client-error-overlay.d.ts"
       ],
@@ -743,6 +746,11 @@
       "types": "./dist/internal/viewport-prefetch.d.ts",
       "import": "./dist/internal/viewport-prefetch.mjs",
       "require": "./dist/internal/viewport-prefetch.cjs"
+    },
+    "./internal/hoisted-tags": {
+      "types": "./dist/internal/hoisted-tags.d.ts",
+      "import": "./dist/internal/hoisted-tags.mjs",
+      "require": "./dist/internal/hoisted-tags.cjs"
     },
     "./internal/root-neutral": {
       "types": "./dist/internal/root-neutral.d.ts",

@@ -408,6 +408,9 @@ Links keep the browser's own anchor behavior where it applies:
 - **Search-only `Link`s.** `<Link href="?tab=settings">` keeps the page it is shown on, also in a
   layout that several pages share. `query` and `hash` add to it, and `href="?"` clears the search.
   To change the `locale` as well, give the link a path.
+- **Stylesheets and scripts in a React page.** A stylesheet or `<style>` with a `precedence`, and a
+  `<script async src>`, also work on a page that a link opens. The page shows when its stylesheets
+  have loaded. Both stay for later pages, as React keeps them.
 
 ### Prefetching
 

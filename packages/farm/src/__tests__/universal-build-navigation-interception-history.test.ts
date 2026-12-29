@@ -130,6 +130,7 @@ function setup(
       const isFarmBlockedNavigationURL = () => false;
       const isFarmDocsPath = () => false;
       const isFarmLocaleChange = () => false;
+      const addFarmHoistedTags = async () => {};
       const toFarmPageNavigationURL = (url) => url;
       const matchRoute = () => null;
       const loadFarmClientRouteTable = () => null;

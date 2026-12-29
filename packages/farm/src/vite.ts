@@ -178,7 +178,10 @@ import {
   FARM_LAYOUT_ELEMENT_CLIENT_SOURCE,
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
 } from "./document-layout-client";
-import { FARM_NAVIGATION_SCRIPT_SOURCE } from "./client/navigation-scripts";
+import {
+  createFarmHoistedTagsSource,
+  FARM_NAVIGATION_SCRIPT_SOURCE,
+} from "./client/navigation-scripts";
 import { createFarmLayoutSlotsSource } from "./client/layout-slots";
 import {
   createFarmNavigationSlotsSource,
@@ -9401,7 +9404,7 @@ function readLayoutKeys(source) {
   return readDocumentLayoutKeys(source).concat(readBoundaryLayoutKeys(source));
 }
 
-${FARM_NAVIGATION_SCRIPT_SOURCE}
+${FARM_NAVIGATION_SCRIPT_SOURCE}${createFarmHoistedTagsSource(isReactRenderer(renderer))}
 
 function activateFragmentScripts(root) {
   for (const script of Array.from(root.querySelectorAll?.('script') || [])) {
@@ -9716,6 +9719,7 @@ async function fetchFarmNavigationDocument(path, context) {
     renderPlan: match.route.renderPlan,
     fragment: {
       html: nextRoot.innerHTML,
+      head: doc.head.innerHTML,
       layoutPatterns: match.layouts.map((layout) => layout.pattern),
       layoutKeys: readLayoutKeys(doc),
     },
@@ -9908,6 +9912,7 @@ async function renderPage(pageData, info) {
   // second network round trip.
   const fetchAndSwapHTML = async () => {
     let fragmentHtml = pageData.fragment?.html;
+    let hoistedHtml = pageData.fragment?.head ?? fragmentHtml;
     let layoutKeys = nextLayoutKeys;
 
     // The fragment leaves out the layouts both routes share. When the swap below replaces
@@ -9954,8 +9959,12 @@ async function renderPage(pageData, info) {
       const nextRoot = doc.getElementById('root');
       if (!nextRoot) return false;
       fragmentHtml = nextRoot.innerHTML;
+      hoistedHtml = documentHtml;
       layoutKeys = readLayoutKeys(doc);
     }
+    await addFarmHoistedTags(hoistedHtml);
+    // A newer navigation rendered its page meanwhile.
+    if (generation !== farmPageRenderGeneration) return true;
 
     const fragment = parseNavigationFragment(fragmentHtml);
     ${

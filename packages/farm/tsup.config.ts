@@ -85,6 +85,7 @@ const entry = {
   "internal/client-runtime": "src/client/production-runtime.ts",
   "internal/spa-router": "src/client/spa-router.ts",
   "internal/viewport-prefetch": "src/client/viewport-prefetch.ts",
+  "internal/hoisted-tags": "src/client/hoisted-tags.ts",
   "internal/root-neutral": "src/root-neutral.ts",
   "internal/client-neutral": "src/client-neutral.ts",
   "internal/navigation-neutral": "src/navigation-neutral.ts",
