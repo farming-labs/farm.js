@@ -128,6 +128,25 @@ interface SolidHydrationEvents {
 }
 
 /**
+ * Solid sets `_$HY.done` at the first event after it hydrates. The script that reveals streamed
+ * `<Suspense>` content then drops it, because the hydrated page renders that content itself. That
+ * holds for the document that is still loading. The content of a page that a navigation opens later
+ * has to show, so for that script the mark ends with the load.
+ */
+function keepSolidContentOfLaterPages(): void {
+  const state = (globalThis as { _$HY?: { done?: boolean } })._$HY;
+  if (!state || Object.getOwnPropertyDescriptor(state, "done")?.get) return;
+  let done = state.done;
+  Object.defineProperty(state, "done", {
+    configurable: true,
+    get: () => done && document.readyState === "loading",
+    set(value: boolean) {
+      done = value;
+    },
+  });
+}
+
+/**
  * Solid's hydration script queues every delegated event whose nearest
  * `data-hk` element has not hydrated, and replays the queue only as hydrated
  * nodes complete. Nodes from a fallback render never complete, so clear what
@@ -145,20 +164,24 @@ function releaseSolidHydrationEvents(container: Element): void {
 }
 
 function hydrateOrRender(factory: () => any, container: Element): () => void {
-  const firstHydratableElement = container.querySelector<HTMLElement>("[data-hk]");
-  const dispose = solidHydrate(factory, container, {
-    renderId:
-      container.getAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE) ??
-      inferHydrationRenderId(firstHydratableElement),
-  });
+  keepSolidContentOfLaterPages();
+  // Solid hydrates until the first event after a hydration. Later pages render new DOM.
+  if (!sharedConfig.done) {
+    const firstHydratableElement = container.querySelector<HTMLElement>("[data-hk]");
+    const dispose = solidHydrate(factory, container, {
+      renderId:
+        container.getAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE) ??
+        inferHydrationRenderId(firstHydratableElement),
+    });
 
-  // Renderer-neutral FARMJS wrappers can introduce a hydration-context
-  // prefix that Solid cannot recover from a nested page container alone. If
-  // Solid replaced the first server node instead of claiming it, remount the
-  // subtree normally so it is interactive rather than leaving detached
-  // event handlers behind.
-  if (!firstHydratableElement || container.contains(firstHydratableElement)) return dispose;
-  dispose();
+    // Renderer-neutral FARMJS wrappers can introduce a hydration-context
+    // prefix that Solid cannot recover from a nested page container alone. If
+    // Solid replaced the first server node instead of claiming it, remount the
+    // subtree normally so it is interactive rather than leaving detached
+    // event handlers behind.
+    if (!firstHydratableElement || container.contains(firstHydratableElement)) return dispose;
+    dispose();
+  }
   container.replaceChildren();
   const disposeRender = solidRender(factory, container);
   releaseSolidHydrationEvents(container);

@@ -130,6 +130,25 @@ describe("Solid island hydration", () => {
     root.unmount();
   });
 
+  it("lets the content of a page opened after an event show, and runs that page", () => {
+    const first = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+    const firstRoot = clientRuntime.hydrateRoot(first, clientRuntime.createElement(UniqueIdIsland));
+    // Solid's first event after hydration.
+    first.querySelector("button")!.click();
+    firstRoot.unmount();
+    // Solid's streaming script drops late content while this is set (see renderer.test.ts).
+    expect((globalThis._$HY as { done?: boolean }).done).toBeFalsy();
+
+    const container = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+    const root = clientRuntime.hydrateRoot(container, clientRuntime.createElement(UniqueIdIsland));
+    expect(container.querySelectorAll("button")).toHaveLength(1);
+    const button = container.querySelector("button")!;
+    button.click();
+    expect(button.textContent).toBe("count: 1");
+
+    root.unmount();
+  });
+
   it("keeps an island interactive when hydration falls back to a client render", () => {
     // Without the server's render id the inferred id misses, so FARMJS
     // renders the island again instead of claiming the server nodes.
