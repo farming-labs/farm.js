@@ -5740,6 +5740,10 @@ ${generateUniversalRouterStateProperties()}
         : ""
     }adoptFarmParsedNodes(newRoot);
     currentRoot.replaceChildren(...newRoot.childNodes);
+    // The page's own scripts don't run again: its layouts, whose scripts did, are replaced with it.
+    for (const script of Array.from(currentRoot.querySelectorAll("script"))) {
+      if (isFarmRendererScript(script)) script.replaceWith(createFarmNavigationScript(script));
+    }
     return true;
   },
 

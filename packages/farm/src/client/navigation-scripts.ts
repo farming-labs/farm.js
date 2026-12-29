@@ -47,17 +47,20 @@ function adoptFarmParsedNodes(root) {
     noscript.textContent = noscript.innerHTML;
   }
 }
+// Whether the renderer wrote a script to put late content into place: $R functions and form replay,
+// $df and _$HY, or the script that defines an element for it.
+function isFarmRendererScript(script) {
+  return /\\$R|FormReplay|\\$df|_\\$HY|customElements\\.define\\("p\\w+-island"/.test(script.textContent || "");
+}
 // Drops the layouts a navigation keeps from what is left of its response once the changed part is
 // taken out. A layout that renders <html> has no element of its own, so its markup is there beside
 // the content the renderer streams after the page. That layout stays on screen as it is: another
 // copy would run its scripts and load its frames again. Of the scripts, only data and the
-// renderer's own stay: React's $R functions and form replay, and Solid's $df and _$HY. Late content
-// arrives in a hidden div or a template.
+// renderer's own stay. Late content arrives in a hidden div or a template.
 function dropFarmKeptLayouts(rest) {
   for (const node of Array.from(rest.childNodes)) {
     const keeps = node.localName === "script"
-      ? (node.type && !/^module$|javascript/i.test(node.type)) ||
-        /\\$R|FormReplay|\\$df|_\\$HY/.test(node.textContent || "")
+      ? (node.type && !/^module$|javascript/i.test(node.type)) || isFarmRendererScript(node)
       : node.nodeType === 1 && node.matches("link, style, template, div[hidden]");
     if (!keeps) node.remove();
   }
