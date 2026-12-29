@@ -212,6 +212,9 @@
       "internal/hoisted-tags": [
         "./dist/internal/hoisted-tags.d.ts"
       ],
+      "internal/rendered-head": [
+        "./dist/internal/rendered-head.d.ts"
+      ],
       "internal/client-error-overlay": [
         "./dist/internal/client-error-overlay.d.ts"
       ],
@@ -751,6 +754,11 @@
       "types": "./dist/internal/hoisted-tags.d.ts",
       "import": "./dist/internal/hoisted-tags.mjs",
       "require": "./dist/internal/hoisted-tags.cjs"
+    },
+    "./internal/rendered-head": {
+      "types": "./dist/internal/rendered-head.d.ts",
+      "import": "./dist/internal/rendered-head.mjs",
+      "require": "./dist/internal/rendered-head.cjs"
     },
     "./internal/root-neutral": {
       "types": "./dist/internal/root-neutral.d.ts",

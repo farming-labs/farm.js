@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFarmRenderedHead } from "../client/document-head";
 import { addFarmHoistedTags, settleFarmLateStylesheets } from "../client/hoisted-tags";
 import { createFarmHoistedTagsSource } from "../client/navigation-scripts";
 
@@ -120,19 +121,29 @@ describe("the client's check for hoisted tags", () => {
   const load = (isReact: boolean) => {
     const add = vi.fn();
     const settle = vi.fn(async () => "settled");
-    const source = createFarmHoistedTagsSource(isReact).replace(
-      /import\("@farm\.js\/core\/internal\/hoisted-tags"\)/,
-      "{ addFarmHoistedTags: add, settleFarmLateStylesheets: settle }",
-    );
+    const prepare = vi.fn();
+    const source = createFarmHoistedTagsSource(isReact)
+      .replace(/^import .*$/m, "")
+      .replace(
+        /import\("@farm\.js\/core\/internal\/(?:hoisted-tags|rendered-head)"\)/,
+        "{ addFarmHoistedTags: add, settleFarmLateStylesheets: settle, prepareFarmRenderedHead: prepare }",
+      );
     return {
       add,
       settle,
+      prepare,
       check: new Function(
         "add",
         "settle",
+        "prepare",
         "createFarmNavigationScript",
+        "readFarmRenderedHead",
+        "trackFarmHeadTags",
         `${source}\nreturn addFarmHoistedTags;`,
-      )(add, settle, copy) as (html: string, whole?: boolean) => Promise<string>,
+      )(add, settle, prepare, copy, readFarmRenderedHead, () => {}) as (
+        html: string,
+        whole?: boolean,
+      ) => Promise<string>,
     };
   };
 
@@ -156,6 +167,23 @@ describe("the client's check for hoisted tags", () => {
     const other = load(false);
     await other.check(`<head>${link("/a.css")}</head>`);
     expect(other.add).not.toHaveBeenCalled();
+  });
+
+  it("loads the code for the tags that components of another renderer write", async () => {
+    const marked = "<!--farm-head--><meta name=a><!--/farm-head-->";
+    const next = load(false);
+    await next.check("<head><title>a</title></head>");
+    expect(next.prepare).not.toHaveBeenCalled();
+    await next.check(`<head>${marked}</head>`);
+    expect(next.prepare).toHaveBeenCalledTimes(1);
+    // The next page has none: these leave.
+    await next.check("<head></head>");
+    expect(next.prepare).toHaveBeenCalledTimes(2);
+
+    document.head.innerHTML = marked;
+    const first = load(false);
+    await first.check("<head></head>");
+    expect(first.prepare).toHaveBeenCalledTimes(1);
   });
 
   it("settles late content only in a page that shows when it is whole", async () => {

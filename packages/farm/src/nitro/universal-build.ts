@@ -5752,7 +5752,11 @@ ${generateUniversalRouterStateProperties()}
         : ""
     }
     
-    reconcileFarmDocumentHead(doc);
+    ${
+      isReactRenderer(renderer)
+        ? ""
+        : "for (const node of readFarmRenderedHead(doc.head)) node.remove();\n    "
+    }reconcileFarmDocumentHead(doc);
     
     // Swap root content: the parsed nodes themselves, not markup the page parses again.
     const newRoot = doc.getElementById("root");
@@ -5764,7 +5768,7 @@ ${generateUniversalRouterStateProperties()}
     farmStatusPage = null;
     `
         : ""
-    }adoptFarmParsedNodes(newRoot);
+    }${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();\n    "}adoptFarmParsedNodes(newRoot);
     currentRoot.replaceChildren(...newRoot.childNodes);
     // The page's own scripts don't run again: its layouts, whose scripts did, are replaced with it.
     for (const script of Array.from(currentRoot.querySelectorAll("script"))) {
@@ -7827,7 +7831,11 @@ ${
     const nextRouteSlots = nextPayload.slots;
     const nextPageProps = nextPayload.page;
     
-    reconcileFarmDocumentHead(doc);
+    ${
+      isReactRenderer(renderer)
+        ? ""
+        : "for (const node of readFarmRenderedHead(doc.head)) node.remove();\n    "
+    }reconcileFarmDocumentHead(doc);
     
     // A full-document app owns <html>/<body> directly and therefore has no
     // synthetic #root container. Treat each body as the navigation root so
@@ -7915,7 +7923,11 @@ ${
       if (!isNavigationCurrent()) return false;
       if (routeState) {
         farmRoot.renderFarmRoute(reactRoot, routeState);
-        window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
+        ${
+          isReactRenderer(renderer)
+            ? ""
+            : 'await showFarmRenderedHead(matched.route.pageShouldHydrate ? "page" : "html");\n        '
+        }window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
         setFarmHydrated();${rendererIslands ? "\n        await hydrateFarmLayoutPageIslands(currentRoot);" : ""}
         return true;
       }
@@ -7949,7 +7961,7 @@ ${
     const rootWasReactOwned = reactRootContainer === currentRoot;
     ${islandValues ? "if (!livePage) resetReactRoot();" : "resetReactRoot();"}
     ${hasClientRouteSlots ? "releaseRouteSlotRoots(nextRouteSlots);" : ""}
-    // A route whose layouts hydrate renders them for its own root (inline client components,
+    ${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();\n    "}// A route whose layouts hydrate renders them for its own root (inline client components,
     // islands mode's layout trees), so the HTML of shared layouts is replaced too.
     const replacedSharedBoundary = rootWasReactOwned || hydrateLayouts
       ? null
@@ -10255,6 +10267,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   mergeModuleViewport,
   pendingFarmDocumentPrefix,
   ensureFarmDocumentMeta,
+  markFarmRenderedHead,
   renderViewportHead,
   matchesFarmIfNoneMatch,
   normalizeRevalidatePath,
@@ -12046,7 +12059,7 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
     );
     return {
       html: rendered.html,
-      head: rendered.head || "",
+      head: markFarmRenderedHead(rendered.head || ""),
       shellHtml: rendered.html,
       streamErrors,
     };

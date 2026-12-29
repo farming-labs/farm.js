@@ -10022,7 +10022,11 @@ async function renderPage(pageData, info) {
           errorPages: route.errorPages,
         },
       );
-      rememberRouteSlots(nextRouteSlots);
+      ${
+        isReactRenderer(renderer)
+          ? ""
+          : 'await showFarmRenderedHead(pageShouldHydrate ? "page" : "html");\n      '
+      }rememberRouteSlots(nextRouteSlots);
       ${rendererIslands ? "await hydrateFarmLayoutPageIslands(container);" : ""}
     } else {
       ${isolatedHydrationEnabled ? "let isolatedHydrationScope = container;" : ""}
@@ -10069,13 +10073,14 @@ async function renderPage(pageData, info) {
         ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(container);" : ""}
         if (appRoot) { try { appRoot.unmount(); } catch (error) {} appRoot = null; }
         if (reactRoot) { try { reactRoot.unmount(); } catch (error) {} reactRoot = null; }
-        adoptFarmParsedNodes(fragment);
+        ${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();\n        "}adoptFarmParsedNodes(fragment);
         container.replaceChildren(fragment);
         activateFragmentScripts(container);
       } else {
         ${islandValues ? "if (!livePage) {\n        " : ""}if (appRoot) { try { appRoot.unmount(); } catch (error) {} appRoot = null; }
         if (reactRoot) { try { reactRoot.unmount(); } catch (error) {} reactRoot = null; }
         delete window.__FARM_REACT_ROOT__;${islandValues ? "\n        }" : ""}
+        ${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();"}
         ${
           isolatedHydrationEnabled
             ? islandValues
