@@ -6,7 +6,10 @@ import { toPosixPath } from "../utils";
 /** A CSS module file, without a query. */
 const CSS_MODULE_FILE = /\.module\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
 
-/** Sent to the dev client with `{ id, css }`: the new rules of a CSS module. */
+/**
+ * Sent to the dev client with `{ id, css }`: the new rules of a CSS module, or with `linked` of a
+ * stylesheet the document links, whose link Vite cannot update.
+ */
 export const FARM_DEV_CSS_MODULE_EVENT = "farm:css-module";
 
 /**
@@ -34,10 +37,13 @@ export function farmDevCssModulesPlugin(): Plugin {
           modules: {
             generateScopedName(name, id) {
               // `?inline` returns the same stylesheet as text. A Vue file's style blocks are each
-              // a module of their own, told apart by the query.
+              // a module of their own, told apart by the query, which a link adds `direct` to.
               const file = id.split("?", 1)[0]!;
               const source = toPosixPath(
-                path.relative(root, CSS_MODULE_FILE.test(file) ? file : id),
+                path.relative(
+                  root,
+                  CSS_MODULE_FILE.test(file) ? file : id.replace(/([?&])direct&/, "$1"),
+                ),
               );
               const hash = createHash("sha256")
                 .update(`${modules?.hashPrefix ?? ""}${source}`)

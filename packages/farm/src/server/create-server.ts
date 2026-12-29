@@ -32,6 +32,7 @@ import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
+import { farmDevComponentStylesPlugin } from "./dev-component-styles";
 import { farmDevCssModulesPlugin } from "./dev-css-modules";
 import { farmDevServerStylesheetsPlugin, getFarmAppGlobalStylesheetFile } from "./dev-styles";
 import { getFarmClientEntryDependencies } from "./client-entry-dependencies";
@@ -559,6 +560,7 @@ export async function createServer(
             createDevDependencyStubsPlugin(),
             farmDevServerStylesheetsPlugin(),
             farmDevCssModulesPlugin(),
+            farmDevComponentStylesPlugin(),
             farmI18nClientBridgePlugin(),
             farmClientRootPlugin(),
             farmServerOnlyEntriesPlugin({

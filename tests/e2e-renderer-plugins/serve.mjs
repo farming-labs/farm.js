@@ -73,8 +73,8 @@ const PAGE_FILES = {
   svelte: (markup) => ["page.svelte", markup],
 };
 
-// A page that does not hydrate, with `<style>` blocks of its own and in a component it renders, for
-// component-styles.spec.ts.
+// A page that does not hydrate and one that does, each with `<style>` blocks of its own and in a
+// component it renders, for component-styles.spec.ts.
 const STYLED_PAGE_FILES = {
   vue: {
     "page.vue": `<script setup>
@@ -86,6 +86,20 @@ import Card from "./Card.vue";
     "Card.vue": `<template><p id="styled-card" class="card">Card</p></template>
 <style scoped>.card { padding-top: 7px; }</style>
 `,
+    "live/page.vue": `<script>
+export const hydrate = true;
+</script>
+<script setup>
+import { ref } from "vue";
+import LiveCard from "./LiveCard.vue";
+const count = ref(0);
+</script>
+<template><main><button id="styled-count" class="count" @click="count++">{{ count }}</button><LiveCard /></main></template>
+<style scoped>.count { padding-top: 7px; }</style>
+`,
+    "live/LiveCard.vue": `<template><p id="live-card" class="card">Card</p></template>
+<style scoped>.card { padding-top: 7px; }</style>
+`,
   },
   svelte: {
     "page.svelte": `<script>
@@ -95,6 +109,19 @@ import Card from "./Card.vue";
 <style>.title { padding-top: 7px; }</style>
 `,
     "Card.svelte": `<p id="styled-card" class="card">Card</p>
+<style>.card { padding-top: 7px; }</style>
+`,
+    "live/page.svelte": `<script module>
+  export const hydrate = true;
+</script>
+<script>
+  import LiveCard from "./LiveCard.svelte";
+  let count = $state(0);
+</script>
+<main><button id="styled-count" class="count" onclick={() => count++}>{count}</button><LiveCard /></main>
+<style>.count { padding-top: 7px; }</style>
+`,
+    "live/LiveCard.svelte": `<p id="live-card" class="card">Card</p>
 <style>.card { padding-top: 7px; }</style>
 `,
   },
@@ -162,10 +189,10 @@ export default {
     await writeFile(path.join(directory, file), source);
   }
 
-  const styledPage = path.join(root, "src", "app", "styled-page");
   for (const [file, source] of Object.entries(STYLED_PAGE_FILES[renderer] ?? {})) {
-    await mkdir(styledPage, { recursive: true });
-    await writeFile(path.join(styledPage, file), source);
+    const target = path.join(root, "src", "app", "styled-page", file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, source);
   }
 }
 
