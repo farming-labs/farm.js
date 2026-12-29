@@ -325,6 +325,9 @@ function materializeServerIsland(tag: string, element: FarmSolidElement): unknow
   }
 
   const Component = root.type as (props: Record<string, unknown>) => unknown;
+  // A layout that hydrates renders a page that hydrates in its own tree, as `materializeSolidElement`
+  // does. Everything else is one id to the layout, and its content counts from there.
+  const inLayoutTree = !serverOnly && element.props?.["data-farm-layout-client"] === "true";
   let renderId: string | undefined;
   const recordingRoot = createElement(
     (props: Record<string, unknown>) => {
@@ -334,7 +337,8 @@ function materializeServerIsland(tag: string, element: FarmSolidElement): unknow
         // This component's own context, so the mark covers only the island.
         context[FARM_SOLID_SERVER_ONLY] = serverOnly;
       }
-      return Component(props);
+      const content = Component(props);
+      return inLayoutTree ? content : materializeSolidElement(rejectAsyncComponentResult(content));
     },
     root.props,
     ...root.children,

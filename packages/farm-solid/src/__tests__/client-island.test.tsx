@@ -2,6 +2,7 @@ import { createResource, createSignal, createUniqueId, sharedConfig } from "soli
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as clientRuntime from "../client";
 import {
+  ELEMENT_PAGE_LAYOUT_HTML,
   LATE_CONTENT_HTML,
   LATE_CONTENT_SCRIPT,
   ROOT_RENDER_HTML,
@@ -110,6 +111,42 @@ describe("Solid island hydration", () => {
     expect(button.textContent).toBe("count: 1");
 
     root.unmount();
+  });
+
+  it("replaces a server page made of elements in a layout that hydrates", () => {
+    function Layout(props: { children?: any }) {
+      return (
+        <section>
+          <b>Menu</b>
+          {props.children}
+        </section>
+      );
+    }
+    const container = document.createElement("div");
+    container.innerHTML = ELEMENT_PAGE_LAYOUT_HTML;
+    document.body.append(container);
+    const serverPage = container.querySelector("#__farm_page__")!;
+    const route = (page: unknown) => ({
+      page,
+      params: {},
+      layouts: [{ pattern: "/", Component: Layout }],
+    });
+    const { createElement } = clientRuntime;
+    // Core keeps the page's server HTML.
+    const page = createElement("div", {
+      id: "__farm_page__",
+      dangerouslySetInnerHTML: { __html: serverPage.innerHTML },
+    });
+
+    const root = clientRuntime.hydrateRoot(container, page, route(page) as never);
+    expect(container.querySelector("#__farm_page__")).toBe(serverPage);
+    expect(container.textContent).toBe("Menu404Not found");
+
+    root.renderRoute(route(createElement("div", null, "Next page")) as never);
+    expect(container.textContent).toBe("MenuNext page");
+
+    root.unmount();
+    container.remove();
   });
 
   it("hydrates a root render whose outermost key ends in 00 without naming a render id", () => {
