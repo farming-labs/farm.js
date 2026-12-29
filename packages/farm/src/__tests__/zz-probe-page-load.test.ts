@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Temporary probe: loads the real built app in fresh browsers and keeps the protocol log of a hang.
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium } from "@playwright/test";
 import { it } from "vitest";
@@ -10,6 +11,32 @@ import * as fixture from "./production-prebuilt-ssr-fixture";
 
 const out = process.env.PROBE_OUT!;
 const id = process.env.PROBE_ID!;
+// Playwright runs in this process, so its connection can be tapped for the exact wire order.
+const playwrightRequire = createRequire(createRequire(import.meta.url).resolve("@playwright/test"));
+const coreDir = path.dirname(
+  createRequire(playwrightRequire.resolve("playwright/package.json")).resolve("playwright-core/package.json"),
+);
+const { CRConnection } = playwrightRequire(path.join(coreDir, "lib/server/chromium/crConnection.js"));
+let wire: string[] = [];
+let wireStart = 0;
+const brief = (method: string | undefined, params: any) =>
+  method && /^(Fetch|Network|Page\.(navigate|frame|lifecycle|load|domContent|createIsolated)|Target\.(attached|detached))/.test(method)
+    ? JSON.stringify(params ?? {}, (key, value) =>
+        /^(headers|responseHeaders|body|timing|securityDetails|associatedCookies|postData|initiator|clientSecurityState|connectTiming|siteHasCookieInOtherPartition|headersText|policyContainer|targetInfo)$/.test(key) ? undefined : value,
+      ).slice(0, 420)
+    : "";
+const tap = (line: string) => void wire.push(`${(performance.now() - wireStart).toFixed(1)} ${line}`);
+const rawSend = CRConnection.prototype._rawSend;
+CRConnection.prototype._rawSend = function (sessionId: string, method: string, params: unknown) {
+  const id = rawSend.call(this, sessionId, method, params);
+  tap(`--> #${id} ${method} ${brief(method, params)}`);
+  return id;
+};
+const onMessage = CRConnection.prototype._onMessage;
+CRConnection.prototype._onMessage = function (message: any) {
+  tap(message.id ? `<-- #${message.id} ${message.error ? JSON.stringify(message.error) : "ok"}` : `<-- ${message.method} ${brief(message.method, message.params)}`);
+  return onMessage.call(this, message);
+};
 const say = (line: string) => fs.appendFile(path.join(out, `summary.${id}.txt`), `${line}\n`);
 
 async function app(react: 18 | 19) {
@@ -37,10 +64,10 @@ export default function Page() { return <main><p>İstanbul 🌱</p><Suspense fal
 it("probe", async () => {
   const servers = { 18: await app(18), 19: await app(19) };
   const variants = [
-    { react: 18, route: "times" },
     { react: 19, route: "times" },
+    { react: 19, route: "keep" },
+    { react: 18, route: "times" },
     { react: 18, route: "keep" },
-    { react: 18, route: "none" },
   ] as const;
   const stats = new Map<string, { ran: number; hung: number; max: number }>();
   const executablePath = (await fixture.resolveInstalledChromiumExecutable())!;
@@ -52,17 +79,9 @@ it("probe", async () => {
     stats.set(name, stat);
     await fixture.runProductionRequest(servers[variant.react], async (response) => {
       const html = await response.text();
-      const log: string[] = [];
-      const t0 = performance.now();
-      const browser = await chromium.launch({
-        headless: true,
-        executablePath,
-        logger: {
-          isEnabled: () => true,
-          log: (channel, _severity, message) =>
-            void log.push(`${(performance.now() - t0).toFixed(1)} [${channel}] ${String(message).slice(0, 1500)}`),
-        },
-      });
+      wire = [];
+      wireStart = performance.now();
+      const browser = await chromium.launch({ headless: true, executablePath });
       const open = new Map<unknown, string>();
       try {
         if (i === 0) await say(`browser ${browser.version()}`);
@@ -86,12 +105,13 @@ it("probe", async () => {
         }
         const start = performance.now();
         await page.goto(response.url, { timeout: 12_000 });
+        if (i === 0) await fs.writeFile(path.join(out, `ok.${id}.log`), wire.join("\n"));
         stat.max = Math.max(stat.max, performance.now() - start);
       } catch (error) {
         stat.hung++;
-        log.push(`${(performance.now() - t0).toFixed(1)} FAILED`);
+        tap("GOTO FAILED");
         await say(`HANG ${name} #${i} open=[${[...open.values()].join()}] ${String(error).split("\n")[0]}`);
-        await fs.writeFile(path.join(out, `hang.${id}.${i}.${name}.log`), log.join("\n"));
+        await fs.writeFile(path.join(out, `hang.${id}.${i}.${name}.log`), wire.join("\n"));
       } finally {
         await browser.close();
       }

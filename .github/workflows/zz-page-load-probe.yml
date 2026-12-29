@@ -25,6 +25,9 @@ jobs:
       - run: pnpm --filter @farm.js/core --filter @farm.js/cli build
         env:
           NODE_OPTIONS: --max-old-space-size=12288
+      - name: Order of pause and disable
+        run: node probe/order.mjs
+        working-directory: packages/farm
       - name: Probe
         env:
           FARM_REQUIRE_TEST_BROWSER: "1"
@@ -32,7 +35,7 @@ jobs:
           PROBE_OUT: ${{ runner.temp }}/probe
         run: |
           mkdir -p "$PROBE_OUT"
-          for id in a b c; do
+          for id in a b c d; do
             PROBE_ID=$id pnpm --dir packages/farm exec vitest run src/__tests__/zz-probe-page-load.test.ts > "$PROBE_OUT/run.$id.txt" 2>&1 &
           done
           wait
@@ -43,4 +46,5 @@ jobs:
         env:
           PROBE_OUT: ${{ runner.temp }}/probe
         run: |
-          for f in $(ls "$PROBE_OUT"/hang.*.log 2>/dev/null | head -4); do echo "##### $f"; cut -c1-900 "$f" | head -n 400; done
+          echo "##### control"; cut -c1-500 "$PROBE_OUT/ok.a.log" | tail -n 90
+          for f in $(ls "$PROBE_OUT"/hang.*.log 2>/dev/null | head -3); do echo "##### $f"; cut -c1-700 "$f" | tail -n 170; done
