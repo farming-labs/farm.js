@@ -65,13 +65,16 @@ function dropFarmKeptLayouts(rest) {
 // React streams Suspense content after its fallback, in a hidden segment that a reveal script
 // ($RC for a boundary, $RS for a segment placeholder) moves into place. This makes the same moves
 // in a parsed page, before it goes on screen, and drops the calls it made, so the islands in that
-// content are where the swap looks for them (a refresh keeps them).
+// content are where the swap looks for them (a refresh keeps them). False when content is left that
+// only its script can reveal: $RR waits for the stylesheets the content brings.
 function revealFarmStreamedContent(root) {
+  let complete = true;
   const find = function(id) {
     return root.querySelector('[id="' + id.replace(/"/g, "") + '"]');
   };
   for (const script of Array.from(root.querySelectorAll("script:not([type]), script[type='text/javascript']"))) {
     const source = script.textContent || "";
+    if (source.indexOf('$RR("') !== -1) complete = false;
     if (source.indexOf("$RC(") === -1 && source.indexOf("$RS(") === -1) continue;
     let rest = source;
     for (const call of source.matchAll(/\\$R([CS])\\("([^"]+)","([^"]+)"\\);?/g)) {
@@ -114,5 +117,6 @@ function revealFarmStreamedContent(root) {
     }
     script.textContent = rest;
   }
+  return complete;
 }
 `;

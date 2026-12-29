@@ -733,6 +733,124 @@ export default function Layout({ children }) {
     }
   }, 120_000);
 
+  it.each([
+    ["the default engine", undefined],
+    ["islands mode", true],
+  ] as const)(
+    "shows the streamed content of each page below a client root layout in %s",
+    async (_, serverComponents) => {
+      const root = await createProductionFixture();
+      try {
+        const app = path.join(root, "src", "app");
+        await fs.writeFile(
+          path.join(app, "layout.tsx"),
+          `
+"use client";
+import { useState } from "react";
+import { Link } from "@farm.js/core";
+import { useRouter } from "@farm.js/core/navigation";
+export default function Layout({ children }) {
+  const [count, setCount] = useState(0);
+  const router = useRouter();
+  return (
+    <section>
+      <button id="count" onClick={() => setCount(count + 1)}>{count}</button>
+      <button id="refresh" onClick={() => router.refresh()}>Refresh</button>
+      <Link id="to-one" href="/one">One</Link>
+      <Link id="to-two" href="/two">Two</Link>
+      <Link id="to-styled" href="/styled">Styled</Link>
+      {children}
+    </section>
+  );
+}`,
+        );
+        const page = (name: string, link: string) => `
+import { Suspense } from "react";
+export const dynamic = "force-dynamic";
+let renders = 0;
+async function Data() {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  return <>${link}<p id="data">${name} {String(++renders)}</p></>;
+}
+export default function Page() {
+  return <main><Suspense fallback={<p>Loading</p>}><Data /></Suspense></main>;
+}`;
+        for (const [name, link] of [
+          ["one", ""],
+          ["two", ""],
+          // Content with a stylesheet of its own, which React waits for.
+          ["styled", '<link rel="stylesheet" href="/late.css" precedence="default" />'],
+        ]) {
+          await fs.mkdir(path.join(app, name!), { recursive: true });
+          await fs.writeFile(path.join(app, name!, "page.tsx"), page(name!, link!));
+        }
+        await fs.mkdir(path.join(root, "public"), { recursive: true });
+        await fs.writeFile(path.join(root, "public", "late.css"), "#data { color: rgb(1, 2, 3); }");
+        const config = await resolveConfig(
+          {
+            root,
+            srcDir: "src",
+            images: { provider: "none" },
+            telemetry: false,
+            serverComponents,
+          },
+          "production",
+        );
+        await build(config, { root, preset: "node-server" });
+        const production = await startProductionServer(
+          path.join(root, ".farm", ".output", "server"),
+        );
+        try {
+          const executablePath = await resolveInstalledChromiumExecutable();
+          if (!executablePath) return;
+          const browser = await chromium.launch({ headless: true, executablePath });
+          try {
+            const page = await browser.newPage();
+            const documents: string[] = [];
+            page.on("request", (request) => {
+              if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname);
+            });
+            const data = page.locator("#data");
+            const shows = (text: string) =>
+              expect
+                .poll(() => data.textContent({ timeout: 1_000 }).catch(() => ""), {
+                  timeout: 15_000,
+                })
+                .toBe(text);
+            await page.goto(`${production.origin}/one`, { waitUntil: "networkidle" });
+            await shows("one 1");
+            await page.locator("#count").click();
+
+            // The layout stays, with its state, and takes the next page.
+            await page.locator("#to-two").click();
+            await shows("two 1");
+            await page.locator("#refresh").click();
+            await shows("two 2");
+            await page.locator("#to-one").click();
+            await shows("one 2");
+            expect(await page.locator("#count").textContent()).toBe("1");
+
+            await page.locator("#to-styled").click();
+            await shows("styled 1");
+            expect(await data.evaluate((element) => getComputedStyle(element).color)).toBe(
+              "rgb(1, 2, 3)",
+            );
+            expect(documents).toEqual(["/one"]);
+          } finally {
+            await browser.close();
+          }
+        } catch (error) {
+          throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+        } finally {
+          await production.stop();
+        }
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+
   it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
     const root = await createProductionFixture();
     try {
