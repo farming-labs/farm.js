@@ -408,6 +408,20 @@ describe("navigation outlets", () => {
     );
   });
 
+  it("keeps the slots of the layouts it leaves out, after the outlet", () => {
+    const slot = (name: string) =>
+      `<${tag}-${name}><div id="${name}">${name}</div></${tag}-${name}>`;
+    const markup = `<aside>${slot("side")}</aside>${outlet}<footer>${slot("tools")}</footer>`;
+    const slotTags = [`${tag}-side`, `${tag}-tools`, `${tag}-unused`];
+    expect(takeFarmNavigationOutlet(markup, tag, slotTags)).toBe(
+      '<main>Pricing</main><div id="side">side</div><div id="tools">tools</div>',
+    );
+    // A layout without an outlet stays whole.
+    expect(takeFarmNavigationOutlet(`<aside>${slot("side")}</aside>`, tag, slotTags)).toBe(
+      '<aside><div id="side">side</div></aside>',
+    );
+  });
+
   it("keeps what a layout renders when it omits or repeats its outlet", () => {
     expect(takeFarmNavigationOutlet("<main>Closed</main>", tag)).toBe("<main>Closed</main>");
     expect(takeFarmNavigationOutlet("<section>" + outlet + outlet + "</section>", tag)).toBe(

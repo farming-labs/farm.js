@@ -1420,6 +1420,27 @@ export class ServerRenderer {
     const fragmentTag =
       this.reactRenderer && layoutStartIndex > 0 ? "farm-fragment-" + createFarmFlushToken() : null;
     const renderFrom = this.reactRenderer ? 0 : sharedCount;
+    const slotsOf = (pattern: string) =>
+      (input.slots || []).filter(
+        (slot) => (slot.ownerDirectory ?? slot.ownerPattern) === pattern && slot.module.default,
+      );
+    const createSlot = async (slot: FarmNavigationFragmentSlot) => {
+      let slotElement = this.rendererRuntime.createElement(slot.module.default, slot.props);
+      if (slot.shouldHydrate !== false) {
+        slotElement = this.wrapClientGraph(await this.wrapIslandIntegrationProviders(slotElement));
+      }
+      return this.rendererRuntime.createElement(
+        "div",
+        {
+          id: slot.containerId,
+          "data-farm-route-slot": slot.name,
+          "data-farm-slot-owner": slot.ownerPattern,
+        },
+        slotElement,
+      );
+    };
+    // The layouts the browser keeps show this page's slots, which go beside the outlet.
+    const keptSlotTags: string[] = [];
     for (let index = input.layouts.length - 1; index >= renderFrom; index--) {
       if (fragmentTag && index === layoutStartIndex - 1) {
         element = this.rendererRuntime.createElement(fragmentTag, null, element);
@@ -1428,24 +1449,15 @@ export class ServerRenderer {
       const LayoutComponent = layout.module.default;
       if (!LayoutComponent) continue;
       const slotProps: Record<string, unknown> = {};
-      for (const slot of input.slots || []) {
-        if ((slot.ownerDirectory ?? slot.ownerPattern) !== layout.pattern || !slot.module.default) {
-          continue;
-        }
-        let slotElement = this.rendererRuntime.createElement(slot.module.default, slot.props);
-        if (slot.shouldHydrate !== false) {
-          slotElement = this.wrapClientGraph(
-            await this.wrapIslandIntegrationProviders(slotElement),
-          );
-        }
+      for (const slot of slotsOf(layout.pattern)) {
+        slotProps[slot.name] = await createSlot(slot);
+        if (!fragmentTag || index >= layoutStartIndex) continue;
+        const slotTag = `${fragmentTag}-slot-${keptSlotTags.length}`;
+        keptSlotTags.push(slotTag);
         slotProps[slot.name] = this.rendererRuntime.createElement(
-          "div",
-          {
-            id: slot.containerId,
-            "data-farm-route-slot": slot.name,
-            "data-farm-slot-owner": slot.ownerPattern,
-          },
-          slotElement,
+          slotTag,
+          null,
+          slotProps[slot.name],
         );
       }
       const outlets = { children: element, ...slotProps };
@@ -1487,7 +1499,18 @@ export class ServerRenderer {
         rejectLateRedirects: true,
       },
     );
-    return fragmentTag ? takeFarmNavigationOutlet(html, fragmentTag) : html;
+    if (fragmentTag) return takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags);
+    // Other renderers render no layout above the outlet, so its slots render by themselves.
+    let slots = "";
+    for (const layout of input.layouts.slice(0, renderFrom)) {
+      for (const slot of slotsOf(layout.pattern)) {
+        slots += await this.renderElementToCompleteHTML(
+          await this.wrapWithIntegrationProviders(await createSlot(slot)),
+          { rejectLateRedirects: true },
+        );
+      }
+    }
+    return html + slots;
   }
 
   /** The hydration plan an app page reads its layouts from, which production bakes in. */
