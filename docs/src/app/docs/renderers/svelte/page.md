@@ -65,6 +65,10 @@ Put Farm.js route exports in a module script. A layout renders its route content
 Page route props such as `params` and `searchParams` are available through `$props()` when the
 component needs them.
 
+Each `@name` folder beside the layout is a snippet prop of that name. `src/app/@team` renders where
+the layout has `{@render team?.()}`, with `team` from `$props()`; see
+[Named slots and intercepted routes](/docs/routing#named-slots-and-intercepted-routes).
+
 ## Hydrate interactive routes
 
 Export `hydrate = true` from the module script, then use Svelte runes and events normally:

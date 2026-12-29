@@ -300,6 +300,31 @@ const count = ref(0);
 </template>
 `,
   },
+  svelte: {
+    counter: (id, label) => `<script module>
+  export const hydrate = true;
+</script>
+<script>
+  let count = $state(0);
+</script>
+<button id="${id}" onclick={() => count++}>${label} {count}</button>
+`,
+    layout: (route, live) => `<script module>
+  export const hydrate = ${live};
+</script>
+<script>
+  let { side, tools, children } = $props();
+  let count = $state(0);
+</script>
+<main>
+  ${slotLinks(route)}
+  <button id="slot-layout" onclick={() => count++}>{count}</button>
+  <aside id="side">{@render side?.()}</aside>
+  <aside id="tools">{@render tools?.()}</aside>
+  {@render children()}
+</main>
+`,
+  },
 };
 
 function slotPageFiles(route) {
