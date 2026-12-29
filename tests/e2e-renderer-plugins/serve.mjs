@@ -457,6 +457,44 @@ export default function StreamedLayout(props: any) {
 `,
 };
 
+// Interactive pages that wait for data on the server only: in the browser it is already there, so
+// the page hydrates at once.
+const streamedClientPage = (name, next) => `"use client";
+
+import { Suspense } from "preact/compat";
+import { useState } from "preact/hooks";
+
+export const dynamic = "force-dynamic";
+let ready = typeof window !== "undefined";
+
+function Data() {
+  if (!ready) {
+    throw new Promise((resolve) => setTimeout(resolve, 200)).then(() => {
+      ready = true;
+    });
+  }
+  if (typeof window === "undefined") ready = false;
+  return <b id="streamed-data">${name} data</b>;
+}
+
+export default function StreamedClientPage() {
+  const [count, setCount] = useState(0);
+  return (
+    <>
+      <Suspense fallback={<i>Loading</i>}>
+        <Data />
+      </Suspense>
+      <button id="streamed-count" type="button" onClick={() => setCount((value) => value + 1)}>
+        {count}
+      </button>
+      <a id="streamed-next" href="/streamed-client/${next}">
+        ${next}
+      </a>
+    </>
+  );
+}
+`;
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -527,6 +565,15 @@ export default {
     ["waiting-page", WAITING_PAGE_FILES[renderer]],
     ["streamed-page", streamedPageFiles("streamed-page")],
     ["streamed-live", streamedPageFiles("streamed-live", STREAMED_LAYOUT)],
+    [
+      "streamed-client",
+      renderer === "preact"
+        ? {
+            "one/page.tsx": streamedClientPage("one", "two"),
+            "two/page.tsx": streamedClientPage("two", "one"),
+          }
+        : {},
+    ],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {

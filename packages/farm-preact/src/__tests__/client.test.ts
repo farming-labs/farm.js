@@ -52,6 +52,61 @@ describe("preact roots", () => {
   });
 });
 
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+describe("Preact content that arrives late in the document", () => {
+  const { createElement, Fragment, Suspense } = serverRuntime;
+
+  it("shows once when the page hydrates before Preact moves it", async () => {
+    // The data loads on the server, and the browser already has it.
+    let data: string | undefined;
+    const load = new Promise<void>((resolve) => setTimeout(resolve, 5)).then(() => {
+      data = "ready";
+    });
+    const Data = () => {
+      if (!data) throw load;
+      return createElement("b", null, data);
+    };
+    const Counter = () => {
+      const [count, setCount] = useState(0);
+      return createElement("button", { onClick: () => setCount((n: number) => n + 1) }, count);
+    };
+    const page = () =>
+      createElement(
+        Fragment,
+        null,
+        createElement(Suspense, { fallback: createElement("i", null, "Loading") }, [
+          createElement(Data, null),
+        ]),
+        createElement(Counter, null),
+      );
+    const html = await new Response(serverRuntime.renderToReadableStream(page())).text();
+    const streamed = html.indexOf("<div hidden>");
+    const container = document.createElement("div");
+    container.innerHTML = html.slice(0, streamed);
+    const late = document.createElement("div");
+    late.innerHTML = html.slice(streamed);
+    expect(container.textContent).toBe("Loading0");
+    // Defines Preact's own element, which moves the content in the frame after it connects.
+    new Function(late.querySelector("script")!.textContent!)();
+    document.body.append(container, late);
+    expect(container.textContent).toBe("Loading0");
+
+    const root = clientRuntime.hydrateRoot(container, page());
+    await nextFrame();
+    await nextFrame();
+    expect(container.textContent).toBe("ready0");
+    expect(document.querySelector("preact-island")).toBeNull();
+    container.querySelector("button")!.click();
+    await nextTask();
+    expect(container.textContent).toBe("ready1");
+
+    root.unmount();
+    container.remove();
+    late.remove();
+  });
+});
+
 describe("Preact content that arrives late in a parsed page", () => {
   const { createElement, Suspense } = serverRuntime;
 

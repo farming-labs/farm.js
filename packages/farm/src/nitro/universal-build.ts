@@ -7791,7 +7791,14 @@ ${
       if (!isNavigationCurrent()) return false;
       return this.swapDocument(doc);
     }
-    const targetUrl = new URL(targetPath || window.location.href, window.location.origin);
+    ${
+      isReactRenderer(renderer)
+        ? ""
+        : `// Content the renderer streamed after the page moves into it before it shows. Its own script
+    // moves it later, which could be after the page hydrates, and never in a layout that stays.
+    React.revealStreamedContent?.(newRoot);
+    `
+    }const targetUrl = new URL(targetPath || window.location.href, window.location.origin);
     const newPathname = targetUrl.pathname;
     setFarmRewrittenPage(nextPageProps, targetUrl);
     ${statusPages.length > 0 ? "setFarmStatusRoute(nextPageProps, newPathname);\n    " : ""}const matched = matchRoute(newPathname);
@@ -7836,7 +7843,7 @@ ${
       matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot &&
       revealFarmStreamedContent(newRoot)
     ) {
-      ${isReactRenderer(renderer) ? "" : "React.revealStreamedContent?.(newRoot);\n      "}const searchParams = searchParamsToObject(targetUrl.searchParams);
+      const searchParams = searchParamsToObject(targetUrl.searchParams);
       const routeState = await farmRoot.createMatchedHydrationRoute(
         matched,
         newPathname,

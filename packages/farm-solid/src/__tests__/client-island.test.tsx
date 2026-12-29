@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as clientRuntime from "../client";
 import {
   LATE_CONTENT_HTML,
+  LATE_CONTENT_SCRIPT,
   ROOT_RENDER_HTML,
   SERVER_LAYOUT_ISLAND_HTML,
   UNIQUE_ID_ISLAND_HTML,
@@ -173,9 +174,18 @@ describe("Solid content that arrives late in a parsed page", () => {
   it("replaces each fallback, one inside another too", () => {
     const { body } = new DOMParser().parseFromString(LATE_CONTENT_HTML, "text/html");
     clientRuntime.revealStreamedContent(body);
-    expect(body.innerHTML).toBe(
-      '<main data-hk="20"><b>outer</b><b>inner</b><p data-hk="10">After</p></main>',
-    );
+    const page = '<main data-hk="20"><b>outer</b><b>inner</b><p data-hk="10">After</p></main>';
+    expect(body.querySelector("main")!.outerHTML).toBe(page);
+
+    // Solid's script still runs when the page moves into the document, and removes the templates.
+    installSolidHydrationScript();
+    const host = document.createElement("div");
+    host.append(...body.childNodes);
+    document.body.append(host);
+    new Function(`${LATE_CONTENT_SCRIPT};$df("000");$df("000010")`)();
+    expect(host.innerHTML).toBe(page);
+    removeBootstrap?.();
+    host.remove();
   });
 
   it("leaves other templates and a fallback whose content is missing", () => {

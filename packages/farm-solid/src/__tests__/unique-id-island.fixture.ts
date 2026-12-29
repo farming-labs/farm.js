@@ -35,3 +35,6 @@ export const LATE_CONTENT_HTML =
   '<main data-hk="20" ><template id="pl-000"></template><i>Loading outer</i><!--pl-000--><p data-hk="10" >After</p></main>' +
   '<template id="000"><b>outer</b><template id="pl-000010"></template><i>Loading inner</i><!--pl-000010--></template>' +
   '<template id="000010"><b>inner</b></template>';
+
+/** The function Solid streams once, and calls with each late content's key to put it into place. */
+export const LATE_CONTENT_SCRIPT = `function $df(e,n,o,t){if(n=document.getElementById(e),o=document.getElementById("pl-"+e)){for(;o&&8!==o.nodeType&&o.nodeValue!=="pl-"+e;)t=o.nextSibling,o.remove(),o=t;_$HY.done?o.remove():o.replaceWith(n.content)}n.remove(),_$HY.fe(e)}`;
