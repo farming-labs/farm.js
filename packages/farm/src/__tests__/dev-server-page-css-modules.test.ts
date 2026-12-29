@@ -48,7 +48,7 @@ const colorOf = (page: Page, selector: string) =>
   page.locator(selector).evaluate((element) => getComputedStyle(element).color);
 
 /** A dev server for an app with these files. */
-async function startApp(files: Record<string, string>) {
+async function startApp(files: Record<string, string>, serverComponents?: true) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-css-modules-")));
   temporaryRoots.add(root);
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
@@ -71,7 +71,12 @@ async function startApp(files: Record<string, string>) {
     await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
     await fs.writeFile(path.join(root, relativePath), source);
   }
-  const server = await createServer({ root, images: { provider: "none" }, telemetry: false });
+  const server = await createServer({
+    root,
+    images: { provider: "none" },
+    telemetry: false,
+    serverComponents,
+  });
   servers.add(server);
   await server.listen(await getAvailablePort());
   const address = server.httpServer?.address();
@@ -287,3 +292,57 @@ export default function Page() { return <h1>home</h1>; }`,
   const links = [...(await read("/")).matchAll(/<link rel="stylesheet" href="([^"]+)"/g)];
   expect(links.map(([, href]) => href)).toEqual(["/src/missing.css", "/src/home.css"]);
 }, 60_000);
+
+it.each([
+  ["the default engine", undefined],
+  ["islands mode", true as const],
+])("loads a page's stylesheets before a navigation shows it in %s", async (_, serverComponents) => {
+  const executablePath = await resolveChromium();
+  if (!executablePath) return;
+  const { origin } = await startApp(
+    {
+      "src/app/page.tsx": `export default function Page() { return <a id="open" href="/styled">open</a>; }`,
+      "src/app/styled/layout.css": "#styled { color: rgb(1, 1, 1); margin-top: 3px; }\n",
+      "src/app/styled/layout.tsx": `import "./layout.css";
+export default function Layout({ children }) { return <section>{children}</section>; }`,
+      "src/app/styled/page.css": "#styled { color: rgb(1, 2, 3); }\n",
+      "src/app/styled/page.module.css": ".padded { padding-top: 7px; }\n",
+      "src/app/styled/page.tsx": `import "./page.css";
+import styles from "./page.module.css";
+export default function Page() { return <h1 id="styled" className={styles.padded}>styled</h1>; }`,
+    },
+    serverComponents,
+  );
+
+  const browser = await chromium.launch({ executablePath });
+  try {
+    const page = await browser.newPage();
+    await page.goto(origin);
+    // The server has not loaded the page yet, so this document cannot link its stylesheets.
+    expect(await page.locator('link[href*="/styled/"]').count()).toBe(0);
+    await page.evaluate(() => {
+      const read = () => {
+        const element = document.querySelector("#styled");
+        if (!element || "shown" in window) return;
+        const { color, marginTop, paddingTop } = getComputedStyle(element);
+        Object.assign(window, { shown: { color, marginTop, paddingTop } });
+      };
+      new MutationObserver(read).observe(document, { childList: true, subtree: true });
+    });
+    // Slower than the page itself.
+    await page.route(/styled\/.*\.css/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.continue();
+    });
+    await page.locator("#open").click();
+    await page.locator("#styled").waitFor();
+    // The page's own rules come after its layout's.
+    expect(await page.evaluate(() => (window as unknown as { shown: unknown }).shown)).toEqual({
+      color: "rgb(1, 2, 3)",
+      marginTop: "3px",
+      paddingTop: "7px",
+    });
+  } finally {
+    await browser.close();
+  }
+});

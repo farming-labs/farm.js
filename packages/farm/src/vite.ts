@@ -5686,6 +5686,8 @@ export function farmPlugin(
                   // tags a full-page load renders, so it needs the same input.
                   metadata: mergedMetadata,
                   layoutModules: layouts.map((l) => toUrlPath(l.modulePath)),
+                  // The page's modules are loaded by now, and with them the stylesheets they import.
+                  stylesheets: renderer.getDevStylesheets(),
                   routeSlots: routeSlots.map(({ renderModule: _renderModule, ...slot }) => ({
                     ...slot,
                     modulePath: toUrlPath(slot.modulePath),
@@ -9526,6 +9528,10 @@ async function fetchFarmNavigationDocument(path, context) {
     metadata: { title: doc.title, ...(description ? { description } : {}) },
     theme: readFarmDocumentTheme(doc),
     layoutModules: match.layouts.map((layout) => layout.modulePath),
+    stylesheets: Array.from(doc.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]'), (link) => ({
+      href: link.getAttribute('href'),
+      id: link.getAttribute('data-vite-dev-id'),
+    })),
     farmDocument: { stream: stream.next ? stream : null, layoutKeys: readDocumentLayoutKeys(doc) },
   };
 }
@@ -9594,11 +9600,57 @@ async function streamFarmDevNavigation(stream, root, generation) {
 let activeLayoutKeys = readLayoutKeys(document);
 let activeLayoutShouldHydrate = window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
 
+// Links the stylesheets the next page needs and this document lacks, in the server's order, which
+// is their cascade order. The first load of a page can be a navigation: only then does the server
+// know what it imports. Returns a promise for each one that loads.
+function linkFarmDevStylesheets(stylesheets) {
+  const present = new Map();
+  for (const sheet of document.querySelectorAll('link[rel="stylesheet"], style[data-vite-dev-id]')) {
+    for (const name of [sheet.getAttribute('href'), sheet.getAttribute('data-vite-dev-id')]) {
+      if (name) present.set(name.replace(/[?&]t=\\d+$/, ''), sheet);
+    }
+  }
+  const find = ({ href, id }) => present.get(id) || present.get(href);
+  const linked = (stylesheet) => {
+    const sheet = find(stylesheet);
+    return sheet && sheet.tagName === 'LINK' ? sheet : null;
+  };
+  const loading = [];
+  let previous = null;
+  stylesheets.forEach((stylesheet, index) => {
+    if (find(stylesheet)) {
+      previous = linked(stylesheet) || previous;
+      return;
+    }
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = stylesheet.href;
+    if (stylesheet.id) link.setAttribute('data-vite-dev-id', stylesheet.id);
+    // One that fails to load must not keep the page from showing.
+    loading.push(new Promise((resolve) => { link.onload = link.onerror = resolve; }));
+    const next = previous ? null : stylesheets.slice(index + 1).map(linked).find(Boolean);
+    if (previous) previous.after(link);
+    else if (next) next.before(link);
+    else document.head.appendChild(link);
+    previous = link;
+  });
+  return loading;
+}
+
+let farmPageRenderGeneration = 0;
+
 // ====== MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION ======
 // One page-data response carries both server HTML and the hydration plan.
 async function renderPage(pageData, info) {
   const container = document.getElementById('root');
   if (!container) return;
+  const generation = ++farmPageRenderGeneration;
+  const stylesheets = linkFarmDevStylesheets(pageData.stylesheets || []);
+  if (stylesheets.length > 0) {
+    await Promise.all(stylesheets);
+    // A newer navigation rendered its page meanwhile.
+    if (generation !== farmPageRenderGeneration) return;
+  }
   cancelPendingPageHydration();
   ${islandValues ? "const farmStreamGeneration = ++farmNavigationStreamGeneration;" : ""}
   const destination = window.location.pathname + window.location.search;
