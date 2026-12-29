@@ -1,9 +1,12 @@
 /** @vitest-environment jsdom */
-import { afterEach, describe, expect, it } from "vitest";
+import { act, createElement, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFarmMetadataHeadReconciler,
   reconcileFarmDocumentHead,
 } from "../client/document-head";
+import { applyFarmMetadataToDocument } from "../client/metadata-reconciler";
 
 afterEach(() => {
   document.head.innerHTML = "";
@@ -71,6 +74,73 @@ describe("reconcileFarmDocumentHead", () => {
     );
     expect(document.querySelector('link[rel="stylesheet"]')?.getAttribute("href")).toBe("/app.css");
   });
+});
+
+describe("head tags that React's components render", () => {
+  const description = () =>
+    Array.from(document.querySelectorAll('meta[name="description"]'), (tag) =>
+      tag.getAttribute("content"),
+    );
+  const openNext = {
+    production: () =>
+      reconcileFarmDocumentHead(
+        new DOMParser().parseFromString(
+          '<title>Next</title><meta name="description" content="next">',
+          "text/html",
+        ),
+      ),
+    development: () => applyFarmMetadataToDocument({ title: "Next", description: "next" }, "/next"),
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    document.head.innerHTML = '<title>Farm.js App</title><meta name="description" content="app">';
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function render() {
+    let setCount!: (count: number) => void;
+    const Page = () => {
+      const [count, set] = useState(0);
+      setCount = set;
+      return [
+        createElement("title", { key: "title" }, `Page ${count}`),
+        createElement("meta", { key: "meta", name: "description", content: `page ${count}` }),
+      ];
+    };
+    const root = createRoot(document.createElement("div"));
+    await act(() => root.render(createElement(Page)));
+    return { root, setCount };
+  }
+
+  it.each(["production", "development"] as const)(
+    "leave with their page after a navigation in %s",
+    async (mode) => {
+      const { root } = await render();
+      expect(document.title).toBe("Page 0");
+      openNext[mode]();
+      await act(() => root.unmount());
+      expect(document.title).toBe("Next");
+      expect(description()).toEqual(["next"]);
+      openNext[mode]();
+      expect(document.head.querySelectorAll("title")).toHaveLength(1);
+      expect(description()).toEqual(["next"]);
+    },
+  );
+
+  it.each(["production", "development"] as const)(
+    "stay and update in a layout that a navigation keeps in %s",
+    async (mode) => {
+      const { root, setCount } = await render();
+      openNext[mode]();
+      openNext[mode]();
+      await act(() => setCount(1));
+      expect(document.title).toBe("Page 1");
+      expect(description()).toEqual(["page 1", "next"]);
+      await act(() => root.unmount());
+      expect(document.title).toBe("Next");
+    },
+  );
 });
 
 describe("createFarmMetadataHeadReconciler", () => {

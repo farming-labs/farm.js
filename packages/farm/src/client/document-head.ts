@@ -25,11 +25,37 @@ export const FARM_NAVIGATION_HEAD_SELECTOR = /* @__PURE__ */ [
   'script[type="application/ld+json"][data-farm-metadata]',
 ].join(",");
 
-export function reconcileFarmDocumentHead(nextDocument: Document): void {
-  const nextTitle = nextDocument.querySelector("title");
-  document.title = nextTitle?.textContent || "";
+/**
+ * Remove the head tags of the page a navigation leaves. The ones that React's components on screen
+ * render stay: React updates them, removes them with the component, and fails to unmount it when
+ * they are gone. React marks each with a property of its own.
+ */
+export function removeFarmHeadTags(selector: string): void {
+  for (const node of Array.from(document.head.querySelectorAll(selector))) {
+    if (!isReactHeadTag(node)) node.remove();
+  }
+}
 
-  document.head.querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR).forEach((node) => node.remove());
+function isReactHeadTag(node: Element): boolean {
+  return Object.keys(node).some((key) => key.startsWith("__reactMarker$"));
+}
+
+/** Name the page a navigation opens. Titles that React's components render come first, as above. */
+export function setFarmDocumentTitle(title: string): void {
+  if (!Array.from(document.head.querySelectorAll("title")).some(isReactHeadTag)) {
+    document.title = title;
+    return;
+  }
+  removeFarmHeadTags("title");
+  const element = document.createElement("title");
+  element.textContent = title;
+  document.head.append(element);
+}
+
+export function reconcileFarmDocumentHead(nextDocument: Document): void {
+  setFarmDocumentTitle(nextDocument.querySelector("title")?.textContent || "");
+
+  removeFarmHeadTags(FARM_NAVIGATION_HEAD_SELECTOR);
   nextDocument.head
     .querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR)
     .forEach((node) => document.head.appendChild(document.importNode(node, true)));
