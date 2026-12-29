@@ -366,6 +366,47 @@ const name = await new Promise<string>((resolve) => setTimeout(resolve, 100, "Da
   },
 };
 
+// Server pages whose <Suspense> content arrives after the rest of the page, for every request.
+const STREAMED_PAGE_SOURCES = {
+  preact: (name, next) => `import { Suspense } from "preact/compat";
+
+export const dynamic = "force-dynamic";
+let data: { ready: boolean; promise: Promise<void> } | undefined;
+
+function Data() {
+  if (!data) {
+    const wait = { ready: false, promise: Promise.resolve() };
+    wait.promise = new Promise((resolve) => setTimeout(resolve, 200)).then(() => {
+      wait.ready = true;
+    });
+    data = wait;
+  }
+  if (!data.ready) throw data.promise;
+  data = undefined;
+  return <b id="streamed-data">${name} data</b>;
+}
+
+export default function StreamedPage() {
+  return (
+    <main>
+      <Suspense fallback={<i>Loading</i>}>
+        <Data />
+      </Suspense>
+      <a id="streamed-next" href="/streamed-page/${next}">
+        ${next}
+      </a>
+    </main>
+  );
+}
+`,
+};
+
+function streamedPageFiles() {
+  const source = STREAMED_PAGE_SOURCES[renderer];
+  if (!source) return {};
+  return { "one/page.tsx": source("one", "two"), "two/page.tsx": source("two", "one") };
+}
+
 const link = (source, target) =>
   symlink(source, target, process.platform === "win32" ? "junction" : "dir");
 
@@ -434,6 +475,7 @@ export default {
     ["slot-page", slotPageFiles("slot-page")],
     ["slot-live", slotPageFiles("slot-live")],
     ["waiting-page", WAITING_PAGE_FILES[renderer]],
+    ["streamed-page", streamedPageFiles()],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {
