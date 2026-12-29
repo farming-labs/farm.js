@@ -1,8 +1,8 @@
 /**
  * Scripts a client navigation adds to the page (React's reveal scripts in a streamed navigation, a
- * swapped document's scripts) and the nodes it moves in from a parsed response, as source. The
- * production client entry (nitro/universal-build.ts) and the `farm dev` client entry (vite.ts)
- * both include it.
+ * swapped document's scripts), the nodes it moves in from a parsed response and the ones it leaves
+ * out, as source. The production client entry (nitro/universal-build.ts) and the `farm dev` client
+ * entry (vite.ts) both include it.
  *
  * With a nonce Content Security Policy (`security.csp.nonce`), the page trusts only the nonce of the
  * response that loaded the document, and each navigation response carries a nonce of its own. The
@@ -37,6 +37,21 @@ function createFarmNavigationScript(script) {
 function adoptFarmParsedNodes(root) {
   for (const noscript of Array.from(root.querySelectorAll("noscript"))) {
     noscript.textContent = noscript.innerHTML;
+  }
+}
+// Drops the layouts a navigation keeps from what is left of its response once the changed part is
+// taken out. A layout that renders <html> has no element of its own, so its markup is there beside
+// the content the renderer streams after the page. That layout stays on screen as it is: another
+// copy would run its scripts and load its frames again. Of the scripts, only data and the
+// renderer's own stay: React's $R functions and form replay, and Solid's $df and _$HY. Late content
+// arrives in a hidden div or a template.
+function dropFarmKeptLayouts(rest) {
+  for (const node of Array.from(rest.childNodes)) {
+    const keeps = node.localName === "script"
+      ? (node.type && !/^module$|javascript/i.test(node.type)) ||
+        /\\$R|FormReplay|\\$df|_\\$HY/.test(node.textContent || "")
+      : node.nodeType === 1 && node.matches("link, style, template, div[hidden]");
+    if (!keeps) node.remove();
   }
 }
 // React streams Suspense content after its fallback, in a hidden segment that a reveal script

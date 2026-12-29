@@ -9413,6 +9413,7 @@ ${
   currentTarget.replaceWith(nextTarget);${islandValues ? "\n  if (fields) restoreFarmServerFields(fields, nextTarget);" : ""}
   activateFragmentScripts(nextTarget);
   if (fragmentTreeRoot && fragmentTreeRoot !== nextTarget) fragmentTreeRoot.remove();
+  dropFarmKeptLayouts(fragment);
 
   // React's completed streaming markup can include reveal instructions next
   // to the route tree. Execute those support nodes after the boundary exists.
