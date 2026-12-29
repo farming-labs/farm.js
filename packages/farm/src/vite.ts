@@ -166,6 +166,7 @@ import { resolveFarmAppPackages } from "./app-manifest-packages";
 import { collectFarmWebMCPTools } from "./app-manifest-webmcp";
 import {
   getFarmAppGlobalStylesheetFile,
+  isFarmStylesheetFile,
   resolveDevGlobalStylesheetHref,
 } from "./server/dev-styles";
 import {
@@ -2090,6 +2091,23 @@ export function isFarmAppRuntimeFile(
   if (isAppMetadataRouteFileName(normalized.slice(normalized.lastIndexOf("/") + 1))) return true;
   return /\/(?:middleware|route)\.(?:ts|tsx|js|jsx|md|mdx)$|\/(?:opengraph-image|twitter-image)(?:\.(?:ts|tsx|js|jsx|png|jpg|jpeg|gif|webp)|\.alt\.txt)$/.test(
     normalized,
+  );
+}
+
+/**
+ * Whether `file` is a page or layout module, by its whole name. A stylesheet named after its page
+ * (`page.css`) and a component (`landing-page.tsx`) are not, and take their own hot updates.
+ */
+export function isFarmPageOrLayoutModuleFile(
+  file: string,
+  rendererExtensions?: readonly string[],
+): boolean {
+  const extension = /\/(?:page|layout)(?:\.(?:native|ios|android))?(\.[^./]+)$/.exec(file)?.[1];
+  if (!extension) return false;
+  return (
+    extension === ".md" ||
+    extension === ".mdx" ||
+    resolveFarmComponentExtensions(rendererExtensions).includes(extension.toLowerCase())
   );
 }
 
@@ -7088,13 +7106,20 @@ if (import.meta.hot) {
         }
       }
 
+      const stylesheet = isFarmStylesheetFile(normalizedFile);
       // A renderer's route rules can put route files outside src/app, under any name. Other files
       // in that directory, such as stylesheets and components, keep their hot updates.
       const rendererRouteFile =
         farmApp?.getRouteManager().isRendererRouteModule(normalizedFile) === true;
-      if (normalizedFile.includes("/app/") || rendererRouteFile) {
+      // Not any folder named app: a project can be in one, as `/app` in a container.
+      const appDir = currentFarmConfig
+        ? getFarmAppDirectories(currentFarmConfig)
+            .map((directory) => `${toPosixPath(directory)}/`)
+            .find((directory) => normalizedFile.startsWith(directory))
+        : normalizedFile.match(/^.*?\/app\//)?.[0];
+      if (appDir || rendererRouteFile) {
         // Hot reload middleware changes
-        if (normalizedFile.includes("middleware.")) {
+        if (/\/middleware\.[jt]sx?$/.test(normalizedFile)) {
           if (middlewareManager) {
             await middlewareManager.reload();
             logger.success("✅ Middleware reloaded!");
@@ -7113,19 +7138,23 @@ if (import.meta.hot) {
         }
 
         // Dropping a plan rebuilt above from this same edit would only make the next request
-        // rebuild it, which reads and parses every route module again.
-        if (!clientPlanCurrent) farmApp?.getRouteManager().invalidateClientManifest();
+        // rebuild it, which reads and parses every route module again. No plan reads a stylesheet.
+        if (!clientPlanCurrent && !stylesheet) {
+          farmApp?.getRouteManager().invalidateClientManifest();
+        }
         const manifestModule = server.moduleGraph.getModuleById("/@farm/manifest");
         if (manifestModule) {
           server.moduleGraph.invalidateModule(manifestModule);
         }
 
         if (
-          normalizedFile.includes("page.") ||
-          normalizedFile.includes("layout.") ||
+          isFarmPageOrLayoutModuleFile(
+            normalizedFile,
+            currentFarmConfig?.renderer?.componentExtensions,
+          ) ||
           rendererRouteFile
         ) {
-          const shortPath = normalizedFile.split("/app/")[1] || normalizedFile;
+          const shortPath = appDir ? normalizedFile.slice(appDir.length) : normalizedFile;
           logUpdate("PAGE", `updated ${shortPath}`);
 
           for (const mod of modules) {
@@ -7156,10 +7185,18 @@ if (import.meta.hot) {
       // A server component a page or layout renders, such as one imported only by server
       // modules in islands mode: the browser holds none of its code, so no hot update reached
       // the open page, which kept the old server output until a manual reload. Run the new code
-      // on the next render and reload the page, as an edit to the page itself does.
+      // on the next render and reload the page, as an edit to the page itself does. The same goes
+      // for a stylesheet the server reads as text (`?inline`), next to the one a page links.
+      const clientModules =
+        server.environments.client?.moduleGraph.getModulesByFile(normalizedFile);
+      const serverOnly = stylesheet
+        ? [...(server.environments.ssr?.moduleGraph.getModulesByFile(normalizedFile) ?? [])].some(
+            ({ id }) =>
+              id?.includes("?") && ![...(clientModules ?? [])].some((mod) => mod.id === id),
+          )
+        : /\.[cm]?[jt]sx?$/.test(normalizedFile) && !clientModules?.size;
       if (
-        /\.[cm]?[jt]sx?$/.test(normalizedFile) &&
-        !server.environments.client?.moduleGraph.getModulesByFile(normalizedFile)?.size &&
+        serverOnly &&
         invalidateFarmDevDependents(server, file, getFarmRenderedServerModules()).length > 0
       ) {
         logUpdate("PAGE", `updated ${path.basename(file)}`);

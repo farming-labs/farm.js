@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { resolveFarmComponentExtensions } from "../renderer";
-import { isFarmAppRuntimeFile } from "../vite";
+import { isFarmAppRuntimeFile, isFarmPageOrLayoutModuleFile } from "../vite";
 
 const appDirs = ["/app/src/app"];
 const extensions = (rendererExtensions: string[] = []) =>
@@ -65,5 +65,18 @@ describe("files that refresh routes in farm dev", () => {
     for (const file of ["llms.tsx", "llms-full.md", "llms.txt", "sitemap.xml"]) {
       expect(isFarmAppRuntimeFile(`/app/src/app/${file}`, appDirs, builtIn), file).toBe(false);
     }
+  });
+});
+
+describe("files farm dev reloads the page for", () => {
+  it("counts page and layout modules only", () => {
+    for (const file of ["page.tsx", "layout.jsx", "docs/page.mdx", "page.md", "page.native.tsx"]) {
+      expect(isFarmPageOrLayoutModuleFile(`/project/src/app/${file}`), file).toBe(true);
+    }
+    for (const file of ["page.css", "page.module.css", "layout.scss", "landing-page.tsx"]) {
+      expect(isFarmPageOrLayoutModuleFile(`/project/src/app/${file}`), file).toBe(false);
+    }
+    expect(isFarmPageOrLayoutModuleFile("/project/src/app/page.vue")).toBe(false);
+    expect(isFarmPageOrLayoutModuleFile("/project/src/app/page.vue", [".vue"])).toBe(true);
   });
 });

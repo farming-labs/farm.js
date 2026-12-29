@@ -135,6 +135,11 @@ export function collectDevStylesheetUrls(
  * a framework's style block) are left out: those return the CSS. */
 const SERVER_STYLESHEET_FILE = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
 
+/** Whether `file` is a stylesheet Vite compiles, a CSS module included. */
+export function isFarmStylesheetFile(file: string): boolean {
+  return SERVER_STYLESHEET_FILE.test(file);
+}
+
 /**
  * In development Vite keeps no CSS from a plain stylesheet in the server environment: the module
  * is `export {}`, and the document links the stylesheet for the browser. Loading it empty there
