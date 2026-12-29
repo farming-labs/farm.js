@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, createElement, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFarmMetadataHeadReconciler,
@@ -141,6 +141,67 @@ describe("head tags that React's components render", () => {
       expect(document.title).toBe("Next");
     },
   );
+});
+
+describe("head tags that a page's server render writes, in development", () => {
+  const open = (head: string, metadata = {}) =>
+    applyFarmMetadataToDocument(metadata, "/page", head);
+  const contents = (selector: string) =>
+    Array.from(document.head.querySelectorAll(selector), (tag) => tag.getAttribute("content"));
+
+  it("replace the ones of the page before", () => {
+    open(
+      '<title>One</title><meta name="description" content="one"><meta name="custom" content="one">' +
+        '<link rel="next" href="/two"><link rel="stylesheet" href="/one.css" data-precedence="a">',
+    );
+    expect(document.title).toBe("One");
+    expect(contents("meta[name=description], meta[name=custom]")).toEqual(["one", "one"]);
+    expect(document.head.querySelectorAll('link[rel="next"]')).toHaveLength(1);
+    // Stylesheets have a path of their own (hoisted-tags.ts).
+    expect(document.head.querySelector('link[rel="stylesheet"]')).toBeNull();
+
+    open('<title>Two</title><meta name="description" content="two">');
+    expect(document.title).toBe("Two");
+    expect(contents("meta[name=description], meta[name=custom]")).toEqual(["two"]);
+    expect(document.head.querySelector('link[rel="next"]')).toBeNull();
+  });
+
+  it("add to the metadata, whose title comes first, as on a page load", () => {
+    document.head.innerHTML = '<meta name="theme-color" content="red">';
+    open(
+      '<meta name="theme-color" content="red"><title>Tag</title><meta name="description" content="b">',
+      { title: "Metadata", description: "b", keywords: "k" },
+    );
+    expect(document.title).toBe("Metadata");
+    expect(contents('meta[name="description"]')).toEqual(["b"]);
+    expect(contents('meta[name="keywords"]')).toEqual(["k"]);
+    expect(contents('meta[name="theme-color"]')).toEqual(["red"]);
+  });
+
+  it("leave with their component when React hydrated it", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    container.innerHTML = "<main></main>";
+    open('<title>Page</title><meta name="description" content="page">');
+    const tags = Array.from(document.head.querySelectorAll('title, [name="description"]'));
+    const root = await act(() =>
+      hydrateRoot(
+        container,
+        createElement(
+          "main",
+          null,
+          createElement("title", null, "Page"),
+          createElement("meta", { name: "description", content: "page" }),
+        ),
+      ),
+    );
+    expect(Array.from(document.head.querySelectorAll('title, [name="description"]'))).toEqual(tags);
+    open('<title>Next</title><meta name="description" content="next">');
+    await act(() => root.unmount());
+    expect(document.title).toBe("Next");
+    expect(contents('meta[name="description"]')).toEqual(["next"]);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("createFarmMetadataHeadReconciler", () => {

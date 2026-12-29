@@ -1407,6 +1407,56 @@ describe("file route loading.tsx and error.tsx", () => {
     expect(html).toContain("Settings fragment");
   });
 
+  it("returns the head tags that the page and its layouts render on navigation", async () => {
+    const Page = () => (
+      <main>
+        <title>Settings</title>
+        <meta name="description" content="settings" />
+      </main>
+    );
+    const render = async (RootLayout: React.ComponentType<{ children: React.ReactNode }>) => {
+      const { html, head } = await createRenderer({}).renderNavigationFragmentWithHead({
+        PageComponent: Page,
+        pageProps: {},
+        params: {},
+        layouts: [{ pattern: "/", module: { default: RootLayout } }],
+        // The browser keeps the root layout.
+        layoutStartIndex: 1,
+        pageShouldHydrate: false,
+        layoutShouldHydrate: false,
+      });
+      expect(JSDOM.fragment(html).querySelector("#__farm_page__ main")).toBeTruthy();
+      expect(html).not.toContain("Menu");
+      return Array.from(
+        new JSDOM(head).window.document.head.children,
+        (tag) => tag.getAttribute("content") ?? tag.textContent,
+      );
+    };
+
+    expect(
+      await render(({ children }) => (
+        <div>
+          <meta name="author" content="Site" />
+          <nav>Menu</nav>
+          {children}
+        </div>
+      )),
+    ).toEqual(["Site", "Settings", "settings"]);
+    expect(
+      await render(({ children }) => (
+        <html>
+          <head>
+            <title>Site</title>
+          </head>
+          <body>
+            <nav>Menu</nav>
+            {children}
+          </body>
+        </html>
+      )),
+    ).toEqual(["Site", "Settings", "settings"]);
+  });
+
   it("renders a changed layout inside the shared layout's provider on navigation", async () => {
     const Panel = React.createContext<string | null>(null);
     function Header() {

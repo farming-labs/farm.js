@@ -215,6 +215,22 @@ const NESTED_PAGE_FILES = {
   "two/page.tsx": component('<h1 id="nested-title">Two</h1>'),
 };
 
+// A layout and pages that write their own head tags, for head-tags.spec.ts.
+const HEAD_PAGE_FILES = {
+  "layout.svelte": `<script>let { children } = $props();</script>
+<svelte:head><meta name="author" content="layout" /></svelte:head>
+<a id="head-one" href="/head-page/one">One</a>
+<a id="head-two" href="/head-page/two">Two</a>
+{@render children()}
+`,
+  "one/page.svelte": `<svelte:head><meta name="keywords" content="one" /></svelte:head>
+<h1 id="head-title">One</h1>
+`,
+  "two/page.svelte": `<svelte:head><meta name="keywords" content="two" /></svelte:head>
+<h1 id="head-title">Two</h1>
+`,
+};
+
 // A layout with slots, for route-slots.spec.ts: one that the server renders on one page and the browser
 // runs on the next, and one that shows the same page beside both. The layout hydrates in slot-live.
 const slotLinks = (route) =>
@@ -693,6 +709,7 @@ export default {
         : {},
     ],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
+    ["head-page", renderer === "svelte" ? HEAD_PAGE_FILES : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {
       const target = path.join(root, "src", "app", route, file);
