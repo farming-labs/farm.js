@@ -50,17 +50,37 @@ describe("collectDevStylesheetUrls", () => {
     expect(urls).toEqual([]);
   });
 
-  it("leaves a component's style blocks to the component", () => {
-    const urls = collectDevStylesheetUrls(
-      [
-        "/src/App.vue?vue&type=style&index=0&lang.css",
-        "/src/App.vue?vue&type=style&index=1&lang.module.css",
-        "/src/App.svelte?svelte&type=style&lang.css",
-      ].map((id) => ({ id, url: id })),
-      undefined,
-      { cssModules: true },
-    );
-    expect(urls).toEqual([]);
+  it("links a component's style blocks by the address its compiler imports", () => {
+    const card = { id: "/app/src/Card.vue", url: "/src/Card.vue" };
+    const block = (query: string, importers: DevStyleModule[] = [card]) => ({
+      id: `/app/src/Card.vue?${query}`,
+      url: `/src/Card.vue?${query}`,
+      importers,
+    });
+    const scoped = "vue&type=style&index=0&scoped=7a7a37b1&lang.css";
+    const named = "vue&type=style&index=1&module=true&lang.module.css";
+    const svelte = {
+      id: "/app/src/Tag.svelte?svelte&type=style&lang.css",
+      url: "/src/Tag.svelte?svelte&type=style&lang.css",
+      importers: [{ id: "/app/src/Tag.svelte" }],
+    };
+    const stylesheets = collectDevStylesheets([
+      card,
+      block(scoped),
+      block(named),
+      svelte,
+      // An edit took this block out of the component.
+      block("vue&type=style&index=2&lang.css", []),
+      // The request of the document's link.
+      block(`direct&${scoped}`),
+      block("vue&type=script&setup=true&lang.ts"),
+    ]);
+    // Vite's client knows a stylesheet by its module id, and leaves one the document links alone.
+    expect(stylesheets).toEqual([
+      { href: `/src/Card.vue?${scoped}`, id: `/app/src/Card.vue?${scoped}` },
+      { href: `/src/Card.vue?${named}`, id: `/app/src/Card.vue?${named}` },
+      { href: svelte.url, id: svelte.id },
+    ]);
   });
 
   it("leaves out a stylesheet the app only reads or links itself", () => {

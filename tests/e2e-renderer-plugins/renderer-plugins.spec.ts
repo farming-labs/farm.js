@@ -1,7 +1,7 @@
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { findServedApp } from "./served-app";
 
 // @farm.js/prefetch and @farm.js/scroll-restoration on every renderer, in `farm dev` and the
 // production build: each project serves a copy of a renderer example with both plugins registered
@@ -343,20 +343,6 @@ test("reduced motion disables the transition", async ({ page }) => {
   expect(await readDocumentMark(page)).toBe("first");
   expect(errors).toEqual([]);
 });
-
-/** The copy of the renderer example this project's server runs (see serve.mjs). */
-async function findServedApp() {
-  const prefix = `farm-renderer-plugins-${test.info().project.name}-`;
-  const directories = await Promise.all(
-    (await readdir(os.tmpdir()))
-      .filter((name) => name.startsWith(prefix))
-      .map(async (name) => {
-        const directory = path.join(os.tmpdir(), name);
-        return { directory, created: (await stat(directory)).birthtimeMs };
-      }),
-  );
-  return directories.sort((a, b) => b.created - a.created)[0].directory;
-}
 
 test("a page that crashes while it hydrates comes back once it is fixed", async ({ page }) => {
   const renderer = test.info().project.name.split("-")[0];

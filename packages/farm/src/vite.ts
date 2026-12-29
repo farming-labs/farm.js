@@ -164,6 +164,7 @@ import {
 import { farmPathGuardCoversEndpoint, farmPathGuardCoversPage } from "./middleware/may-handle";
 import { resolveFarmAppPackages } from "./app-manifest-packages";
 import { collectFarmWebMCPTools } from "./app-manifest-webmcp";
+import { isFarmDevLinkedStyleBlock } from "./server/dev-component-styles";
 import { FARM_DEV_CSS_MODULE_EVENT } from "./server/dev-css-modules";
 import {
   getFarmAppGlobalStylesheetFile,
@@ -7203,7 +7204,9 @@ if (import.meta.hot) {
       // on the next render and reload the page, as an edit to the page itself does. The same goes
       // for a stylesheet the server reads as text (`?inline`), next to the one a page links.
       const { client, ssr } = server.environments;
-      const clientModules = getLoadedModulesByFile(client?.moduleGraph, normalizedFile);
+      const clientModules = getLoadedModulesByFile(client?.moduleGraph, normalizedFile).filter(
+        ({ id }) => !isFarmDevLinkedStyleBlock(id),
+      );
       // A renderer adds its own component files, such as `.vue` and `.svelte`.
       const source =
         /\.[cm]?[jt]sx?$/.test(normalizedFile) ||
@@ -10191,10 +10194,18 @@ if (import.meta.hot) {
     pageModuleCache.clear();
   })
 
-  // New rules of a CSS module. Vite updates the stylesheets the document links itself.
-  import.meta.hot.on('${FARM_DEV_CSS_MODULE_EVENT}', ({ id, css }) => {
-    for (const style of document.querySelectorAll('style[data-vite-dev-id]')) {
-      if (style.getAttribute('data-vite-dev-id') === id) style.textContent = css;
+  // New rules of a CSS module. Vite updates the stylesheets the document links itself, except a
+  // component's style block (\`linked\`), whose rules take the link's place.
+  import.meta.hot.on('${FARM_DEV_CSS_MODULE_EVENT}', ({ id, css, linked }) => {
+    for (let sheet of document.querySelectorAll(linked ? '[data-vite-dev-id]' : 'style[data-vite-dev-id]')) {
+      if (sheet.getAttribute('data-vite-dev-id') !== id) continue;
+      if (sheet.tagName === 'LINK') {
+        const style = document.createElement('style');
+        style.setAttribute('data-vite-dev-id', id);
+        sheet.replaceWith(style);
+        sheet = style;
+      }
+      sheet.textContent = css;
     }
   });
 

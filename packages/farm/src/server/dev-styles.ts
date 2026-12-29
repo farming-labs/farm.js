@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Plugin } from "vite";
 import { FONT_CSS_PREFIX } from "../font-vite";
+import { isFarmDevStyleBlock } from "./dev-component-styles";
 // Stylesheets the dev document must link beyond globals.css.
 //
 // The dev shell links `/src/app/globals.css` and nothing else, so CSS that
@@ -53,8 +54,7 @@ export function resolveDevGlobalStylesheetId(root: string, srcDir = "src"): stri
   }
 }
 
-/** A stylesheet file, matched on the path before any query: a component's style block (a `.vue` or
- * `.svelte` file with a `lang.css` query) comes with the component's own JavaScript. */
+/** A stylesheet file, matched on the path before any query. */
 const STYLE_EXTENSIONS = /\.(css|scss|sass|less|styl|stylus)$/;
 
 /** Queries of a request for a stylesheet's text or address, which applies nothing: a module's
@@ -102,9 +102,16 @@ export function collectDevStylesheets(
     if (!rawFile) return null;
     const queryIndex = rawFile.indexOf("?");
     const file = queryIndex === -1 ? rawFile : rawFile.slice(0, queryIndex);
-    if (!STYLE_EXTENSIONS.test(file)) return null;
+    const block = isFarmDevStyleBlock(rawFile);
+    if (!block && !STYLE_EXTENSIONS.test(file)) return null;
     if (queryIndex !== -1 && UNAPPLIED_STYLE_QUERY.test(rawFile)) return null;
     const importers = [...(mod.importers ?? [])];
+    if (block) {
+      // A block an edit removed from its component is still in the graph, without an importer.
+      return mod.url?.startsWith("/") && importers.length > 0
+        ? { href: mod.url, id: rawFile }
+        : null;
+    }
     if (importers.length > 0 && importers.every((importer) => onlyWatches(importer, mod))) {
       return null;
     }

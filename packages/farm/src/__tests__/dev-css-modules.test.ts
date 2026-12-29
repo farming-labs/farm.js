@@ -29,6 +29,8 @@ describe("CSS module class names in farm dev", () => {
       `/project/src/Card.vue?vue&type=style&index=${index}&module=true&lang.module.css`;
 
     expect(names("card", block(0))).not.toBe(names("card", block(1)));
+    // As a document links the block.
+    expect(names("card", block(0).replace("?", "?direct&"))).toBe(names("card", block(0)));
   });
 
   it("are the app's own when it names them, and use its hash prefix", () => {
