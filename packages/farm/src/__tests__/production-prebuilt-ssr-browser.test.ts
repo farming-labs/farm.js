@@ -216,15 +216,15 @@ export default function Page() {
                 delete headers["content-length"];
                 // Inspect this first, suspended response, not a second render with
                 // an already-resolved lazy import. Assets still use the real server.
-                await page.route(
-                  response.url,
-                  (route) =>
-                    route.fulfill({
-                      status: response.status,
-                      headers,
-                      body: html,
-                    }),
-                  { times: 1 },
+                // Without `times: 1`: Playwright turns interception off once no route is left,
+                // which is while the page requests its script. Chromium 145 can lose a request
+                // made at that moment, and the load event then never fires.
+                await page.route(response.url, (route) =>
+                  route.fulfill({
+                    status: response.status,
+                    headers,
+                    body: html,
+                  }),
                 );
                 await page.goto(response.url);
                 await page.locator("#unicode-reveal").waitFor({ state: "visible" });
