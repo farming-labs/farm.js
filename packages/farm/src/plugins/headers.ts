@@ -17,7 +17,9 @@ function appendConfiguredLinkHeader(res: FarmResponse, value: string): void {
   }
 
   const currentValue = Array.isArray(current) ? current.join(", ") : String(current);
-  if (currentValue !== value && !currentValue.endsWith(`, ${value}`)) {
+  // Applied before the handler runs and again with the response head. In between, the page or
+  // another rule can add its own links after this one.
+  if (!`, ${currentValue}, `.includes(`, ${value}, `)) {
     res.setHeader("Link", `${currentValue}, ${value}`);
   }
 }

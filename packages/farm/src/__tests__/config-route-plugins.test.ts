@@ -217,6 +217,26 @@ describe("config route plugins", () => {
     );
   });
 
+  it("sends each configured Link once when a page adds its own link", async () => {
+    const plugin = createHeadersPlugin([
+      {
+        source: "/:path*",
+        headers: [{ key: "Link", value: "</site.css>; rel=preload; as=style" }],
+      },
+      { source: "/docs", headers: [{ key: "Link", value: "</docs.js>; rel=preload; as=script" }] },
+    ]);
+    const res = createResponse();
+
+    await runBeforeRequest(plugin, createRequest("/docs"), res);
+    // As the page renderer does for the Markdown version of a page.
+    res.setHeader("Link", `${res.getHeader("Link")}, </docs.md>; rel="alternate"`);
+    res.writeHead(200);
+
+    expect(res.getHeader("Link")).toBe(
+      '</site.css>; rel=preload; as=style, </docs.js>; rel=preload; as=script, </docs.md>; rel="alternate"',
+    );
+  });
+
   it("preserves configured and handler Set-Cookie fields", async () => {
     const plugin = createHeadersPlugin([
       {
