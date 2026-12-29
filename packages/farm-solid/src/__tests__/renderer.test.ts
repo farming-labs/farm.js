@@ -280,6 +280,46 @@ describe("Solid renderer", () => {
     expect(LATE_CONTENT_SCRIPT).toContain("_$HY.done?o.remove():o.replaceWith(n.content)");
   });
 
+  it.each([
+    ["an app error", new Error("early failure"), true],
+    ["notFound()", Object.assign(new Error("FARM_NOT_FOUND"), { digest: "FARM_NOT_FOUND" }), false],
+  ])("reports %s in content that ends before the shell is sent once", async (_, failure, sent) => {
+    const Late = () => {
+      const [ready] = createResource(
+        () => new Promise<boolean>((resolve) => setTimeout(resolve, 0, true)),
+      );
+      if (ready()) throw failure;
+      return ssr(["<b>late content</b>"] as never) as never;
+    };
+    const Slow = () => {
+      // The content's timer is due before Solid gets to send the shell.
+      const end = performance.now() + 20;
+      while (performance.now() < end);
+      return ssr(["<p>shell</p>"] as never) as never;
+    };
+    const page = createElement(
+      "main",
+      null,
+      createElement(
+        () =>
+          createComponent(Suspense, {
+            fallback: ssr(["<i>waiting</i>"] as never) as never,
+            get children() {
+              return createComponent(Late, {}) as never;
+            },
+          }) as never,
+      ),
+      createElement(() => createComponent(Slow, {}) as never),
+    );
+    const errors: unknown[] = [];
+    const onError = (error: unknown) => void errors.push(error);
+    const html = await new Response(renderToReadableStream(page, { onError })).text();
+    expect(html).toContain("<p>shell</p>");
+    expect(errors).toEqual([failure]);
+    // The browser hears about an app error only.
+    expect(html.includes(failure.message)).toBe(sent);
+  });
+
   it("reports an error in late content, and finishes the rest of the page", async () => {
     const late = (name: string, delay: number, finish: () => string) => {
       const Late = () => {
