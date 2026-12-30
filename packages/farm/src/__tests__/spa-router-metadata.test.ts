@@ -35,6 +35,7 @@ function headAttribute(selector: string, attribute: string): string | null {
 afterEach(() => {
   window.history.replaceState(null, "", "/");
   document.head.innerHTML = "";
+  document.documentElement.removeAttribute("data-farm-document-layouts");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -54,15 +55,22 @@ describe("SPA navigation metadata", () => {
     router.destroy();
   });
 
-  it("leaves no title for a page without one, as its document load and production do", async () => {
+  // What a document load shows for such a page, and production navigation copies.
+  it.each([
+    ["the framework's title", false, "Farm.js App"],
+    ["no title in a document that a layout renders", true, ""],
+  ])("gives a page without a title %s", async (_, hasDocumentLayout, title) => {
     window.history.replaceState(null, "", "/start");
     document.title = "Start";
+    if (hasDocumentLayout) {
+      document.documentElement.setAttribute("data-farm-document-layouts", '["/"]');
+    }
     stubPageDataFetch({ "/untitled": {} });
 
     const router = createRouter();
     await router.navigate("/untitled", { scroll: false });
 
-    expect(document.title).toBe("");
+    expect(document.title).toBe(title);
     router.destroy();
   });
 
