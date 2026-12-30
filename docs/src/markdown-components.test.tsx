@@ -1,10 +1,29 @@
 // @vitest-environment node
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { components } from "./markdown-components";
 
 describe("Markdown code", () => {
+  it("loads the grammars with the first code block, not with the server", async () => {
+    vi.resetModules();
+    const create = vi.fn();
+    vi.doMock("shiki/core", async (importOriginal) => {
+      const shiki = await importOriginal<typeof import("shiki/core")>();
+      create.mockImplementation(shiki.createHighlighterCoreSync);
+      return { ...shiki, createHighlighterCoreSync: create };
+    });
+    const { components: fresh } = await import("./markdown-components");
+    vi.doUnmock("shiki/core");
+    const render = (props: object) => renderToStaticMarkup(createElement(fresh.code, props));
+
+    expect(render({ children: "inline" })).toBe("<code>inline</code>");
+    expect(create).not.toHaveBeenCalled();
+    for (const children of ["pnpm dev", "pnpm build"]) {
+      expect(render({ className: "language-bash", children })).toContain("data-highlighted");
+    }
+    expect(create).toHaveBeenCalledOnce();
+  });
   it("gives fenced code a labelled toolbar and an initially hidden copy action", () => {
     const html = renderToStaticMarkup(
       createElement(components.pre, {
