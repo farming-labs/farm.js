@@ -10,6 +10,16 @@ import { startBrowserApp } from "./browser-app";
 const page = (text: string, tags = "") => `export const dynamic = "force-dynamic";
 export default function Page() { return <main>${tags}<h1>${text}</h1></main>; }`;
 
+const latePage = (text: string, tags: string) => `import { Suspense } from "react";
+export const dynamic = "force-dynamic";
+async function Late() {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  return <h1>${tags}${text}</h1>;
+}
+export default function Page() {
+  return <main><Suspense fallback={<p>waiting</p>}><Late /></Suspense></main>;
+}`;
+
 const SERVER_FILES = {
   "public/linked.css": "main h1 { color: rgb(1, 2, 3); }",
   "public/late.css": "main > h1 { color: rgb(3, 2, 1); }",
@@ -20,7 +30,7 @@ export default function RootLayout({ children }) {
   return (
     <div>
       <a href="/">home</a> <a href="/linked">linked</a> <a href="/inline">inline</a>{" "}
-      <a href="/late">late</a> <a href="/script">script</a>
+      <a href="/late">late</a> <a href="/script">script</a> <a href="/streamed">streamed</a>
       {children}
     </div>
   );
@@ -35,15 +45,14 @@ export default function RootLayout({ children }) {
     '<style href="inline" precedence="high">{"h1 { background: rgb(4, 5, 6); }"}</style>',
   ),
   "src/app/script/page.tsx": page("script", '<script async src="/widget.js" />'),
-  "src/app/late/page.tsx": `import { Suspense } from "react";
-export const dynamic = "force-dynamic";
-async function Late() {
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  return <h1><link rel="stylesheet" href="/late.css" precedence="high" />late</h1>;
-}
-export default function Page() {
-  return <main><Suspense fallback={<p>waiting</p>}><Late /></Suspense></main>;
-}`,
+  "src/app/late/page.tsx": latePage(
+    "late",
+    '<link rel="stylesheet" href="/late.css" precedence="high" />',
+  ),
+  "src/app/streamed/page.tsx": latePage(
+    "streamed",
+    '<style href="streamed" precedence="high">{"h1 { background: rgb(6, 5, 4); }"}</style>',
+  ),
 };
 const CLIENT_FILES = {
   ...SERVER_FILES,
@@ -52,14 +61,16 @@ ${SERVER_FILES["src/app/layout.tsx"]}`,
 };
 
 it.each([
-  ["development", "a server layout", SERVER_FILES],
-  ["development", "a layout that hydrates", CLIENT_FILES],
-  ["production", "a server layout", SERVER_FILES],
-  ["production", "a layout that hydrates", CLIENT_FILES],
+  ["development", "a server layout", SERVER_FILES, undefined],
+  ["development", "a layout that hydrates", CLIENT_FILES, undefined],
+  ["development", "server components", SERVER_FILES, true],
+  ["production", "a server layout", SERVER_FILES, undefined],
+  ["production", "a layout that hydrates", CLIENT_FILES, undefined],
+  ["production", "server components", SERVER_FILES, true],
 ] as const)(
   "shows a page opened with a link with its hoisted styles and scripts, in %s with %s",
-  async (mode, _, files) => {
-    const app = await startBrowserApp(files, mode);
+  async (mode, _, files, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
     if (!app) return;
     const { tab, origin, documents } = app;
     // Slow enough to see a page that shows before its stylesheet.
@@ -97,13 +108,14 @@ it.each([
     await open("script");
     const widgets = () => tab.evaluate(() => (window as never as { widgets: number }).widgets);
     await expect.poll(widgets, { timeout: 15_000 }).toBe(1);
+    expect(await open("streamed")).toEqual(["rgb(3, 2, 1)", "rgb(6, 5, 4)"]);
     // Again: nothing is added or run twice.
-    await tab.locator('a[href="/inline"]').click();
-    await expect.poll(() => tab.locator("h1").innerText()).toBe("inline");
-    await tab.locator('a[href="/script"]').click();
-    await expect.poll(() => tab.locator("h1").innerText()).toBe("script");
+    for (const name of ["inline", "streamed", "script"]) {
+      await tab.locator(`a[href="/${name}"]`).click();
+      await expect.poll(() => tab.locator("h1").innerText()).toBe(name);
+    }
     expect(await widgets()).toBe(1);
-    expect(await tab.locator("[data-precedence]").count()).toBe(3);
+    expect(await tab.locator("[data-precedence]").count()).toBe(4);
     expect(documents).toHaveLength(1);
   },
   300_000,

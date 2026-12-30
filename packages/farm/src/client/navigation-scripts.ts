@@ -42,9 +42,17 @@ function createFarmNavigationScript(script) {
 // Those parse as a page without scripting, so a <noscript>'s content comes out as elements, whose
 // images and frames would load once in the page. They become the text the page's own parser makes
 // of that markup.
+// React's script ($RR) moves the styles that late content brings into the document's head, whether
+// or not an earlier page left the same ones there. Those stay out.
 function adoptFarmParsedNodes(root) {
   for (const noscript of Array.from(root.querySelectorAll("noscript"))) {
     noscript.textContent = noscript.innerHTML;
+  }
+  for (const style of Array.from(root.querySelectorAll('style[data-href][media="not all"]'))) {
+    const present = style.dataset.href.split(" ").every(function(name) {
+      return document.querySelector('style[data-href~="' + CSS.escape(name) + '"]:not([media])');
+    });
+    if (present) style.remove();
   }
 }
 // Whether the renderer wrote a script to put late content into place: $R functions and form replay,
