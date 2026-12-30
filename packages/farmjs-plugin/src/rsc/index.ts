@@ -118,6 +118,7 @@ import { assertRscPackageCompatibility } from "./compatibility.js";
 import { sendRscDevelopmentResponse } from "./dev-response.js";
 import { reuseCompiledDependencies } from "./dev-dependency-cache.js";
 import { getRscDevEnvironmentOptions, warmUpRscDevEntries } from "./dev-warmup.js";
+import { appResolvesFarmCore, FARM_CORE_NATIVE_IMPORTS } from "./native-core.js";
 import {
   loadRscConfigPropertyModule,
   loadRscMiddlewareConfigModule,
@@ -802,8 +803,9 @@ function getCoreClientCallers(): Promise<Set<string>> {
 
 /**
  * Rewrites named imports from the root entry to the public subpath each name comes from. The dev
- * server can load the root entry, so in development only client components move. With
- * `clientReferences`, where `@farm.js/core/client` holds references, its callers move too.
+ * server can load the root entry, so in development a name without a subpath stays there. Loading
+ * it takes a second: it is the whole framework. With `clientReferences`, where
+ * `@farm.js/core/client` holds references, its callers move too.
  */
 async function rewriteCoreRuntimeImports(
   code: string,
@@ -822,7 +824,9 @@ async function rewriteCoreRuntimeImports(
   if (coreImports.length === 0) return null;
 
   const callers = clientReferences ? await getCoreClientCallers() : undefined;
-  const sources = development ? undefined : await getCoreRuntimeExportSources();
+  const sources = coreImports.some((moduleImport) => moduleImport.n === "@farm.js/core")
+    ? await getCoreRuntimeExportSources()
+    : undefined;
   const replacements: Array<{ start: number; end: number; code: string }> = [];
 
   for (const coreImport of coreImports) {
@@ -860,6 +864,8 @@ async function rewriteCoreRuntimeImports(
       let subpath = "";
       if (!fromRoot || (development && CORE_ROOT_CLIENT_COMPONENTS.has(imported))) {
         subpath = "client";
+      } else if (sources && development) {
+        subpath = sources.supported.get(imported) ?? sources.unsupported.get(imported) ?? "";
       } else if (sources) {
         subpath = findStandaloneSubpath(sources, imported, id);
       }
@@ -953,6 +959,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
   const filesWithActionsOff = new Set<string>();
   let optimizedBoundaryEnabled = false;
   let bodySizeLimit = resolveFarmServerConfig(undefined).bodySizeLimit;
+  let apiBaseURL = "";
 
   // Context passed to entry generators
   let entryContext: EntryContext;
@@ -1208,12 +1215,12 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
       // After Vite compiled TS and JSX, as in a build below.
       enforce: "post",
       apply: "serve",
-      applyToEnvironment: (environment) => environment.name === "rsc",
+      applyToEnvironment: (environment) => environment.name !== "client",
 
       async transform(code, id) {
         const rewritten = await rewriteCoreRuntimeImports(code, id, {
           development: true,
-          clientReferences: true,
+          clientReferences: this.environment.name === "rsc",
         });
         return rewritten ? { code: rewritten, map: null } : null;
       },
@@ -1576,6 +1583,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         // Workers have no node_modules: the server bundles include their packages, built for
         // workerd instead of Node.
         const workersBuild = env.command === "build" && isRscWorkersPreset(nitroPreset);
+        apiBaseURL = api.baseURL;
         if (workersBuild && optimizedBoundaryEnabled) {
           throw new Error(
             `[Farm.js] \`experimental.optimizedBoundary\` loads Strata, a native Node module, which Cloudflare Workers can't run (preset \`${nitroPreset}\`). Turn it off for this build, or deploy to a Node target such as \`node-server\` or \`vercel\`.`,
@@ -1748,6 +1756,24 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           }
         }
         const layerAliases = getFarmLayerAliases(c.layers);
+        // In development, Node loads the entries of core that don't need Vite.
+        const nativeCoreImports =
+          env.command === "serve" && farmCorePath && appResolvesFarmCore(root, farmCorePath)
+            ? FARM_CORE_NATIVE_IMPORTS
+            : [];
+        const coreAliases = farmCorePath
+          ? ["middleware", "api", "server-fn", "server-action-security", "environment", "headers"]
+              .map((subpath) => ({
+                find: `@farm.js/core/${subpath}`,
+                replacement: path.join(farmCorePath, `dist/${subpath}.mjs`),
+              }))
+              // Vite leaves an import that an alias matches to no one else.
+              .filter(({ find }) => !nativeCoreImports.includes(find))
+              .map(({ find, replacement }) => ({
+                find: new RegExp(`^${find.replaceAll(".", "\\.")}$`),
+                replacement,
+              }))
+          : [];
 
         // Return shared config and environments. RSC plugin (in plugins) needs to run in same
         // pipeline for client build to resolve virtual:vite-rsc/client-references.
@@ -1769,6 +1795,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                     "react-dom/server",
                     "react/jsx-runtime",
                     "react/jsx-dev-runtime",
+                    ...nativeCoreImports,
                     ...(optimizedBoundaryEnabled
                       ? [STRATA_PACKAGE, `${STRATA_PACKAGE}/react-server`]
                       : []),
@@ -1783,7 +1810,13 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
               }
             : {}),
           resolve: {
-            dedupe: ["react", "react-dom", "react-server-dom-webpack"],
+            dedupe: [
+              "react",
+              "react-dom",
+              "react-server-dom-webpack",
+              // A layer or a linked package gets the app's copy, as Vite's own imports of core do.
+              ...(nativeCoreImports.length > 0 ? ["@farm.js/core"] : []),
+            ],
             alias: [
               // The generated entries import the plugin's own dependencies; resolve them from here
               // so an app (strict pnpm layout) does not have to install them itself.
@@ -1803,32 +1836,9 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                 find,
                 replacement,
               })),
+              ...coreAliases,
               ...(farmCorePath
                 ? [
-                    {
-                      find: /^@farm.js\/core\/middleware$/,
-                      replacement: path.join(farmCorePath, "dist/middleware.mjs"),
-                    },
-                    {
-                      find: /^@farm.js\/core\/api$/,
-                      replacement: path.join(farmCorePath, "dist/api.mjs"),
-                    },
-                    {
-                      find: /^@farm.js\/core\/server-fn$/,
-                      replacement: path.join(farmCorePath, "dist/server-fn.mjs"),
-                    },
-                    {
-                      find: /^@farm.js\/core\/server-action-security$/,
-                      replacement: path.join(farmCorePath, "dist/server-action-security.mjs"),
-                    },
-                    {
-                      find: /^@farm.js\/core\/environment$/,
-                      replacement: path.join(farmCorePath, "dist/environment.mjs"),
-                    },
-                    {
-                      find: /^@farm.js\/core\/headers$/,
-                      replacement: path.join(farmCorePath, "dist/headers.mjs"),
-                    },
                     ...(env.command === "serve"
                       ? [
                           {
@@ -1868,11 +1878,15 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                   ? ["react-server", "workerd", "worker", "module"]
                   : ["react-server", "node"],
                 ...(workersBuild ? { noExternal: true } : {}),
-                // Strata is a native CommonJS loader: Node must load it, not Vite's
-                // module runner. ssr.external does not reach this environment.
-                ...(optimizedBoundaryEnabled
-                  ? { external: [STRATA_PACKAGE, `${STRATA_PACKAGE}/react-server`] }
-                  : {}),
+                // ssr.external does not reach this environment.
+                external: [
+                  ...nativeCoreImports,
+                  // Strata is a native CommonJS loader: Node must load it, not Vite's
+                  // module runner.
+                  ...(optimizedBoundaryEnabled
+                    ? [STRATA_PACKAGE, `${STRATA_PACKAGE}/react-server`]
+                    : []),
+                ],
               },
             },
             ssr: {
@@ -2328,6 +2342,8 @@ if (document.readyState === 'loading') {
         }
 
         logInfo("Dev server middleware ready");
+        // Vite writes this into the code it compiles. Core's own entries are left to Node here.
+        (globalThis as { __FARM_API_BASE_URL__?: string }).__FARM_API_BASE_URL__ = apiBaseURL;
         // The stylesheets the SSR environment's modules import, for entries/ssr.ts to link in the
         // head: a client component's CSS module otherwise arrives with its JavaScript, so its
         // server HTML is unstyled until scripts run. Removed when this server closes.
