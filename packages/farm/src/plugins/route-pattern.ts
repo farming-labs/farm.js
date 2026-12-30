@@ -163,19 +163,30 @@ export function compileConfigRoutePattern(source: string): CompiledConfigRoutePa
       continue;
     }
 
-    const parameter = rest.match(/^:([A-Za-z0-9_]+)(\*)?/);
+    const parameter = rest.match(/^:([A-Za-z0-9_]+)([*+])?/);
     if (parameter) {
       tokens.push({
         kind: "param",
         name: parameter[1],
         captureIndex,
-        catchAll: parameter[2] === "*",
+        catchAll: parameter[2] !== undefined,
       });
       index += parameter[0].length;
-      if (parameter[2]) {
+      const hasSuffix = parameter[2] !== undefined && index < end && source[index] !== "/";
+      if (parameter[2] === "+") {
+        // `:name+` needs at least one segment, as production's `minConsume = 1`.
+        // Before a literal suffix the capture ends at its last non-empty segment,
+        // as production drops an empty stem: /files/a/.json captures "a".
+        if (hasSuffix) {
+          pattern += "(.*[^/])/?";
+        } else if (pattern.endsWith("/")) {
+          pattern = `${pattern.slice(0, -1)}(?:/(.+))`;
+        } else {
+          pattern += "(.+)";
+        }
+      } else if (parameter[2]) {
         // Only a whole-segment catch-all can omit its slash. In /x/:path*.md
         // the suffix still needs its own segment, even when the capture is empty.
-        const hasSuffix = index < end && source[index] !== "/";
         pattern = hasSuffix ? `${pattern}(.*)` : appendCatchAll(pattern);
       } else {
         pattern += "([^/]+)";
@@ -234,7 +245,7 @@ export function interpolateConfigRouteDestination(
       continue;
     }
 
-    const parameter = rest.match(/^:([A-Za-z0-9_]+)(\*)?/);
+    const parameter = rest.match(/^:([A-Za-z0-9_]+)([*+])?/);
     if (parameter) {
       const value = namedCaptures.get(parameter[1]);
       result += value === undefined ? parameter[0] : value;

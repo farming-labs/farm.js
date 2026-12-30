@@ -4221,7 +4221,12 @@ function prepareRuntimePageSegments(segments) {
   for (const segment of segments) {
     // Only fixed-length patterns use this path. Leave all wildcard/catch-all
     // forms (including ambiguous spellings) to the complete backtracking matcher.
-    if (segment.includes("*") || segment.startsWith("[...") || segment.startsWith("[[...")) {
+    if (
+      segment.includes("*") ||
+      /^:[^/*+]+\\+[^:*+]*$/.test(segment) ||
+      segment.startsWith("[...") ||
+      segment.startsWith("[[...")
+    ) {
       return null;
     }
     const dynamic = segment.match(/^\\[(.+)\\]$/) || segment.match(/^:([^/]+)$/);
@@ -4265,7 +4270,9 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
       const optionalCatchAll = segment.match(/^\\[\\[\\.\\.\\.(.+)\\]\\]$/);
       const catchAll = segment.match(/^\\[\\.\\.\\.(.+)\\]$/);
       const dynamic = segment.match(/^\\[(.+)\\]$/);
-      const namedCatchAll = segment.match(/^:([^/]+)\\*([^:*]+)?$/);
+      // \`:name+\` is the required form of \`:name*\`: one or more segments.
+      const namedPlus = segment.match(/^:([^/*+]+)\\+([^:*+]+)?$/);
+      const namedCatchAll = segment.match(/^:([^/]+)\\*([^:*]+)?$/) || namedPlus;
       const namedDynamic = segment.match(/^:([^/]+)$/);
       const starCatchAll = segment.match(/^\\*([^?]+)(\\?)?$/);
       const wildcard = segment === "*";
@@ -4274,7 +4281,11 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
         const name = wildcard
           ? "wildcard"
           : (optionalCatchAll || catchAll || namedCatchAll || starCatchAll)[1];
-        const required = !!(catchAll || (starCatchAll && !starCatchAll[2]));
+        const required = !!(
+          catchAll ||
+          (starCatchAll && !starCatchAll[2]) ||
+          namedPlus
+        );
 
         const suffix = namedCatchAll?.[2];
         const terminal = patternIndex === patternSegments.length - 1;
@@ -4296,6 +4307,11 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
           // preceding path. Test it before backtracking into the rest of the rule.
           const end = pathIndex + consume;
           if (suffix && (!consume || !pathnameSegments[end - 1].endsWith(suffix))) continue;
+          // A required catch-all before a suffix still needs a stem: /files/.json
+          // leaves nothing for /files/:p+.json to capture.
+          if (suffix && required && consume === 1 && pathnameSegments[pathIndex] === suffix) {
+            continue;
+          }
           const trialParams = Object.assign({}, params);
           const trialCatchAll = Object.assign({}, catchAllParamSegments);
           // Downstream matching only needs path indexes. Defer constructing the
@@ -4478,7 +4494,7 @@ function interpolateRedirectDestination(destination, params) {
   // consumes the start of ":idx", an unknown ":name" stays as written, and an injected value is
   // never read again. An out-of-range "$n" resolves to "", matching the development path.
   return destination.replace(
-    /\\[\\[\\.\\.\\.(\\w+)\\]\\]|\\[\\.\\.\\.(\\w+)\\]|\\[(\\w+)\\]|:([A-Za-z0-9_]+)(\\*?)|\\$(\\d+)|\\*/g,
+    /\\[\\[\\.\\.\\.(\\w+)\\]\\]|\\[\\.\\.\\.(\\w+)\\]|\\[(\\w+)\\]|:([A-Za-z0-9_]+)([*+]?)|\\$(\\d+)|\\*/g,
     function(whole, optionalCatchAll, catchAll, bracket, name, star, group) {
       if (group !== undefined) {
         const captured = orderedCaptures[Number(group) - 1];

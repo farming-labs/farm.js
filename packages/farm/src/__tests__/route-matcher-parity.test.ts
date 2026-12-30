@@ -119,6 +119,20 @@ const cases: Array<{ pattern: string; path: string; expected: boolean; why: stri
   { pattern: "/a/*tail", path: "/a/b/c", expected: true, why: "named star catch-all" },
   { pattern: "/a/*tail", path: "/a", expected: false, why: "named star catch-all is required" },
   { pattern: "/a/x[id]", path: "/a/x1", expected: false, why: "partial segment stays literal" },
+
+  // `:name+` is the documented required catch-all: one or more segments.
+  { pattern: "/api/:path+", path: "/api/users", expected: true, why: "plus catch-all, one" },
+  { pattern: "/api/:path+", path: "/api/a/b", expected: true, why: "plus catch-all, many" },
+  { pattern: "/api/:path+", path: "/api", expected: false, why: "plus catch-all is required" },
+  { pattern: "/api/:path+", path: "/api/", expected: false, why: "plus catch-all, bare slash" },
+  { pattern: "/x/:p+/end", path: "/x/a/b/end", expected: true, why: "inner plus catch-all" },
+  { pattern: "/x/:p+/end", path: "/x/end", expected: false, why: "inner plus is required" },
+  { pattern: "/files/:p+.json", path: "/files/a/b.json", expected: true, why: "plus suffix" },
+  { pattern: "/files/:p+.json", path: "/files/a/.json", expected: true, why: "plus suffix" },
+  { pattern: "/files/:p+.json", path: "/files/.json", expected: false, why: "plus needs a stem" },
+  { pattern: "/files/:p+.json", path: "/files.json", expected: false, why: "plus suffix" },
+  { pattern: "/files/:p+.json", path: "/files/a.json.bak", expected: false, why: "suffix ends" },
+  { pattern: "/files/:p*.json", path: "/files/.json", expected: true, why: "star may be empty" },
   { pattern: "/a/x[id]", path: "/a/x[id]", expected: true, why: "partial segment literal" },
 ];
 
@@ -157,6 +171,12 @@ describe("config route matcher dev/prod parity", () => {
     { pattern: "/d/[[...p]]", path: "/d", name: "p", expected: "" },
     { pattern: "/x/[...p]/end", path: "/x/a/b/end", name: "p", expected: "a/b" },
     { pattern: "/a/*tail", path: "/a/b/c", name: "tail", expected: "b/c" },
+    { pattern: "/api/:path+", path: "/api/users", name: "path", expected: "users" },
+    { pattern: "/api/:path+", path: "/api/a/b", name: "path", expected: "a/b" },
+    { pattern: "/x/:p+/end", path: "/x/a/b/end", name: "p", expected: "a/b" },
+    { pattern: "/files/:p+.json", path: "/files/a/b.json", name: "p", expected: "a/b" },
+    { pattern: "/files/:p+.json", path: "/files/a/.json", name: "p", expected: "a" },
+    { pattern: "/files/:p+.js/:id", path: "/files/a.js/b.js/id", name: "p", expected: "a.js/b" },
   ];
 
   for (const { pattern, path, name, expected } of captureCases) {
@@ -172,6 +192,12 @@ describe("config route matcher dev/prod parity", () => {
       expect({ dev: devCapture, prod: prodCapture }).toEqual({ dev: expected, prod: expected });
     });
   }
+
+  it("names the `:name+` production param without the modifier", () => {
+    expect({ ...prodMatch("/api/:path+", "/api/a/b") }).toEqual({ path: "a/b" });
+    expect({ ...prodMatch("/api/:path+", "/api/a") }).toEqual({ path: "a" });
+    expect({ ...prodMatch("/files/:p+.json", "/files/a/.json") }).toEqual({ p: "a" });
+  });
 
   // Page routes go through the same generated matcher with bracket syntax, so
   // a percent-bearing slug has to survive with a single decode there too.

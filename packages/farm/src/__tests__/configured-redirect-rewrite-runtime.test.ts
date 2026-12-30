@@ -195,7 +195,14 @@ describe("prepared configured redirect and rewrite routes", () => {
   });
 
   it("keeps wildcard and catch-all sources on the complete matcher", () => {
-    const sources = ["/a/[...rest]/end", "/a/[[...rest]]", "/a/:rest*", "/a/*tail?", "/a/*/end"];
+    const sources = [
+      "/a/[...rest]/end",
+      "/a/[[...rest]]",
+      "/a/:rest*",
+      "/a/:rest+",
+      "/a/*tail?",
+      "/a/*/end",
+    ];
     const runtime = createRuntime(
       sources.map((source) => ({ source, destination: "/x" })),
       [],
@@ -278,5 +285,27 @@ describe("prepared configured redirect and rewrite routes", () => {
     );
     expect(runtime.matchRewriteRoute("/r/%252F/%zz", "fr")).toBe("/fr/deep/%252F/%25zz");
     expect(runtime.matchRewriteRoute("/r/a%2Fb", undefined)).toBe("/target/a%2Fb");
+  });
+
+  it("matches a `:name+` source as a required catch-all and fills `:name+` destinations", () => {
+    const runtime = createRuntime(
+      [
+        { source: "/api/:path+", destination: "/v2/:path+" },
+        { source: "/files/:p+.json", destination: "/data/:p+.json" },
+      ],
+      [{ source: "/old/:path+", destination: "/new/:path+" }],
+    );
+    expect(runtime.matchRedirectRoute("/api/a/b", undefined, "")?.destination).toBe("/base/v2/a/b");
+    expect(runtime.matchRedirectRoute("/api/a%2Fb/c", undefined, "")?.destination).toBe(
+      "/base/v2/a%2Fb/c",
+    );
+    expect(runtime.matchRedirectRoute("/api", undefined, "")).toBeNull();
+    expect(runtime.matchRedirectRoute("/files/a/.json", undefined, "")?.destination).toBe(
+      "/base/data/a.json",
+    );
+    expect(runtime.matchRedirectRoute("/files/.json", undefined, "")).toBeNull();
+    expect(runtime.matchRewriteRoute("/old/a/b", undefined)).toBe("/new/a/b");
+    expect(runtime.matchRewriteRoute("/old", undefined)).toBeNull();
+    expect(runtime.fixed).not.toHaveBeenCalled();
   });
 });
