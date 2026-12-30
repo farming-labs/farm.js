@@ -83,6 +83,9 @@ export { _setFarmSearchPreserveRoutes } from "../client/search-preserve-routes";
 export { createFarmNativeTreeResponse } from "../mobile/native-tree";
 export { fetchFarmExternalRewrite } from "../server/response";
 export { _runWithAPIRequestRuntime } from "../api/server-context";
+export { resolveFarmAPIConfig } from "../api/config";
+export { FARM_INTERNAL_SERVER_ERROR_BODY, isFarmAPIPathname } from "../api/runtime";
+export { resolveFarmAPIServerBasePath } from "../api/server-path";
 export {
   configureFarmCache,
   createFarmCacheKey,

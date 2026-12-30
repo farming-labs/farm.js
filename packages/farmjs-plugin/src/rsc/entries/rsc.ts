@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import type { ResolvedFarmI18nConfig } from "@farm.js/core/i18n";
+import { generateNativeMCPPluginSource } from "@farm.js/core/internal/production-runtime";
 import type { EntryContext } from "../types.js";
 import {
   FARM_RSC_MOBILE_SHELL_CLIENT_PLACEHOLDER,
@@ -9,8 +9,6 @@ import {
 } from "../mobile-client.js";
 import { ERROR_PAGE_BACK_SCRIPT } from "./error-fallback.js";
 import { generateThemeRuntime } from "./theme.js";
-
-const require_ = createRequire(import.meta.url);
 
 /**
  * The import query the entry globs static `opengraph-image`/`twitter-image` files with. The
@@ -20,9 +18,6 @@ export const FARM_METADATA_IMAGE_QUERY = "?farm-metadata-image";
 
 /** Core's production source for the \`mcp\` plugin, so both servers merge config the same way. */
 function generateMCPPluginSource(): { importSource: string; registerSource: string } {
-  const { generateNativeMCPPluginSource } = require_(
-    "@farm.js/core/internal/production-runtime",
-  ) as typeof import("@farm.js/core/internal/production-runtime");
   return generateNativeMCPPluginSource({ enabled: true });
 }
 

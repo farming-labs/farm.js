@@ -1,13 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createRequire } from "node:module";
 import type { ResolvedFarmI18nConfig } from "@farm.js/core/i18n";
+import * as productionRuntime from "@farm.js/core/internal/production-runtime";
 import type { Connect } from "vite";
 import { devServableFileExists } from "../dev-static.js";
 import { createDevRequestHeaders, resolveDevRequestURL } from "../dev-request.js";
 import { sendRscDevelopmentResponse } from "./dev-response.js";
 import type { HeaderConfig, RedirectConfig, RewriteConfig } from "./types.js";
-
-const require_ = createRequire(import.meta.url);
 
 const rewrittenRequests = new WeakSet<IncomingMessage>();
 
@@ -75,7 +73,7 @@ export function createRscConfigRouteMatchers(
   options: { i18n: ResolvedFarmI18nConfig; basePath: string },
 ): RscDevConfigRoutes {
   const { createConfigHeadersMatcher, createConfigRedirectMatcher, createConfigRewriteMatcher } =
-    require_("@farm.js/core/internal/production-runtime") as ConfigRouteMatchers;
+    productionRuntime as ConfigRouteMatchers;
   return {
     redirect: createConfigRedirectMatcher(routes.redirects, options),
     rewrite: createConfigRewriteMatcher(routes.rewrites, options),
@@ -125,7 +123,7 @@ export function createRscConfigRoutesMiddleware(
   return async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
     const routes = options.routes();
     if (!routes) return next();
-    helpers ??= require_("@farm.js/core/vite") as DevServerHelpers;
+    helpers ??= (await import("@farm.js/core/vite")) as DevServerHelpers;
 
     let url: URL;
     try {
@@ -178,16 +176,13 @@ export function createRscConfigRoutesMiddleware(
         const destination = routes.rewrite(routeUrl);
         if (destination && !(await options.hasLocalRoute(routeUrl))) {
           if (destination.origin !== url.origin) {
-            const { readNodeRequestBody, fetchFarmExternalRewrite } = require_(
-              "@farm.js/core/internal/production-runtime",
-            ) as typeof import("@farm.js/core/internal/production-runtime");
             const body =
               method === "GET" || method === "HEAD"
                 ? undefined
-                : await readNodeRequestBody(req, options.bodySizeLimit);
+                : await productionRuntime.readNodeRequestBody(req, options.bodySizeLimit);
             await sendRscDevelopmentResponse(
               res,
-              await fetchFarmExternalRewrite(
+              await productionRuntime.fetchFarmExternalRewrite(
                 new Request(destination, {
                   method,
                   headers: createDevRequestHeaders(req.headers),
