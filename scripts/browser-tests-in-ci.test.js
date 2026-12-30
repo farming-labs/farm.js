@@ -8,22 +8,31 @@ const root = path.resolve(__dirname, "..");
 const workflowPath = path.join(root, ".github", "workflows", "ci.yml");
 const requireBrowserEnv = 'FARM_REQUIRE_TEST_BROWSER: "1"';
 
-/** Reads FARM_REQUIRE_TEST_BROWSER for the test files that share production-prebuilt-ssr-fixture.ts. */
-const browserHelper = "resolveInstalledChromiumExecutable";
+/** What a test file imports to look for the browser. The module of each skips when there is none. */
+const browserHelpers = [
+  "resolveInstalledChromiumExecutable", // production-prebuilt-ssr-fixture.ts
+  "startBrowserApp", // browser-app.ts
+  "resolveChromium", // root-document-app.ts
+];
+
+function namesBrowserHelper(source) {
+  return browserHelpers.some((name) => new RegExp(`\\b${name}\\b`).test(source));
+}
 
 function requiresTestBrowser(file) {
   const source = fs.readFileSync(file, "utf8");
-  return source.includes("FARM_REQUIRE_TEST_BROWSER") || source.includes(browserHelper);
+  return source.includes("FARM_REQUIRE_TEST_BROWSER") || namesBrowserHelper(source);
 }
 
-function listBrowserTests() {
+/** The source files of every package that `matches` accepts, relative to the repository. */
+function listSourceFiles(matches) {
   const found = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === "dist") continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (/\.test\.tsx?$/.test(entry.name) && requiresTestBrowser(full)) {
+      else if (matches(full)) {
         found.push(path.relative(root, full).split(path.sep).join("/"));
       }
     }
@@ -34,6 +43,10 @@ function listBrowserTests() {
     if (fs.existsSync(src)) walk(src);
   }
   return found.sort();
+}
+
+function listBrowserTests() {
+  return listSourceFiles((file) => /\.test\.tsx?$/.test(file) && requiresTestBrowser(file));
 }
 
 /** Splits ci.yml into steps and keeps the ones that require a test browser. */
@@ -57,6 +70,19 @@ test("finds a test file that reads the variable only through the shared fixture"
   const found = listBrowserTests();
   assert.ok(found.includes("packages/farm/src/__tests__/production-prebuilt-ssr-browser.test.ts"));
   assert.ok(!found.includes("packages/farm/src/__tests__/production-prebuilt-ssr-infra.test.ts"));
+});
+
+test("knows the helper of every module that looks for the browser", () => {
+  // A test file that takes the browser from a module this list lacks would skip in CI unnoticed.
+  const exportsHelper = new RegExp(`export async function (?:${browserHelpers.join("|")})\\b`);
+  const unknown = listSourceFiles(
+    (file) =>
+      /\.tsx?$/.test(file) &&
+      !/\.test\.tsx?$/.test(file) &&
+      requiresTestBrowser(file) &&
+      !exportsHelper.test(fs.readFileSync(file, "utf8")),
+  );
+  assert.deepEqual(unknown, [], "add the function these files export to browserHelpers");
 });
 
 test("runs every browser test in a CI step that sets FARM_REQUIRE_TEST_BROWSER", () => {

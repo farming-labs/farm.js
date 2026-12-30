@@ -758,7 +758,7 @@ jobs:
       # The Test job has no Chromium (it does not install on ubuntu-latest yet),
       # so these tests skip their browser halves there. Run them here, where it is.
       - name: Verify prebuilt SSR output and route IDs in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/production-prebuilt-ssr-browser.test.ts src/__tests__/production-prebuilt-ssr-docs-browser.test.ts src/__tests__/production-prebuilt-ssr-islands-browser.test.ts src/__tests__/route-use-id.test.ts src/__tests__/late-not-found-hydration.test.ts
+        run: pnpm --dir packages/farm exec vitest run src/__tests__/production-prebuilt-ssr-browser.test.ts src/__tests__/production-prebuilt-ssr-docs-browser.test.ts src/__tests__/production-prebuilt-ssr-islands-browser.test.ts src/__tests__/route-use-id.test.ts src/__tests__/late-not-found-hydration.test.ts src/__tests__/root-document-navigation.test.ts src/__tests__/dev-root-document-navigation.test.ts src/__tests__/server-page-beside-dynamic-page.test.ts
         env:
           NODE_OPTIONS: --max-old-space-size=12288
           FARM_REQUIRE_TEST_BROWSER: "1"
