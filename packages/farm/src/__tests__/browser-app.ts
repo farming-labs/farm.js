@@ -6,6 +6,7 @@ import { afterEach } from "vitest";
 import { build } from "../build";
 import { resolveConfig } from "../config";
 import { createServer } from "../server/create-server";
+import type { FarmConfig } from "../types";
 import { getAvailablePort } from "./dev-server-port";
 import {
   createProductionFixture,
@@ -20,8 +21,14 @@ afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
 
-async function serve(root: string, mode: "development" | "production", serverComponents?: true) {
+async function serve(
+  root: string,
+  mode: "development" | "production",
+  serverComponents?: true,
+  config: FarmConfig = {},
+) {
   const options = {
+    ...config,
     root,
     images: { provider: "none" as const },
     telemetry: false,
@@ -35,8 +42,8 @@ async function serve(root: string, mode: "development" | "production", serverCom
     if (!address || typeof address === "string") throw new Error("Missing dev server address");
     return `http://localhost:${address.port}`;
   }
-  const config = await resolveConfig({ ...options, srcDir: "src" }, "production");
-  await build(config, { root, preset: "node-server" });
+  const resolved = await resolveConfig({ ...options, srcDir: "src" }, "production");
+  await build(resolved, { root, preset: "node-server" });
   const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
   closers.push(() => server.stop());
   return server.origin;
@@ -50,6 +57,7 @@ export async function startBrowserApp(
   files: Record<string, string>,
   mode: "development" | "production",
   serverComponents?: true,
+  config?: FarmConfig,
 ) {
   const executablePath = await resolveInstalledChromiumExecutable();
   if (!executablePath) return null;
@@ -64,7 +72,7 @@ export async function startBrowserApp(
     const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
     await fs.symlink(target, path.join(root, "node_modules", name), "junction");
   }
-  const origin = await serve(root, mode, serverComponents);
+  const origin = await serve(root, mode, serverComponents, config);
   const browser = await chromium.launch({ headless: true, executablePath });
   closers.push(() => browser.close());
   const tab = await browser.newPage();
