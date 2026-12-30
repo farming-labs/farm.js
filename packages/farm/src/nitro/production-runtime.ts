@@ -205,6 +205,10 @@ export {
   getDefaultErrorStatusText,
   resolveDefaultErrorStatus,
 } from "../components/error-page";
+export {
+  createDefaultNotFoundElement,
+  DEFAULT_NOT_FOUND_STYLE_TAG,
+} from "../components/default-not-found-element";
 export { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
 export {
   hasFarmHtmlPreloadToken,

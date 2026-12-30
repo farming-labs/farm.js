@@ -199,7 +199,10 @@ import {
   setFarmTrailingSlashPreference,
 } from "../trailing-slash";
 import { applyFarmBasePath, setFarmBasePath } from "../base-path";
-import { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
+import {
+  createDefaultNotFoundElement,
+  DEFAULT_NOT_FOUND_STYLE_TAG,
+} from "../components/default-not-found-element";
 import {
   createDefaultErrorMarkup,
   getDefaultErrorStatusText,
@@ -5221,9 +5224,11 @@ window.__FARM_I18N__ = ${serializedI18n};
     };
   }
 
-  private defaultNotFoundContent(): string {
-    const homeHref = escapeHtmlAttribute(applyFarmBasePath("/", this.config.basePath));
-    return `<style>${DEFAULT_NOT_FOUND_STYLES}</style><main class="farm-default-not-found" aria-labelledby="farm-default-not-found-title" aria-describedby="farm-default-not-found-description"><div class="farm-default-not-found__content"><h1 id="farm-default-not-found-title" class="farm-default-not-found__code">404</h1><p id="farm-default-not-found-description" class="farm-default-not-found__description">Not found</p><a class="farm-default-not-found__home" href="${homeHref}">GO HOME</a></div></main>`;
+  private createDefaultNotFoundElement(): unknown {
+    return createDefaultNotFoundElement(
+      this.rendererRuntime,
+      applyFarmBasePath("/", this.config.basePath),
+    );
   }
 
   /**
@@ -5248,7 +5253,7 @@ window.__FARM_I18N__ = ${serializedI18n};
     // The layouts are already in the streamed shell, so only the page area is
     // replaced. A not-found page that needs context from its layout cannot
     // render on its own; recover with the built-in page instead.
-    let content = this.defaultNotFoundContent();
+    let content: string | undefined;
     const NotFoundComponent = await this.loadNotFoundComponent();
     if (NotFoundComponent) {
       try {
@@ -5261,6 +5266,9 @@ window.__FARM_I18N__ = ${serializedI18n};
         logger.warn(`not-found page could not render outside its layout, using Farm's: ${error}`);
       }
     }
+    content ??=
+      DEFAULT_NOT_FOUND_STYLE_TAG +
+      (await this.renderElementToCompleteHTML(this.createDefaultNotFoundElement()));
     return createLateNotFoundRecovery(content, this.getCspNonce(req) || "");
   }
 
@@ -5355,58 +5363,47 @@ window.__FARM_I18N__ = ${serializedI18n};
         }
       }
 
-      // Look for custom not-found page
+      // The app's not-found page, or the built-in one.
       const notFoundPath = resolveFarmNotFoundComponentPath(
         this.config,
         getFarmAppDirectories(this.config),
         this.getRendererNotFoundPath(),
       );
 
-      if (notFoundPath) {
-        const notFoundModule = await this.loadNotFoundModule();
-        const NotFoundComponent = notFoundModule?.default ?? null;
+      const notFoundModule = notFoundPath ? await this.loadNotFoundModule() : null;
+      const NotFoundComponent = notFoundModule?.default ?? null;
+      const page = await this.renderStatusPage(
+        NotFoundComponent
+          ? this.rendererRuntime.createElement(NotFoundComponent, { pathname })
+          : this.createDefaultNotFoundElement(),
+        { key: "not-found", modulePath: (NotFoundComponent && notFoundPath) || "" },
+        layoutModulePath ? [{ pattern: "/", modulePath: layoutModulePath }] : [],
+        {},
+      );
 
-        if (NotFoundComponent) {
-          const page = await this.renderStatusPage(
-            this.rendererRuntime.createElement(NotFoundComponent, { pathname }),
-            { key: "not-found", modulePath: notFoundPath },
-            layoutModulePath ? [{ pattern: "/", modulePath: layoutModulePath }] : [],
-            {},
-          );
+      // The not-found document goes out whole, with its 404: renderToString would throw
+      // on a layout that suspends (a lazy component or a use() read), so wait for every
+      // Suspense boundary as a buffered page render does.
+      const content = await this.renderElementToCompleteHTML(page.element);
 
-          // The not-found document goes out whole, with its 404: renderToString would throw
-          // on a layout that suspends (a lazy component or a use() read), so wait for every
-          // Suspense boundary as a buffered page render does.
-          const content = await this.renderElementToCompleteHTML(page.element);
-
-          const { head, metadata } = await this.notFoundMetadataHead(
-            req,
-            layoutModule,
-            notFoundModule,
-          );
-          const html = this.createFullHTML(content, page.bootstrap !== null, pathname, head, {
-            req,
-            metadata,
-            bootstrapScript: page.bootstrap?.(pathname, { params: {}, path: pathname, pathname }),
-          });
-          res.setHeader("Content-Type", "text/html; charset=utf-8");
-          res.write(this.secureDocumentHTML(req, html));
-          res.end();
-          return;
-        }
-      }
+      const { head, metadata } = await this.notFoundMetadataHead(req, layoutModule, notFoundModule);
+      const html = this.createFullHTML(
+        content,
+        page.bootstrap !== null,
+        pathname,
+        NotFoundComponent ? head : head + DEFAULT_NOT_FOUND_STYLE_TAG,
+        {
+          req,
+          metadata,
+          bootstrapScript: page.bootstrap?.(pathname, { params: {}, path: pathname, pathname }),
+        },
+      );
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.write(this.secureDocumentHTML(req, html));
+      res.end();
     } catch (error) {
-      throw new Error(`Failed to render custom 404 page: ${error}`);
+      throw new Error(`Failed to render the 404 page: ${error}`);
     }
-
-    // Render the shared adaptive fallback when the app does not provide its own page.
-    const defaultContent = this.defaultNotFoundContent();
-
-    const { head, metadata } = await this.notFoundMetadataHead(req, layoutModule, null);
-    const html = this.createFullHTML(defaultContent, false, pathname, head, { req, metadata });
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.write(this.secureDocumentHTML(req, html));
-    res.end();
   }
 
   /** Farm's own error page, with the error's details in development. */

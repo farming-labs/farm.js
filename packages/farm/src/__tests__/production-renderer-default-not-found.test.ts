@@ -5,7 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { build } from "../build";
+import { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
 import { loadConfig, resolveConfig } from "../config";
+import { createServer } from "../server/create-server";
+import { getAvailablePort } from "./dev-server-port";
 import { startProductionServer } from "./production-server";
 
 /**
@@ -42,6 +45,13 @@ const apps = {
       "src/app/page.svelte": `<p>home</p>`,
     },
   },
+  preact: {
+    framework: "preact",
+    files: {
+      "src/app/layout.tsx": `export default function Layout({ children }) { return <div id="root-layout">{children}</div>; }`,
+      "src/app/page.tsx": `export default function Home() { return <p>home</p>; }`,
+    },
+  },
 } as const;
 
 async function createApp(renderer: keyof typeof apps): Promise<string> {
@@ -74,11 +84,34 @@ export default { renderer: ${renderer}(), images: { provider: "none" }, telemetr
   return root;
 }
 
-describe("Farm's not-found page in a production build", () => {
-  it.each(["vue", "svelte"] as const)(
+async function expectNotFoundPage(origin: string): Promise<void> {
+  const response = await fetch(`${origin}/missing`, { headers: { accept: "text/html" } });
+  const html = await response.text();
+  expect(response.status).toBe(404);
+  expect(html).not.toContain("[object Object]");
+  // Inside the root layout, as an app's own not-found page renders.
+  const layout = html.slice(html.indexOf('id="root-layout"'));
+  expect(layout).toMatch(/<main [^>]*class="farm-default-not-found"[\s\S]*GO HOME/);
+  // Renderers escape text and add comments to it, so the styles are in the head as written.
+  expect(html.slice(0, html.indexOf("</head>"))).toContain(
+    `<style>${DEFAULT_NOT_FOUND_STYLES}</style>`,
+  );
+}
+
+describe("Farm's not-found page", () => {
+  it.each(["vue", "svelte", "preact"] as const)(
     "renders for a %s app without a not-found page",
     async (renderer) => {
       const root = await createApp(renderer);
+      const development = await createServer({ root });
+      try {
+        const port = await getAvailablePort();
+        await development.listen(port);
+        await expectNotFoundPage(`http://localhost:${port}`);
+      } finally {
+        await development.close();
+      }
+
       const config = await resolveConfig(
         { ...(await loadConfig(root, undefined, "production")), root, srcDir: "src" },
         "production",
@@ -86,12 +119,7 @@ describe("Farm's not-found page in a production build", () => {
       await build(config, { root, preset: "node-server" });
       const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
       try {
-        const response = await fetch(`${server.origin}/missing`);
-        const html = await response.text();
-        expect(response.status).toBe(404);
-        expect(html).toContain("farm-default-not-found");
-        expect(html).toContain("GO HOME");
-        expect(html).not.toContain("[object Object]");
+        await expectNotFoundPage(server.origin);
       } finally {
         await server.stop();
       }
