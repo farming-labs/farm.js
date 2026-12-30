@@ -54,9 +54,10 @@ so entry-point or capability changes cannot silently leave the documentation sta
 
 “Component head output” means markup emitted from inside the renderer's component model. All five
 renderers support Farm.js static metadata; Svelte additionally carries `<svelte:head>` output
-through its server adapter. “Route updates” describes what happens when Farm.js hands an existing
-browser root a freshly materialized route tree, not ordinary reactive updates inside a mounted
-component.
+through its server adapter. Its tags, such as a page's own stylesheet, come and go with the page
+when a link opens another one, also on a page that ships no component code. “Route updates”
+describes what happens when Farm.js hands an existing browser root a freshly materialized route
+tree, not ordinary reactive updates inside a mounted component.
 
 The higher-level framework features below use those adapter primitives:
 

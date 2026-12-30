@@ -114,7 +114,11 @@ export {
   resolveFarmNotFoundMetadata,
   resolveMetadataTitle,
 } from "../metadata";
-export { pendingFarmDocumentPrefix, ensureFarmDocumentMeta } from "../server/full-document";
+export {
+  pendingFarmDocumentPrefix,
+  ensureFarmDocumentMeta,
+  markFarmRenderedHead,
+} from "../server/full-document";
 export { createFarmMetadataRouteResponse } from "../metadata-route";
 export { generateNativeMCPPluginSource } from "./native-mcp-source";
 export {

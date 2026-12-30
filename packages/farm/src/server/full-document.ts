@@ -227,6 +227,14 @@ function endsInsideHoistable(body: string): boolean {
   );
 }
 
+/**
+ * Mark the head tags that a renderer's components wrote (`renderToStringWithHead`), so the client can
+ * tell them from Farm's (`readFarmRenderedHead`). A title alone needs no mark.
+ */
+export function markFarmRenderedHead(head: string): string {
+  return /<(?!title\b|[/!])/i.test(head) ? `<!--farm-head-->${head}<!--/farm-head-->` : head;
+}
+
 /** Put head elements taken from a render at the end of a document's `<head>`. */
 export function appendFarmHead(document: string, head: string): string {
   if (!head) return document;

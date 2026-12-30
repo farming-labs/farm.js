@@ -163,10 +163,10 @@ function revealFarmStreamedContent(root) {
  * React writes them into the document's head (a fragment starts with them), so a swap of the page
  * leaves them out. A page that shows when it is `whole`, with its late content in place, needs the
  * stylesheets of that content too. Returns the page's HTML. The first page that has any loads the
- * code (hoisted-tags.ts). Other renderers hoist nothing.
+ * code (hoisted-tags.ts). Other renderers hoist nothing, but Svelte writes tags into the head too.
  */
 export function createFarmHoistedTagsSource(isReact: boolean): string {
-  if (!isReact) return "async function addFarmHoistedTags(html) { return html; }";
+  if (!isReact) return RENDERED_HEAD_SOURCE;
   return `async function addFarmHoistedTags(html, whole) {
   const end = html.indexOf("</head>");
   const head = end === -1 ? html : html.slice(0, end);
@@ -178,3 +178,21 @@ export function createFarmHoistedTagsSource(isReact: boolean): string {
   return late ? hoistedTags.settleFarmLateStylesheets(html) : html;
 }`;
 }
+
+/**
+ * The tags that components write into the head (`<svelte:head>`). The first page that has any, but
+ * for a title, loads the code that shows and removes them (rendered-head.ts).
+ */
+const RENDERED_HEAD_SOURCE = `import { readFarmRenderedHead, trackFarmHeadTags } from "@farm.js/core/internal/client-runtime";
+trackFarmHeadTags();
+let farmRenderedHead = null;
+async function addFarmHoistedTags(html) {
+  if (farmRenderedHead || html.includes("<!--farm-head-->") || readFarmRenderedHead(document.head).length > 0) {
+    farmRenderedHead = await import("@farm.js/core/internal/rendered-head");
+    await farmRenderedHead.prepareFarmRenderedHead(html);
+  }
+  return html;
+}
+async function showFarmRenderedHead(rendered) {
+  await farmRenderedHead?.showFarmRenderedHead(createFarmNavigationScript, rendered);
+}`;

@@ -6,7 +6,11 @@ import React from "react";
 import * as ReactDOMServer from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isFarmNotFoundError, isFarmRedirectError, notFound, redirect } from "../navigation-errors";
-import { pendingFarmDocumentPrefix, opensFarmFullDocument } from "../server/full-document";
+import {
+  markFarmRenderedHead,
+  opensFarmFullDocument,
+  pendingFarmDocumentPrefix,
+} from "../server/full-document";
 
 type RenderedElement = {
   html?: string;
@@ -60,6 +64,7 @@ function instantiateStreamRenderer(
     "getFarmRendererRenderOptions",
     "farmFormState",
     "pendingFarmDocumentPrefix",
+    "markFarmRenderedHead",
     `${source.slice(start, end)}\nreturn { renderFarmElement, renderFarmCompleteDocument };`,
   );
   return factory(
@@ -74,6 +79,7 @@ function instantiateStreamRenderer(
     () => undefined,
     () => undefined,
     pendingFarmDocumentPrefix,
+    markFarmRenderedHead,
   ) as StreamRenderer;
 }
 

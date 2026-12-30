@@ -36,6 +36,7 @@ import {
   takeFarmHoistedHead,
   takeFarmNavigationOutlet,
   appendFarmHead,
+  markFarmRenderedHead,
   openFarmStreamedDocument,
   removeFarmDocumentTitles,
 } from "./full-document";
@@ -1327,7 +1328,7 @@ export class ServerRenderer {
         element,
         rendererRenderOptions(),
       );
-      return { html: rendered.html, head: rendered.head || "" };
+      return { html: rendered.html, head: markFarmRenderedHead(rendered.head || "") };
     }
     // Render to completion through the streaming renderer where there is one, so a
     // component that suspends (data hooks, lazy imports) resolves instead of failing
