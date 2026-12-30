@@ -428,7 +428,6 @@ import { VERCEL_OG_INSTALL_HINT } from "../optional-peer";
 import { mergeFarmFontCss } from "../font-vite";
 import type { FarmIslandStrategy } from "../island";
 import { createFarmSourceAlias, mergeFarmProductionViteConfig } from "../server/vite-config";
-import { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
 import { createFarmThemeCssPlugin } from "../theme/vite";
 import {
   createFarmPrivateClientSourcemapsPlugin,
@@ -10281,6 +10280,8 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   configureFarmObservability,
   cloneFarmRequestWithContext,
   createDefaultErrorMarkup,
+  createDefaultNotFoundElement,
+  DEFAULT_NOT_FOUND_STYLE_TAG,
   createFarmLayoutSelector,
   createFarmLayoutBoundary,${farmIslandsMode ? "" : "\n  getFarmDynamicLayoutKey,"}${
     statusPagesRunInBrowser
@@ -10800,42 +10801,21 @@ const farmUserConfig = ${
 const farmRuntimeConfigs = [${[...layerConfigValues, "farmUserConfig"].join(", ")}].filter(Boolean);
 const farmResolvedRuntimeConfig = Object.assign({}, ...farmRuntimeConfigs);
 
-function renderFarmDefault404Page() {
-  return React.createElement(React.Fragment, null,
-    React.createElement("style", null, ${JSON.stringify(DEFAULT_NOT_FOUND_STYLES)}),
-    React.createElement("main", {
-      className: "farm-default-not-found",
-      "aria-labelledby": "farm-default-not-found-title",
-      "aria-describedby": "farm-default-not-found-description",
-    },
-      React.createElement("div", { className: "farm-default-not-found__content" },
-        React.createElement("h1", {
-          id: "farm-default-not-found-title",
-          className: "farm-default-not-found__code",
-        }, "404"),
-        React.createElement("p", {
-          id: "farm-default-not-found-description",
-          className: "farm-default-not-found__description",
-        }, "Not found"),
-        React.createElement("a", {
-          className: "farm-default-not-found__home",
-          href: applyFarmBasePath("/", farmResolvedRuntimeConfig.basePath),
-        }, "GO HOME")
-      )
-    )
+function createFarmDefaultNotFoundElement() {
+  return createDefaultNotFoundElement(
+    React,
+    applyFarmBasePath("/", farmResolvedRuntimeConfig.basePath),
   );
 }
 
-// Renderers that compile their own components (Vue, Svelte) render a plain function as a
-// component only once it is marked; unmarked, Vue printed this page as "[object Object]".
-const FarmDefault404Page = typeof React.markFunctionComponent === "function"
-  ? React.markFunctionComponent(renderFarmDefault404Page)
-  : renderFarmDefault404Page;
+// What the head needs for the not-found page: an app's own brings its styles itself.
+const farmNotFoundStyleTag = hasCustomNotFound && CustomNotFoundComponent ? "" : DEFAULT_NOT_FOUND_STYLE_TAG;
 
 /** The app's not-found page, or Farm's, without layouts. */
 function createFarmNotFoundElement(pathname) {
-  const NotFoundPage = hasCustomNotFound && CustomNotFoundComponent ? CustomNotFoundComponent : FarmDefault404Page;
-  return React.createElement(NotFoundPage, { pathname: pathname });
+  return hasCustomNotFound && CustomNotFoundComponent
+    ? React.createElement(CustomNotFoundComponent, { pathname: pathname })
+    : createFarmDefaultNotFoundElement();
 }
 
 // An error or not-found page inside its layouts. When something in it runs in the browser, it
@@ -16101,7 +16081,7 @@ ${
               }
               try {
                 return createLateNotFoundRecovery(
-                  await renderFarmCompleteDocument(
+                  farmNotFoundStyleTag + await renderFarmCompleteDocument(
                     ReactDOMServer,
                     wrapWithFarmIntegrationProviders(createFarmNotFoundElement(pathname)),
                     "not-found-recovery"
@@ -16112,8 +16092,8 @@ ${
                 // needs their context cannot render alone, so use Farm's.
                 console.warn("not-found page could not render outside its layout, using Farm's:", error);
                 return createLateNotFoundRecovery(
-                  await ReactDOMServer.renderToString(
-                    React.createElement(FarmDefault404Page),
+                  DEFAULT_NOT_FOUND_STYLE_TAG + await ReactDOMServer.renderToString(
+                    createFarmDefaultNotFoundElement(),
                     getFarmRendererRenderOptions()
                   )
                 );
@@ -16663,6 +16643,7 @@ ${
       ),
       { pathname },
     );
+    notFoundMetadata.tags += farmNotFoundStyleTag;
     if (adapterContext?.notFoundPage${farmStaticNotFoundBuild ? " || isFarmStaticNotFoundPrerender(pathname)" : ""}) {
       notFoundMetadata.tags += stampFarmCspNonce(FARM_NOT_FOUND_LOCATION_SCRIPT);
     }${

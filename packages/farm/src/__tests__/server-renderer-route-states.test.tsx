@@ -1652,6 +1652,8 @@ describe("custom not-found rendering", () => {
         matchMetadataRoute: () => null,
         matchMetadataImage: () => null,
         matchRoute: () => ({ route: null, params: {}, layouts: [], slots: [] }),
+        generateClientManifest: () => ({ routes: [], layouts: [] }),
+        getStatusPagePlan: () => undefined,
       } as any,
     );
 
