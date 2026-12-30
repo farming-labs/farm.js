@@ -652,6 +652,7 @@ async function prerenderRscPages(
     });
   });
   let seedError: { message?: string } | undefined;
+  let seedAnswered = false;
   let listed: Record<string, PrerenderedPage> = {};
   const failedPages: string[] = [];
   const pagePaths: string[] = [];
@@ -668,6 +669,7 @@ async function prerenderRscPages(
       }
       return;
     }
+    seedAnswered = true;
     seedError = route.error;
     listed = readListedPages(route.contents);
     removeSeedOutput(nitro, route.fileName);
@@ -678,11 +680,16 @@ async function prerenderRscPages(
     // Without it the entry lists no page that config headers apply to.
     FARM_RSC_PRERENDER_HEADERS: sendsStaticFileHeaders(nitro) ? "1" : undefined,
   });
+  // Nitro throws when no route rendered, also with `failOnError: false`.
+  let failure: unknown;
   try {
     await prerender(nitro);
+  } catch (error) {
+    failure = error;
   } finally {
     restoreEnv();
   }
+  if (failure && !seedAnswered) seedError = failure as { message?: string };
   if (seedError) {
     // The server could not start in place (for example, a runtime package only the server output
     // carries). Every page still renders on request, so the build goes on without static files.
@@ -695,6 +702,7 @@ async function prerenderRscPages(
     // A page that asks to be static and fails to render fails the build, as in Next.js.
     throw new Error(`[FARM] Prerendering failed for:\n  ${failedPages.join("\n  ")}`);
   }
+  if (failure) throw failure;
   const pages = new Map(
     pagePaths.map((page) => [page, listed[page] ?? { markdown: null, headers: [] }]),
   );

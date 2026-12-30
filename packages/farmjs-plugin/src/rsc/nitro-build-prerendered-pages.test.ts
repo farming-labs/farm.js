@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { CLOUDFLARE_NODE_STAND_INS } from "@farm.js/core/internal/production-node-env";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildRscNitro } from "./nitro-build";
 
@@ -116,6 +117,15 @@ describe("the prerendered pages an RSC server reads", () => {
       },
     };
     const entry = path.join(await buildFixture("cloudflare-module"), "server/index.mjs");
+    // Only a Worker has this module, which Nitro's own entry imports.
+    const workers = encodeURIComponent(CLOUDFLARE_NODE_STAND_INS["cloudflare:workers"]!);
+    writeFileSync(
+      entry,
+      readFileSync(entry, "utf-8").replaceAll(
+        '"cloudflare:workers"',
+        JSON.stringify(`data:text/javascript,${workers}`),
+      ),
+    );
     const context = { waitUntil() {}, passThroughOnException() {} };
     const read = await readThrough(entry, { ASSETS }, context);
     expect(await read("/caf%C3%A9")).toBe("read file");

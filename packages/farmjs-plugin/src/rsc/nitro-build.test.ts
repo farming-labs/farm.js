@@ -527,7 +527,7 @@ export default {
           outputDir: path.join(fixtureRoot, ".output"),
           preset: "node-server",
         }),
-      ).rejects.toThrow("Prerendered 0 routes. All 1 route(s) failed");
+      ).rejects.toThrow(/Prerendering failed for:\s+\/broken/);
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true });
     }
