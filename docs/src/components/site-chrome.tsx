@@ -21,9 +21,8 @@ import { ANNOUNCED_POST_HREF } from "../lib/announcement";
 import { HolidayMark } from "./holiday";
 import { formatCount, NO_READING, useScrambledText, useSiteStats } from "./site-stats";
 
-// Matches .farm-nav-link, so the stars read as one more nav cell.
-const statLinkClass =
-  "group flex h-11 shrink-0 items-center gap-1.5 border-l border-white/12 px-4 font-mono text-[10px] font-normal uppercase tracking-normal text-white/48 transition-colors duration-150 hover:bg-white/[0.035] hover:text-white focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white";
+const headerActionClass =
+  "h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-l border-white/12 font-mono text-[10px] font-normal uppercase tracking-normal transition-colors duration-150 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white";
 
 const githubUrl = "https://github.com/farming-labs/farm.js";
 // The Farming Labs X account, as listed in the site's Organization `sameAs` (farm.config.ts).
@@ -139,7 +138,10 @@ function GithubStars({ stars }: { stars: number | null | undefined }) {
   return (
     <a
       aria-label={count ? `Farm.js on GitHub, ${count} stars` : "Open Farm.js on GitHub"}
-      className={statLinkClass}
+      className={cx(
+        headerActionClass,
+        "group hidden px-4 text-white/48 hover:bg-white/[0.035] hover:text-white xl:flex",
+      )}
       href={githubUrl}
       onFocus={replay}
       onPointerEnter={replay}
@@ -241,7 +243,7 @@ export function SiteHeader({ activePage }: { activePage?: "blog" | "agents" }) {
   return (
     <header className="farm-full-rule sticky top-0 z-50 bg-black/94 backdrop-blur-xl">
       <div className="flex h-11 w-full items-stretch">
-        <div className="flex shrink-0 items-center px-4 sm:px-7">
+        <div className="flex shrink-0 items-center px-4 max-[20rem]:px-1.5 sm:px-7">
           <BrandLockup holiday />
         </div>
 
@@ -261,22 +263,37 @@ export function SiteHeader({ activePage }: { activePage?: "blog" | "agents" }) {
           ))}
         </nav>
 
-        <div className="ml-auto hidden shrink-0 items-stretch xl:flex">
+        <div className="ml-auto flex shrink-0 items-stretch">
           <HeaderIconLink href={xUrl} label="Farming Labs on X" src={xIconUrl} />
           <GithubStars stars={stats?.stars} />
+          <div className="xl:hidden">
+            <HeaderIconLink href={githubUrl} label="Farm.js on GitHub" src={githubIconUrl} />
+          </div>
           <a
-            className="inline-flex h-11 items-center gap-1.5 border-l border-white/12 bg-white bg-clip-padding px-5 font-mono text-[10px] font-normal uppercase tracking-normal text-black transition-colors duration-150 hover:bg-white/88 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white"
+            className={cx(
+              headerActionClass,
+              "flex px-3 text-white/80 hover:bg-white/[0.035] hover:text-white active:bg-white/[0.07] max-[20rem]:px-1.5",
+            )}
+            href="https://app.farmjs.dev/sign-in"
+          >
+            Sign in
+            <ArrowUpRight
+              aria-hidden
+              className="hidden size-3.5 min-[22rem]:block"
+              strokeWidth={1.5}
+            />
+          </a>
+          <a
+            className={cx(
+              headerActionClass,
+              "hidden bg-white bg-clip-padding px-5 text-black hover:bg-white/88 xl:inline-flex",
+            )}
             href="/docs"
           >
             <BookOpenText aria-hidden className="size-3.5" strokeWidth={1.6} />
             Docs
           </a>
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-stretch xl:hidden">
-          <HeaderIconLink href={xUrl} label="Farming Labs on X" src={xIconUrl} />
-          <HeaderIconLink href={githubUrl} label="Farm.js on GitHub" src={githubIconUrl} />
-          <details className="group relative border-l border-white/12">
+          <details className="group relative border-l border-white/12 xl:hidden">
             <summary className="grid size-11 cursor-pointer list-none place-items-center text-white transition-colors hover:bg-white/[0.04] [&::-webkit-details-marker]:hidden">
               <span className="sr-only">Open navigation</span>
               <Menu aria-hidden className="size-4 group-open:hidden" strokeWidth={1.5} />

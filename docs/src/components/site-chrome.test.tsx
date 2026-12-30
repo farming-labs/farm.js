@@ -2,7 +2,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AnnouncementBar, SiteFooter } from "./site-chrome";
+import { AnnouncementBar, SiteFooter, SiteHeader } from "./site-chrome";
 
 describe("release announcement", () => {
   it("links to the 0.2 release post instead of advertising the build's beta version", () => {
@@ -23,6 +23,14 @@ describe("release announcement", () => {
     expect(link).toMatch(/\bunderline\b/);
     expect(link).toContain("focus-visible:outline");
     expect(html.match(/<a\b/g)).toHaveLength(1);
+  });
+});
+
+describe("site header", () => {
+  it("links directly to Farm.js sign-in before hydration", () => {
+    const html = renderToStaticMarkup(createElement(SiteHeader));
+
+    expect(html).toMatch(/<a\b[^>]*href="https:\/\/app\.farmjs\.dev\/sign-in"[^>]*>Sign in/);
   });
 });
 
