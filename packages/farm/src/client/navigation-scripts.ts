@@ -95,7 +95,8 @@ function leaveFarmNavigation(target) {
   throw error;
 }
 function openFarmDocument(target, push) {
-  if (target === window.location.href) window.location.reload();
+  // Opening the URL that the page already has only scrolls when it has a hash.
+  if (target === window.location.href && window.location.hash) window.location.reload();
   else if (push) window.location.assign(target);
   else window.location.replace(target);
 }

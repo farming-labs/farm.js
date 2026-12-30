@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClientCancellation } from "../client-cancellation";
 import { runFarmNavigationDelegates } from "../client/navigation-delegate";
+import { FARM_NAVIGATION_SCRIPT_SOURCE } from "../client/navigation-scripts";
 import {
   createFarmDeploymentMismatchError,
   createFarmDeploymentRequestHeaders,
@@ -78,6 +79,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
           const cancelPendingPageHydration = () => {};
           const activeRouteInterception = null;
           const matchInterceptedRouteSlot = () => null;
+          ${FARM_NAVIGATION_SCRIPT_SOURCE}
           ${generateUniversalRouterStateRuntime()}
           return ({
             ${generateUniversalRouterStateProperties()}
