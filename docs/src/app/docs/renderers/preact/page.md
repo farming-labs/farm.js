@@ -70,6 +70,10 @@ See Preact's [API reference](https://preactjs.com/guide/v10/api-reference/) and
 [server-rendering guide](https://preactjs.com/guide/v10/server-side-rendering/) for runtime-specific
 behavior.
 
+A component that waits outside every `<Suspense>`, for its `lazy()` code or for data it throws a
+promise for, holds the whole page until it is ready. Put a `<Suspense>` or a `loading.tsx` around slow
+content to send the rest of the page first.
+
 ## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are

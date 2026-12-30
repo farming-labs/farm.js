@@ -264,6 +264,67 @@ describe("Preact renderer", () => {
     expect(html).not.toContain("waiting");
   });
 
+  describe("content that waits outside every Suspense", () => {
+    const pipe = (element: unknown) =>
+      new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        const destination = new Writable({
+          write(chunk, _encoding, callback) {
+            chunks.push(Buffer.from(chunk));
+            callback();
+          },
+        });
+        destination.once("finish", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        const stream = renderToPipeableStream(element, {
+          onShellReady: () => stream.pipe(destination),
+          onShellError: reject,
+          onError: () => {},
+        });
+      });
+    const read = (element: unknown) => new Response(renderToReadableStream(element)).text();
+    /** Waits once, then renders what `finish` returns. */
+    const waiting = (finish: () => unknown) => {
+      let ready = false;
+      const load = new Promise<void>((resolve) => setTimeout(resolve, 5)).then(() => {
+        ready = true;
+      });
+      const Waiting = () => {
+        if (!ready) throw load;
+        return finish();
+      };
+      return createElement(Waiting as never, null);
+    };
+    const withoutComments = (html: string) => html.replace(/<!--.*?-->/g, "");
+
+    it.each([
+      ["a Node stream", pipe],
+      ["a web stream", read],
+    ])("is in the page of %s, with the rest", async (_, render) => {
+      // At the root, in an element, and next to a <Suspense> that waits as well.
+      expect(withoutComments(await render(waiting(() => "data")))).toBe("data");
+      const page = createElement("main", null, [
+        waiting(() => createElement("p", null, "data")),
+        createElement(
+          Suspense,
+          { fallback: "loading" },
+          waiting(() => createElement("b", null, "late")),
+        ),
+      ]);
+      expect(withoutComments(await render(page))).toBe("<main><p>data</p><b>late</b></main>");
+    });
+
+    it.each([
+      ["a Node stream", pipe],
+      ["a web stream", read],
+    ])("fails the page of %s when it throws", async (_, render) => {
+      const failure = new Error("no data");
+      const page = waiting(() => {
+        throw failure;
+      });
+      await expect(render(createElement("main", null, page))).rejects.toBe(failure);
+    });
+  });
+
   it("does not require a renderer-specific hydration bootstrap", () => {
     expect(generateHydrationScript()).toBe("");
   });
