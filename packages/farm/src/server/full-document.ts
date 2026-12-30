@@ -77,6 +77,27 @@ export function takeFarmNavigationOutlet(
 }
 
 /**
+ * The document that the kept layouts render around the outlet, with an empty page in its place: a
+ * refresh updates them from it (document-shell.ts). Undefined when none of them renders `<html>`.
+ */
+export function takeFarmDocumentShell(
+  markup: string,
+  tag: string,
+  slotTags: readonly string[] = [],
+): string | undefined {
+  const document = extractFarmFullDocument(markup);
+  const outlet = document && takeElementContent(document, tag);
+  if (!document || outlet == null) return undefined;
+  const element = `<${tag}>${outlet}</${tag}>`;
+  const start = document.indexOf(element);
+  const shell = `${document.slice(0, start)}<div id="__farm_page__"></div>${document.slice(start + element.length)}`;
+  return slotTags.reduce(
+    (html, name) => html.split(`<${name}>`).join("").split(`</${name}>`).join(""),
+    shell,
+  );
+}
+
+/**
  * Name, on its `<html>`, each layout whose boundary div wraps a rendered document, by its key: its
  * pattern with `params` in it. Such a layout renders the document itself, so the page has no
  * boundary element for it. Development client navigation reads this to know the layout is already

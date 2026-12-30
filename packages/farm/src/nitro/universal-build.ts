@@ -7958,15 +7958,31 @@ ${
     const keepValues = keepFarmIslandValues(currentRoot);`
         : ""
     }
+    // A refresh updates a root layout that renders <html> in place (document-shell.ts).
+    const documentShell =
+      navigation?.refresh === true && window.__FARM_SHELL__ && !hydrateLayouts && reactRootContainer !== currentRoot
+        ? await import("@farm.js/core/internal/document-shell")
+        : null;
+    if (!isNavigationCurrent()) return false;
     const rootWasReactOwned = reactRootContainer === currentRoot;
     ${islandValues ? "if (!livePage) resetReactRoot();" : "resetReactRoot();"}
     ${hasClientRouteSlots ? "releaseRouteSlotRoots(nextRouteSlots);" : ""}
     ${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();\n    "}// A route whose layouts hydrate renders them for its own root (inline client components,
     // islands mode's layout trees), so the HTML of shared layouts is replaced too.
+    const shellChanged = documentShell?.updateFarmDocumentShell(newRoot, {
+      reveal: revealFarmStreamedContent,
+      adopt: adoptFarmParsedNodes,
+      activate: activateNavigationScripts,${
+        isolatedHydrationEnabled
+          ? `${islandValues ? "\n      carryOver: farmIsolatedHydrationRuntime.carryOver," : ""}
+      dispose: disposeFarmIsolatedClientBoundaries,`
+          : ""
+      }
+    });
     const replacedSharedBoundary = rootWasReactOwned || hydrateLayouts
       ? null
       : replaceSharedLayoutBoundary(currentRoot, newRoot, navigation?.refresh === true${hasRouteSlots ? ", nextRouteSlots" : ""}${islandValues ? ", livePage" : ""});
-    let isolatedHydrationScope = replacedSharedBoundary || currentRoot;
+    let isolatedHydrationScope = (!shellChanged && replacedSharedBoundary) || currentRoot;
     ${islandValues ? 'if (!replacedSharedBoundary && isSegment) return "segment-mismatch";' : ""}
     if (!replacedSharedBoundary) {
       ${
@@ -7982,6 +7998,7 @@ ${
       adoptFarmParsedNodes(newRoot);
       currentRoot.replaceChildren(...newRoot.childNodes);
       activateNavigationScripts(currentRoot);
+      if (!hydrateLayouts) window.__FARM_SHELL__?.capture();
       isolatedHydrationScope = currentRoot;
     }
     ${islandValues ? "keepValues();" : ""}${theme ? "\n    _hydrateFarmTheme(readFarmDocumentTheme(doc));" : ""}
@@ -10268,6 +10285,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   pendingFarmDocumentPrefix,
   ensureFarmDocumentMeta,
   markFarmRenderedHead,
+  FARM_DOCUMENT_SHELL_SCRIPT,
   renderViewportHead,
   matchesFarmIfNoneMatch,
   normalizeRevalidatePath,
@@ -15865,6 +15883,10 @@ ${
         // hydrates opening its body: the whole document, or a streamed one's opening.
         // \`listed\` collects what the head preloads, for a streamed body's preloads.
         const composeFarmFullDocument = function(markup, listed) {
+          // A refresh updates such a layout from a copy of its markup, unless the browser renders it.
+          const farmDocumentShellScript = shouldHydrateLayout || farmNavigationRequest
+            ? ""
+            : stampFarmCspNonce(FARM_DOCUMENT_SHELL_SCRIPT) + "\\n";
           let headTarget = ensureFarmDocumentHead(markup);
           if (farmDocumentLayouts) {
             headTarget = headTarget.replace(/<html\\b/i, function(open) { return open + farmDocumentLayouts; });
@@ -15875,7 +15897,7 @@ ${
             const tailPart = ensureFarmDocumentRoot(headTarget.slice(closeHeadIdx + 7));
             const headInject = renderFarmClientStylesheet(markup, farmRouteClientModules) +
               (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer, listed));
-            const headCloseAssets = renderFarmRendererHydrationScript() + "\\n" + renderFarmPreHydrationHoldScript();
+            const headCloseAssets = renderFarmRendererHydrationScript() + "\\n" + renderFarmPreHydrationHoldScript() + farmDocumentShellScript;
             headPart = headPart
               .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
                 const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
@@ -15905,7 +15927,7 @@ ${
           );
           composed = composed
             .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(composed, farmRouteClientModules) + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer, listed)); })
-            .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
+            .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + farmDocumentShellScript + '</head>')
             .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
               const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
               let nextHeadContent = hasAuthoritativeTitle

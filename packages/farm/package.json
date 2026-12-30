@@ -215,6 +215,9 @@
       "internal/rendered-head": [
         "./dist/internal/rendered-head.d.ts"
       ],
+      "internal/document-shell": [
+        "./dist/internal/document-shell.d.ts"
+      ],
       "internal/client-error-overlay": [
         "./dist/internal/client-error-overlay.d.ts"
       ],
@@ -759,6 +762,11 @@
       "types": "./dist/internal/rendered-head.d.ts",
       "import": "./dist/internal/rendered-head.mjs",
       "require": "./dist/internal/rendered-head.cjs"
+    },
+    "./internal/document-shell": {
+      "types": "./dist/internal/document-shell.d.ts",
+      "import": "./dist/internal/document-shell.mjs",
+      "require": "./dist/internal/document-shell.cjs"
     },
     "./internal/root-neutral": {
       "types": "./dist/internal/root-neutral.d.ts",

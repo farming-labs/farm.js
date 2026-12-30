@@ -1,31 +1,12 @@
 // @vitest-environment node
 
-import fs from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
-import { afterEach, expect, it } from "vitest";
-import { build } from "../build";
-import { resolveConfig } from "../config";
-import { createServer } from "../server/create-server";
-import { getAvailablePort } from "./dev-server-port";
-import {
-  createProductionFixture,
-  resolveInstalledChromiumExecutable,
-} from "./production-prebuilt-ssr-fixture";
-import { startProductionServer } from "./production-server";
+import { expect, it } from "vitest";
+import { startBrowserApp } from "./browser-app";
 
 /**
  * React moves a page's stylesheets with a `precedence` and its async scripts out of the page. A
  * page opened with a link showed without them.
  */
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const closers: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-  for (const close of closers.splice(0).reverse()) await close();
-});
-
 const page = (text: string, tags = "") => `export const dynamic = "force-dynamic";
 export default function Page() { return <main>${tags}<h1>${text}</h1></main>; }`;
 
@@ -70,58 +51,6 @@ const CLIENT_FILES = {
 ${SERVER_FILES["src/app/layout.tsx"]}`,
 };
 
-async function serve(root: string, mode: "development" | "production", serverComponents?: true) {
-  const options = {
-    root,
-    images: { provider: "none" as const },
-    telemetry: false,
-    serverComponents,
-  };
-  if (mode === "development") {
-    const server = await createServer(options);
-    closers.push(() => server.close());
-    await server.listen(await getAvailablePort());
-    const address = server.httpServer?.address();
-    if (!address || typeof address === "string") throw new Error("Missing dev server address");
-    return `http://localhost:${address.port}`;
-  }
-  const config = await resolveConfig({ ...options, srcDir: "src" }, "production");
-  await build(config, { root, preset: "node-server" });
-  const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
-  closers.push(() => server.stop());
-  return server.origin;
-}
-
-/** Serves the app and opens a browser tab for it, unless there is no browser to test with. */
-async function start(
-  files: Record<string, string>,
-  mode: "development" | "production",
-  serverComponents?: true,
-) {
-  const executablePath = await resolveInstalledChromiumExecutable();
-  if (!executablePath) return null;
-  const root = await createProductionFixture("hoisted-tags-links");
-  closers.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
-  for (const [file, source] of Object.entries(files)) {
-    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
-    await fs.writeFile(path.join(root, file), source);
-  }
-  // One React for the app and the dev server.
-  for (const name of ["react", "react-dom"]) {
-    const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
-    await fs.symlink(target, path.join(root, "node_modules", name), "junction");
-  }
-  const origin = await serve(root, mode, serverComponents);
-  const browser = await chromium.launch({ headless: true, executablePath });
-  closers.push(() => browser.close());
-  const tab = await browser.newPage();
-  const documents: string[] = [];
-  tab.on("request", (request) => {
-    if (request.isNavigationRequest()) documents.push(request.url());
-  });
-  return { tab, origin, documents };
-}
-
 it.each([
   ["development", "a server layout", SERVER_FILES],
   ["development", "a layout that hydrates", CLIENT_FILES],
@@ -130,7 +59,7 @@ it.each([
 ] as const)(
   "shows a page opened with a link with its hoisted styles and scripts, in %s with %s",
   async (mode, _, files) => {
-    const app = await start(files, mode);
+    const app = await startBrowserApp(files, mode);
     if (!app) return;
     const { tab, origin, documents } = app;
     // Slow enough to see a page that shows before its stylesheet.
@@ -183,7 +112,7 @@ it.each([
 it.each(["development", "production"] as const)(
   "keeps an island in late content with a stylesheet of its own on a refresh, in %s",
   async (mode) => {
-    const app = await start(
+    const app = await startBrowserApp(
       {
         "public/late.css": "b { color: rgb(1, 2, 3); }",
         "src/app/layout.tsx": `import Refresh from "./refresh";
@@ -266,7 +195,7 @@ export default function Page() {
     </main>
   );
 }`;
-    const app = await start(
+    const app = await startBrowserApp(
       {
         "public/page.css": "h1 { color: rgb(1, 2, 3); }",
         "public/layout.css": "nav { color: rgb(7, 8, 9); }",

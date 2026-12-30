@@ -37,6 +37,7 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
   // app that installs Farm from the registry, Vite found them on the first page request, bundled
   // again, and reloaded the page while it loaded.
   "@farm.js/core/internal/client-runtime",
+  "@farm.js/core/internal/document-shell",
   "@farm.js/core/internal/spa-router",
   "@farm.js/core/router",
   // The typed API client. The development server excludes the server-only `@farm.js/core/api`,

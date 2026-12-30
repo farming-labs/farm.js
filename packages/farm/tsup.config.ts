@@ -87,6 +87,7 @@ const entry = {
   "internal/viewport-prefetch": "src/client/viewport-prefetch.ts",
   "internal/hoisted-tags": "src/client/hoisted-tags.ts",
   "internal/rendered-head": "src/client/rendered-head.ts",
+  "internal/document-shell": "src/client/document-shell.ts",
   "internal/root-neutral": "src/root-neutral.ts",
   "internal/client-neutral": "src/client-neutral.ts",
   "internal/navigation-neutral": "src/navigation-neutral.ts",

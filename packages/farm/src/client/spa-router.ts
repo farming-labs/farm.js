@@ -72,6 +72,8 @@ interface PageData {
     layoutKeys?: string[];
     /** Whether `html` starts with the `<html>` of a root layout the page does not show. */
     opensDocument?: boolean;
+    /** The document that the layouts on screen render, for a refresh (document-shell.ts). */
+    documentShell?: string;
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];
@@ -861,6 +863,7 @@ export class SPARouter {
         signal,
         cacheData,
         prefetch?.resolve,
+        fresh,
       );
     } finally {
       // Release joiners on failure too: navigation retries through its own recovery path.
@@ -879,6 +882,7 @@ export class SPARouter {
     signal: AbortSignal | undefined,
     cacheData: (data: PageData) => void,
     resolvePrefetch?: PendingPrefetch["resolve"],
+    refresh = false,
   ): Promise<PageData> {
     const response = await fetch(`/__farm/page-data?path=${encodeURIComponent(path)}`, {
       signal,
@@ -887,6 +891,7 @@ export class SPARouter {
         "X-Farm-SPA": "1",
         ...(activeLayoutChain ? { "X-Farm-Layout-Chain": activeLayoutChain } : {}),
         ...(interceptFrom ? { "X-Farm-Intercept-From": interceptFrom } : {}),
+        ...(refresh ? { "X-Farm-Refresh": "1" } : {}),
         // Islands mode: the server leaves out island values this browser holds.
         ...getFarmIslandValueHeaders(),
       }),
