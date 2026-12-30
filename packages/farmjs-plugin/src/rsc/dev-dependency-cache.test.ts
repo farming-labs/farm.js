@@ -74,6 +74,10 @@ describe("a server environment's pre-bundled packages", () => {
     // The app's own modules are always compiled.
     write("entry.js", 'import { render } from "runtime"; export const page = render() + "!";');
     expect(await start()).toEqual({ page: "rendered by one!", compiled: ["entry.js"] });
+
+    // Its stack traces still name the package's own files.
+    const [kept] = Object.values<any>(JSON.parse(fs.readFileSync(cacheFile(), "utf8")).modules);
+    expect(kept.result.map.sources).toEqual(["../../runtime/index.cjs"]);
   }, 60_000);
 
   it("are compiled again when they are bundled again or `define` changes", async () => {

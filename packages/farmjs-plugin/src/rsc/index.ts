@@ -117,6 +117,7 @@ import { findDocumentLayouts, findRouteFiles } from "./document-layouts.js";
 import { assertRscPackageCompatibility } from "./compatibility.js";
 import { sendRscDevelopmentResponse } from "./dev-response.js";
 import { reuseCompiledDependencies } from "./dev-dependency-cache.js";
+import { rscDevEntrySourceMaps } from "./dev-source-maps.js";
 import { getRscDevEnvironmentOptions, warmUpRscDevEntries } from "./dev-warmup.js";
 import { appResolvesFarmCore, FARM_CORE_NATIVE_IMPORTS } from "./native-core.js";
 import {
@@ -1073,6 +1074,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
   return [
     farmEnvironmentFunctionsPlugin() as unknown as Plugin,
     rscPrivateClientSourcemaps(),
+    rscDevEntrySourceMaps([VIRTUAL_PREFIX + VIRTUAL_RSC_ENTRY, VIRTUAL_PREFIX + VIRTUAL_SSR_ENTRY]),
     createFarmRscMobileClientManifestPlugin(() => mobileClientRoot) as unknown as Plugin,
     createFarmRscActionCallersPlugin(() => rscBuildRoot) as unknown as Plugin,
     {
