@@ -130,25 +130,16 @@ import { isViteDevPathname } from "../dev-static.js";
 import { createDevRequestHeaders, resolveDevRequestURL, stripViteBase } from "../dev-request.js";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-// Require core so the CJS build resolves when its ESM .mjs is missing.
-const require_ = createRequire(import.meta.url);
-const { resolveFarmThemeConfig } = require_(
-  "@farm.js/core/theme",
-) as typeof import("@farm.js/core/theme");
-const { FARM_VERSION } = require_(
-  "@farm.js/core/version",
-) as typeof import("@farm.js/core/version");
-const {
+import { coreAPI } from "./core-api.js";
+import { resolveFarmThemeConfig } from "@farm.js/core/theme";
+import { FARM_VERSION } from "@farm.js/core/version";
+import {
   resolveServerActionsConfig,
   validateServerActionRequest,
   createServerActionRequestErrorResponse,
-} = require_(
-  "@farm.js/core/server-action-security",
-) as typeof import("@farm.js/core/server-action-security");
-const { normalizeFarmDeploymentId } = require_(
-  "@farm.js/core/deployment",
-) as typeof import("@farm.js/core/deployment");
-const {
+} from "@farm.js/core/server-action-security";
+import { normalizeFarmDeploymentId } from "@farm.js/core/deployment";
+import {
   createDefaultErrorDiagnostics,
   createFarmClientRootModule,
   FARM_CLIENT_ROOT_ID,
@@ -160,8 +151,8 @@ const {
   resolveFarmLayers,
   resolveFarmMCPConfig,
   VERCEL_OG_INSTALL_HINT,
-} = require_("@farm.js/core/server") as typeof import("@farm.js/core/server");
-const {
+} from "@farm.js/core/server";
+import {
   readNodeRequestBody,
   resolveFarmServerConfig,
   resolveFarmI18nConfig,
@@ -172,16 +163,16 @@ const {
   resolveFarmAgentCrawlers,
   resolveFarmInstrumentationRuntime,
   _setDefaultFarmThemeConfig,
-} = require_(
-  "@farm.js/core/internal/production-runtime",
-) as typeof import("@farm.js/core/internal/production-runtime");
-const { FARM_INTERNAL_SERVER_ERROR_BODY, isFarmAPIPathname } = require_(
-  "@farm.js/core/api/runtime",
-) as typeof import("@farm.js/core/api/runtime");
-const { resolveFarmAPIConfig, resolveFarmAPIServerBasePath } = require_(
-  "@farm.js/core/api",
-) as typeof import("@farm.js/core/api");
-const { getResolvedEnv } = require_("@farm.js/core/env") as typeof import("@farm.js/core/env");
+} from "@farm.js/core/internal/production-runtime";
+import { getResolvedEnv } from "@farm.js/core/env";
+
+const require_ = createRequire(import.meta.url);
+const {
+  FARM_INTERNAL_SERVER_ERROR_BODY,
+  isFarmAPIPathname,
+  resolveFarmAPIConfig,
+  resolveFarmAPIServerBasePath,
+} = coreAPI;
 
 export type { FarmRscPluginOptions, EntryContext };
 export { buildRscNitro, waitForRscManifest, waitForRscOutputs } from "./nitro-build.js";
@@ -1633,9 +1624,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         // mismatch fails the build), so the server needs no catalog files.
         let i18nCatalogs: EntryContext["i18nCatalogs"];
         if (i18n.enabled && env.command === "build") {
-          const { createFarmI18nRuntime } = require_(
-            "@farm.js/core/i18n/server",
-          ) as typeof import("@farm.js/core/i18n/server");
+          const { createFarmI18nRuntime } = await import("@farm.js/core/i18n/server");
           const catalogRuntime = createFarmI18nRuntime(i18n);
           await catalogRuntime.initialize();
           i18nCatalogs = catalogRuntime.getCatalogs();
