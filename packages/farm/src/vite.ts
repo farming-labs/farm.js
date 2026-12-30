@@ -2640,11 +2640,13 @@ export function farmPlugin(
         }),
       );
       const serverConfig = resolveFarmServerConfig(farmConfig.server);
-      // Development SSR loads @farm.js/core/image untransformed, so the
-      // __FARM_IMAGE_CONFIG__ define never reaches it. Publish the same value
-      // as a global so server-rendered URLs match the client and the handler.
-      (globalThis as { __FARM_IMAGE_CONFIG__?: unknown }).__FARM_IMAGE_CONFIG__ =
-        getPublicFarmImageConfig(farmConfig.images);
+      // Development SSR loads an installed @farm.js/core untransformed, so the
+      // defines never reach it. Publish the same values as globals: server-rendered
+      // image URLs match the client and the handler, and API clients call api.baseURL.
+      Object.assign(globalThis, {
+        __FARM_IMAGE_CONFIG__: getPublicFarmImageConfig(farmConfig.images),
+        __FARM_API_BASE_URL__: getFarmAPIBaseURLDefine(farmConfig),
+      });
       let imageHandler: FarmImageHandler | null = null;
       if (farmConfig.images.provider !== "none") {
         const { createNodeImageFetcher, createNodeImageUrlValidator, createSharpImageTransformer } =
