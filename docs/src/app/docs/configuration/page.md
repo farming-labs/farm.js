@@ -462,6 +462,12 @@ In `farm dev`, the default engine and islands mode name the classes of a CSS mod
 path, so an edit to its rules updates the page in place. If you set `css.modules.generateScopedName`,
 leave the file's content out of the name, or each edit reloads the page.
 
+If file edits go missing in development, try `CHOKIDAR_USEPOLLING=1 farm dev`. The default
+development server passes `usePolling: true` to Vite before it picks a watcher. The value
+`true` also enables polling. Farm.js preserves an explicit `vite.server.watch.usePolling`
+setting and leaves `vite.server.watch: null` disabled. Polling reads the filesystem more
+often. Unset the variable and restart to return to the default.
+
 Farm.js keeps the options it needs to produce its production output:
 
 - `root`, `base`, `mode`, `appType`, and `publicDir`

@@ -96,6 +96,34 @@ async function request(server: ViteDevServer, pathname: string) {
 }
 
 describe("development inline config", () => {
+  it.each(["1", "true"])("requests polling before Vite selects a watcher for %s", async (value) => {
+    vi.stubEnv("CHOKIDAR_USEPOLLING", value);
+    const { config } = await createProject();
+    const server = await createServer(config);
+    expect(server.config.server.watch?.usePolling).toBe(true);
+  });
+
+  it.each([
+    { watch: null, expected: null },
+    { watch: { usePolling: false }, expected: { usePolling: false } },
+    { watch: { interval: 250 }, expected: { interval: 250, usePolling: true } },
+  ])("preserves the application's watch setting $watch", async ({ watch, expected }) => {
+    vi.stubEnv("CHOKIDAR_USEPOLLING", "1");
+    const { config } = await createProject();
+    const server = await createServer({
+      ...config,
+      vite: { ...config.vite, server: { watch } },
+    });
+    expect(server.config.server.watch).toEqual(expected);
+  });
+
+  it.each([undefined, "false", "0"])("leaves watcher selection to Vite for %s", async (value) => {
+    vi.stubEnv("CHOKIDAR_USEPOLLING", value);
+    const { config } = await createProject();
+    const server = await createServer(config);
+    expect(server.config.server.watch?.usePolling).toBeUndefined();
+  });
+
   it.each(["inline", "file"])(
     "registers %s plugins and routing rules once across restart",
     async (source) => {

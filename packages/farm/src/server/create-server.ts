@@ -177,6 +177,15 @@ function withHostFlag(
   return host === undefined ? vite : { ...vite, server: { ...vite?.server, host } };
 }
 
+function withPolling(vite: FarmConfig["vite"]): FarmConfig["vite"] {
+  // Chokidar can select FSEvents before reading the polling environment variable.
+  const watch = vite?.server?.watch;
+  const polling = process.env.CHOKIDAR_USEPOLLING?.toLowerCase();
+  if ((polling !== "1" && polling !== "true") || watch === null || watch?.usePolling !== undefined)
+    return vite;
+  return { ...vite, server: { ...vite?.server, watch: { ...watch, usePolling: true } } };
+}
+
 function inlineEnvScope(scope: Record<string, unknown> | undefined) {
   return Object.fromEntries(
     Object.entries(scope || {}).map(([key, value]) => [
@@ -649,7 +658,7 @@ export async function createServer(
             hasWarned: false,
           },
         },
-        withHostFlag(withPortFlag(finalConfig.vite, options.port), options.host),
+        withHostFlag(withPortFlag(withPolling(finalConfig.vite), options.port), options.host),
       ),
     );
 
