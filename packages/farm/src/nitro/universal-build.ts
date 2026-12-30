@@ -5562,9 +5562,14 @@ function requireFarmSameDocument(doc) {
   error.name = "FarmNavigationRedirect";
   throw error;
 }
+function requireFarmSameDocumentHTML(html) {
+  const tag = html.match(/<html\\b[^>]*>/i);
+  requireFarmSameDocument(new DOMParser().parseFromString(tag ? tag[0] : "", "text/html"));
+}
 `
     : `
 function requireFarmSameDocument() {}
+function requireFarmSameDocumentHTML() {}
 `;
   // The browser follows a redirect() in the page's locale (client/client-redirect.ts).
   const localizesRedirects = i18nConfig.enabled && isReactRenderer(renderer);
@@ -5798,8 +5803,7 @@ ${generateUniversalRouterStateProperties()}
         this.cancelActiveNavigation();
         if (error.target) openFarmDocument(error.target, action === "push");
         else if (action === "pop") window.location.reload();
-        else if (action === "replace") window.location.replace(requested.href);
-        else window.location.assign(requested.href);
+        else openFarmDocument(requested.href, action === "push");
         return;
       }
       if (clientNavigation) {
@@ -7813,6 +7817,8 @@ ${
           // The history entry comes first, as on the client-render path: swapContent shows the
           // page and its title, then waits for its islands, and a Back pressed meanwhile must
           // leave the page on screen, not the one before it. Its islands also hydrate at their URL.
+          // A page that loads as a document adds its own.
+          requireFarmSameDocumentHTML(html);
           const historyUrl = resolveFarmCanonicalNavigationURL(html, url);
           this.writeHistoryEntry(
             action,
@@ -7877,8 +7883,7 @@ ${
         // This navigation has its history entry by now.
         if (error.target) openFarmDocument(error.target, false);
         else if (action === "pop") window.location.reload();
-        else if (action === "replace") window.location.replace(requested.href);
-        else window.location.assign(requested.href);
+        else openFarmDocument(requested.href, action === "push");
         return;
       }
       if (clientNavigation) {

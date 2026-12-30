@@ -131,6 +131,7 @@ function setup(
       const isFarmDocsPath = () => false;
       const isFarmLocaleChange = () => false;
       const addFarmHoistedTags = async (html) => html;
+      const requireFarmSameDocumentHTML = () => {};
       const hasHydratableLayout = () => false;
       const toFarmPageNavigationURL = (url) => url;
       const matchRoute = () => null;
