@@ -17,6 +17,7 @@ import type {
   RefAttributes,
 } from "react";
 import type { DefinedCacheKey, InferCacheKeyData, RouteDataCacheKey } from "@farm.js/core/cache";
+import type { FarmI18nLocale } from "@farm.js/core/i18n";
 import type { ServerFn } from "@farm.js/core/server-fn";
 import type {
   createAPIClient as coreCreateAPIClient,
@@ -28,6 +29,66 @@ import type {
   ClientResponseEvent as CoreClientResponseEvent,
   ApiClients as CoreApiClients,
   APIClientWithoutIntegrationsOptions as CoreAPIClientWithoutIntegrationsOptions,
+} from "../dist/client";
+
+// Exports that need no app types. client-published-exports.typing.test.ts checks that every export
+// of src/client.ts is here or below.
+export {
+  createClientPluginManager,
+  createServerAPIClient,
+  delegateNavigation,
+  enableLiveCacheInvalidation,
+  FarmClientPluginManager,
+  fetchServerQuery,
+  getFarmClientDataCache,
+  getTheme,
+  normalizeFarmClientCacheKey,
+  prefetchServerQuery,
+  setTheme,
+  toggleTheme,
+  useServerQuery,
+  useTheme,
+} from "../dist/client";
+export type {
+  APIClient,
+  APIClientWithoutIntegrationsOptions,
+  FarmClientCacheEntry,
+  FarmClientCacheKey,
+  FarmClientCacheStatus,
+  FarmClientHydrationCompleteEvent,
+  FarmClientHydrationEvent,
+  FarmClientHydrationMode,
+  FarmClientHydrationSession,
+  FarmClientLocation,
+  FarmClientNavigationAction,
+  FarmClientNavigationErrorEvent,
+  FarmClientNavigationEvent,
+  FarmClientNavigationLoadedEvent,
+  FarmClientNavigationResolvedEvent,
+  FarmClientNavigationSession,
+  FarmClientPerformanceEvent,
+  FarmClientPlugin,
+  FarmClientPluginCloseEvent,
+  FarmClientPluginEnforce,
+  FarmClientPluginErrorEvent,
+  FarmClientPluginErrorPhase,
+  FarmClientPluginManagerOptions,
+  FarmClientPluginMetadata,
+  FarmClientPluginRegistration,
+  FarmClientPluginRouter,
+  FarmClientPluginSetupEvent,
+  FarmClientPluginStateEvent,
+  FarmNavigationDelegate,
+  FarmNavigationDelegateContext,
+  LiveCacheInvalidationOptions,
+  RouteAPIClient,
+  ServerAPIClient,
+  ServerAPIClientOptions,
+  ServerAPIClientWithoutIntegrationsOptions,
+  ServerQueryFetchOptions,
+  UseServerQueryOptions,
+  UseServerQueryResult,
+  UseThemeResult,
 } from "../dist/client";
 
 declare global {
@@ -206,6 +267,9 @@ declare module "@farm.js/core/client" {
     use<K extends keyof T>(keys: readonly K[]): Pick<T, K>;
     get(): T;
     get<K extends keyof T>(key: K): T[K];
+    /** The whole state. Its identity changes only when a value changes. */
+    getSnapshot(): T;
+    getServerSnapshot?(): T;
     set<K extends keyof T>(key: K, value: StoreValueUpdater<T[K]>): T[K];
     set(patch: StorePatch<T>): T;
     replace(nextState: T | ((state: T) => T)): T;
@@ -435,6 +499,8 @@ declare module "@farm.js/core/client" {
       query?: URLSearchParams | Record<string, RouteQueryValue>;
       hash?: string;
       trailingSlash?: boolean;
+      /** Preserve the active locale by default, or navigate using this locale. */
+      locale?: FarmI18nLocale;
       prefetchDelay?: number;
       replace?: boolean;
       scroll?: boolean;
@@ -467,6 +533,8 @@ declare module "@farm.js/core/client" {
     scroll?: boolean;
     state?: unknown;
     viewTransition?: FarmViewTransitionMode;
+    /** Re-fetch the current route even when its URL has not changed. */
+    refresh?: boolean;
   }
 
   export interface FarmNavigationLocation {
@@ -499,6 +567,7 @@ declare module "@farm.js/core/client" {
     constructor(options?: RouterOptions);
     setNavigationHandler(handler: (data: Record<string, any>) => Promise<void>): void;
     navigate(href: string, options?: FarmNavigateOptions): Promise<void>;
+    refresh(options?: Omit<FarmNavigateOptions, "replace" | "refresh">): Promise<void>;
     prefetch(href: string): Promise<void>;
     observeForPrefetch(element: HTMLAnchorElement): void;
     unobserveForPrefetch(element: HTMLAnchorElement): void;
@@ -538,13 +607,18 @@ declare module "@farm.js/core/client" {
     active: boolean;
   }
 
+  interface FarmRouterNavigateOptions {
+    /** Scroll to the top, or to the URL's hash, after navigating. Defaults to true. */
+    scroll?: boolean;
+  }
+
   export function useRouter(options?: UseRouterOptions): {
     pathname: string;
     searchParams: URLSearchParams;
     params: Record<string, string>;
     pageState: unknown;
-    push: (path: string) => void;
-    replace: (path: string) => void;
+    push: (href: string, navigateOptions?: FarmRouterNavigateOptions) => void;
+    replace: (href: string, navigateOptions?: FarmRouterNavigateOptions) => void;
     pushState: <TState>(state: TState, href?: string) => void;
     replaceState: <TState>(state: TState, href?: string) => void;
     back: () => void;
@@ -1199,10 +1273,6 @@ declare module "@farm.js/core/client" {
     TRouter extends Record<string, any>,
     TIntegrations extends Record<string, any> = {},
   >(options?: APIClientOptions): ApiClients<TRouter, TIntegrations>;
-
-  export function createServerAPIClient<TEndpoints extends Record<string, unknown>>(
-    endpoints: TEndpoints,
-  ): TEndpoints;
 
   export type FarmIntegrationAPIMethod =
     | "GET"
