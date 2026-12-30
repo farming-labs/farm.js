@@ -65,6 +65,12 @@ export interface FarmDocsHandlerOptions {
    * every link they generate includes it.
    */
   basePath?: string;
+  /**
+   * @internal List the docs pages once and reuse the list for every page's sidebar and
+   * prev/next links. Set for production, where the content does not change while the
+   * server runs; development leaves it unset so new and renamed pages show up live.
+   */
+  cachePageList?: boolean;
 }
 
 export interface FarmDocsPage {
@@ -2040,6 +2046,11 @@ export function createFarmDocsHandler(
     options.fontAssets ?? toFarmDocsPublicFontAssets(resolveFarmDocsFontAssets(options.root));
   const fallbackFontPreloadHeader = renderFarmDocsFontPreloadHeader(fontAssets);
   const basePath = normalizeFarmBasePath(options.basePath);
+  let cachedPageList: FarmDocsPage[] | undefined;
+  const listPages = (contentDir: string, docs: FarmDocsResolvedConfig) => {
+    if (!options.cachePageList) return discoverFarmDocsPages(contentDir, docs);
+    return (cachedPageList ??= discoverFarmDocsPages(contentDir, docs));
+  };
 
   return async function handleFarmDocsRequest(incomingRequest: Request): Promise<Response | null> {
     if (!docs?.enabled || (incomingRequest.method !== "GET" && incomingRequest.method !== "HEAD")) {
@@ -2170,7 +2181,7 @@ export function createFarmDocsHandler(
       new Response(
         renderPixelDocsHtml(
           page,
-          discoverFarmDocsPages(contentDir, docs),
+          listPages(contentDir, docs),
           docs,
           options.clientEntry || "/farm-client.js",
           faviconHref,

@@ -11418,6 +11418,7 @@ const farmDocsAppRenderer = ${
   globalStylesheetHref: ${JSON.stringify(FARM_CLIENT_CSS_HREF_PLACEHOLDER)},
   isPathGuarded: isFarmDocsPathGuarded,
   basePath: ${JSON.stringify(config.basePath)},
+  cachePageList: true,
 })`
       : "null"
   };
