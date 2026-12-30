@@ -144,6 +144,24 @@ describe("route helpers", () => {
     expect(buildFarmRoutePath("/docs/[[...slug]]")).toBe("/docs");
   });
 
+  it("rejects dot-only supplied path segments", () => {
+    expect(() => buildFarmRoutePath("/files/[name]", { name: "." })).toThrow(
+      'Route param "name" for /files/[name] cannot be a dot-only path segment.',
+    );
+    expect(() => buildFarmRoutePath("/files/[name]", { name: ".." })).toThrow(
+      'Route param "name" for /files/[name] cannot be a dot-only path segment.',
+    );
+    expect(() => buildFarmRoutePath("/docs/[...slug]", { slug: ["..", "admin"] })).toThrow(
+      'Route param "slug" for /docs/[...slug] cannot be a dot-only path segment.',
+    );
+    expect(() => buildFarmRoutePath("/docs/[[...slug]]", { slug: ["core", "."] })).toThrow(
+      'Route param "slug" for /docs/[[...slug]] cannot be a dot-only path segment.',
+    );
+    expect(buildFarmRoutePath("/files/[name]", { name: "%2e" })).toBe("/files/%252e");
+    expect(buildFarmRoutePath("/files/[name]", { name: "..." })).toBe("/files/...");
+    expect(buildFarmRoutePath("/files/[name]", { name: ".env" })).toBe("/files/.env");
+  });
+
   it("checks active routes exactly or by static prefix", () => {
     expect(isFarmRouteActive("/docs", "/docs")).toBe(true);
     expect(isFarmRouteActive("/docs", "/docs/routing")).toBe(false);

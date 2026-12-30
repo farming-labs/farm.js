@@ -570,7 +570,8 @@ Route patterns, and the params you supply for them, must follow these rules:
 - **Browser-stable patterns.** Programmatic route patterns must remain stable when a browser parses
   their URLs. Farm.js rejects dot-only segments, encoded path separators or control characters,
   and raw backslashes instead of building a URL that the browser would canonicalize to a different
-  route. Ordinary encoded static segments such as `/files/hello%20farm` remain supported.
+  route. Ordinary encoded static segments such as `/files/hello%20farm` remain supported. Params
+  you pass to `router.build()` or a `Link` follow the same rule: a `.` or `..` value throws.
 - **Catch-alls come last.** A required or optional catch-all must be the final URL segment. Farm.js
   reports paths such as `docs/[...slug]/edit/page.tsx` during route discovery because the
   catch-all would otherwise consume the `edit` segment and make the route unreachable.
