@@ -99,7 +99,6 @@ export type NitroPreset =
   | "netlify-edge"
   | "bun"
   | "deno-server"
-  | "deno-deploy"
   | "aws-lambda"
   | "aws-amplify"
   | "azure-swa"

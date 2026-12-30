@@ -19767,8 +19767,8 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   logger.success(`✅ Nitro build completed with preset: ${preset}`);
 }
 
-// Nitro's queue logs rejected tasks but only counts HTTP errors towards failOnError.
-// A failed fetch, body read or write never reaches prerender:route. A deliberate skip does.
+// Nitro fails the build for a route whose fetch, body read or write failed, but its error doesn't
+// name the route. Such a route never reaches prerender:route. A deliberate skip does.
 async function prerenderFarmRoutes(
   builder: FarmNitroBuilder,
   nitro: Nitro,
@@ -19807,18 +19807,23 @@ async function prerenderFarmRoutes(
   const unhook = nitro.hooks.hook("prerender:route", ({ route }) => {
     pending.delete(route);
   });
+  let failure: unknown;
   try {
     await builder.prerender(nitro);
+  } catch (error) {
+    failure = error;
   } finally {
     prerender.ignore = ignore;
     unhook();
   }
 
   if (pending.size > 0) {
-    throw new Error(
+    const error = new Error(
       `Prerendering did not finish for ${[...pending].join(", ")}. Check the preceding error and run the build again.`,
     );
+    throw failure ? Object.assign(error, { cause: failure }) : error;
   }
+  if (failure) throw failure;
 }
 
 /**
