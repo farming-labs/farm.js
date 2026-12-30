@@ -37,10 +37,23 @@ export function parseDurationMs(value: string | number): number | undefined {
   return Number.isFinite(duration) && duration > 0 ? duration : undefined;
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
+
 /** An ISO timestamp with an explicit `Z` or UTC offset. */
 export function parseAbsoluteTime(value: string | number): number | undefined {
   if (typeof value !== "string") return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T.+(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value);
+  if (!match) return undefined;
+  // Date.parse rolls a non-existent day into the next month (Feb 30 becomes
+  // Mar 2), so the calendar date is checked first, as core's ISO parsers do.
+  if (!isValidCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) {
+    return undefined;
+  }
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }

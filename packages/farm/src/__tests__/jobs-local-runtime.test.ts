@@ -221,6 +221,16 @@ describe("local() jobs runtime", () => {
       $schedule: { after: "soon" },
     });
     expect(malformed.status).toBe(400);
+    // 2099 is not a leap year: Date.parse would roll Feb 29 into Mar 1 and
+    // run the job a day late instead of refusing the malformed date.
+    const nonExistentDate = await jobsHarness.send("POST", "/api/jobs/remind/schedule", {
+      $schedule: { at: "2099-02-29T10:00:00Z" },
+    });
+    expect(nonExistentDate.status).toBe(400);
+    expect(nonExistentDate.body.details).toMatchObject({
+      code: "JOBS_INVALID_SCHEDULE",
+      runtime: "local",
+    });
     expect((await jobsHarness.tick()).body.started).toBe(0);
   });
 
