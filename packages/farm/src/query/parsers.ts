@@ -12,6 +12,16 @@ export interface Parser<T> {
   withDefault?: (defaultValue: T) => Parser<T>;
 }
 
+/** A parser with a default, which stands in for a missing or invalid value: it returns no `null`. */
+export interface ParserWithDefault<T> extends Parser<T> {
+  parse: (value: string) => T;
+}
+
+/** A parser that takes a default, as the ones of this module do. */
+export interface DefaultableParser<T> extends Parser<T> {
+  withDefault: (defaultValue: T) => ParserWithDefault<T>;
+}
+
 const INTEGER_PATTERN = /^[+-]?\d+$/;
 const FLOAT_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -77,7 +87,7 @@ function parseIsoDateTime(value: string): Date | null {
 }
 
 // String parser
-export const asString: Parser<string> = {
+export const asString: DefaultableParser<string> = {
   parse: (value: string) => (value && value.trim()) || null,
   serialize: (value: string) => value,
   withDefault: (defaultValue: string) => ({
@@ -87,7 +97,7 @@ export const asString: Parser<string> = {
 };
 
 // Integer parser
-export const asInteger: Parser<number> = {
+export const asInteger: DefaultableParser<number> = {
   parse: parseInteger,
   serialize: (value: number) => value.toString(),
   withDefault: (defaultValue: number) => ({
@@ -97,7 +107,7 @@ export const asInteger: Parser<number> = {
 };
 
 // Float parser
-export const asFloat: Parser<number> = {
+export const asFloat: DefaultableParser<number> = {
   parse: parseFloatValue,
   serialize: (value: number) => value.toString(),
   withDefault: (defaultValue: number) => ({
@@ -107,7 +117,7 @@ export const asFloat: Parser<number> = {
 };
 
 // Boolean parser
-export const asBoolean: Parser<boolean> = {
+export const asBoolean: DefaultableParser<boolean> = {
   parse: (value: string) => {
     if (value === "true") return true;
     if (value === "false") return false;
@@ -164,7 +174,10 @@ function serializeArrayItems(values: string[], structured: boolean): string {
     : values.join(",");
 }
 
-export function asArrayOf<T>(itemParser: Parser<T>, options: ArrayParserOptions = {}): Parser<T[]> {
+export function asArrayOf<T>(
+  itemParser: Parser<T>,
+  options: ArrayParserOptions = {},
+): DefaultableParser<T[]> {
   const structured = options.format === "structured";
   const parse = (value: string): T[] | null => {
     if (!value) return null;
@@ -179,11 +192,11 @@ export function asArrayOf<T>(itemParser: Parser<T>, options: ArrayParserOptions 
     );
   const parseRepeated = (values: readonly string[]) =>
     values.map((item) => itemParser.parse(item)).filter((item) => item !== null) as T[];
-  const parser: RepeatedValueParser<T[]> = {
+  const parser: DefaultableParser<T[]> & RepeatedValueParser<T[]> = {
     parse,
     serialize,
     withDefault: (defaultValue: T[]) => {
-      const parserWithDefault: RepeatedValueParser<T[]> = {
+      const parserWithDefault: ParserWithDefault<T[]> & RepeatedValueParser<T[]> = {
         parse: (value: string) => parse(value) ?? defaultValue,
         serialize,
       };
@@ -196,7 +209,7 @@ export function asArrayOf<T>(itemParser: Parser<T>, options: ArrayParserOptions 
 }
 
 // JSON parser
-export function asJson<T>(): Parser<T> {
+export function asJson<T>(): DefaultableParser<T> {
   return {
     parse: (value: string) => {
       try {
@@ -209,7 +222,7 @@ export function asJson<T>(): Parser<T> {
     withDefault: (defaultValue: T) => ({
       parse: (value: string) => {
         try {
-          return JSON.parse(value);
+          return JSON.parse(value) ?? defaultValue;
         } catch {
           return defaultValue;
         }
@@ -220,7 +233,7 @@ export function asJson<T>(): Parser<T> {
 }
 
 // ISO Date parser
-export const asIsoDate: Parser<Date> = {
+export const asIsoDate: DefaultableParser<Date> = {
   parse: parseIsoDate,
   serialize: (value: Date) => value.toISOString().slice(0, 10),
   withDefault: (defaultValue: Date) => ({
@@ -230,7 +243,7 @@ export const asIsoDate: Parser<Date> = {
 };
 
 // ISO DateTime parser
-export const asIsoDateTime: Parser<Date> = {
+export const asIsoDateTime: DefaultableParser<Date> = {
   parse: parseIsoDateTime,
   serialize: (value: Date) => value.toISOString(),
   withDefault: (defaultValue: Date) => ({
@@ -243,7 +256,7 @@ export const asIsoDateTime: Parser<Date> = {
 export function createParser<T>(config: {
   parse: (value: string) => T | null;
   serialize: (value: T) => string;
-}): Parser<T> {
+}): DefaultableParser<T> {
   return {
     parse: config.parse,
     serialize: config.serialize,

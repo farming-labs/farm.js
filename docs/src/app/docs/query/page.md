@@ -34,8 +34,8 @@ import { asInteger, asString, loadSearchParams } from "@farm.js/core/query/serve
 
 export default async function SearchPage({ searchParams }: PagePropsSafe) {
   const query = await loadSearchParams(searchParams, {
-    q: asString.withDefault!(""),
-    page: asInteger.withDefault!(1),
+    q: asString.withDefault(""),
+    page: asInteger.withDefault(1),
   });
 
   return <pre>{JSON.stringify(query, null, 2)}</pre>;
@@ -52,7 +52,7 @@ export default async function SearchPage({ searchParams }: PagePropsSafe) {
 import { asString, useQueryState } from "@farm.js/core/query/client";
 
 export function SearchControls() {
-  const [q, setQ] = useQueryState("q", asString.withDefault!(""), {
+  const [q, setQ] = useQueryState("q", asString.withDefault(""), {
     throttleMs: 150,
   });
   return <input value={q} onChange={(event) => setQ(event.target.value)} />;
@@ -136,8 +136,8 @@ import { asInteger, asString, useQueryStates } from "@farm.js/core/query/client"
 export function ProductFilters() {
   const [filters, setFilters] = useQueryStates(
     {
-      q: asString.withDefault!(""),
-      page: asInteger.withDefault!(1),
+      q: asString.withDefault(""),
+      page: asInteger.withDefault(1),
       plan: asString,
     },
     {
@@ -260,7 +260,8 @@ Because the default parser never reserves that namespace, existing literal value
 ## Production notes
 
 - Parse query on the server before passing values to database queries.
-- Use defaults for values that should always be present in UI state.
+- Use defaults for values that should always be present in UI state. A parser with a default never
+  returns `null`, and setting its value to `null` removes the parameter and shows the default.
 - Use `replaceState` for filters that change often, and `pushState` when each change should be
   browser-history navigable.
 - Keep large state out of the URL; store only the values users should be able to share.
