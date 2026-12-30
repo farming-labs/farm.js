@@ -153,3 +153,50 @@ it.each([
   },
   300_000,
 );
+
+it.each(["development", "production"] as const)(
+  "keeps one copy of the late content of a root layout that renders <html> after links, in %s",
+  async (mode) => {
+    const app = await startBrowserApp(
+      {
+        ...FILES,
+        "src/app/layout.tsx": `import { Suspense } from "react";
+let renders = 0;
+async function Late() {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  return <em>late {++renders}</em>;
+}
+export default function RootLayout({ children }) {
+  return (
+    <html lang="en">
+      <body>
+        <Suspense fallback={<i>loading</i>}><Late /></Suspense>
+        <a href="/">home</a>
+        <main>{children}</main>
+      </body>
+    </html>
+  );
+}`,
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    await tab.goto(origin, { waitUntil: "networkidle" });
+    const late = await tab.locator("em").allTextContents();
+    expect(late).toHaveLength(1);
+    for (const [href, text] of [
+      ["/next", "next"],
+      ["/", "page"],
+    ]) {
+      await tab.locator(`a[href="${href}"]`).first().click();
+      await expect.poll(() => tab.locator("main p").innerText()).toContain(`${text} refresh`);
+      expect(await tab.locator("em").allTextContents()).toEqual(late);
+    }
+    expect(errors).toEqual([]);
+    expect(documents).toHaveLength(1);
+  },
+  300_000,
+);
