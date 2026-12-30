@@ -1288,7 +1288,8 @@ This creates `/`, `/dashboard`, `/dashboard/settings`, `/blog/:slug`, and `/docs
 ## Markdown pages
 
 Use `page.md` or `page.mdx` for static content routes. They behave like app pages, participate in
-layouts, and get route types.
+layouts, and get route types. Both can use MDX syntax. An HTML comment (`<!-- note -->`) is not
+rendered, but it stays in the page's exact `.md` source.
 
 Markdown/MDX visual routes currently use the React content renderer. Preact treats this as a
 `preact/compat` surface, while Solid, Vue, and Svelte applications can still serve renderer-neutral

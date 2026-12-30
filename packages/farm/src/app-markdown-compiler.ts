@@ -1,12 +1,13 @@
 import { createProcessor } from "@mdx-js/mdx";
 import remarkGfm from "remark-gfm";
+import { remarkHtmlComments } from "./markdown-comments";
 
 let markdownProcessor: ReturnType<typeof createProcessor> | undefined;
 
 function getMarkdownProcessor() {
   markdownProcessor ??= createProcessor({
     outputFormat: "function-body",
-    remarkPlugins: [remarkGfm],
+    remarkPlugins: [remarkGfm, remarkHtmlComments],
   });
   return markdownProcessor;
 }
