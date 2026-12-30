@@ -60,6 +60,25 @@ describe("matchRoutePattern", () => {
     expect(matchRoutePattern("/*", "/anything/at/all")).toBe(true);
   });
 
+  it("matches a mid-pattern * as exactly one segment", () => {
+    expect(matchRoutePattern("/users/*/edit", "/users/1/edit")).toBe(true);
+    expect(matchRoutePattern("/users/*/edit", "/users/1/settings")).toBe(false);
+    expect(matchRoutePattern("/users/*/edit", "/users/1")).toBe(false);
+    expect(matchRoutePattern("/users/*/edit", "/users/1/a/b")).toBe(false);
+    expect(matchRoutePattern("/users/*/edit", "/users/1/a/edit")).toBe(false);
+    expect(isRouteExcluded(["/users/*/edit"], "/x", "/users/[id]/settings", { id: "1" })).toBe(
+      false,
+    );
+    expect(isRouteExcluded(["/users/*/edit"], "/x", "/users/[id]/edit", { id: "1" })).toBe(true);
+  });
+
+  it("matches a mid-pattern ** as one or more segments, like core", () => {
+    expect(matchRoutePattern("/docs/**/edit", "/docs/a/edit")).toBe(true);
+    expect(matchRoutePattern("/docs/**/edit", "/docs/a/b/edit")).toBe(true);
+    expect(matchRoutePattern("/docs/**/edit", "/docs/edit")).toBe(false);
+    expect(matchRoutePattern("/docs/**/edit", "/docs/a/b")).toBe(false);
+  });
+
   it("matches Farm's [param] as exactly one segment", () => {
     expect(matchRoutePattern("/users/[id]", "/users/123")).toBe(true);
     expect(matchRoutePattern("/users/[id]", "/users")).toBe(false);
