@@ -98,7 +98,11 @@ describe("content asset Vite output", () => {
 
   it("serves reserved asset bytes in development and reloads after a source edit", async () => {
     const { root, entry, config } = await fixture();
-    const server = await createServer({ ...config, server: { port: 0, host: "127.0.0.1" } });
+    const server = await createServer({
+      ...config,
+      // macOS can coalesce the first edit with fixture creation. Poll the asset on disk.
+      server: { port: 0, host: "127.0.0.1", watch: { usePolling: true } },
+    });
     try {
       await server.listen();
       const address = server.httpServer!.address() as { port: number };

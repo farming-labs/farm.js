@@ -24,7 +24,7 @@ afterEach(async () => {
 
 /** A dev server whose startup generated the types once, and the page file its tests report. */
 async function start() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-close-types-"));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-close-types-")));
   roots.push(root);
   const page = path.join(root, "src", "app", "about", "page.tsx");
   await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
