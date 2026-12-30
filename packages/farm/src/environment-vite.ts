@@ -65,6 +65,7 @@ const ENVIRONMENT_FUNCTIONS = new Set<EnvironmentFunctionKind>([
   "createClientOnlyFn",
   "createIsomorphicFn",
 ]);
+const ENVIRONMENT_FUNCTION_NAME = new RegExp([...ENVIRONMENT_FUNCTIONS].join("|"));
 const MODULE_EXTENSION_RE = /\.[cm]?[jt]sx?$/;
 
 export function transformEnvironmentFunctions(
@@ -203,12 +204,18 @@ export function farmEnvironmentFunctionsPlugin(
       ? withFarmSourceSnapshotOf(options.sourceSnapshot, operation)
       : operation();
 
-  return {
+  const plugin: Plugin = {
     name: "farm:environment-functions",
     enforce: "post",
 
     configResolved(config) {
       isBuild = config.command === "build";
+      // `farm dev` checks each module for route definitions too, and islands mode checks the imports
+      // of server modules. In other builds only modules with an environment function matter.
+      plugin.transform =
+        isBuild && !islandsMode
+          ? { filter: { code: ENVIRONMENT_FUNCTION_NAME }, handler: transform }
+          : transform;
       projectRoot = config.root;
       resolvedRoot = undefined;
       resolvedRootPrefix = undefined;
@@ -343,6 +350,8 @@ export function farmEnvironmentFunctionsPlugin(
       }
     },
   };
+  const transform = plugin.transform as Extract<Plugin["transform"], (...args: never[]) => unknown>;
+  return plugin;
 }
 
 /** An application's own script: not a package, a virtual module or Farm's generated code. */
@@ -747,11 +756,7 @@ function isEnvironmentFunctionKind(value: unknown): value is EnvironmentFunction
 }
 
 function containsEnvironmentFunction(code: string): boolean {
-  return (
-    code.includes("createServerOnlyFn") ||
-    code.includes("createClientOnlyFn") ||
-    code.includes("createIsomorphicFn")
-  );
+  return ENVIRONMENT_FUNCTION_NAME.test(code);
 }
 
 function isTransformableModule(
