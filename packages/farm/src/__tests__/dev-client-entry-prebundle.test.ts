@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { init, parse } from "es-module-lexer";
 import type { ViteDevServer } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
+import { createFarmHoistedTagsSource } from "../client/navigation-scripts";
+import type { FarmRenderer } from "../renderer";
 import { createServer } from "../server/create-server";
+import { getFarmClientOptimizeDepsInclude } from "../server/vite-config";
 
 /**
  * The first page of a new `farm dev` loaded twice. Farm's browser entry imports runtimes that no
@@ -74,12 +77,14 @@ async function loadModule(server: ViteDevServer, id: string): Promise<string> {
   return typeof loaded === "string" ? loaded : (loaded?.code ?? "");
 }
 
-/** The Farm modules a browser module Farm generates imports before it runs. */
-async function farmImports(server: ViteDevServer, id: string): Promise<string[]> {
+/**
+ * The Farm modules a browser module Farm generates imports, before it runs or later: Vite finds a
+ * dynamic import on the first request too.
+ */
+async function farmImports(code: string): Promise<string[]> {
   await init;
-  const [imports] = parse(await loadModule(server, id));
+  const [imports] = parse(code);
   return imports
-    .filter((entryImport) => entryImport.d === -1)
     .map((entryImport) => entryImport.n)
     .filter((specifier): specifier is string => !!specifier?.startsWith("@farm.js/core"));
 }
@@ -90,7 +95,11 @@ describe("the development client entry of a React app", () => {
       "with islands on an async page",
       undefined,
       ["/@farm/client.js"],
-      ["@farm.js/core/internal/isolated-boundary", "@farm.js/core/internal/server-tree"],
+      [
+        "@farm.js/core/internal/hoisted-tags",
+        "@farm.js/core/internal/isolated-boundary",
+        "@farm.js/core/internal/server-tree",
+      ],
     ],
     [
       "in islands mode",
@@ -108,12 +117,21 @@ describe("the development client entry of a React app", () => {
       await optimizer.scanProcessing;
       const bundled = Object.keys(optimizer.metadata.discovered);
 
-      const imported = (await Promise.all(entries.map((id) => farmImports(server, id)))).flat();
+      const imported = (
+        await Promise.all(entries.map(async (id) => farmImports(await loadModule(server, id))))
+      ).flat();
       expect(imported).toEqual(expect.arrayContaining(runtimes));
       expect(imported.filter((specifier) => !bundled.includes(specifier))).toEqual([]);
     },
     60_000,
   );
+
+  it("lists what the entry of another renderer imports for its head tags", async () => {
+    const renderer = { name: "svelte", client: "@farm.js/svelte/client" } as FarmRenderer;
+    const imported = await farmImports(createFarmHoistedTagsSource(false));
+    expect(imported).toContain("@farm.js/core/internal/rendered-head");
+    expect(getFarmClientOptimizeDepsInclude(renderer)).toEqual(expect.arrayContaining(imported));
+  });
 
   it("writes no client reference for its own imports in islands mode", async () => {
     const { root, server } = await startServer("islands");
