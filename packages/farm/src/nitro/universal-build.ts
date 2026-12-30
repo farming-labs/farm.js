@@ -2110,7 +2110,7 @@ export async function buildUniversal(
     // `renderer: false`: the app has no pages, so there is no browser client to build. Nitro
     // still serves the (empty) client output directory as public assets.
     const rendererDisabled = isFarmRendererDisabled(config.renderer);
-    const buildClientBundle = async () => {
+    const buildClientBundle = async (config: ResolvedFarmConfig) => {
       if (rendererDisabled) {
         // Start empty, as the client build's emptyOutDir does, so files an earlier build
         // published are not served again.
@@ -2163,7 +2163,7 @@ export async function buildUniversal(
     let ssrBuildResult: PromiseSettledResult<Awaited<ReturnType<typeof buildSSRBundle>>>;
     if (!rendererDisabled && config.renderer.buildConcurrency === "serial") {
       logger.info(`📦 Building client and SSR bundles serially for ${config.renderer.name}...`);
-      [clientBuildResult] = await Promise.allSettled([buildClientBundle()]);
+      [clientBuildResult] = await Promise.allSettled([buildClientBundle(config)]);
       [ssrBuildResult] = await Promise.allSettled([buildSSRBundle()]);
     } else {
       logger.info(
@@ -2171,9 +2171,13 @@ export async function buildUniversal(
           ? "📦 Building the server bundle (renderer: false, no client bundle)..."
           : "📦 Building client and SSR bundles in parallel...",
       );
+      const serverBundle = createFarmServerBundlePlugin();
       [clientBuildResult, ssrBuildResult] = await Promise.allSettled([
-        buildClientBundle(),
-        buildSSRBundle(),
+        buildClientBundle({
+          ...config,
+          vite: { ...config.vite, plugins: [...(config.vite?.plugins ?? []), serverBundle.plugin] },
+        }),
+        buildSSRBundle().finally(serverBundle.settle),
       ]);
     }
     const [routeRuntimeManifestResult] = await routeRuntimeManifestResultPromise;
@@ -2587,6 +2591,19 @@ async function validateClientBuildOutput(
     // style-free applications from receiving an unnecessary 404.
     await fs.writeFile(clientCssPath, "");
   }
+}
+
+/**
+ * Tells the plugins of the client build when the server bundle, which is built beside it, has
+ * finished or failed. A plugin that takes CSS out of modules (StyleX) needs it: the styles of a
+ * component that only renders on the server are in the server's modules alone.
+ */
+function createFarmServerBundlePlugin() {
+  let settle!: () => void;
+  const settled = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  return { plugin: { name: "farm:server-bundle", api: { settled } }, settle };
 }
 
 /**

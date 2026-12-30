@@ -268,6 +268,38 @@ describe("stylex plugin", () => {
     expect(await readFile(path.join(root, "dist", pageCss), "utf8")).not.toContain("#5b11cb");
   });
 
+  it("adds its rules to the client's CSS when the server build finishes first", async () => {
+    const root = await createStyledFixture();
+    const plugins = await configureProductionPlugins(root);
+    await buildFixture(root, "server", plugins);
+    await buildFixture(root, "client", plugins);
+
+    const [css] = await findCssFiles(path.join(root, "client"));
+    expect(await readFile(css!, "utf8")).toContain("#5b11cb");
+  });
+
+  it("waits for the rules of components that only render on the server", async () => {
+    const root = await createStyledFixture();
+    await writeFile(path.join(root, "client.ts"), 'import "./base.css";\n');
+    const plugins = await configureProductionPlugins(root);
+
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => (settle = resolve));
+    let clientBuilt = false;
+    const client = buildFixture(root, "client", [
+      ...plugins,
+      { name: "farm:server-bundle", api: { settled } },
+      { name: "client-built", buildEnd: () => void (clientBuilt = true) },
+    ]);
+    // Farm.js builds both at once. Start the server's only after the client has read its modules.
+    await expect.poll(() => clientBuilt).toBe(true);
+    await buildFixture(root, "server", plugins).finally(settle);
+    await client;
+
+    const [css] = await findCssFiles(path.join(root, "client"));
+    expect(await readFile(css!, "utf8")).toContain("#5b11cb");
+  });
+
   it("rejects duplicate StyleX instances", async () => {
     const plugin = stylex();
     const other = stylex();
@@ -335,6 +367,55 @@ describe("stylex plugin", () => {
     expect(await readFile(cssFiles[0]!, "utf8")).toContain("#0c2238");
   });
 });
+
+/** A server and a client entry that share a component with styles, and a plain stylesheet. */
+async function createStyledFixture(): Promise<string> {
+  const root = await mkdtemp(path.join(process.cwd(), ".stylex-test-"));
+  roots.push(root);
+  await writeFile(path.join(root, "base.css"), "html { color-scheme: light; }\n");
+  await writeFile(
+    path.join(root, "marker.ts"),
+    [
+      'import * as stylex from "@stylexjs/stylex";',
+      "const styles = stylex.create({ marker: { color: 'rgb(91, 17, 203)' } });",
+      "export const className = stylex.props(styles.marker).className;",
+    ].join("\n"),
+  );
+  for (const entry of ["server.ts", "client.ts"]) {
+    await writeFile(
+      path.join(root, entry),
+      'import "./base.css";\nexport { className } from "./marker";\n',
+    );
+  }
+  return root;
+}
+
+async function configureProductionPlugins(root: string): Promise<any[]> {
+  const plugin = stylex();
+  const configured = await plugin.configure?.({ root, plugins: [plugin] }, {
+    config: {} as never,
+    isDev: false,
+    isProd: true,
+  } as never);
+  return (configured as any).vite.plugins;
+}
+
+function buildFixture(root: string, name: "server" | "client", plugins: any[]) {
+  return viteBuild({
+    configFile: false,
+    root,
+    logLevel: "silent",
+    plugins,
+    css: { postcss: { plugins: [] } },
+    build: {
+      outDir: name,
+      emptyOutDir: true,
+      ...(name === "server"
+        ? { ssr: path.join(root, "server.ts"), ssrEmitAssets: true }
+        : { lib: { entry: path.join(root, "client.ts"), formats: ["es"] as const } }),
+    },
+  });
+}
 
 async function findCssFiles(directory: string): Promise<string[]> {
   const found: string[] = [];
