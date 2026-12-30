@@ -164,6 +164,8 @@ export default middleware().use(async (ctx, next) => {
 - **Underscore-prefixed folders.** A `src/app/_private/page.tsx` is routed at `/_private`, so
   `src/app/_private/middleware.ts` guards it.
 - **Dot-prefixed folders.** Middleware in a dot-prefixed folder never runs.
+- **Outside `src/app`.** A `src/middleware.ts` or a `middleware.ts` in the project root, where
+  Next.js looks for it, never runs. `farm dev`, `farm build`, and `farm doctor` warn about one.
 
 ### Request-first named export
 
