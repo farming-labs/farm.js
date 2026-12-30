@@ -894,6 +894,454 @@ body {
     monospace;
   letter-spacing: -0.04em;
 }
+#farm-devtools .fd-section > .fd-code-pane {
+  margin-top: 12px;
+  border: var(--fd-rule-soft);
+  border-radius: var(--fd-radius-card);
+  overflow: hidden;
+}
+#farm-devtools .fd-traffic-heading {
+  padding-block: 14px;
+}
+#farm-devtools .fd-traffic-total {
+  background: transparent;
+  border: none;
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  text-align: right;
+}
+#farm-devtools .fd-traffic-total .fd-label,
+#farm-devtools .fd-traffic-guide a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+#farm-devtools .fd-traffic-total svg {
+  vertical-align: middle;
+  width: 12px;
+}
+#farm-devtools .fd-traffic-total[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+#farm-devtools .fd-traffic-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: 12px;
+  padding: 12px var(--fd-pad);
+  margin: 0;
+  border-bottom: var(--fd-rule);
+  background: var(--fd-inset);
+}
+#farm-devtools .fd-traffic-counts div {
+  display: flex;
+  gap: 8px;
+}
+#farm-devtools .fd-traffic-counts dd {
+  margin: 0;
+}
+#farm-devtools .fd-traffic-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  padding: 12px var(--fd-pad);
+  border-bottom: var(--fd-rule);
+}
+#farm-devtools .fd-traffic-controls .fd-search {
+  min-width: 0;
+}
+#farm-devtools .fd-filter-chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--fd-line);
+  border-radius: var(--fd-radius);
+  background: transparent;
+  color: var(--fd-muted);
+  font:
+    400 11px/1.4 "Geist Mono Variable",
+    monospace;
+}
+@media (hover: hover) {
+  #farm-devtools .fd-filter-chip:hover {
+    color: var(--fd-fg);
+    background: var(--fd-raised);
+  }
+}
+@media (pointer: coarse) {
+  #farm-devtools .fd-filter-chip {
+    min-height: 44px;
+  }
+}
+#farm-devtools .fd-filter-chip[aria-pressed="true"] {
+  color: var(--fd-fg);
+  background: var(--fd-active);
+  border-color: var(--fd-outline);
+  box-shadow: var(--fd-shadow);
+}
+#farm-devtools .fd-traffic-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: var(--fd-rule);
+}
+#farm-devtools .fd-traffic-columns section {
+  min-width: 0;
+  padding: 4px 12px 12px;
+}
+#farm-devtools .fd-traffic-columns section + section {
+  border-left: var(--fd-rule);
+}
+#farm-devtools .fd-traffic-group,
+#farm-devtools .fd-traffic-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+#farm-devtools .fd-traffic-group {
+  justify-content: space-between;
+  padding-inline: 6px;
+}
+#farm-devtools .fd-traffic-switch {
+  display: none;
+}
+#farm-devtools .fd-traffic button:not(.fd-filter-chip) {
+  background: transparent;
+  color: var(--fd-muted);
+  border: 0;
+  padding: 0;
+  font-size: 12px;
+}
+#farm-devtools .fd-traffic button[aria-pressed="true"] {
+  color: var(--fd-fg);
+}
+#farm-devtools .fd-traffic-views {
+  display: flex;
+  gap: 20px;
+  padding-inline: var(--fd-pad);
+  border-bottom: var(--fd-rule);
+}
+#farm-devtools .fd-traffic-views button {
+  min-height: 44px;
+}
+#farm-devtools .fd-traffic-views button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--fd-fg);
+}
+#farm-devtools .fd-crawl-report {
+  padding: 8px var(--fd-pad);
+  border-bottom: var(--fd-rule);
+}
+#farm-devtools .fd-crawl-scroll {
+  max-height: 290px;
+  overflow: auto;
+  margin-block: 6px;
+  scroll-padding-top: 34px;
+}
+#farm-devtools .fd-crawl-report table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#farm-devtools .fd-crawl-report tr {
+  border-top: var(--fd-rule-soft);
+}
+#farm-devtools .fd-crawl-report thead {
+  position: sticky;
+  top: 0;
+  background: var(--fd-bg);
+  color: var(--fd-muted);
+}
+#farm-devtools .fd-crawl-report :is(th, td) {
+  text-align: right;
+  overflow-wrap: anywhere;
+  padding: 0;
+  font-weight: 400;
+}
+#farm-devtools .fd-crawl-report th {
+  padding-block: 7px;
+}
+#farm-devtools .fd-crawl-report :is(th, td):first-child {
+  width: 35%;
+  text-align: left;
+  padding-right: 12px;
+}
+#farm-devtools .fd-crawl-report :is(th, td):nth-child(2) {
+  width: 26%;
+  text-align: left;
+}
+#farm-devtools .fd-crawl-report .fd-crawl-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 4px;
+  max-width: 100%;
+  min-width: min(44px, 100%);
+  min-height: 44px;
+  color: var(--fd-fg);
+  overflow-wrap: anywhere;
+}
+#farm-devtools .fd-crawl-report .fd-crawl-row button > span {
+  min-width: 0;
+}
+#farm-devtools .fd-crawl-report .fd-crawl-row small {
+  display: block;
+  color: var(--fd-muted);
+  font-size: 11px;
+}
+#farm-devtools .fd-crawl-report .fd-crawl-row td:nth-child(3) button {
+  justify-content: flex-end;
+  min-width: 44px;
+}
+#farm-devtools .fd-crawl-report button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+#farm-devtools .fd-crawl-report button:focus-visible {
+  outline-offset: -2px;
+}
+#farm-devtools .fd-crawl-report time {
+  color: var(--fd-muted);
+}
+#farm-devtools .fd-crawl-report [data-failed="true"] {
+  color: var(--fd-red);
+}
+@media (max-width: 720px) {
+  #farm-devtools .fd-crawl-report :is(table, thead, tbody) {
+    display: block;
+  }
+  #farm-devtools .fd-crawl-report tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 62px 44px;
+    align-items: center;
+    gap: 0 6px;
+  }
+  #farm-devtools .fd-crawl-report tr :is(th, td):nth-child(n) {
+    width: auto;
+  }
+  #farm-devtools .fd-crawl-report th:first-child,
+  #farm-devtools .fd-crawl-report th:last-child {
+    display: none;
+  }
+  #farm-devtools .fd-crawl-report td:first-child {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+  #farm-devtools .fd-crawl-report td:last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+#farm-devtools .fd-traffic-ranks {
+  max-height: 136px;
+  overflow: auto;
+}
+#farm-devtools .fd-traffic button.fd-traffic-rank {
+  display: grid;
+  position: relative;
+  isolation: isolate;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--fd-fg);
+  gap: 8px;
+  padding: 0 6px;
+  outline-offset: -2px;
+}
+#farm-devtools .fd-traffic-rank > span:first-child {
+  position: absolute;
+  inset: 2px auto 2px 0;
+  z-index: -1;
+  border-radius: 3px;
+  background: var(--fd-raised);
+}
+#farm-devtools .fd-traffic-rank[aria-pressed="true"] {
+  outline: 1px solid var(--fd-field-focus);
+}
+#farm-devtools .fd-traffic-rank[aria-pressed="true"]:focus-visible {
+  outline: 2px solid var(--fd-fg);
+}
+#farm-devtools .fd-traffic-rank > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#farm-devtools [data-group="route"] .fd-traffic-rank,
+#farm-devtools .fd-traffic-rank > span:last-child {
+  font-family: "Geist Mono Variable", monospace;
+  font-size: 11px;
+}
+#farm-devtools .fd-traffic-results {
+  padding: 6px var(--fd-pad) var(--fd-space);
+}
+#farm-devtools .fd-traffic-summary {
+  flex-wrap: wrap;
+  padding-block: 4px;
+}
+#farm-devtools .fd-traffic-summary > span {
+  margin-right: auto;
+}
+#farm-devtools .fd-traffic-summary [data-selections] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+#farm-devtools [data-selections] button[data-remove] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--fd-raised);
+  border-radius: 3px;
+  padding: 2px 8px;
+  color: var(--fd-fg);
+  overflow-wrap: anywhere;
+}
+#farm-devtools .fd-traffic-row {
+  padding: 0;
+  border-top: var(--fd-rule-soft);
+  overflow-wrap: anywhere;
+}
+#farm-devtools .fd-traffic-row summary {
+  display: grid;
+  grid-template-columns: 14px 42px minmax(0, 1.5fr) minmax(0, 1fr) 28px 66px;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding-block: 8px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+}
+#farm-devtools .fd-traffic-row summary::-webkit-details-marker {
+  display: none;
+}
+#farm-devtools .fd-traffic-row summary svg,
+#farm-devtools .fd-traffic-row summary > :last-child,
+#farm-devtools .fd-traffic-sender small {
+  color: var(--fd-muted);
+}
+#farm-devtools .fd-traffic-row[open] summary svg {
+  transform: rotate(90deg);
+}
+#farm-devtools .fd-traffic-sender small {
+  display: block;
+  font-size: 11px;
+}
+#farm-devtools .fd-traffic-row summary > :last-child {
+  text-align: right;
+}
+#farm-devtools .fd-traffic-row [data-failed="true"] {
+  color: var(--fd-red);
+}
+#farm-devtools .fd-traffic-detail {
+  background: var(--fd-inset);
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+#farm-devtools .fd-traffic-detail dl {
+  margin-bottom: 0;
+}
+#farm-devtools .fd-traffic-detail dd {
+  font-family: "Geist Mono Variable", monospace;
+}
+#farm-devtools .fd-traffic-guide {
+  margin-top: 16px;
+}
+#farm-devtools .fd-traffic-guide a {
+  vertical-align: bottom;
+  white-space: nowrap;
+  color: var(--fd-fg);
+  text-underline-offset: 3px;
+}
+#farm-devtools .fd-traffic-guide svg {
+  vertical-align: middle;
+  width: 12px;
+}
+@media (hover: hover) {
+  #farm-devtools .fd-traffic button:hover {
+    color: var(--fd-fg);
+  }
+  #farm-devtools .fd-traffic-rank:hover > span:first-child {
+    background: var(--fd-active);
+  }
+  #farm-devtools .fd-traffic-row summary:hover {
+    background: var(--fd-raised);
+  }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  #farm-devtools .fd-traffic button,
+  #farm-devtools .fd-traffic button.fd-traffic-rank {
+    min-height: 44px;
+  }
+  #farm-devtools .fd-traffic-ranks {
+    max-height: 176px;
+  }
+}
+@media (max-width: 720px) {
+  #farm-devtools .fd-traffic-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #farm-devtools .fd-traffic-heading .fd-stat-value {
+    font-size: 20px;
+  }
+  #farm-devtools .fd-traffic-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #farm-devtools .fd-traffic-switch {
+    display: flex;
+    gap: 16px;
+    padding-inline: var(--fd-pad);
+  }
+  #farm-devtools .fd-traffic-switch button[aria-pressed="true"] {
+    box-shadow: inset 0 -2px var(--fd-fg);
+  }
+  #farm-devtools .fd-traffic-columns section + section {
+    border-left: 0;
+  }
+  #farm-devtools .fd-traffic-columns section[data-current="false"],
+  #farm-devtools .fd-traffic-group,
+  #farm-devtools .fd-traffic-controls kbd {
+    display: none;
+  }
+  #farm-devtools .fd-traffic-columns section {
+    padding-inline: var(--fd-pad);
+  }
+  #farm-devtools .fd-traffic-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #farm-devtools .fd-traffic-controls .fd-search {
+    grid-column: 1 / -1;
+    min-height: 44px;
+  }
+  #farm-devtools .fd-traffic-row summary {
+    grid-template-columns: 14px auto minmax(0, 1fr) auto;
+    gap: 5px 8px;
+  }
+  #farm-devtools .fd-traffic-row summary > :last-child {
+    grid-column: 4;
+    grid-row: 2;
+    white-space: nowrap;
+  }
+  #farm-devtools .fd-traffic-row [data-failed] {
+    text-align: right;
+  }
+  #farm-devtools .fd-traffic-sender {
+    grid-column: 2 / 4;
+    grid-row: 2;
+  }
+  #farm-devtools .fd-traffic-sender small {
+    display: inline;
+    margin-left: 8px;
+  }
+}
 @media (max-width: 500px) {
   #farm-devtools .fd-stat {
     padding: 14px 16px;

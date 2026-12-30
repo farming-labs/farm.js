@@ -60,6 +60,11 @@ handlers, `"use client"` components), and anything with no native equivalent yet
 `sticky` positioning, and `hover:` or responsive variants. Async pages and server components are
 fine, since they run on the server.
 
+A [prerendered page](/docs/server-rendering#static-rendering) is drawn from the HTML file the build
+wrote, on Vercel and on targets whose server sends the files itself, such as Node. Platforms that
+serve files before the server runs, such as Netlify and Cloudflare, answer the app with the HTML, so
+there it shows the web page.
+
 If a request renders something the tree cannot draw, that visit shows the web page instead. Vue
 and Svelte pages work the same way; there, exporting `hydrate = true` is what keeps a page on the
 web.

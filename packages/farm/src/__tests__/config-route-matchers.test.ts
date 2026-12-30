@@ -6,7 +6,7 @@ import {
   createConfigRedirectMatcher,
   createConfigRewriteMatcher,
 } from "../plugins/config-routes";
-import { compileConfigRoutePattern } from "../plugins/route-pattern";
+import { compileConfigRoutePattern, isConfigRedirectToSamePath } from "../plugins/route-pattern";
 
 /**
  * The config route matchers servers that answer with Web Responses use (the RSC pipeline): the
@@ -68,6 +68,65 @@ describe("config route matchers", () => {
     ]);
     expect(headers(new URL("https://farm.test/blog/hello"))).toHaveLength(1);
     expect(headers(new URL("https://farm.test/blog/a/b"))).toHaveLength(0);
+  });
+
+  it("match a source written with a trailing slash, as production does", () => {
+    const url = (pathname: string) => new URL(`https://farm.test/console${pathname}`);
+    const redirect = createConfigRedirectMatcher(
+      [
+        { source: "/old/", destination: "/new" },
+        { source: "/blog/:slug/", destination: "/posts/:slug/" },
+        { source: "/docs/:path*/", destination: "/guides/:path*" },
+      ],
+      options,
+    );
+    const rewrite = createConfigRewriteMatcher(
+      [{ source: "/app/", destination: "/home" }],
+      options,
+    );
+    const headers = createConfigHeadersMatcher(
+      [{ source: "/app/", headers: [{ key: "x-app", value: "on" }] }],
+      options,
+    );
+    for (const slash of ["", "/"]) {
+      expect(redirect(url(`/old${slash}`))?.destination).toBe("/console/new");
+      expect(redirect(url(`/blog/hello${slash}`))?.destination).toBe("/console/posts/hello/");
+      expect(redirect(url(`/docs/a/b${slash}`))?.destination).toBe("/console/guides/a/b");
+      expect(rewrite(url(`/app${slash}`))?.pathname).toBe("/home");
+      expect(headers(url(`/app${slash}`))).toHaveLength(1);
+    }
+    expect(redirect(url("/older/"))).toBeNull();
+    expect(redirect(url("/old/more"))).toBeNull();
+  });
+
+  it("skip a redirect that only adds or removes a trailing slash", () => {
+    const strip = createConfigRedirectMatcher([
+      { source: "/:path*/", destination: "/:path*", permanent: true },
+      { source: "/old", destination: "/new" },
+    ]);
+    expect(strip(new URL("https://farm.test/about"))).toBeNull();
+    expect(strip(new URL("https://farm.test/about/?q=1"))).toBeNull();
+    // The rules after it still apply.
+    expect(strip(new URL("https://farm.test/old/"))?.destination).toBe("/new");
+    for (const [source, destination, samePath] of [
+      ["/about/", "/about", true],
+      ["/about", "/about/?from=slash#top", true],
+      ["/about/", "/console/about", true],
+      ["/blog/:slug/", "/blog/$1", true],
+      ["/blog/[slug]", "/blog/:slug/", true],
+      ["/files/*/", "/files/*", true],
+      ["/", "/", true],
+      ["/:a/:b/", "/:b/:a", false],
+      ["/docs/:path*/", "/docs", false],
+      ["/about/", "/about-us", false],
+      ["/about/", "https://farm.test/about", false],
+      ["/about/", "//farm.test/about", false],
+    ] as const) {
+      expect(
+        isConfigRedirectToSamePath({ source, destination }, "/console"),
+        `${source} to ${destination}`,
+      ).toBe(samePath);
+    }
   });
 
   it("keep `**` a zero-or-more glob next to star catch-all sources", () => {

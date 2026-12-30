@@ -1,5 +1,10 @@
 import { FARM_METADATA_ATTRIBUTE, renderMetadataHead, resolveMetadataTitle } from "../metadata";
 import type { Metadata } from "../types";
+import {
+  FARM_NAVIGATION_HEAD_SELECTOR,
+  removeFarmHeadTags,
+  setFarmDocumentTitle,
+} from "./document-head";
 
 export type NavigationMetadata = (Metadata & Record<string, any>) | undefined;
 
@@ -39,20 +44,11 @@ const OWNED_SELECTORS = [
  * an absent value means "keep what the document has", not "remove it". They
  * are only swept when the next page defines its own.
  */
-const ICON_SELECTORS = [
-  'link[rel="icon"]',
-  'link[rel="shortcut icon"]',
-  'link[rel="apple-touch-icon"]',
-].join(", ");
+// icon, shortcut icon, apple-touch-icon, and `icons.other` such as mask-icon.
+const ICON_SELECTOR = 'link[rel*="icon"]';
 const MANIFEST_SELECTOR = 'link[rel="manifest"]';
 
 const PAGE_JSON_LD_SELECTOR = `script[type="application/ld+json"][${MANAGED_ATTRIBUTE}]`;
-
-function removeAll(selector: string): void {
-  for (const element of Array.from(document.head.querySelectorAll(selector))) {
-    element.remove();
-  }
-}
 
 /**
  * Make the document head for a client-side navigation match what a full-page
@@ -63,11 +59,22 @@ function removeAll(selector: string): void {
  * marker. The agent JSON-LD script is site identity rather than page metadata,
  * and ld+json scripts the application authored itself carry no marker, so
  * both stay untouched.
+ *
+ * `renderedHead` holds the tags that the page and its layouts render themselves, which a page load
+ * shows too: a `<title>` when the metadata has none, and the rest after the metadata's.
  */
-export function applyFarmMetadataToDocument(metadata: NavigationMetadata, pathname: string): void {
+export function applyFarmMetadataToDocument(
+  metadata: NavigationMetadata,
+  pathname: string,
+  renderedHead = "",
+): void {
+  const own = document.createElement("template");
+  own.innerHTML = renderedHead;
   // A page without a title renders none on a document load, and production navigation copies
   // that empty title; a framework placeholder here would name the page only after a navigation.
-  document.title = resolveMetadataTitle(metadata?.title) || "";
+  setFarmDocumentTitle(
+    resolveMetadataTitle(metadata?.title) || own.content.querySelector("title")?.textContent || "",
+  );
 
   const rendered = renderMetadataHead(metadata, { pathname });
   const template = document.createElement("template");
@@ -76,7 +83,7 @@ export function applyFarmMetadataToDocument(metadata: NavigationMetadata, pathna
   viewport.innerHTML = rendered.viewport;
 
   // OWNED_SELECTORS takes the previous page's viewport tags too: Farm marks the ones it renders.
-  removeAll(OWNED_SELECTORS);
+  removeFarmHeadTags(OWNED_SELECTORS);
   // Back where a page load renders them, after <meta charset>, except where the app's own document
   // writes that tag itself.
   const charset = document.head.querySelector("meta[charset]");
@@ -87,12 +94,28 @@ export function applyFarmMetadataToDocument(metadata: NavigationMetadata, pathna
     }
     document.head.insertBefore(element, charset ? charset.nextSibling : document.head.firstChild);
   }
-  removeAll(PAGE_JSON_LD_SELECTOR);
-  if (metadata?.icons) removeAll(ICON_SELECTORS);
-  if (metadata?.manifest) removeAll(MANIFEST_SELECTOR);
+  removeFarmHeadTags(renderedTags);
+  removeFarmHeadTags(PAGE_JSON_LD_SELECTOR);
+  if (metadata?.icons) removeFarmHeadTags(ICON_SELECTOR);
+  if (metadata?.manifest) removeFarmHeadTags(MANIFEST_SELECTOR);
 
   for (const element of Array.from(template.content.children)) {
     element.setAttribute(MANAGED_ATTRIBUTE, "");
     document.head.appendChild(element);
   }
+
+  const present = new Set(Array.from(document.head.children, readTag));
+  renderedTags = Array.from(own.content.querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR)).filter(
+    (element) => !present.has(readTag(element)),
+  );
+  document.head.append(...renderedTags);
+}
+
+/** The tags the page on screen rendered itself, which leave with it. */
+let renderedTags: Element[] = [];
+
+function readTag(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.removeAttribute(MANAGED_ATTRIBUTE);
+  return copy.outerHTML;
 }

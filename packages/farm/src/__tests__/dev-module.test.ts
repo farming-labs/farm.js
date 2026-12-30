@@ -11,6 +11,7 @@ import {
   loadFarmDevModule,
   resolveFarmDevModuleServer,
   invalidateFailedFarmDevModules,
+  findFarmDevDependents,
   invalidateFarmDevDependents,
 } from "../dev-module";
 
@@ -114,6 +115,29 @@ describe("development environment module loading", () => {
     const indexAfter = await loadFarmDevModule(server, "/index.js");
     expect(indexAfter.state).toBe(indexBefore.state);
     expect((await indexAfter.load()).default).toBe("after");
+  });
+
+  it("finds what imports an edited module other than through a client boundary", async () => {
+    const { root, server } = await project({
+      "card.js": "export default 1;",
+      "island.js": 'export { default } from "./card.js";',
+      "islands-page.js": 'export { default } from "./island.js";',
+      "mixed-page.js":
+        'export { default } from "./island.js"; export { default as card } from "./card.js";',
+      "other-page.js": "export default 2;",
+    });
+    const pages = ["islands-page.js", "mixed-page.js", "other-page.js"];
+    for (const page of pages) await loadFarmDevModule(server, `/${page}`);
+    const file = (name: string) => path.join(root, name);
+    const find = (boundaries?: ReadonlySet<string>) =>
+      findFarmDevDependents(
+        server.environments.ssr.moduleGraph,
+        file("card.js"),
+        new Set(pages.map(file)),
+        boundaries,
+      ).sort();
+    expect(find()).toEqual([file("islands-page.js"), file("mixed-page.js")]);
+    expect(find(new Set([file("island.js")]))).toEqual([file("mixed-page.js")]);
   });
 
   it("recovers nested failed imports without replacing healthy module state", async () => {

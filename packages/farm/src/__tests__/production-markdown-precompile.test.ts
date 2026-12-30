@@ -37,7 +37,7 @@ vi.mock("../build/markdown-precompile", async (importOriginal) => {
 });
 
 describe("production Markdown prerendering", () => {
-  it("compiles each prerendered MDX page once in the build and runs that code in the prerender", async () => {
+  it("compiles each MDX page once in the build and runs that code in the prerender and server", async () => {
     const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-production-markdown-precompile-"));
     const write = async (relativePath: string, source: string) => {
       await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
@@ -75,6 +75,7 @@ describe("production Markdown prerendering", () => {
         );
       }
       await write("src/app/docs/live/page.mdx", "# Rendered from source per request\n");
+      await write("src/app/docs/broken/page.mdx", "# Broken\n\n<Note>\n");
 
       const config = await resolveConfig(
         {
@@ -88,10 +89,10 @@ describe("production Markdown prerendering", () => {
       );
       await build(config, { root, preset: "node-server" });
 
-      // One build, one compile of each static page, none of the page rendered per request.
+      // One build, one compile of each page.
       expect(precompiled.calls).toHaveLength(1);
       const [bodies] = precompiled.calls;
-      expect(bodies).toHaveLength(staticPages.length);
+      expect(bodies).toHaveLength(staticPages.length + 2);
       for (const name of staticPages) {
         expect(
           bodies.filter((body) => body.includes(`Rendered from source: ${name}`)),
@@ -108,14 +109,17 @@ describe("production Markdown prerendering", () => {
         expect(artifact).toContain(`<td>${name}</td><td>2</td>`);
       }
 
-      // The deployed server is not given the build's code: it compiles pages when they render.
+      // The deployed server has the code of the page it renders, and not that of the static pages.
       const serverDir = path.join(root, ".farm", ".output", "server");
-      const serverFiles = await fs.readdir(serverDir, { recursive: true });
-      for (const file of serverFiles) {
+      let serverCode = "";
+      for (const file of await fs.readdir(serverDir, { recursive: true })) {
         if (!/\.m?js$/.test(file)) continue;
-        const code = await fs.readFile(path.join(serverDir, file), "utf8");
-        expect(code).not.toContain("Rendered from precompiled code");
+        serverCode += await fs.readFile(path.join(serverDir, file), "utf8");
       }
+      expect(serverCode).toContain("Rendered from precompiled code per request");
+      expect(serverCode).not.toContain("Rendered from precompiled code: ");
+      // A page that does not compile fails when it renders, as before, and not the build.
+      expect(serverCode).toMatch(/page\.mdx does not compile: /);
     } finally {
       await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }

@@ -267,6 +267,9 @@ default export. [Custom renderers](/docs/renderers/custom) walks through each mo
 - Farm.js composes every route tree with `createElement()`: layouts, the page, loading boundaries,
   and the error and not-found pages. The server and client modules must build the same tree from
   the same calls.
+- A page below a `loading.*` file renders inside the renderer's `Suspense`, with that file as its
+  fallback, in development and in production. Preact and Solid send the loading file first and the
+  page once its data is there. Vue and Svelte send the page whole.
 - A page that throws under an `error.*` file renders that file inside its layouts as the route's
   error page, with the error's status, in development and in production. Farm.js no longer reads an
   `ErrorBoundary` export from the server module.
@@ -342,6 +345,7 @@ Farm.js keeps its client state in plain stores that any renderer can read. Each 
 ```ts
 interface FarmClientStore<TSnapshot> {
   getSnapshot(): TSnapshot;
+  getServerSnapshot?(): TSnapshot;
   subscribe(listener: () => void): () => void;
 }
 ```
@@ -382,6 +386,10 @@ export function useRouter() {
 - Create a store once per component, not on every render, and unsubscribe when it unmounts.
 - `getSnapshot()` returns the same value until the state changes, so an identity check is enough to
   skip an update.
+- `getServerSnapshot()` returns what the server rendered, where that can differ from
+  `getSnapshot()` in the browser: a query that hasn't loaded, a prerendered page's theme, or the
+  router on a [rewritten](/docs/configuration#request-order) page or one with page state. Render it
+  while a component hydrates, and subscribe after that, so the first render matches the HTML.
 - Call `dispose()` on a query store when its component unmounts.
 - For an action form, call `submitRendererActionForm(action, event)` from the form's `submit`
   listener. It does what the [action forms](#action-forms) above do: it cancels the browser's
@@ -481,9 +489,9 @@ tree replaces its nodes because there is no virtual DOM to diff. Farm.js therefo
 ordinary root re-rendering for a shared Solid layout.
 
 Instead, the client runtime supplies route state to the adapter's optional `renderRoute()` method.
-The Solid adapter keeps the matching layout chain mounted and updates its page slot and params
-through signals. Changing the layout chain still mounts the new chain, as it does in the other
-renderers.
+The Solid adapter keeps the matching layout chain mounted and updates its page slot, named slots and
+params through signals. Changing the layout chain still mounts the new chain, as it does in the other
+renderers. A Client Component in a named slot starts over on each navigation.
 
 Renderers that do not declare the field are treated as rebuilding, so nothing silently depends on
 reconciliation it will not get. The shared renderer conformance suite asserts the behavior each
@@ -508,8 +516,8 @@ export function hydrateRoot(
 }
 ```
 
-`layouts` arrive outermost first with stable route patterns, `page` is the innermost route slot, and
-`params` is the current route-param snapshot. `element` is the fully composed fallback tree, while
+`layouts` arrive outermost first with stable route patterns and the elements of their named slots in
+`slots`, `page` is the innermost route slot, and `params` is the current route-param snapshot. `element` is the fully composed fallback tree, while
 `wrap()` reapplies framework-owned outer wrappers such as integration providers. Renderers that omit
 `renderRoute()` continue through `render(element)` unchanged.
 
@@ -612,8 +620,11 @@ React, Preact, Solid, Vue, and Svelte components can call this endpoint through 
 client. Database access, secrets, validation, cache invalidation, middleware, and the
 server-function handler remain on the server.
 
-Import from a subpath such as `@farm.js/core/api` rather than `@farm.js/core`: the root entry
-imports React, which an app on another renderer doesn't install.
+App code can import from `@farm.js/core` or from a subpath such as `@farm.js/core/api`. With Solid,
+Vue, Svelte, or a custom renderer, the root entry and `@farm.js/core/client` load without React, and
+their React components and hooks, such as `Link` and `useAction()`, throw and point to the
+renderer's bindings. A package that apps install should import from a subpath that doesn't need
+React: Node.js can load it directly, and then these two entries import React.
 
 From `@farm.js/core/navigation`:
 

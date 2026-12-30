@@ -1,0 +1,45 @@
+// Ranks 2,000 generated names by edit distance to `q`, as a typo-tolerant search does.
+@derive(std.Json)
+struct Match { name: str, distance: u64 }
+
+fn next(mut seed: u64) -> u64 {
+    seed = (seed * 1_103 + 12_345) % 1_000_003
+    seed
+}
+
+fn names() -> Vec<str> {
+    let list: Vec<str> = Vec.with_capacity(2_000)
+    let seed: u64 = 42
+    for _ in 0..2_000 {
+        let length = 5 + next(mut seed) % 10
+        let name = std.bytes.Bytes.with_capacity(length)
+        for _ in 0..length { name.push_byte('a' + (next(mut seed) % 26).to_u8()) }
+        list.push(name.to_str() ?? "")
+    }
+    list
+}
+
+fn distance(a: [u8], b: [u8]) -> u64 {
+    let previous: Vec<u64> = [j for j in 0..b.len() + 1]
+    let current: Vec<u64> = [0 for _ in 0..b.len() + 1]
+    for i in 0..a.len() {
+        current[0] = i + 1
+        for j in 0..b.len() {
+            let cost: u64 = if a[i] == b[j] { 0 } else { 1 }
+            current[j + 1] = std.num.min(std.num.min(previous[j + 1] + 1, current[j] + 1), previous[j] + cost)
+        }
+        std.mem.swap(mut previous, mut current)
+    }
+    previous[b.len()]
+}
+
+pub fn handle(request: polyroute.Request) -> polyroute.Response {
+    let q = request.query("q") ?? ""
+    let matches: Vec<Match> = []
+    for name in move names() {
+        let d = distance(q, name)
+        matches.push(Match { name, distance: d })
+    }
+    matches.sort_by { a, b => if a.distance == b.distance { a.name.cmp(b.name) } else { a.distance.cmp(b.distance) } }
+    polyroute.Response.json([Match { name: m.name.clone(), distance: m.distance } for m in matches.view_of()[..5]])
+}

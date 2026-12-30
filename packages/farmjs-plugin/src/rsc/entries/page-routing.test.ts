@@ -300,13 +300,16 @@ function createTrailingSlashRedirect(paths: string[], options: EntryOptions = {}
     "resolveFarmTrailingSlashRedirect",
     "applyProductionMiddlewareHeaders",
     "url",
+    "initialPathname",
+    "context",
     "isFarmPayloadRequest",
     "middlewareHeaders",
     `${block}\nreturn null;`,
   );
   const matchRoute = createMatcher(paths, options);
-  // What the client requests: the page URL, or '<page>.rsc' for a navigation's payload.
-  return (href: string, middlewareHeaders = new Headers()): Response | null => {
+  // What the client requests: the page URL, or '<page>.rsc' for a navigation's payload. With
+  // `requested`, middleware rewrote that path to `href`.
+  return (href: string, middlewareHeaders = new Headers(), requested?: string): Response | null => {
     const request = toFarmPayloadRequest(new Request(new URL(href, "https://farm.test")));
     return redirect(
       matchRoute,
@@ -314,6 +317,8 @@ function createTrailingSlashRedirect(paths: string[], options: EntryOptions = {}
       resolveFarmTrailingSlashRedirect,
       applyProductionMiddlewareHeaders,
       new URL(request.url),
+      requested ?? new URL(request.url).pathname,
+      {},
       farmPayloadRequests.has(request),
       middlewareHeaders,
     );
@@ -351,6 +356,8 @@ describe.each([
     // Headers middleware set reach the redirect, as in core's servers.
     const headers = new Headers({ "x-middleware": "ran" });
     expect(redirect("/about/", headers)?.headers.get("x-middleware")).toBe("ran");
+    // Middleware rewrote another path to the page: the visitor's URL stays.
+    expect(redirect("/console/about/", headers, "/console/team")).toBeNull();
   });
 
   it("redirect to the trailing-slash URL with trailingSlash", () => {

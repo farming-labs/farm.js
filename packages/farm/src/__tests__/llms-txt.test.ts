@@ -371,7 +371,15 @@ describe("readFarmLlmsMarkdownFrom", () => {
     );
     // Other origins pass through; renderFarmLlmsFullTxt never inlines them anyway.
     expect(await rebased("https://other.test/b.md")).toBe("https://other.test/b.md");
-    expect(readFarmLlmsMarkdownFrom("https://acme.test", "https://acme.test", read)).toBe(read);
+  });
+
+  it("reads a path as a page of the configured origin", async () => {
+    const read = vi.fn(async (url: string) => url);
+    for (const readOrigin of ["http://localhost:3000", "https://acme.test"]) {
+      const rebased = readFarmLlmsMarkdownFrom(readOrigin, "https://acme.test", read);
+      expect(await rebased("/pricing?plan=a")).toBe(`${readOrigin}/pricing?plan=a`);
+      expect(await rebased("https://")).toBeNull();
+    }
   });
 });
 

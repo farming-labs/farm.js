@@ -1,3 +1,6 @@
+/** The id of the bootstrap script in the document's head. */
+export const FARM_THEME_SCRIPT_ID = "farm-theme-script";
+
 export type FarmThemePreference = "light" | "dark" | "system";
 
 export type FarmResolvedTheme = Exclude<FarmThemePreference, "system">;

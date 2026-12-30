@@ -1,5 +1,6 @@
 "use client";
 
+import { leaveFarmNotFoundPage } from "./navigation-control";
 import { createFarmRouteAnnouncer } from "./route-announcer";
 import type { FarmRuntimeErrorOverlay } from "./runtime-error-overlay";
 
@@ -331,6 +332,7 @@ export class FarmClientPluginManager {
     refresh?: boolean;
     viewTransition?: boolean | "auto";
   }): Promise<FarmClientNavigationSession> {
+    leaveFarmNotFoundPage();
     await this.start();
     this.currentNavigation?.controller.abort("superseded");
 

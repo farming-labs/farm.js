@@ -74,6 +74,11 @@ export const FARM_COMPILE_CACHE_DIR = ".compile-cache";
  *
  * Nothing here can fail the server: Node validates each entry against the source and its
  * own version, and a stale, corrupt, unwritable or missing cache just compiles as before.
+ *
+ * An error while the server loads, such as an integration's missing key, stays fatal. Node prints
+ * the source line of an uncaught error before the error itself, and a line of the minified bundle
+ * can be over 100 KB: a pipe, which is how hosts collect logs, takes the first 64 KB, so the error
+ * was missing. The launcher prints the error alone, unless the app handles uncaught errors.
  */
 export function createFarmCompileCacheLauncher(serverModuleFile: string): string {
   return `import { dirname, join } from "node:path";
@@ -95,7 +100,18 @@ if (!process.env.NODE_COMPILE_CACHE) {
   }
 }
 
-const farmServer = await import(${JSON.stringify(`./${serverModuleFile}`)});
+let farmServer;
+try {
+  farmServer = await import(${JSON.stringify(`./${serverModuleFile}`)});
+} catch (error) {
+  if (process.listenerCount("uncaughtException") === 0) {
+    process.once("uncaughtException", (uncaught) => {
+      console.error(uncaught);
+      process.exit(1);
+    });
+  }
+  throw error;
+}
 
 // The built server starts on import and exports a placeholder default. Pass it through so
 // the entry's module shape is the one Nitro emitted.
@@ -104,9 +120,12 @@ export default farmServer.default;
 }
 
 /**
- * Run at build time as `node --input-type=module --eval <source> <server dir>`: writes V8's code
- * cache for every module of the built server, enabled as the launcher enables it, without running
- * any of the server.
+ * Run at build time as `node --input-type=module --eval <source>`: writes V8's code cache for every
+ * module of the built server, enabled as the launcher enables it, without running any of the server.
+ *
+ * The server's folder arrives on stdin, so the build can start this process while it still bundles.
+ * Until then it loads `node:http`, which every server imports and which takes longest to load. If
+ * stdin ends without a folder, the build ended before it had a server.
  *
  * Each module is imported behind a module that throws. Node compiles a module and everything it
  * imports statically while linking it, before any of it runs, and evaluation stops at the module
@@ -119,10 +138,16 @@ import { constants, enableCompileCache, flushCompileCache } from "node:module";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const http = import("node:http");
+let input = "";
+for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk;
+if (!input) process.exit(0);
+await http;
+
 // Node loads modules by their real path, as it loads the launcher. A portable entry is keyed by
 // its path from the cache folder, so a folder reached through a symlink would key every entry
 // differently from the server that reads it.
-const serverDir = realpathSync(process.argv[1]);
+const serverDir = realpathSync(input);
 const directory = join(serverDir, ${JSON.stringify(FARM_COMPILE_CACHE_DIR)});
 let portable = true;
 let enabled;
@@ -229,11 +254,19 @@ if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
     ) {
       return srvxRequestListener(req, res);
     }
-    activeResponses.add(res);
     // App code (middleware, server functions, plugin runtime hooks) gets this request and may
     // copy or forward it, which new Request() and fetch() refuse for srvx's lazy wrapper.
-    const srvxReq = new NodeRequest({ req, res });
-    const request = srvxReq._request || srvxReq;
+    let request;
+    try {
+      const srvxReq = new NodeRequest({ req, res });
+      request = srvxReq._request || srvxReq;
+    } catch {
+      // A Web Request can't be a TRACE, nor have a Host such as "example.com:99999" in its URL.
+      res.statusCode = req.method === "TRACE" ? 501 : 400;
+      res.end();
+      return;
+    }
+    activeResponses.add(res);
     let pending;
     try {
       pending = farmDirectFetch(request, req, res, server.waitUntil);

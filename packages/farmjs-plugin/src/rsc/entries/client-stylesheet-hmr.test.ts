@@ -15,6 +15,7 @@ const context: EntryContext = {
   actionsEnabled: false,
   serverActions: { allowedOrigins: [], bodySizeLimit: 500_000 },
   deploymentId: "stylesheet-hmr-test",
+  development: true,
   debug: false,
 };
 

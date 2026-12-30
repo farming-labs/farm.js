@@ -18,6 +18,7 @@ import type { ServerFn } from "../server-fn";
 import type { ServerQuery } from "../server-query";
 import { createServerQueryCallKey } from "../server-query-runtime";
 import { setFarmBasePath } from "../base-path";
+import { rememberFarmRenderedUrl } from "../client/rendered-url";
 import { useRouter } from "../client/router";
 import { getRouter } from "../client/spa-router";
 
@@ -46,6 +47,32 @@ describe("renderer-neutral client primitives", () => {
 
     expect(listener).toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it("tells a hydrating component the URL and page state the server rendered with", () => {
+    const routes = ["/products/[id]", "/shop/[slug]"];
+    const plain = createRendererRouter({ routes });
+    expect(plain.getServerSnapshot!()).toEqual(plain.getSnapshot());
+    expect(plain.getServerSnapshot!()).toBe(plain.getServerSnapshot!());
+
+    // A reload keeps page state, and a rewrite shows a page at another URL than its own.
+    plain.replaceState({ modal: "cart" }, "/shop/wheat");
+    rememberFarmRenderedUrl("/products/42?tab=details");
+    const router = createRendererRouter({ routes });
+    const read = ({ pathname, searchParams, params, pageState } = router.getSnapshot()) => [
+      pathname,
+      searchParams.toString(),
+      params,
+      pageState,
+    ];
+    expect(read(router.getServerSnapshot!())).toEqual([
+      "/products/42",
+      "tab=details",
+      { id: "42" },
+      null,
+    ]);
+    expect(read()).toEqual(["/shop/wheat", "", { slug: "wheat" }, { modal: "cart" }]);
+    Reflect.deleteProperty(window, "__FARM_RENDERED_URL__");
   });
 
   it("uses the configured app base path for renderer-neutral routing", async () => {
@@ -198,6 +225,21 @@ describe("renderer-neutral client primitives", () => {
     observer.dispose();
   });
 
+  // What the server rendered, which a binding renders while it hydrates.
+  it("keeps the server's idle snapshot of a query that is already cached", async () => {
+    const query = (async () => "wheat") as ServerQuery<void, string>;
+    const observer = createRendererQuery(query, undefined, { staleTime: 10_000 });
+    await observer.refetch();
+
+    expect(observer.getSnapshot()).toMatchObject({ status: "success", data: "wheat" });
+    expect(observer.getServerSnapshot!()).toMatchObject({
+      status: "idle",
+      pending: false,
+      data: undefined,
+    });
+    observer.dispose();
+  });
+
   // An action's response names the keys it invalidated. Marked stale but not read again, an
   // observed query kept showing what the action had just changed.
   it("reads an observed query again when an action invalidates it", async () => {
@@ -229,6 +271,7 @@ describe("renderer-neutral client primitives", () => {
 
   it("adapts theme and i18n runtimes as external stores", () => {
     const themeSnapshot = { theme: "dark", resolvedTheme: "dark", mounted: true } as const;
+    const serverSnapshot = { theme: "light", resolvedTheme: "light", mounted: false } as const;
     window.__FARM_THEME__ = {
       config: {
         enabled: true,
@@ -236,12 +279,13 @@ describe("renderer-neutral client primitives", () => {
         storageKey: "farm-theme",
         cookiePath: "/",
       },
-      serverSnapshot: themeSnapshot,
+      serverSnapshot,
       snapshot: themeSnapshot,
       setTheme: vi.fn(),
     };
     const theme = createRendererTheme();
     expect(theme.getSnapshot()).toEqual(themeSnapshot);
+    expect(theme.getServerSnapshot!()).toEqual(serverSnapshot);
     theme.setTheme("light");
     expect(window.__FARM_THEME__.setTheme).toHaveBeenCalledWith("light");
 

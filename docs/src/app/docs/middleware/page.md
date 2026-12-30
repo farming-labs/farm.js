@@ -118,6 +118,11 @@ files.
   answering at the path as received
   ([precedence](/docs/server-rendering#react-server-components)). Middleware matching either path
   runs for them.
+- **Errors.** When middleware throws, a request under the API base path gets the JSON `500` a
+  throwing API route gets, and a page gets its `error.*` boundary.
+- **Development.** `farm dev` runs middleware, API routes and pages in one server entry, as a
+  production build does, so they share the app's modules. While a middleware or API route file does
+  not load, every request gets a `500`.
 
 ### Middleware edits in development
 
@@ -217,7 +222,8 @@ as written, like `ctx.redirect()`.
 ### Server Component context
 
 Values written with `context.set()` are request-scoped and server-only. A sibling page, layout,
-loading state, error state, or nested Server Component can read them without prop drilling.
+loading state, error state, or nested Server Component can read them without prop drilling. So can
+an [API route](#in-api-routes).
 
 **src/app/dashboard/user-menu.tsx**
 
@@ -236,9 +242,26 @@ export function UserMenu() {
 The legacy chain style can write to the same store with `ctx.locals.set("session", session)`.
 Nested middleware inherits the parent context, and concurrent requests receive isolated stores.
 
+#### In API routes
+
+An API route that the middleware ran for reads the same stores:
+
+**src/app/api/projects/route.ts**
+
+```ts
+import { getMiddlewareContext } from "@farm.js/core/middleware";
+import type { ApiMiddlewareContext } from "../middleware";
+
+export function GET() {
+  const session = getMiddlewareContext<ApiMiddlewareContext>().get("session");
+  if (!session) return Response.json({ error: "Sign in first" }, { status: 401 });
+  return Response.json({ owner: session.user.id });
+}
+```
+
 Keep the two data channels distinct:
 
-| Channel                                 | Read in a Server Component                       | Browser visibility                | Good values                                          |
+| Channel                                 | Read on the server                               | Browser visibility                | Good values                                          |
 | --------------------------------------- | ------------------------------------------------ | --------------------------------- | ---------------------------------------------------- |
 | `context.set()` / `ctx.locals.set()`    | `getMiddlewareContext()`                         | Never added to hydration props    | Full sessions, service clients, authorization state  |
 | `context.data.set()` / `ctx.data.set()` | `getMiddlewareData()` or `props.middleware.data` | Can be serialized with page props | Request IDs, safe user display fields, feature flags |
@@ -327,6 +350,9 @@ a direct request.
 - Integration guards, such as an auth integration's `protectedRoutes`, run for the rewritten path
   too.
 - Each middleware runs at most once per request, so repeated rewrites cannot loop.
+- The browser keeps the requested URL. A target page answers with or without a trailing slash,
+  whatever [`trailingSlash`](/docs/configuration#trailing-slashes) says, as it does behind a
+  configured rewrite.
 
 A configured [`rewrites()`](/docs/configuration#route-rules) entry is applied before middleware, so
 only the middleware matching its destination runs, in development and production. Configured

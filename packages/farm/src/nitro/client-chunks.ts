@@ -80,6 +80,12 @@ export interface FarmClientChunksOptions {
    * route's page islands (`collectFarmPartialIslandRoutes`).
    */
   partialIslandRoutes?: FarmIslandRoutes;
+  /**
+   * Module ids of the stylesheets the client entry imports, when a layout the client loads later
+   * imports some of them too. Shared with it, those would get chunks of their own, whose CSS comes
+   * before the entry's. In one chunk, all of them keep the entry's order.
+   */
+  entryStylesheets?: ReadonlySet<string>;
   /** The app's root, which the merged chunks' names are independent of. */
   root?: string;
 }
@@ -127,8 +133,17 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
                 options.partialIslandRoutes,
               )
             : undefined;
-        if (!inline && !islands && !routeGroup) return null;
+        const { entryStylesheets } = options;
+        if (!inline && !islands && !routeGroup && !entryStylesheets) return null;
         const groups = [
+          ...(entryStylesheets
+            ? [
+                {
+                  debugName: "entry-styles",
+                  name: (id: string) => (entryStylesheets.has(id) ? "farm-client-styles" : null),
+                },
+              ]
+            : []),
           ...((islands?.codeSplitting as CodeSplittingOptions | undefined)?.groups ?? []),
           ...(routeGroup ? [routeGroup] : []),
         ];

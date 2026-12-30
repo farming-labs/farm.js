@@ -284,19 +284,26 @@ describe("universal docs build", () => {
       ).toMatchObject({ favicon: "/brand.png" });
     });
 
-    function generateClientEntry(docsEntryPath: string | string[]) {
+    function generateClientEntry(docsEntryPath: string | string[], docsSearchModule?: string) {
       return generateClientHydrationEntry(
         [],
         [],
         [],
         "/app",
         "src",
-        false,
-        undefined,
+        docsSearchModule !== undefined,
+        docsSearchModule,
         docsEntryPath,
         undefined,
       );
     }
+
+    it("loads React for docs search in an app whose pages need no renderer in the browser", () => {
+      const source = generateClientEntry("/docs", "/theme/docs-command-search.mjs");
+      expect(source).toContain('import("react-dom/client")');
+      expect(source.match(/loadFarmDocsSearchRenderer\(\)/g)).toHaveLength(2);
+      expect(generateClientEntry("/docs")).not.toContain("react-dom");
+    });
 
     it("leaves every root's pages to document navigation in the client", () => {
       const source = generateClientEntry(["/docs", "/statewire/docs", "/pinboard/docs"]);

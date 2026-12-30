@@ -40,6 +40,8 @@ const files: Record<string, string> = {
   "src/app/fail/page.tsx": `export default function Fail() { throw new Error("failed"); }`,
   "src/app/fail/error.tsx": `"use client";
 export default function FailError() { return <main>Fehler – ü</main>; }`,
+  "src/app/not-found.tsx": `"use client";
+export default function NotFound() { return <main>not found</main>; }`,
   // A layout that writes its own viewport keeps it, with no second one added.
   "src/app/own/layout.tsx": `export default function OwnLayout({ children }) {
   return <html lang="de"><head><meta name="viewport" content="width=500" /></head><body>{children}</body></html>;
@@ -109,7 +111,7 @@ describe.each([
   ["development", runInDevelopment],
   ["production", runInProduction],
 ] as const)("an error.tsx document in %s", (_mode, run) => {
-  it("starts its head with the charset and the viewport", async () => {
+  it("starts its head with the charset and the viewport, and holds early clicks", async () => {
     await run(async (origin) => {
       const page = await errorHead(origin, "/fail");
       expect(page.status).toBe(500);
@@ -124,6 +126,13 @@ describe.each([
       expect(own.head).toMatch(/<meta charset="utf-8"/i);
       expect(own.head.match(/<meta name="viewport"/gi)).toHaveLength(1);
       expect(own.head).toContain('content="width=500"');
+
+      // A click made before the page hydrates is held, as on an app page: "Try again", say.
+      const missing = await errorHead(origin, "/missing");
+      expect(missing.status).toBe(404);
+      for (const { head } of [page, own, missing]) {
+        expect(head.match(/window\.__FARM_PREHYDRATION_CLICK_QUEUE__=queue/g)).toHaveLength(1);
+      }
     });
   }, 180_000);
 });

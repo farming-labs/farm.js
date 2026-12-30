@@ -6,6 +6,7 @@ import type { InspectedModule, ModuleDetails } from "./types.js";
 import { DEVTOOLS_PATH } from "./types.js";
 import { codeBlock, createShortcutMatcher, escapeHtml as esc, heading, property } from "./ui.js";
 import { icon } from "./icons.js";
+import { renderTraffic, trafficFilters } from "./traffic.js";
 
 export function startPanel(root: HTMLElement) {
   const window = root.ownerDocument.defaultView!;
@@ -22,6 +23,7 @@ export function startPanel(root: HTMLElement) {
     ["systems", "Systems", "layers"],
     ["plugins", "Plugins", "blocks"],
     ["runtime", "Runtime", "runtime"],
+    ["traffic", "Traffic", "radar"],
     ...(root.dataset.inspect === "true" ? [["inspect", "Inspect", "search"]] : []),
     ["diagnostics", "Diagnostics", "activity"],
     ["raw", "Snapshot", "terminal"],
@@ -32,6 +34,7 @@ export function startPanel(root: HTMLElement) {
   let snapshot: FarmDevtoolsSnapshot | undefined;
   let selectedRoute = 0;
   let selectedApi = 0;
+  const trafficState = trafficFilters();
   let selectedModule = "";
   let modules: InspectedModule[] = [];
   let refreshSequence = 0;
@@ -362,11 +365,12 @@ export function startPanel(root: HTMLElement) {
       if (button.dataset.view === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    const counts: Record<string, number> = {
+    const counts: Record<string, number | undefined> = {
       routes: snapshot.routes.length,
       api: snapshot.apiRoutes.length,
       diagnostics: snapshot.diagnostics.length,
       plugins: snapshot.plugins?.length ?? 0,
+      traffic: snapshot.traffic?.enabled ? snapshot.traffic.recent.length : undefined,
     };
     root
       .querySelectorAll<HTMLElement>("[data-count]")
@@ -393,6 +397,9 @@ export function startPanel(root: HTMLElement) {
         break;
       case "runtime":
         renderRuntime();
+        break;
+      case "traffic":
+        renderTraffic(main, snapshot.traffic, trafficState, copyValues);
         break;
       case "diagnostics":
         main.innerHTML =

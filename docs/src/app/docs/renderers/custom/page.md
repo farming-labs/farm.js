@@ -267,6 +267,12 @@ export function createRoot(container) {
   `container`: the elements already there stay, and gain their event listeners and state. The third
   argument is the route state described under [Route updates](#route-updates).
 - **`configureApp(setup)`**: required when the descriptor sets `appSetup`.
+- **`revealStreamedContent(root)`**: optional, for a renderer that streams `Suspense` content after
+  the page with a script that moves it into place. A navigation parses the next page's response
+  outside the document, where that script doesn't run. This export makes the same moves in `root`,
+  the parsed page, and Farm.js calls it before the page shows. Without it, a page below a hydrating
+  layout that stays on screen keeps showing its `fallback`, and other pages may hydrate before their
+  content is in place.
 
 If `hydrateRoot()` throws in development, Farm.js logs
 `[Farm.js] Hydration error; rendering the page on the client instead:` with the error and renders
@@ -464,6 +470,7 @@ Farm.js keeps its client state in stores any renderer can read. Each implements 
 ```ts
 interface FarmClientStore<TSnapshot> {
   getSnapshot(): TSnapshot;
+  getServerSnapshot?(): TSnapshot;
   subscribe(listener: () => void): () => void;
 }
 ```
@@ -531,6 +538,10 @@ export function useServerQuery(query, input, options) {
   unmounts.
 - `getSnapshot()` returns the same value until the state changes, so an identity check is enough to
   skip an update.
+- `getServerSnapshot()` returns what the server rendered, where that can differ from
+  `getSnapshot()` in the browser: a query that hasn't loaded, a prerendered page's theme, or the
+  router on a [rewritten](/docs/configuration#request-order) page or one with page state. Render it
+  while a component hydrates, and subscribe after that, so the first render matches the HTML.
 - Call `dispose()` on a query store when its component unmounts.
 - On the server, the router store reads the request's URL, so a component renders the same path,
   search params, and route params there as in the browser. This ships in the release after 0.1.81;
@@ -874,15 +885,20 @@ the same state as the third argument of `hydrateRoot()`:
 ```ts
 interface FarmRendererRouteState {
   element: unknown; // the whole tree, for a root that only implements render()
-  layouts: readonly { pattern: string; Component: unknown }[]; // outermost first
+  // Outermost first. `slots` holds an element for each named slot, by the layout's prop name.
+  layouts: readonly { pattern: string; Component: unknown; slots?: Record<string, unknown> }[];
   page: unknown; // what goes in the innermost layout's slot
   params: Readonly<Record<string, string>>;
   wrap?: (element: unknown) => unknown; // Farm.js's outer wrappers, such as integration providers
 }
 ```
 
+A slot's element is the same object while the slot stays as it is. Call its `ref` with the element once
+it is in the document, and with `null` when the layout removes it: Farm.js runs the slot's client
+components from there.
+
 The official Solid renderer keeps the layouts whose `pattern` matches mounted and updates the page
-slot and params through signals. See [Re-render behavior](/docs/renderers#re-render-behavior).
+slot, named slots and params through signals. See [Re-render behavior](/docs/renderers#re-render-behavior).
 
 ## Islands
 

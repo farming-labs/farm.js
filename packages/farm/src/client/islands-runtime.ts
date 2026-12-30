@@ -4,13 +4,8 @@
  * runtime uses, so the rest of Farm's runtime stays the same; apps on isolated hydration without
  * islands mode never load islx.
  */
-import {
-  enhanceForms,
-  hookEventName,
-  setActionInterceptor,
-  setActionNavigator,
-} from "@farm.js/islx/client";
-import { farmIslandsLazyActionInterceptor } from "../islands-action-call";
+import { enhanceForms, hookEventName } from "@farm.js/islx/client";
+import { installFarmIslandsActions } from "../islands-action-call";
 import * as React from "react";
 import {
   IslandsProvider,
@@ -27,7 +22,10 @@ import {
   type createServerTreeLayout,
 } from "@farm.js/islx/react/client";
 import type { FarmIslandStrategy } from "../island";
+import { reportFarmIslandError } from "./island-errors";
+import { followFarmNavigationControl, isFarmNavigationControl } from "./navigation-control";
 import { FARM_ISLAND_ELEMENT, getFarmIslandValuesServer } from "./island-value-protocol";
+import { withFarmIslandRenderedUrl } from "./rendered-url";
 
 export interface FarmIslandsRuntimeOptions {
   load(reference: string): Promise<Record<string, unknown>>;
@@ -48,33 +46,41 @@ export interface FarmIslandsRuntimeOptions {
 const HYDRATED_ATTRIBUTE = "data-farm-hydrated";
 const HYDRATED_ISLAND_SELECTOR = `${FARM_ISLAND_ELEMENT}[${HYDRATED_ATTRIBUTE}]`;
 
-type Router = {
-  refresh?(options?: { scroll?: boolean }): Promise<void>;
-  navigate?(href: string): Promise<void>;
-};
+// islx shares the element each island hydrated into through its own contexts, one set per React copy.
+type IslxContexts = { container: React.Context<Element | null> };
+const NO_CONTAINER = React.createContext<Element | null>(null);
+
+function getIslxContainerContext(): React.Context<Element | null> {
+  const contexts = (
+    globalThis as typeof globalThis & Record<symbol, WeakMap<object, IslxContexts> | undefined>
+  )[Symbol.for("islx.react.contexts")];
+  return contexts?.get(React.createElement)?.container ?? NO_CONTAINER;
+}
+
+function IslandRenderedUrl({ children }: { children?: React.ReactNode }) {
+  return withFarmIslandRenderedUrl(React, React.useContext(getIslxContainerContext()), children);
+}
 
 /**
  * Hydrates islands with Farm's scheduler and providers; actions (from islands, and from forms in
  * server components) refresh through Farm's router.
  */
 export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOptions) {
+  const report =
+    options.report ??
+    ((message: string, error?: unknown) => console.error(`[islx] ${message}`, error));
   const runtime = createHydrationRuntime({
     load: options.load,
     schedule: options.schedule as Parameters<typeof createHydrationRuntime>[0]["schedule"],
-    wrap: options.wrap,
-    report: options.report,
-  });
-  const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
-  // Server functions and queries on islx's calls: their cache entries, invalidations and errors,
-  // handled by code the first call imports (RFC 0013).
-  setActionInterceptor(farmIslandsLazyActionInterceptor);
-  setActionNavigator({
-    refresh: () => router()?.refresh?.({ scroll: false }),
-    navigate: (href) => {
-      const current = router();
-      return current?.navigate ? current.navigate(href) : location.assign(href);
+    wrap: (element) =>
+      React.createElement(IslandRenderedUrl, null, options.wrap ? options.wrap(element) : element),
+    report(message, error) {
+      if (!isFarmNavigationControl(error)) report(message, error);
     },
   });
+  // Server functions and queries on islx's calls: their cache entries, invalidations and errors,
+  // handled by code the first call imports (RFC 0013).
+  installFarmIslandsActions();
   // A form written in a server component posts its action without a page load once this runs,
   // and the page refreshes keeping island state; before, it posts natively.
   enhanceForms();
@@ -87,9 +93,9 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
     );
   });
   document.addEventListener(hookEventName("islandError"), (event) => {
-    (event as CustomEvent<{ element?: Element }>).detail?.element?.removeAttribute(
-      HYDRATED_ATTRIBUTE,
-    );
+    const { element, error } = (event as CustomEvent<{ element: Element; error: unknown }>).detail;
+    element.removeAttribute(HYDRATED_ATTRIBUTE);
+    if (!followFarmNavigationControl(error)) reportFarmIslandError(error);
   });
   return {
     hydrate: runtime.hydrate,

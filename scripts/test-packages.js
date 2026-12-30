@@ -1,9 +1,33 @@
 #!/usr/bin/env node
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
+
+// The suites that take minutes. Every shard runs part of each with Vitest's own --shard: a whole one
+// makes its shard the slowest of the leg. Core's vitest.config.ts decides which files a shard gets.
+const SPLIT_BY_FILE = new Set(["@farm.js/core", "@farm.js/react test:unit"]);
+
+// Seconds each suite over 5s takes on a CI runner. They balance the shards and keep these suites
+// from running next to another one. An outdated number makes a shard slower, it never skips a suite.
+const SUITE_SECONDS = {
+  // One of its eight files is most of it, so splitting it by file would not even out the shards.
+  "@farm.js/react test:stress": 100,
+  "@farm.js/plugin": 65,
+  "@farm.js/cli": 50,
+  "@farm.js/mobile": 15,
+  "@farm.js/create-app": 12,
+  "@farm.js/agent": 10,
+  "@farm.js/auth": 9,
+  "@farm.js/email": 9,
+  "@farm.js/svelte": 9,
+  "farmjs-docs": 9,
+  "@farm.js/preview-tunnel": 8,
+  "@farm.js/preact": 7,
+  "@farm.js/mcp": 6,
+};
+const DEFAULT_SUITE_SECONDS = 3;
 
 const args = new Set(process.argv.slice(2).filter((arg) => arg !== "--"));
 const skipIncompatible = args.has("--skip-incompatible");
@@ -70,73 +94,176 @@ function collectTestableProjects() {
         name: pkg.name,
         nodeEngine: pkg.engines?.node,
         hasTest: Boolean(pkg.scripts?.test),
+        scripts: pkg.scripts,
       };
     })
     .filter((pkg) => pkg.hasTest)
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function runPackageTest(pkg) {
-  const result = spawnSync("pnpm", ["--dir", pkg.dir, "test"], {
-    cwd: root,
-    env: process.env,
-    shell: true,
-    stdio: "inherit",
-  });
-  return result.status;
+/** Reads `--shard=2/3` and `--jobs=2`. A value that would skip or repeat suites is an error. */
+function parseOptions(argv) {
+  const options = { jobs: 1, shard: undefined };
+  for (const arg of argv) {
+    const [flag, value = ""] = arg.split("=");
+    if (flag === "--shard") {
+      const [, index, count] = (value.match(/^([1-9]\d*)\/([1-9]\d*)$/) ?? []).map(Number);
+      if (!index || index > count) {
+        throw new Error(`Invalid ${arg}. Use --shard=<index>/<count>, for example --shard=2/3.`);
+      }
+      options.shard = { index, count };
+    } else if (flag === "--jobs") {
+      if (!/^[1-9]\d*$/.test(value)) throw new Error(`Invalid ${arg}. Use --jobs=<count>.`);
+      options.jobs = Number(value);
+    }
+  }
+  return options;
 }
 
-/** Returns the names of the projects whose tests failed. */
-function runProjectTests(packages = collectTestableProjects(), runTest = runPackageTest) {
-  let tested = 0;
-  let skipped = 0;
-  const failed = [];
+/**
+ * The suites of a project that can run on different machines: one per step when its test script
+ * only chains `pnpm run test:*` scripts, otherwise the whole test script.
+ */
+function listSuites(project) {
+  const steps = (project.scripts?.test ?? "").split("&&").map((step) => step.trim());
+  const scripts = steps.map((step) => step.match(/^pnpm run (test:\S+)$/)?.[1]);
+  if (!scripts.every(Boolean)) return [project];
+  return scripts.map((script) => ({ ...project, script, name: `${project.name} ${script}` }));
+}
 
-  for (const pkg of packages) {
-    const isCompatible = supportsCurrentNode(pkg.nodeEngine);
+/** The suites shard `index` of `count` runs. Together the shards run every suite once. */
+function selectShard(projects, { index, count }) {
+  const seconds = (suite) => SUITE_SECONDS[suite.name] ?? DEFAULT_SUITE_SECONDS;
+  const isSplit = (suite) => SPLIT_BY_FILE.has(suite.name);
+  const suites = projects.flatMap(listSuites);
+  const loads = Array.from({ length: count }, () => 0);
+  const selected = suites
+    .filter(isSplit)
+    .map((suite) => ({ ...suite, testArgs: [`--shard=${index}/${count}`] }));
 
-    if (onlyWithNodeEngine && !pkg.nodeEngine) {
-      skipped += 1;
-      continue;
-    }
-
-    if (!isCompatible) {
-      if (!skipIncompatible) {
-        console.error(
-          `\nPackage ${pkg.name} requires Node ${pkg.nodeEngine}, current Node is ${currentNodeVersion}.`,
-        );
-        process.exit(1);
-      }
-
-      skipped += 1;
-      console.log(
-        `\n> Skipping ${pkg.name} (requires Node ${pkg.nodeEngine}, current Node is ${currentNodeVersion})`,
-      );
-      continue;
-    }
-
-    console.log(`\n> Testing ${pkg.name}`);
-    tested += 1;
-
-    // Keep going after a failure: stopping here left every project after it untested, so a
-    // second regression stayed hidden until the first one was fixed.
-    if (runTest(pkg) !== 0) {
-      console.error(`\nPackage tests failed: ${pkg.name}`);
-      failed.push(pkg.name);
-    }
+  // The longest remaining suite goes to the shard with the least work.
+  const whole = suites.filter((suite) => !isSplit(suite));
+  whole.sort((a, b) => seconds(b) - seconds(a) || (a.name < b.name ? -1 : 1));
+  for (const suite of whole) {
+    const target = loads.indexOf(Math.min(...loads));
+    loads[target] += seconds(suite);
+    if (target === index - 1) selected.push(suite);
   }
+  return selected;
+}
 
-  console.log(`\nTested ${tested} projects. Skipped ${skipped} projects.`);
-  if (failed.length > 0) {
+/**
+ * Whether a suite can run next to others. The long ones already use every core, and some of
+ * their tests come close to their timeout. Other test scripts first rebuild their package, which
+ * empties a dist directory that another suite may be reading.
+ */
+function canRunInParallel({ name, scripts, testArgs }) {
+  if (testArgs || name in SUITE_SECONDS) return false;
+  const steps = (scripts?.test ?? "").split("&&").map((step) => step.trim());
+  return steps.every((step) => /^(vitest run|node (--\S+ )*--test|echo)\b/.test(step));
+}
+
+/** Runs one suite. With `buffer`, its output is returned instead of written as it arrives. */
+function runPackageTest(pkg, { buffer = false } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(
+      "pnpm",
+      ["--dir", pkg.dir, "run", pkg.script ?? "test", ...(pkg.testArgs ?? [])],
+      {
+        cwd: root,
+        env: process.env,
+        shell: true,
+        stdio: buffer ? ["ignore", "pipe", "pipe"] : "inherit",
+      },
+    );
+    const output = [];
+    child.stdout?.on("data", (chunk) => output.push(chunk));
+    child.stderr?.on("data", (chunk) => output.push(chunk));
+    child.on("error", (error) => resolve({ status: null, output: `${error}\n` }));
+    child.on("close", (status) => resolve({ status, output: Buffer.concat(output).toString() }));
+  });
+}
+
+/** Drops the projects this run leaves out, or exits when one needs another Node version. */
+function selectCompatible(packages) {
+  return packages.filter((pkg) => {
+    if (onlyWithNodeEngine && !pkg.nodeEngine) return false;
+    if (supportsCurrentNode(pkg.nodeEngine)) return true;
+    if (!skipIncompatible) {
+      console.error(
+        `\nPackage ${pkg.name} requires Node ${pkg.nodeEngine}, current Node is ${currentNodeVersion}.`,
+      );
+      process.exit(1);
+    }
+    console.log(
+      `\n> Skipping ${pkg.name} (requires Node ${pkg.nodeEngine}, current Node is ${currentNodeVersion})`,
+    );
+    return false;
+  });
+}
+
+/** Returns the names of the suites whose tests failed. */
+async function runProjectTests(
+  packages = collectTestableProjects(),
+  runTest = runPackageTest,
+  { shard, jobs = 1 } = {},
+) {
+  const compatible = selectCompatible(packages);
+  const suites = shard ? selectShard(compatible, shard) : compatible;
+  const failed = new Set();
+
+  // Keep going after a failure: stopping here left every project after it untested, so a
+  // second regression stayed hidden until the first one was fixed.
+  const run = async (pkg, buffer) => {
+    if (!buffer) console.log(`\n> Testing ${pkg.name}`);
+    const { status, output } = await runTest(pkg, { buffer });
+    if (buffer) console.log(`\n> Testing ${pkg.name}\n${output}`);
+    if (status !== 0) {
+      console.error(`\nPackage tests failed: ${pkg.name}`);
+      failed.add(pkg.name);
+    }
+  };
+
+  const parallel = jobs > 1 ? suites.filter(canRunInParallel) : [];
+  for (const pkg of suites) {
+    if (!parallel.includes(pkg)) await run(pkg, false);
+  }
+  const queue = parallel.values();
+  await Promise.all(
+    Array.from({ length: jobs }, async () => {
+      for (const pkg of queue) await run(pkg, true);
+    }),
+  );
+
+  const label = shard ? ` in shard ${shard.index}/${shard.count}` : "";
+  console.log(
+    `\nTested ${suites.length} projects${label}. Skipped ${packages.length - compatible.length} projects.`,
+  );
+  if (failed.size > 0) {
     console.error(
-      `\nTests failed in ${failed.length} of ${tested} projects:\n${failed.join("\n")}`,
+      `\nTests failed in ${failed.size} of ${suites.length} projects:\n${[...failed].join("\n")}`,
     );
   }
-  return failed;
+  return suites.map((pkg) => pkg.name).filter((name) => failed.has(name));
+}
+
+async function main() {
+  const failed = await runProjectTests(undefined, undefined, parseOptions([...args]));
+  // Not process.exit(): it can cut off output still being written to a pipe on Windows.
+  if (failed.length > 0) process.exitCode = 1;
 }
 
 if (require.main === module) {
-  if (runProjectTests().length > 0) process.exit(1);
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }
 
-module.exports = { collectTestableProjects, listWorkspaceProjectDirs, runProjectTests };
+module.exports = {
+  collectTestableProjects,
+  listWorkspaceProjectDirs,
+  parseOptions,
+  runProjectTests,
+  selectShard,
+};

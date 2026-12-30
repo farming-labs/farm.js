@@ -37,8 +37,13 @@ afterEach(async () => {
 
 async function collect(broken?: string) {
   const events: string[] = [];
+  const compiled = new Set<string>();
+  const ran = new Set<string>();
   const name = (id: string) => path.relative(path.join(root, "src/app"), id).split(path.sep)[0]!;
   let running = 0;
+  // Compiles start with a file read, so how far they are when a page runs depends on the machine.
+  const compiles = (ready: () => boolean, what: string) =>
+    vi.waitFor(() => expect(ready(), what).toBe(true), { timeout: 10_000, interval: 1 });
   const server = {
     config: { root },
     environments: {
@@ -46,14 +51,24 @@ async function collect(broken?: string) {
       ssr: {
         async transformRequest(id: string) {
           events.push(`compile ${name(id)}`);
+          compiled.add(name(id));
           if (name(id) === broken) throw new Error(`cannot compile ${broken}`);
           return null;
         },
         runner: {
           async import(id: string) {
             expect(++running).toBe(1);
+            // Only the first page runs before any page compiles ahead.
+            const first = ran.size === 0;
+            if (!first) await compiles(() => compiled.has(name(id)), `${name(id)} compiled`);
             events.push(`run ${name(id)}`);
-            await new Promise((resolve) => setTimeout(resolve, 5));
+            ran.add(name(id));
+            if (!first && ran.size < names.length) {
+              await compiles(
+                () => [...compiled].some((page) => !ran.has(page)),
+                `a page after ${name(id)} compiled`,
+              );
+            }
             running--;
             if (name(id) === broken) throw new Error(`cannot compile ${broken}`);
             return { ssg: true, getStaticPaths: async () => [{ slug: name(id) }] };

@@ -8,7 +8,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
-import { getHashTargetElement } from "./hash-target";
+import { getHashTargetElement, scrollToFarmHash } from "./hash-target";
 import { createFarmViewportPrefetch } from "./viewport-prefetch";
 import { prefetchFarmLink } from "./link-prefetch";
 import {
@@ -20,6 +20,7 @@ import {
 import { applyFarmMetadataToDocument, type NavigationMetadata } from "./metadata-reconciler";
 import type { FarmClientNavigationSession, FarmClientPluginManager } from "./plugin";
 import { _hydrateFarmI18n, isFarmLocaleChangeHref } from "../i18n/client-state";
+import { _hydrateFarmTheme } from "../theme/navigation";
 import type { FarmI18nClientSnapshot } from "../i18n/types";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRouteRenderPlan } from "../navigation/render-plan";
@@ -64,7 +65,13 @@ interface PageData {
   renderPlan?: FarmRouteRenderPlan;
   fragment?: {
     html: string;
+    /** The head tags the page and its layouts render themselves, or a fetched document's head. */
+    head?: string;
     layoutPatterns: string[];
+    /** The key each layout's boundary carries in `html`: its pattern with the params in it. */
+    layoutKeys?: string[];
+    /** Whether `html` starts with the `<html>` of a root layout the page does not show. */
+    opensDocument?: boolean;
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];
@@ -74,6 +81,8 @@ interface PageData {
     slots: string[];
   };
   i18n?: FarmI18nClientSnapshot;
+  /** The theme the fragment was rendered with, in an app with the `theme` config. */
+  theme?: string;
 }
 
 interface RouteSlotPageData {
@@ -197,26 +206,28 @@ const IDLE_NAVIGATION_STATE: FarmNavigationState = {
   startedAt: null,
 };
 
-function getActiveLayoutChainHeader(): string | undefined {
+/** The layouts the server may leave out. A refresh renders each one again but the document's own. */
+function getActiveLayoutChainHeader(refresh = false): string | undefined {
   if (typeof document === "undefined") return undefined;
-  const patterns = [
+  const boundaries = refresh
+    ? []
+    : Array.from(document.querySelectorAll<HTMLElement>('[data-farm-layout-boundary="true"]'));
+  const keys = [
     // A layout that renders the document itself has no boundary element: the document names it.
-    ...readDocumentLayoutPatterns(),
-    ...Array.from(document.querySelectorAll<HTMLElement>('[data-farm-layout-boundary="true"]'))
-      .map((element) => element.dataset.farmLayoutPattern)
-      .filter((pattern): pattern is string => Boolean(pattern)),
+    ...readDocumentLayoutKeys(),
+    ...boundaries
+      .map((element) => element.dataset.farmLayoutKey || element.dataset.farmLayoutPattern)
+      .filter((key): key is string => Boolean(key)),
   ];
-  return patterns.length > 0 ? JSON.stringify(patterns) : undefined;
+  return keys.length > 0 ? JSON.stringify(keys) : undefined;
 }
 
-function readDocumentLayoutPatterns(): string[] {
+function readDocumentLayoutKeys(): string[] {
   try {
-    const patterns: unknown = JSON.parse(
+    const keys: unknown = JSON.parse(
       document.documentElement.getAttribute("data-farm-document-layouts") || "[]",
     );
-    return Array.isArray(patterns)
-      ? patterns.filter((pattern): pattern is string => typeof pattern === "string")
-      : [];
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [];
   } catch {
     return [];
   }
@@ -410,20 +421,16 @@ export class SPARouter {
     // Same page navigation - update fragment history without fetching route data.
     if (!refresh && isFarmCurrentPage(url, window.location)) {
       this.cancelActiveNavigation();
-      if (url.hash === window.location.hash) return;
-
-      this.writePageState(
-        replace ? "replace" : "push",
-        state === undefined ? readPageState() : state,
-        url.toString(),
-      );
-      if (scroll) {
-        if (url.hash) {
-          getHashTargetElement(url.hash)?.scrollIntoView();
-        } else {
-          window.scrollTo(0, 0);
-        }
+      const moves = url.hash !== window.location.hash;
+      if (moves) {
+        this.writePageState(
+          replace ? "replace" : "push",
+          state === undefined ? readPageState() : state,
+          url.toString(),
+        );
       }
+      // The hash getter is empty for a trailing "#", which still scrolls to the top.
+      if (scroll && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
       return;
     }
 
@@ -575,8 +582,8 @@ export class SPARouter {
   }
 
   /**
-   * Re-render the active route from the server while preserving the document,
-   * shared layouts, client runtime, and browser history entry.
+   * Re-render the active route and its layouts from the server while preserving the document,
+   * client runtime, and browser history entry.
    */
   refresh(options: Omit<FarmNavigateOptions, "replace" | "refresh"> = {}): Promise<void> {
     return this.navigate(window.location.href, {
@@ -736,23 +743,17 @@ export class SPARouter {
     this.currentInterceptFrom = historyState[FARM_INTERCEPT_FROM_KEY];
     notifyRouterHistoryChange();
 
-    this.updateDocumentMetadata(options.pageData.metadata);
+    this.updateDocumentMetadata(options.pageData);
 
     _hydrateFarmI18n(options.pageData.i18n);
+    _hydrateFarmTheme(options.pageData.theme);
 
     if (this.onNavigate) {
       await this.onNavigate(options.pageData, { refresh: options.refresh === true });
     }
 
     if (options.scroll) {
-      if (options.url.hash) {
-        const element = getHashTargetElement(options.url.hash);
-        if (element) {
-          element.scrollIntoView();
-        }
-      } else {
-        window.scrollTo(0, 0);
-      }
+      scrollToFarmHash(options.url.hash, true);
     } else if (this.options.scrollRestoration) {
       const restoreKey = this.currentScrollKey();
       this.restoreWindowScroll(restoreKey);
@@ -794,35 +795,30 @@ export class SPARouter {
     signal?: AbortSignal,
     readDocument = false,
   ): Promise<PageData> {
-    const cacheKey = getPageDataCacheKey(path, interceptFrom);
+    // The active layout chain lets the server omit shared shell HTML from the fragment without
+    // inspecting component source. The fragment then fits only pages that show those layouts.
+    const activeLayoutChain = getActiveLayoutChainHeader(fresh);
+    const cacheKey = getPageDataCacheKey(path, interceptFrom, activeLayoutChain);
+    // An explicit refresh must not reuse, or later be overwritten by, old work.
+    if (fresh) this.discardPageData(path);
     // Check cache first
     const cached = fresh ? undefined : this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < this.options.cacheMaxAge) {
       return cached.data;
     }
 
-    // Fetch from server. The active layout chain lets the server omit shared
-    // shell HTML from the fragment without inspecting component source.
-    const activeLayoutChain = getActiveLayoutChainHeader();
-    const prefetchKey = JSON.stringify([path, interceptFrom, activeLayoutChain]);
+    // Fetch from server.
     let generation = this.cacheGeneration;
-    const pending = this.pendingPrefetches.get(prefetchKey);
+    const pending = this.pendingPrefetches.get(cacheKey);
     if (pending && recover) {
-      if (fresh) {
-        // An explicit refresh must not reuse, or later be overwritten by, old work.
-        pending.cacheable = false;
-        pending.resolve(undefined);
-        this.pendingPrefetches.delete(prefetchKey);
-      } else {
-        // Cancelling this navigation must not cancel the background prefetch.
-        const cancellation = createClientCancellation(signal);
-        try {
-          const data = await cancellation.run(() => pending.data);
-          cancellation.check();
-          if (data && pending.cacheable && generation === this.cacheGeneration) return data;
-        } finally {
-          cancellation.dispose();
-        }
+      // Cancelling this navigation must not cancel the background prefetch.
+      const cancellation = createClientCancellation(signal);
+      try {
+        const data = await cancellation.run(() => pending.data);
+        cancellation.check();
+        if (data && pending.cacheable && generation === this.cacheGeneration) return data;
+      } finally {
+        cancellation.dispose();
       }
     }
 
@@ -835,7 +831,7 @@ export class SPARouter {
         resolve = done;
       });
       prefetch = { data, resolve, cacheable: true };
-      this.pendingPrefetches.set(prefetchKey, prefetch);
+      this.pendingPrefetches.set(cacheKey, prefetch);
     }
     const cacheData = (data: PageData) => {
       if (!this.destroyed && generation === this.cacheGeneration && prefetch?.cacheable !== false) {
@@ -869,8 +865,8 @@ export class SPARouter {
     } finally {
       // Release joiners on failure too: navigation retries through its own recovery path.
       prefetch?.resolve(undefined);
-      if (prefetch && this.pendingPrefetches.get(prefetchKey) === prefetch) {
-        this.pendingPrefetches.delete(prefetchKey);
+      if (prefetch && this.pendingPrefetches.get(cacheKey) === prefetch) {
+        this.pendingPrefetches.delete(cacheKey);
       }
     }
   }
@@ -944,6 +940,18 @@ export class SPARouter {
     if (streamCompleted) cacheData(data);
 
     return data;
+  }
+
+  /** Drop what was fetched for a path, for whichever layouts, and what is still on its way. */
+  private discardPageData(path: string): void {
+    const isForPath = (key: string) => key === path || key.startsWith(`${path}\n`);
+    for (const key of this.cache.keys()) if (isForPath(key)) this.cache.delete(key);
+    for (const [key, pending] of this.pendingPrefetches) {
+      if (!isForPath(key)) continue;
+      pending.cacheable = false;
+      pending.resolve(undefined);
+      this.pendingPrefetches.delete(key);
+    }
   }
 
   private cachePageData(cacheKey: string, data: PageData): void {
@@ -1085,9 +1093,10 @@ export class SPARouter {
       }
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
-      this.updateDocumentMetadata(pageData.metadata);
+      this.updateDocumentMetadata(pageData);
 
       _hydrateFarmI18n(pageData.i18n);
+      _hydrateFarmTheme(pageData.theme);
 
       // Call the navigation handler to update React
       if (this.onNavigate) {
@@ -1148,7 +1157,9 @@ export class SPARouter {
    * Check if URL is cached
    */
   private isCached(path: string, interceptFrom?: string): boolean {
-    const cached = this.cache.get(getPageDataCacheKey(path, interceptFrom));
+    const cached = this.cache.get(
+      getPageDataCacheKey(path, interceptFrom, getActiveLayoutChainHeader()),
+    );
     return cached !== undefined && Date.now() - cached.timestamp < this.options.cacheMaxAge;
   }
 
@@ -1182,10 +1193,10 @@ export class SPARouter {
     return false;
   }
 
-  private updateDocumentMetadata(metadata: PageData["metadata"]): void {
+  private updateDocumentMetadata({ metadata, fragment }: PageData): void {
     // Both call sites run after the history entry is committed, so the current
     // pathname is the navigated-to page and drives the default canonical.
-    applyFarmMetadataToDocument(metadata, window.location.pathname);
+    applyFarmMetadataToDocument(metadata, window.location.pathname, fragment?.head);
   }
 
   private startNavigation(options: {
@@ -1497,8 +1508,15 @@ function resolvePageDataRedirectTarget(location: string, from: URL): URL | null 
   return target;
 }
 
-function getPageDataCacheKey(path: string, interceptFrom?: string): string {
-  return interceptFrom ? `${path}\nintercept:${interceptFrom}` : path;
+function getPageDataCacheKey(
+  path: string,
+  interceptFrom: string | undefined,
+  activeLayoutChain: string | undefined,
+): string {
+  let key = path;
+  if (interceptFrom) key += `\nintercept:${interceptFrom}`;
+  if (activeLayoutChain) key += `\nlayouts:${activeLayoutChain}`;
+  return key;
 }
 
 function createNavigationLocation(url: URL): FarmNavigationLocation {

@@ -1,5 +1,5 @@
 import type { FarmRendererRouteState } from "@farm.js/core/renderer";
-import { createSignal, sharedConfig, type Setter } from "solid-js";
+import { createMemo, createSignal, sharedConfig, type Setter } from "solid-js";
 import { hydrate as solidHydrate, render as solidRender } from "solid-js/web";
 import SolidCompat, {
   FARM_SOLID_RENDER_ID_ATTRIBUTE,
@@ -8,6 +8,7 @@ import SolidCompat, {
   ErrorBoundary,
   createElement,
   isValidElement,
+  materializeSolidElement,
   materializeSolidRoot,
 } from "./runtime";
 
@@ -32,11 +33,15 @@ function hasSameLayouts(
     current.length === next.length &&
     current.every(
       (layout, index) =>
-        layout.pattern === next[index]?.pattern && layout.Component === next[index]?.Component,
+        layout.pattern === next[index]?.pattern &&
+        layout.Component === next[index]?.Component &&
+        // A mounted layout has a prop for each slot it was mounted with.
+        Object.keys(next[index]?.slots ?? {}).every((name) => name in (layout.slots ?? {})),
     )
   );
 }
 
+/** Called in the root that renders the route: it owns the memos of the layouts' slots. */
 function createSolidRouteElement(readState: () => FarmRendererRouteState): unknown {
   const initialState = readState();
   let wrapped: unknown = null;
@@ -57,6 +62,15 @@ function createSolidRouteElement(readState: () => FarmRendererRouteState): unkno
         get: () => readState().params,
       },
     });
+    for (const name of Object.keys(layout.slots ?? {})) {
+      // Core passes the same element while a slot stays, so its DOM stays, too.
+      const slot = createMemo(() => readState().layouts[index]?.slots?.[name]);
+      Object.defineProperty(props, name, {
+        configurable: true,
+        enumerable: true,
+        get: () => materializeSolidElement(slot()),
+      });
+    }
     wrapped = createElement(layout.Component, props);
     wrapped = createElement(
       "div",
@@ -114,13 +128,33 @@ interface SolidHydrationEvents {
 }
 
 /**
+ * Solid sets `_$HY.done` at the first event after it hydrates. The script that reveals streamed
+ * `<Suspense>` content then drops it, because the hydrated page renders that content itself. That
+ * holds for the document that is still loading. The content of a page that a navigation opens later
+ * has to show, so for that script the mark ends with the load.
+ */
+function keepSolidContentOfLaterPages(): void {
+  const state = (globalThis as { _$HY?: { done?: boolean } })._$HY;
+  if (!state || Object.getOwnPropertyDescriptor(state, "done")?.get) return;
+  let done = state.done;
+  Object.defineProperty(state, "done", {
+    configurable: true,
+    get: () => done && document.readyState === "loading",
+    set(value: boolean) {
+      done = value;
+    },
+  });
+}
+
+/**
  * Solid's hydration script queues every delegated event whose nearest
  * `data-hk` element has not hydrated, and replays the queue only as hydrated
- * nodes complete. Nodes from a fallback render never complete, so clear what
- * the fallback can no longer replay and stop queueing events inside it.
+ * nodes complete. Nodes the browser rendered itself never complete, so clear
+ * what nothing can replay and stop queueing events inside them.
  */
 function releaseSolidHydrationEvents(container: Element): void {
-  const { events, completed } = sharedConfig as typeof sharedConfig & SolidHydrationEvents;
+  // Solid takes both over from the script when it hydrates something, which may come later.
+  const { events, completed } = (globalThis as { _$HY?: SolidHydrationEvents })._$HY ?? {};
   if (!events) return;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const target = events[index]![0];
@@ -130,25 +164,34 @@ function releaseSolidHydrationEvents(container: Element): void {
   if (owner) completed?.add(owner);
 }
 
-function hydrateOrRender(factory: () => any, container: Element): () => void {
-  const firstHydratableElement = container.querySelector<HTMLElement>("[data-hk]");
-  const dispose = solidHydrate(factory, container, {
-    renderId:
-      container.getAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE) ??
-      inferHydrationRenderId(firstHydratableElement),
-  });
-
-  // Renderer-neutral FARMJS wrappers can introduce a hydration-context
-  // prefix that Solid cannot recover from a nested page container alone. If
-  // Solid replaced the first server node instead of claiming it, remount the
-  // subtree normally so it is interactive rather than leaving detached
-  // event handlers behind.
-  if (!firstHydratableElement || container.contains(firstHydratableElement)) return dispose;
-  dispose();
+/** Replaces what the container shows with DOM the browser renders itself. */
+function renderNewDom(factory: () => any, container: Element): () => void {
   container.replaceChildren();
-  const disposeRender = solidRender(factory, container);
+  const dispose = solidRender(factory, container);
   releaseSolidHydrationEvents(container);
-  return disposeRender;
+  return dispose;
+}
+
+function hydrateOrRender(factory: () => any, container: Element): () => void {
+  keepSolidContentOfLaterPages();
+  // Solid hydrates until the first event after a hydration. Later pages render new DOM.
+  if (!sharedConfig.done) {
+    const firstHydratableElement = container.querySelector<HTMLElement>("[data-hk]");
+    const dispose = solidHydrate(factory, container, {
+      renderId:
+        container.getAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE) ??
+        inferHydrationRenderId(firstHydratableElement),
+    });
+
+    // Renderer-neutral FARMJS wrappers can introduce a hydration-context
+    // prefix that Solid cannot recover from a nested page container alone. If
+    // Solid replaced the first server node instead of claiming it, remount the
+    // subtree normally so it is interactive rather than leaving detached
+    // event handlers behind.
+    if (!firstHydratableElement || container.contains(firstHydratableElement)) return dispose;
+    dispose();
+  }
+  return renderNewDom(factory, container);
 }
 
 function createManagedRoot(
@@ -163,29 +206,16 @@ function createManagedRoot(
   const mount = (next: unknown, shouldHydrate: boolean) => {
     dispose?.();
     activeRoute = undefined;
-    if (!shouldHydrate) container.replaceChildren();
     const factory = () => materializeSolidRoot(next) as any;
-    if (!shouldHydrate) {
-      dispose = solidRender(factory, container);
-      return;
-    }
-
-    dispose = hydrateOrRender(factory, container);
+    dispose = (shouldHydrate ? hydrateOrRender : renderNewDom)(factory, container);
   };
 
   const mountRoute = (state: FarmRendererRouteState, shouldHydrate: boolean) => {
     dispose?.();
     const [readState, setState] = createSignal(state, { equals: false });
-    const routeElement = createSolidRouteElement(readState);
     activeRoute = { layouts: state.layouts, setState };
-    if (!shouldHydrate) container.replaceChildren();
-    const factory = () => materializeSolidRoot(routeElement) as any;
-    if (!shouldHydrate) {
-      dispose = solidRender(factory, container);
-      return;
-    }
-
-    dispose = hydrateOrRender(factory, container);
+    const factory = () => materializeSolidRoot(createSolidRouteElement(readState)) as any;
+    dispose = (shouldHydrate ? hydrateOrRender : renderNewDom)(factory, container);
   };
 
   if (initialRouteState) mountRoute(initialRouteState, hydration);
@@ -221,6 +251,49 @@ export function hydrateRoot(
   routeState?: FarmRendererRouteState,
 ): FarmSolidRoot {
   return createManagedRoot(container, element, true, routeState);
+}
+
+/**
+ * Solid looks up the data a server render sent by hydration key, and each page counts its keys from
+ * the start. Data of an earlier page would answer for a resource that has none in this one, such as
+ * one that loads only in the browser. Islands of a layout that stays may still need theirs.
+ */
+function forgetSolidDataOfEarlierPages(): void {
+  const data = (globalThis as { _$HY?: { r?: Record<string, unknown> } })._$HY?.r;
+  if (!data) return;
+  const page = '[data-farm-segment="page"]';
+  const kept: string[] = [];
+  for (const root of document.querySelectorAll(`[${FARM_SOLID_RENDER_ID_ATTRIBUTE}]`)) {
+    if (root.closest(page) || root.querySelector(page)) continue;
+    kept.push(root.getAttribute(FARM_SOLID_RENDER_ID_ATTRIBUTE)!);
+  }
+  for (const key of Object.keys(data)) {
+    if (!kept.some((renderId) => key.startsWith(renderId))) delete data[key];
+  }
+}
+
+/**
+ * Puts streamed `<Suspense>` content into place in a page Farm parsed outside the document. Solid
+ * writes it after the page as `<template id="key">`, with a script that puts it where the fallback
+ * is: from `<template id="pl-key">` to the comment `pl-key`. That script runs only in the document.
+ * Farm calls this for each page a navigation opens, before the page's own scripts bring its data.
+ */
+export function revealStreamedContent(root: ParentNode): void {
+  forgetSolidDataOfEarlierPages();
+  for (const content of root.querySelectorAll<HTMLTemplateElement>("template[id]")) {
+    const placeholder = `pl-${content.id}`;
+    let node: ChildNode | null | undefined = Array.from(root.querySelectorAll("template")).find(
+      (template) => template.id === placeholder,
+    );
+    if (!node) continue;
+    while (node && !(node instanceof Comment && node.data === placeholder)) {
+      const next: ChildNode | null = node.nextSibling;
+      node.remove();
+      node = next;
+    }
+    // The script still runs when the page moves into the document, and removes the empty template.
+    node?.replaceWith(content.content);
+  }
 }
 
 export default SolidCompat;

@@ -68,6 +68,13 @@ body {
   background: #000;
 }
 
+/* A hero that fills the first screen: the viewport less the announcement (28px) and the header
+   (45px) above it. Its copy is centred, and a short window lets it grow to fit instead. */
+.farm-first-screen {
+  align-content: center;
+  min-height: calc(100svh - 73px);
+}
+
 .farm-home .font-mono {
   font-family: var(--font-graft-mono), ui-monospace, SFMono-Regular, Menlo, monospace !important;
   letter-spacing: 0;

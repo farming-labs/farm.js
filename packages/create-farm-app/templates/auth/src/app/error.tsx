@@ -3,7 +3,11 @@
 import type { ErrorProps } from "@farm.js/core";
 
 export default function ErrorBoundary({ error, reset }: ErrorProps) {
-  const message = error instanceof Error ? error.message : "An unexpected error occurred.";
+  // On the server this is the original error, whose message can hold details visitors must not see.
+  const message =
+    process.env.NODE_ENV !== "production" && error instanceof Error
+      ? error.message
+      : "An unexpected error occurred.";
 
   return (
     <main className="error-shell">

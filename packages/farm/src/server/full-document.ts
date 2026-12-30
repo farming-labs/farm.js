@@ -7,6 +7,8 @@
 // `<html>`/`<head>`/`<body>`. This mirrors the production (Nitro) build's
 // `hasFullDocument` path so dev and prod agree.
 
+import { getFarmLayoutKey, type FarmLayoutParams } from "../navigation/segment-navigation";
+
 // Preact serializes the style with a trailing semicolon (`display:contents;`).
 const CONTENTS_WRAPPER = /^<div\b[^>]*style=["']display\s*:\s*contents;?\s*["'][^>]*>/i;
 
@@ -20,53 +22,74 @@ export const HOISTED_HEAD_ELEMENT =
 /** Peel Farm's leading `display:contents` wrapper divs (the stream root and any layout-boundary
  * divs) and the head elements React hoisted in front of them, so the layout's own markup is
  * exposed. The hoisted elements come back in order, to return to the document's head. */
-function peelDocumentPrefix(markup: string): {
+function peelDocumentPrefix(
+  markup: string,
+  params?: FarmLayoutParams,
+): {
   inner: string;
   hoisted: string;
-  layoutPatterns: string[];
+  layoutKeys: string[];
 } {
   let inner = markup.replace(/^\s+/, "");
   let hoisted = "";
-  const layoutPatterns: string[] = [];
+  const layoutKeys: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = CONTENTS_WRAPPER.exec(inner) ?? HOISTED_HEAD_ELEMENT.exec(inner))) {
     if (!/^<div/i.test(match[0])) hoisted += match[0];
     else {
       const pattern = /\sdata-farm-layout-pattern="([^"]*)"/i.exec(match[0])?.[1];
-      if (pattern !== undefined) layoutPatterns.push(pattern);
+      if (pattern !== undefined) layoutKeys.push(getFarmLayoutKey(pattern, params));
     }
     inner = inner.slice(match[0].length).replace(/^\s+/, "");
   }
-  return { inner, hoisted, layoutPatterns };
+  return { inner, hoisted, layoutKeys };
 }
 
-/** Keep the requested outlet and any resources React hoisted before the layout boundaries. */
-export function takeFarmNavigationOutlet(markup: string, tag: string): string {
+/** The markup inside the only `<tag>` element, or null when there is none or more than one. */
+function takeElementContent(markup: string, tag: string): string | null {
   const open = `<${tag}>`;
   const close = `</${tag}>`;
   const start = markup.indexOf(open);
-  if (start === -1) return markup;
-  const end = markup.indexOf(close, start + open.length);
-  // An ancestor can show the outlet twice. Keep its layout in that case.
-  if (end === -1 || markup.includes(open, end + close.length)) {
-    return markup.split(open).join("").split(close).join("");
-  }
-  return peelDocumentPrefix(markup).hoisted + markup.slice(start + open.length, end);
+  const end = start === -1 ? -1 : markup.indexOf(close, start + open.length);
+  if (end === -1 || markup.includes(open, end + close.length)) return null;
+  return markup.slice(start + open.length, end);
 }
 
 /**
- * Name, on its `<html>`, each layout whose boundary div wraps a rendered document. Such a layout
- * renders the document itself, so the page has no boundary element for it: development client
- * navigation reads this to know the layout is already there, keeping it and swapping only what
- * changes instead of nesting a second copy of the layout inside the page. Markup that is not a
+ * Keep the requested outlet, any resources React hoisted before the layout boundaries, and after
+ * them the slots (`slotTags`) that layouts around the outlet show.
+ */
+export function takeFarmNavigationOutlet(
+  markup: string,
+  tag: string,
+  slotTags: readonly string[] = [],
+): string {
+  const outlet = takeElementContent(markup, tag);
+  // An ancestor can show the outlet twice. Keep its layout in that case.
+  if (outlet === null) {
+    return [tag, ...slotTags].reduce(
+      (html, name) => html.split(`<${name}>`).join("").split(`</${name}>`).join(""),
+      markup,
+    );
+  }
+  const slots = slotTags.map((name) => takeElementContent(markup, name) ?? "").join("");
+  return peelDocumentPrefix(markup).hoisted + outlet + slots;
+}
+
+/**
+ * Name, on its `<html>`, each layout whose boundary div wraps a rendered document, by its key: its
+ * pattern with `params` in it. Such a layout renders the document itself, so the page has no
+ * boundary element for it. Development client navigation reads this to know the layout is already
+ * there, keeping it and swapping only what changes instead of nesting a second copy of the layout
+ * inside the page, and to load a page that another layout's document wraps. Markup that is not a
  * document comes back unchanged.
  */
-export function markFarmDocumentLayouts(markup: string): string {
-  const { inner, layoutPatterns } = peelDocumentPrefix(markup);
-  if (layoutPatterns.length === 0) return markup;
+export function markFarmDocumentLayouts(markup: string, params?: FarmLayoutParams): string {
+  const { inner, layoutKeys } = peelDocumentPrefix(markup, params);
+  if (layoutKeys.length === 0) return markup;
   const html = /^(?:<!doctype[^>]*>\s*)?<html\b/i.exec(inner);
   if (!html) return markup;
-  const value = JSON.stringify(layoutPatterns).replace(/&/g, "&amp;").replace(/'/g, "&#39;");
+  const value = JSON.stringify(layoutKeys).replace(/&/g, "&amp;").replace(/'/g, "&#39;");
   const at = markup.length - inner.length + html[0].length;
   return `${markup.slice(0, at)} data-farm-document-layouts='${value}'${markup.slice(at)}`;
 }
@@ -183,6 +206,15 @@ export function takeFarmHoistedHead(
   return { head, body };
 }
 
+/** The head elements a render holds: the ones in its own `<head>`, then the ones React hoisted. */
+export function readFarmRenderedHead(markup: string): string {
+  const { inner, hoisted } = peelDocumentPrefix(markup);
+  const own = /^(?:<!doctype[^>]*>\s*)?<html\b[^>]*>\s*<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(
+    inner,
+  );
+  return (own?.[1] ?? "") + hoisted;
+}
+
 // A head element the stream cut in two: its tag, or its text and closing tag, is still coming.
 function endsInsideHoistable(body: string): boolean {
   const open = /^\s*<(meta|link|base|title|script|style)\b/i.exec(body);
@@ -241,7 +273,12 @@ export function removeFarmDocumentTitles(markup: string): string {
 }
 
 export interface FarmFullDocumentAssets {
-  /** Farm-managed `<head>` markup (styles, client/runtime scripts, metadata). */
+  /**
+   * The app's stylesheets, which open the head: those of the layout's own `<head>` and of the page
+   * follow, and win over them. Matches the production build.
+   */
+  stylesheets?: string;
+  /** Farm-managed `<head>` markup (client/runtime scripts, metadata). */
   headAssets: string;
   /** Markup injected just before `</body>` (client bootstrap / entry scripts). */
   bodyFooter: string;
@@ -250,10 +287,10 @@ export interface FarmFullDocumentAssets {
   /** Existing attributes Farm owns and must replace before merging. */
   replaceHtmlAttributes?: readonly string[];
   /**
-   * Add `<link rel="icon" href="data:,">` unless the document already links an icon, so
-   * the browser doesn't request a missing /favicon.ico. Matches the generated shell.
+   * The icon link to add unless the document already links an icon (renderFarmFallbackIconLink).
+   * Matches the generated shell.
    */
-  fallbackIcon?: boolean;
+  fallbackIcon?: string;
   /**
    * The route's viewport tags (renderMetadataHead's `viewport`), added at the start of the head
    * unless the document writes its own viewport tag.
@@ -335,7 +372,11 @@ export function composeFarmFullDocument(
   documentHtml: string,
   assets: FarmFullDocumentAssets,
 ): string {
-  let html = ensureFarmDocumentMeta(ensureFarmDocumentHead(documentHtml), assets.viewport);
+  let html = ensureFarmDocumentHead(documentHtml);
+  if (assets.stylesheets) {
+    html = html.replace(/<head\b[^>]*>/i, (open) => `${open}\n  ${assets.stylesheets}`);
+  }
+  html = ensureFarmDocumentMeta(html, assets.viewport);
 
   if (assets.htmlAttributes) {
     html = html.replace(/<html\b([^>]*)>/i, (_match, attrs: string) => {
@@ -354,7 +395,7 @@ export function composeFarmFullDocument(
   html = ensureFarmDocumentRoot(html);
 
   const headAssets = [
-    assets.fallbackIcon && !hasFarmDocumentIcon(html) ? '<link rel="icon" href="data:,">' : "",
+    assets.fallbackIcon && !hasFarmDocumentIcon(html) ? assets.fallbackIcon : "",
     assets.headAssets,
   ]
     .filter(Boolean)

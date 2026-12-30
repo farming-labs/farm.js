@@ -1,7 +1,7 @@
 import { loadConfig, logger } from "@farm.js/core/internal/cli-runtime";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 type FarmMigrationCommand =
@@ -35,7 +35,7 @@ interface ResolvedMigrationCommand {
 
 export type FarmFrameworkMigrationSource = "next" | "tanstack";
 
-type MigrationOperationKind = "write-file" | "update-package";
+type MigrationOperationKind = "write-file" | "copy-file" | "update-package";
 
 export interface FrameworkDetection {
   source: FarmFrameworkMigrationSource;
@@ -48,6 +48,8 @@ export interface FrameworkMigrationOperation {
   path: string;
   description: string;
   content?: string;
+  /** The file that a `copy-file` operation copies byte for byte. */
+  source?: string;
   skipped?: boolean;
   reason?: string;
   changes?: string[];
@@ -235,22 +237,24 @@ export async function createFrameworkMigrationPlan(
     manual: [],
   };
 
+  let serverActionFile: string | undefined;
   if (source === "next") {
-    await planNextMigration(root, packageJson, plan, options);
+    serverActionFile = await planNextMigration(root, packageJson, plan, options);
   } else {
     await planTanStackMigration(root, packageJson, plan, options);
   }
 
-  addSharedFarmFiles(root, packageJson, plan, options);
+  addSharedFarmFiles(root, packageJson, plan, { ...options, serverActionFile });
   return plan;
 }
 
+/** Plans the migration of a Next.js app and returns the first file with a server action, if any. */
 async function planNextMigration(
   root: string,
   packageJson: any,
   plan: FrameworkMigrationPlan,
   options: { force?: boolean },
-) {
+): Promise<string | undefined> {
   const rootAppDir = path.join(root, "app");
   const srcAppDir = path.join(root, "src", "app");
   const sourceAppDir = existsSync(rootAppDir)
@@ -270,18 +274,46 @@ async function planNextMigration(
   }
 
   const allFiles = await collectFiles(sourceAppDir);
-  const files = allFiles.filter(isMigratableTextFile);
+  const publicFiles = allFiles.filter(
+    (file) => path.dirname(file) === sourceAppDir && isNextRootStaticFile(file),
+  );
+  const files = allFiles.filter(
+    (file) => isMigratableTextFile(file) && !publicFiles.includes(file),
+  );
+  const moved = { from: sourceAppDir, to: srcAppDir, aliases: readTsconfigPaths(root).aliases };
+  planNextPublicFiles(root, publicFiles, plan, options);
   for (const file of allFiles) {
-    if (!isMigratableTextFile(file)) {
-      plan.manual.push(`Move or review non-code app asset ${toPosix(path.relative(root, file))}.`);
+    const name = path.basename(file);
+    if (isMigratableTextFile(file) || publicFiles.includes(file) || name.startsWith(".")) continue;
+    if (/^(?:(?:apple-)?icon\d?\.|favicon\.ico$|sitemap\.xml$)/.test(name)) {
+      plan.manual.push(
+        `Review ${toPosix(path.relative(root, file))}; Farm.js does not read this file name in a route folder. Move it to public/${name.startsWith("sitemap") ? "" : " and name it in that route's metadata"}.`,
+      );
     }
+    // Images and fonts that the code imports, and opengraph-image.png, keep their place.
+    if (sourceAppDir === srcAppDir) continue;
+    addCopyFileOperation(plan, {
+      root,
+      source: file,
+      target: path.join(srcAppDir, path.relative(sourceAppDir, file)),
+      force: options.force,
+    });
   }
 
+  const jsxFiles: string[] = [];
+  let serverActionFile: string | undefined;
   for (const file of files) {
     const relative = path.relative(sourceAppDir, file);
-    const target = path.join(srcAppDir, relative);
+    let target = path.join(srcAppDir, relative);
     const content = await readFile(file, "utf8");
-    const transformed = transformNextContent(content);
+    if (hasUseServerDirective(file, content)) {
+      serverActionFile ??= toPosix(path.relative(root, target));
+    }
+    if (hasJsxInJsFile(file, content)) {
+      if (sourceAppDir === srcAppDir) jsxFiles.push(file);
+      else target = `${target}x`;
+    }
+    const transformed = relocateRelativePaths(transformNextContent(content), file, target, moved);
 
     collectNextManualNotes(relative, transformed, plan);
     await addWriteFileOperation(plan, {
@@ -292,7 +324,7 @@ async function planNextMigration(
       description:
         sourceAppDir === srcAppDir
           ? `Update Next-compatible app file ${toPosix(path.join("src/app", relative))}`
-          : `Copy Next App Router file to ${toPosix(path.join("src/app", relative))}`,
+          : `Copy Next App Router file to ${toPosix(path.relative(root, target))}`,
       force: options.force,
       allowExisting: sourceAppDir === srcAppDir,
     });
@@ -303,9 +335,25 @@ async function planNextMigration(
   // through the modules they import.
   for (const file of await collectSharedSourceFiles(root, sourceAppDir)) {
     const content = await readFile(file, "utf8");
-    const transformed = transformNextContent(content);
+    if (hasUseServerDirective(file, content)) {
+      serverActionFile ??= toPosix(path.relative(root, file));
+    }
+    if (hasJsxInJsFile(file, content)) jsxFiles.push(file);
+    const transformed = relocateRelativePaths(transformNextContent(content), file, file, moved);
     const relative = path.relative(root, file);
-    collectNextManualNotes(relative, transformed, plan);
+    if (
+      sourceAppDir !== srcAppDir &&
+      /^tailwind\.config\.[cm]?[jt]s$/.test(relative) &&
+      /["'`](?:\.\/)?app\//.test(content)
+    ) {
+      plan.manual.push(
+        `Add ./src/app/** to content in ${relative}; it lists the old app folder, so classes used only in the copied files get no CSS once you delete that folder.`,
+      );
+    }
+    // next.config.* has a review note of its own.
+    if (!/^next\.config\.[cm]?[jt]s$/.test(relative)) {
+      collectNextManualNotes(relative, transformed, plan);
+    }
     if (transformed === content) continue;
     await addWriteFileOperation(plan, {
       root,
@@ -317,13 +365,16 @@ async function planNextMigration(
     });
   }
 
-  const sourceAlias = readTsconfigSourceAlias(root);
-  if (sourceAlias) {
+  if (jsxFiles.length > 0) {
+    const renames = jsxFiles
+      .map((file) => toPosix(path.relative(root, file)))
+      .map((file) => `git mv "${file}" "${file}x"`);
     plan.manual.push(
-      `tsconfig.json maps @/* to ${sourceAlias}, but Farm resolves @ to src/. Move the folders it points at under src/ and map @/* to ./src/*, or set an @ alias in farm.config.ts (vite.resolve.alias).`,
+      `Rename the .js files that contain JSX to .jsx, which Farm.js needs to compile it: ${renames.join(" && ")}`,
     );
   }
 
+  await planShadcnConfig(root, sourceAppDir, srcAppDir, plan);
   await planNextMiddleware(root, sourceAppDir, srcAppDir, plan, options);
 
   if (
@@ -344,6 +395,82 @@ async function planNextMigration(
     const migratedPackage = createMigratedPackageJson(packageJson, "next");
     addPackageOperation(root, plan, migratedPackage);
   }
+  return serverActionFile;
+}
+
+/** The static files of the app folder that Next.js serves at the root of the site. */
+function isNextRootStaticFile(file: string) {
+  return /^(?:favicon\.ico|icon\d?\.(?:ico|jpe?g|png|svg)|apple-icon\d?\.(?:jpe?g|png)|manifest\.(?:json|webmanifest)|robots\.txt|sitemap\.xml)$/.test(
+    path.basename(file),
+  );
+}
+
+/**
+ * Farm.js serves these files from public/, at the URLs they had. It links public/favicon.ico by
+ * itself; the metadata of the root layout names the other icons and the manifest.
+ */
+function planNextPublicFiles(
+  root: string,
+  files: string[],
+  plan: FrameworkMigrationPlan,
+  options: { force?: boolean },
+) {
+  for (const file of files) {
+    addCopyFileOperation(plan, {
+      root,
+      source: file,
+      target: path.join(root, "public", path.basename(file)),
+      force: options.force,
+    });
+  }
+
+  const urls = (pattern: RegExp) =>
+    files.map((file) => `/${path.basename(file)}`).filter((url) => pattern.test(url));
+  const value = (list: string[]) => JSON.stringify(list.length > 1 ? list : list[0]);
+  const icons = urls(/^\/icon/);
+  const appleIcons = urls(/^\/apple-icon/);
+  const [manifest] = urls(/^\/manifest/);
+  const iconFields = [
+    // Metadata icons replace the favicon.ico link, so name it with them.
+    icons.length > 0 && `icon: ${value([...urls(/^\/favicon/), ...icons])}`,
+    appleIcons.length > 0 && `apple: ${value(appleIcons)}`,
+  ].filter(Boolean);
+  const fields = [
+    iconFields.length > 0 && `icons: { ${iconFields.join(", ")} }`,
+    manifest && `manifest: ${value([manifest])}`,
+  ].filter(Boolean);
+  if (fields.length > 0) {
+    plan.manual.push(
+      `Add ${fields.join(" and ")} to the metadata in src/app/layout; Farm.js serves these files from public/ but does not link them by itself.`,
+    );
+  }
+}
+
+/**
+ * components.json tells `shadcn add` which stylesheet to update. Left at app/globals.css, new
+ * theme colors go to the old file, which the migrated app no longer loads.
+ */
+async function planShadcnConfig(
+  root: string,
+  sourceAppDir: string,
+  srcAppDir: string,
+  plan: FrameworkMigrationPlan,
+) {
+  const file = path.join(root, "components.json");
+  if (sourceAppDir === srcAppDir || !existsSync(file)) return;
+  const content = await readFile(file, "utf8");
+  const updated = content.replace(
+    /("css"\s*:\s*")((?:\.\/)?app\/)/,
+    (_match, key) => `${key}src/app/`,
+  );
+  if (updated === content) return;
+  await addWriteFileOperation(plan, {
+    root,
+    source: file,
+    target: file,
+    content: updated,
+    description: "Point shadcn/ui at the stylesheet in src/app in components.json",
+  });
 }
 
 const MIDDLEWARE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx"];
@@ -398,11 +525,16 @@ async function planNextMiddleware(
       `${relative(source)} has no ${isProxy ? "proxy" : "middleware"} or default export Farm can call; add \`export function middleware(request)\` to ${targetRelative} or it will not run.`,
     );
   }
+  const target = path.join(srcAppDir, `middleware${extension}`);
   await addWriteFileOperation(plan, {
     root,
     source,
-    target: path.join(srcAppDir, `middleware${extension}`),
-    content: content ?? original,
+    target,
+    content: relocateRelativePaths(content ?? original, source, target, {
+      from: sourceAppDir,
+      to: srcAppDir,
+      aliases: readTsconfigPaths(root).aliases,
+    }),
     description: `Copy ${relative(source)} to ${targetRelative}`,
     force: options.force,
   });
@@ -543,6 +675,8 @@ async function planTanStackMigration(
   const appDir = path.join(root, "src", "app");
   const files = (await collectFiles(routesDir)).filter((file) => {
     const basename = path.basename(file);
+    // TanStack ignores files and folders that start with "-".
+    if (/(^|\/)-/.test(toPosix(path.relative(routesDir, file)))) return false;
     return (
       /\.(tsx|ts|jsx|js)$/.test(file) &&
       basename !== "routeTree.gen.ts" &&
@@ -550,17 +684,60 @@ async function planTanStackMigration(
     );
   });
 
+  const claimed = new Map<string, string>();
   for (const file of files) {
+    const relative = toPosix(path.relative(root, file));
     const target = getTanStackTargetPath(routesDir, file, appDir);
     if (!target) {
       plan.manual.push(
-        `Review ${toPosix(path.relative(root, file))}; root routes and route trees are not copied automatically.`,
+        `Review ${relative}; root routes and route trees are not copied automatically.`,
       );
       continue;
     }
 
     const original = await readFile(file, "utf8");
-    const transformed = transformTanStackContent(original, path.relative(root, file), plan);
+    const targetRelative = toPosix(path.relative(root, target));
+    if (isTanStackServerRoute(original)) {
+      const inApi = targetRelative.startsWith("src/app/api/");
+      plan.manual.push(
+        `Review ${relative}; it is a server route. ${
+          inApi
+            ? `Export its handlers from ${targetRelative.replace(/page\.tsx$/, "route.ts")}.`
+            : "Register its handlers with defineRoutes in src/farm.routes.ts, because route.ts files work only under src/app/api."
+        }`,
+      );
+      continue;
+    }
+    const layout = getTanStackLayoutPath(routesDir, file, files, original);
+    if (layout) {
+      plan.manual.push(
+        `Review ${relative}; it is the layout of the routes under it. Move its component to src/app/${layout.path} and render {children} where it has <Outlet />.${
+          layout.pathless
+            ? " Move the pages it wraps into that folder too; its name is not part of their URLs."
+            : ""
+        }`,
+      );
+      continue;
+    }
+    if (isTanStackPathlessRoute(routesDir, file)) {
+      plan.manual.push(
+        `Review ${relative}; it has no URL and no layout of its own. Move its beforeLoad or loader to middleware or to the pages under it.`,
+      );
+      continue;
+    }
+    const other = claimed.get(target);
+    if (other) {
+      plan.manual.push(`Review ${relative}; ${other} already became ${targetRelative}.`);
+      continue;
+    }
+    claimed.set(target, relative);
+
+    collectTanStackImportNotes(relative, original, plan);
+    const transformed = relocateRelativePaths(
+      transformTanStackContent(original, relative, plan),
+      file,
+      target,
+    );
     await addWriteFileOperation(plan, {
       root,
       source: file,
@@ -573,6 +750,16 @@ async function planTanStackMigration(
 
   await warnTanStackPathlessGuards(root, routesDir, files, appDir, plan);
 
+  // Pages load components from outside the route files, and those use TanStack's router too.
+  const colocated = (await collectFiles(routesDir)).filter((file) => !files.includes(file));
+  for (const file of [...(await collectSharedSourceFiles(root, routesDir)), ...colocated]) {
+    collectTanStackImportNotes(
+      toPosix(path.relative(root, file)),
+      await readFile(file, "utf8"),
+      plan,
+    );
+  }
+
   plan.manual.push(
     "Review loaders, beforeLoad hooks, search params, and Route.use* calls; Farm page modules should move that logic into props, API routes, or server helpers.",
   );
@@ -583,12 +770,56 @@ async function planTanStackMigration(
   }
 }
 
+/** A route file's name as TanStack splits it: on "/" and ".", but not on an escaped "[.]". */
 function getTanStackRouteSegments(routesDir: string, file: string): string[] {
   return toPosix(path.relative(routesDir, file))
     .replace(/\.(tsx|ts|jsx|js)$/, "")
-    .split("/")
-    .flatMap((segment) => segment.split("."))
+    .split(/\/|(?<!\[)\.(?!\])/)
     .filter(Boolean);
+}
+
+/** The same without the words that add nothing to the route: posts.lazy and posts/route are posts. */
+function getTanStackRoutePath(routesDir: string, file: string): string[] {
+  const segments = getTanStackRouteSegments(routesDir, file);
+  if (segments.length > 1 && segments[segments.length - 1] === "lazy") segments.pop();
+  if (segments.length > 1 && segments[segments.length - 1] === "route") segments.pop();
+  return segments;
+}
+
+function isTanStackPathlessRoute(routesDir: string, file: string): boolean {
+  return getTanStackRoutePath(routesDir, file).pop()?.startsWith("_") === true;
+}
+
+/** Where the component of a layout route goes, relative to src/app. Null for a page. */
+function getTanStackLayoutPath(
+  routesDir: string,
+  file: string,
+  files: string[],
+  content: string,
+): { path: string; pathless: boolean } | null {
+  if (!/<Outlet\b/.test(content)) return null;
+  const segments = getTanStackRoutePath(routesDir, file);
+  const pathless = isTanStackPathlessRoute(routesDir, file);
+  const wrapsRoutes = files.some((other) => {
+    const child = getTanStackRoutePath(routesDir, other);
+    return child.length > segments.length && segments.every((name, index) => child[index] === name);
+  });
+  if (!pathless && !wrapsRoutes) return null;
+  // A pathless layout becomes a route group, which is not part of the URL either.
+  const folders = segments.map((segment) =>
+    segment.startsWith("_") ? `(${segment.slice(1)})` : convertTanStackSegment(segment),
+  );
+  return { path: [...folders, "layout.tsx"].join("/"), pathless };
+}
+
+/** A route that answers requests itself and renders nothing. */
+function isTanStackServerRoute(content: string): boolean {
+  if (/\bcreate(?:Server|API)FileRoute\s*\(/.test(content)) return true;
+  return (
+    /\bserver\s*:\s*\{/.test(content) &&
+    /\bhandlers\b/.test(content) &&
+    !/\bcomponent\s*[:,]/.test(content)
+  );
 }
 
 /**
@@ -636,34 +867,75 @@ function addSharedFarmFiles(
   root: string,
   packageJson: any,
   plan: FrameworkMigrationPlan,
-  options: { force?: boolean },
+  options: { force?: boolean; serverActionFile?: string },
 ) {
   const farmConfigPath = ["farm.config.ts", "farm.config.mts", "farm.config.js", "farm.config.mjs"]
     .map((file) => path.join(root, file))
     .find((file) => existsSync(file));
 
+  const pathsConfig = readTsconfigPaths(root);
+  const viteResolve = createViteResolveOptions(root, pathsConfig);
   if (!farmConfigPath) {
-    const output = `import { defineConfig } from "@farm.js/core";
+    const usesPath = viteResolve.some((line) => line.includes("path.resolve("));
+    const settings = [
+      ...(options.serverActionFile
+        ? ["  // Runs the app's server actions.", "  serverComponents: true,"]
+        : []),
+      ...(viteResolve.length > 0
+        ? [
+            "  vite: {",
+            "    resolve: {",
+            ...viteResolve.map((line) => `      ${line}`),
+            "    },",
+            "  },",
+          ]
+        : []),
+    ];
+    const output = `${usesPath ? 'import path from "node:path";\n' : ""}import { defineConfig } from "@farm.js/core";
 
-export default defineConfig({});
+export default defineConfig({${settings.length > 0 ? `\n${settings.join("\n")}\n` : ""}});
 `;
+    const reasons = [
+      ...(options.serverActionFile ? ["serverComponents, which its server actions need"] : []),
+      ...(viteResolve.length > 0 ? [`the import paths from ${pathsConfig.file}`] : []),
+    ];
 
     plan.operations.push({
       kind: "write-file",
       path: path.join(root, "farm.config.ts"),
-      description: "Create farm.config.ts",
+      description: `Create farm.config.ts${reasons.length > 0 ? ` with ${reasons.join(" and ")}` : ""}`,
       content: output,
       skipped: false,
     });
   }
+  if (
+    farmConfigPath &&
+    options.serverActionFile &&
+    !/\bserverComponents\b/.test(readFileSync(farmConfigPath, "utf8"))
+  ) {
+    plan.manual.push(
+      `Set serverComponents: true in ${path.basename(farmConfigPath)}; ${options.serverActionFile} has a "use server" function, and Farm.js runs server actions only with server components on.`,
+    );
+  }
+  if (farmConfigPath && viteResolve.length > 0) {
+    plan.manual.push(
+      `${pathsConfig.file} maps imports that Farm.js does not resolve by itself. Add this to vite.resolve in ${path.basename(farmConfigPath)}: ${viteResolve.map((line) => line.trim()).join(" ")}`,
+    );
+  }
 
-  const layoutPath = path.join(root, "src", "app", "layout.tsx");
+  const appDir = path.join(root, "src", "app");
+  const layoutPath = path.join(appDir, "layout.tsx");
+  const layoutPaths = [".tsx", ".ts", ".jsx", ".js"].map((extension) =>
+    path.join(appDir, `layout${extension}`),
+  );
   // Only scaffold a stub layout when nothing produces one. A Next app with a
   // root app/layout.tsx already queued a copy to this exact path; the file does
   // not exist at plan time, so an existsSync check alone adds the stub too, and
   // since operations run in order the stub overwrites the user's copied layout.
-  const layoutAlreadyPlanned = plan.operations.some((operation) => operation.path === layoutPath);
-  if (!existsSync(layoutPath) && !layoutAlreadyPlanned) {
+  const hasLayout = layoutPaths.some(
+    (file) => existsSync(file) || plan.operations.some((operation) => operation.path === file),
+  );
+  if (!hasLayout) {
     plan.operations.push({
       kind: "write-file",
       path: layoutPath,
@@ -681,6 +953,85 @@ export default function Layout({ children }: LayoutProps) {
   if (!packageJson) {
     plan.warnings.push("No package.json found; add @farm.js/core and @farm.js/cli manually.");
   }
+}
+
+interface MovedFolder {
+  from: string;
+  to: string;
+  aliases?: PathAlias[];
+}
+
+/**
+ * Point the relative paths of a file that moves from `source` to `target` at the files they meant.
+ * Files under `moved.from` are copied to `moved.to`, so paths to them follow the copy, whether they
+ * are relative or start with an alias.
+ */
+function relocateRelativePaths(
+  content: string,
+  source: string,
+  target: string,
+  moved?: MovedFolder,
+): string {
+  const follow = (file: string) =>
+    moved && isInside(moved.from, file)
+      ? path.join(moved.to, path.relative(moved.from, file))
+      : file;
+  const relocate = (specifier: string) => {
+    const [, file, suffix] = specifier.match(/^([^?#]*)(.*)$/)!;
+    const alias = moved?.aliases?.find(({ prefix }) => file.startsWith(prefix));
+    let destination: string;
+    if (alias) {
+      const meant = path.join(alias.directory, file.slice(alias.prefix.length));
+      destination = follow(meant);
+      if (destination === meant) return specifier;
+      if (isInside(alias.directory, destination)) {
+        return `${alias.prefix}${toPosix(path.relative(alias.directory, destination))}${suffix}`;
+      }
+    } else if (/^\.\.?(\/|$)/.test(file)) {
+      destination = follow(path.resolve(path.dirname(source), file));
+      if (path.resolve(path.dirname(target), file) === destination) return specifier;
+    } else {
+      return specifier;
+    }
+    const relative = toPosix(path.relative(path.dirname(target), destination)) || ".";
+    return `${/^\.\.?(\/|$)/.test(relative) ? "" : "./"}${relative}${
+      file.endsWith("/") ? "/" : ""
+    }${suffix}`;
+  };
+  const replace = (text: string, pattern: RegExp) =>
+    text.replace(
+      pattern,
+      (_match, before, quote, specifier) => `${before}${quote}${relocate(specifier)}${quote}`,
+    );
+
+  if (source.endsWith(".css")) {
+    return replace(
+      replace(
+        content,
+        /(@(?:import|config|plugin|reference|source)\s+(?:not\s+)?)(["'])([^"'\n]+)\2/g,
+      ),
+      /(\burl\(\s*)(["']?)(\.\.?\/[^"')\s]+)\2(?=\s*\))/g,
+    );
+  }
+  if (!/\.([cm]?[jt]sx?|mdx)$/.test(source)) return content;
+  if (/["']@farm\.js\/core\/font["']/.test(content)) {
+    content = replace(
+      content,
+      /(\b(?:src|path)\s*:\s*)(["'`])(\.\.?\/[^"'`\n]+\.(?:woff2?|ttf|otf))\2/g,
+    );
+  }
+  // The code that an MDX page shows stays as written.
+  return content
+    .split(source.endsWith(".mdx") ? /(^```[\s\S]*?^```)/m : /(?!)/)
+    .map((text) =>
+      text.startsWith("```")
+        ? text
+        : replace(
+            replace(text, /(\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)(["'])([^"'\n]+)\2/g),
+            /(\bnew\s+URL\(\s*)(["'])(\.\.?\/[^"'\n]*)\2(?=\s*,\s*import\.meta\.url)/g,
+          ),
+    )
+    .join("");
 }
 
 async function addWriteFileOperation(
@@ -711,6 +1062,25 @@ async function addWriteFileOperation(
   });
 }
 
+function addCopyFileOperation(
+  plan: FrameworkMigrationPlan,
+  options: { root: string; source: string; target: string; force?: boolean },
+) {
+  const relative = (file: string) => toPosix(path.relative(options.root, file));
+  const skipped = existsSync(options.target) && !options.force;
+
+  plan.operations.push({
+    kind: "copy-file",
+    path: options.target,
+    source: options.source,
+    description: `Copy ${relative(options.source)} to ${relative(options.target)}`,
+    skipped,
+    reason: skipped
+      ? `${relative(options.target)} already exists; pass --force to overwrite.`
+      : undefined,
+  });
+}
+
 function addPackageOperation(
   root: string,
   plan: FrameworkMigrationPlan,
@@ -736,8 +1106,10 @@ async function applyFrameworkMigrationPlan(plan: FrameworkMigrationPlan) {
       continue;
     }
 
-    if (operation.kind === "write-file" || operation.kind === "update-package") {
-      await mkdir(path.dirname(operation.path), { recursive: true });
+    await mkdir(path.dirname(operation.path), { recursive: true });
+    if (operation.kind === "copy-file") {
+      if (operation.source) await copyFile(operation.source, operation.path);
+    } else {
       await writeFile(operation.path, operation.content || "", "utf8");
     }
   }
@@ -907,27 +1279,79 @@ async function collectSharedSourceFiles(root: string, appDir: string): Promise<s
   return files.sort();
 }
 
-/** The `@/*` target from tsconfig.json when it points somewhere other than src/. */
-function readTsconfigSourceAlias(root: string): string | null {
-  const tsconfigPath = path.join(root, "tsconfig.json");
-  if (!existsSync(tsconfigPath)) return null;
+function isInside(folder: string, file: string): boolean {
+  const relative = path.relative(folder, file);
+  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..";
+}
+
+interface PathAlias {
+  /** What an import starts with, such as `@/`. */
+  prefix: string;
+  directory: string;
+}
+
+interface TsconfigPaths {
+  file: string;
+  /** The `<prefix>/*` entries of `paths`, the longest prefix first. */
+  aliases: PathAlias[];
+  /** Whether it also maps imports that do not start with `@/`. */
+  mapsOtherImports: boolean;
+}
+
+/** The imports that tsconfig.json, or jsconfig.json, points at project folders. */
+function readTsconfigPaths(root: string): TsconfigPaths {
+  const file = ["tsconfig.json", "jsconfig.json"].find((name) => existsSync(path.join(root, name)));
+  const none = { file: file ?? "tsconfig.json", aliases: [], mapsOtherImports: false };
+  if (!file) return none;
   try {
-    const raw = stripJsonComments(readFileSync(tsconfigPath, "utf8")).replace(/,(\s*[}\]])/g, "$1");
-    const compilerOptions = JSON.parse(raw)?.compilerOptions;
-    const target = compilerOptions?.paths?.["@/*"]?.[0];
-    if (typeof target !== "string") return null;
-    const prefix = target === "*" ? "." : target.endsWith("/*") ? target.slice(0, -2) : null;
-    if (prefix === null) return target;
+    const source = stripJsonComments(readFileSync(path.join(root, file), "utf8"));
+    const { baseUrl, paths } = JSON.parse(source.replace(/,(\s*[}\]])/g, "$1")).compilerOptions;
     // `paths` resolve against `baseUrl` when it is set, as TypeScript does.
-    const baseUrl = typeof compilerOptions.baseUrl === "string" ? compilerOptions.baseUrl : ".";
-    const directory = path.resolve(root, baseUrl, prefix);
-    if (directory === path.resolve(root, "src")) return null;
-    const relative = toPosix(path.relative(root, directory));
-    if (!relative) return "./*";
-    return relative.startsWith("..") ? `${relative}/*` : `./${relative}/*`;
+    const base = path.resolve(root, typeof baseUrl === "string" ? baseUrl : ".");
+    const entries = Object.entries<string[]>(paths ?? {});
+    return {
+      file,
+      aliases: entries
+        .flatMap(([pattern, [target]]) =>
+          pattern.endsWith("/*") && /(?:^|\/)\*$/.test(target)
+            ? [{ prefix: pattern.slice(0, -1), directory: path.resolve(base, target.slice(0, -1)) }]
+            : [],
+        )
+        .sort((left, right) => right.prefix.length - left.prefix.length),
+      mapsOtherImports:
+        typeof baseUrl === "string" || entries.some(([pattern]) => !pattern.startsWith("@/")),
+    };
   } catch {
-    return null;
+    return none;
   }
+}
+
+/**
+ * The lines of `vite.resolve` that keep the project's import paths working. Farm.js itself maps
+ * `@/` to src/, ahead of tsconfig.json, so another target for `@/` has to be an alias. So does
+ * every entry of jsconfig.json, which Vite does not read.
+ */
+function createViteResolveOptions(
+  root: string,
+  { file, aliases, mapsOtherImports }: TsconfigPaths,
+): string[] {
+  const readByVite = file === "tsconfig.json";
+  const own = aliases.filter(({ prefix }) => !readByVite || prefix.startsWith("@/"));
+  const src = path.join(root, "src");
+  const lines: string[] = [];
+  if (own.some(({ prefix, directory }) => prefix !== "@/" || directory !== src)) {
+    lines.push("alias: {");
+    for (const { prefix, directory } of own) {
+      const relative = toPosix(path.relative(root, directory));
+      const target = relative
+        ? `path.resolve(import.meta.dirname, ${JSON.stringify(relative)})`
+        : "import.meta.dirname";
+      lines.push(`  ${JSON.stringify(prefix.slice(0, -1))}: ${target},`);
+    }
+    lines.push("},");
+  }
+  if (readByVite && mapsOtherImports) lines.push("tsconfigPaths: true,");
+  return lines;
 }
 
 /**
@@ -959,10 +1383,22 @@ function stripJsonComments(source: string): string {
   return output;
 }
 
-// What @farm.js/core/navigation and @farm.js/core/headers export (values and types). An import
-// from next/navigation or next/headers is rewritten only when every name it takes is here; the
-// CLI tests keep these lists equal to core's entry points.
+// The names (values and types) that a Next module and its Farm.js counterpart share. An import is
+// rewritten only when every name it takes is here. The CLI tests check them against core: the
+// next/navigation and next/headers lists hold everything the counterpart exports.
 const FARM_NEXT_MODULE_EXPORTS: Record<string, { target: string; names: ReadonlySet<string> }> = {
+  next: {
+    target: "@farm.js/core",
+    names: new Set(["Metadata", "MetadataRoute", "Viewport"]),
+  },
+  "next/cache": {
+    target: "@farm.js/core/cache",
+    names: new Set(["revalidatePath", "revalidateTag", "unstable_cache", "updateTag"]),
+  },
+  "next/image": {
+    target: "@farm.js/core/image",
+    names: new Set(["ImageProps", "StaticImageData", "default", "getImageProps"]),
+  },
   "next/navigation": {
     target: "@farm.js/core/navigation",
     names: new Set([
@@ -993,7 +1429,7 @@ const FARM_NEXT_MODULE_EXPORTS: Record<string, { target: string; names: Readonly
 };
 
 const NEXT_COMPAT_STATEMENT =
-  /\b(import|export)(\s+type)?(\s+[\w$\s,{}*]*?)\s*from\s*["'](next\/(?:navigation|headers))["']/g;
+  /\b(import|export)(\s+type)?(\s+[\w$\s,{}*]*?)\s*from\s*["'](next(?:\/(?:cache|headers|image|navigation))?)["']/g;
 
 /** Names an import/export clause takes from `moduleId` that Farm's counterpart lacks. */
 function unsupportedNextNames(moduleId: string, clause: string): string[] {
@@ -1001,9 +1437,11 @@ function unsupportedNextNames(moduleId: string, clause: string): string[] {
   const named = clause.match(/\{([^}]*)\}/);
   const outside = clause.replace(/\{[^}]*\}/, "").trim();
   const unsupported: string[] = [];
-  // `* as nav`, `export *`, or a default import can reach any name, so none is verifiable.
+  // `* as nav` or `export *` can reach any name, so none is verifiable.
   if (outside.includes("*")) unsupported.push("*");
-  else if (outside.replace(/,/g, "").trim()) unsupported.push("default");
+  else if (outside.replace(/,/g, "").trim() && !supported.has("default")) {
+    unsupported.push("default");
+  }
   for (const specifier of named?.[1].split(",") ?? []) {
     const name = specifier
       .trim()
@@ -1016,7 +1454,7 @@ function unsupportedNextNames(moduleId: string, clause: string): string[] {
 }
 
 function transformNextContent(content: string) {
-  return content
+  return transformNextLocalFonts(content)
     .replace(/import\s+([A-Za-z_$][\w$]*)\s+from\s+["']next\/link["'];?/g, (_match, localName) =>
       localName === "Link"
         ? `import { Link } from "@farm.js/core/client";`
@@ -1029,6 +1467,47 @@ function transformNextContent(content: string) {
     );
 }
 
+/**
+ * Rewrite next/font/local to the localFont() of Farm.js. Both take the same options, but Farm.js
+ * needs a `family`, which Next.js names after the variable, and reads a `src` without a leading
+ * dot as a package. A file with an option that Farm.js lacks stays as it is.
+ */
+function transformNextLocalFonts(content: string) {
+  const statement = content.match(
+    /\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*["']next\/font\/local["']/,
+  );
+  if (!statement) return content;
+
+  const loader = statement[1].replace(/\$/g, "\\$");
+  const calls = [...content.matchAll(new RegExp(`(?<![\\w$.])${loader}\\s*\\(`, "g"))];
+  const declaration = new RegExp(
+    `(\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)[^=;]*=\\s*${loader}\\s*\\(\\s*\\{)(\\s*)([^(]*?)(\\}\\s*\\))`,
+    "g",
+  );
+  let supported = 0;
+  const rewritten = content.replace(
+    declaration,
+    (call, open, name, space, options: string, close) => {
+      const kept = options.replace(
+        /,\s*adjustFontFallback\s*:\s*false(?=\s*,?\s*$)|\badjustFontFallback\s*:\s*false\s*,\s*/,
+        "",
+      );
+      if (
+        /\b(?:adjustFontFallback|declarations)\s*:|\bweight\s*:\s*["'`][a-z]|\.eot["'`]/.test(kept)
+      ) {
+        return call;
+      }
+      supported += 1;
+      const sources = kept.replace(/(\b(?:src|path)\s*:\s*["'`])(?=[^."'`])/g, "$1./");
+      return `${open}${space}family: ${JSON.stringify(name)},${space || " "}${sources}${close}`;
+    },
+  );
+  if (supported !== calls.length) return content;
+
+  const imported = statement[1] === "localFont" ? "localFont" : `localFont as ${statement[1]}`;
+  return rewritten.replace(statement[0], () => `import { ${imported} } from "@farm.js/core/font"`);
+}
+
 function collectNextManualNotes(relative: string, content: string, plan: FrameworkMigrationPlan) {
   const file = toPosix(relative);
   const unsupportedByStatement = new Map<number, string[]>();
@@ -1038,7 +1517,7 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
       unsupportedNextNames(match[4], match[3]),
     );
   }
-  for (const match of content.matchAll(/from\s*["'](next\/[^"']+)["']/g)) {
+  for (const match of content.matchAll(/from\s*["'](next(?:\/[^"']+)?)["']/g)) {
     const importId = match[1];
     const unsupported = unsupportedByStatement.get(match.index! + match[0].length);
     if (!unsupported?.length) {
@@ -1052,9 +1531,35 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
       `Review ${file}; it still imports ${importId} because ${FARM_NEXT_MODULE_EXPORTS[importId].target} does not export ${names.join(", ")}.`,
     );
   }
-  for (const match of content.matchAll(/\b(import|require)\s*\(\s*["'](next\/[^"']+)["']\s*\)/g)) {
+  for (const match of content.matchAll(
+    /\b(import|require)\s*\(\s*["'](next(?:\/[^"']+)?)["']\s*\)/g,
+  )) {
     plan.manual.push(
       `Review ${file}; it loads ${match[2]} with ${match[1]}(), which the migration does not rewrite.`,
+    );
+  }
+
+  // Props and arguments that a rewritten import keeps, and Farm.js ignores.
+  const imageName = content.match(
+    /\bimport\s+([A-Za-z_$][\w$]*)[^;"']*\bfrom\s*["']@farm\.js\/core\/image["']/,
+  )?.[1];
+  if (imageName && usesJsxProp(content, imageName, "priority")) {
+    plan.manual.push(
+      `Review ${file}; rename the priority prop of <${imageName}> to preload, its name in Farm.js.`,
+    );
+  }
+  if (
+    content.includes("@farm.js/core/cache") &&
+    /\brevalidatePath\(\s*(?:(["'`])[^"'`]*\[|[^()]+,\s*["'](?:layout|page)["'])/.test(content)
+  ) {
+    plan.manual.push(
+      `Review ${file}; revalidatePath() in Farm.js takes one exact path, so a pattern such as /blog/[slug] or a "layout" type does not reach the pages under it. Tag their data and call revalidateTag() instead.`,
+    );
+  }
+
+  if (writesRequestCookies(content)) {
+    plan.manual.push(
+      `Review ${file}; it sets or deletes a cookie, and cookies() in Farm.js only reads. Return a Set-Cookie header from an API route, or call context.cookies.set() in middleware.`,
     );
   }
 
@@ -1065,30 +1570,104 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
   }
 }
 
+/** Whether `content` calls set() or delete() on cookies(), directly or through a variable. */
+function writesRequestCookies(content: string): boolean {
+  const names = content.match(
+    /\bimport\s*\{([^}]*)\}\s*from\s*["'](?:@farm\.js\/core|next)\/headers["']/,
+  )?.[1];
+  const imported = names?.match(/(?:^|,)\s*cookies(?:\s+as\s+([\w$]+))?\s*(?=,|$)/);
+  if (!imported) return false;
+
+  const call = `${(imported[1] ?? "cookies").replace(/\$/g, "\\$")}\\s*\\(\\s*\\)`;
+  const stores = [
+    ...content.matchAll(
+      new RegExp(
+        `\\b(?:const|let|var)\\s+([\\w$]+)[^=;]*=\\s*(?:await\\s+)?${call}(?!\\s*[.?])`,
+        "g",
+      ),
+    ),
+  ].map((match) => match[1].replace(/\$/g, "\\$"));
+  return new RegExp(
+    `(?<![\\w$.])(?:${[call, ...stores].join("|")})\\s*\\)?\\s*\\.\\s*(?:set|delete)\\s*\\(`,
+  ).test(content);
+}
+
+/** Whether a `<tag ...>` in `content` sets `prop`, not counting text in quotes. */
+function usesJsxProp(content: string, tag: string, prop: string): boolean {
+  const escapedTag = tag.replace(/\$/g, "\\$");
+  return new RegExp(
+    `<${escapedTag}(?=\\s)(?:"[^"]*"|'[^']*'|(?!/>)[^"'<])*?\\s${prop}(?=[\\s/>=])`,
+  ).test(content);
+}
+
 function isMigratableTextFile(file: string) {
   return /\.(ts|tsx|js|jsx|mjs|cjs|md|mdx|css|json|txt)$/.test(file);
 }
 
+/** Whether a module, or a function in it, has the `"use server"` directive. */
+function hasUseServerDirective(file: string, content: string) {
+  return /\.[jt]sx?$/.test(file) && /(?:^|[{;])\s*(["'])use server\1\s*(?:;|$)/m.test(content);
+}
+
+/** Next.js compiles JSX in .js files. Vite, and so Farm.js, does it only in .jsx and .tsx files. */
+function hasJsxInJsFile(file: string, content: string) {
+  return file.endsWith(".js") && /<(?:>|[A-Za-z][^<]*?>)/.test(content) && /<\/|\/>/.test(content);
+}
+
+/** The page a route file becomes. Null for the root route and the generated route tree. */
 function getTanStackTargetPath(routesDir: string, file: string, appDir: string) {
-  const relative = toPosix(path.relative(routesDir, file));
-  const withoutExt = relative.replace(/\.(tsx|ts|jsx|js)$/, "");
-  if (withoutExt === "__root" || withoutExt === "routeTree.gen") return null;
+  const name = toPosix(path.relative(routesDir, file)).replace(/\.(tsx|ts|jsx|js)$/, "");
+  if (name === "__root" || name === "routeTree.gen") return null;
 
-  const rawParts = withoutExt
-    .split("/")
-    .flatMap((segment) => segment.split("."))
-    .filter((segment) => segment && !segment.startsWith("_"));
-
-  if (!rawParts.length) return null;
-  const isIndex = rawParts[rawParts.length - 1] === "index";
-  const routeParts = (isIndex ? rawParts.slice(0, -1) : rawParts).map(convertTanStackSegment);
-  return path.join(appDir, ...routeParts, "page.tsx");
+  const segments = getTanStackRoutePath(routesDir, file);
+  if (segments[segments.length - 1] === "index") segments.pop();
+  const folders = segments
+    .filter((segment) => !segment.startsWith("_"))
+    .map((segment) => convertTanStackSegment(segment));
+  return path.join(appDir, ...folders, "page.tsx");
 }
 
 function convertTanStackSegment(segment: string) {
   if (segment === "$") return "[...splat]";
-  if (segment.startsWith("$")) return `[${segment.slice(1)}]`;
-  return segment;
+  // posts_ opts its children out of the posts layout, and [.] is a plain dot.
+  const name = segment.replace(/_$/, "").replace(/\[([^\]]+)\]/g, "$1");
+  if (name.startsWith("$")) return `[${name.slice(1)}]`;
+  return name;
+}
+
+// These only describe a route, so a page that keeps them still renders.
+const TANSTACK_ROUTE_FACTORIES = new Set([
+  "createFileRoute",
+  "createLazyFileRoute",
+  "createRootRoute",
+  "createRootRouteWithContext",
+  "createRoute",
+  "createRouter",
+]);
+
+/** Name what a file takes from TanStack Router or Start that does not work in a Farm.js page. */
+function collectTanStackImportNotes(file: string, content: string, plan: FrameworkMigrationPlan) {
+  const names = { router: new Set<string>(), start: new Set<string>() };
+  for (const [, clause, packageName] of content.matchAll(
+    /\bimport\s+(?!type\b)([\w$\s,{}*]+?)\s*from\s*["']@tanstack\/react-(router|start)(?:\/[^"']*)?["']/g,
+  )) {
+    const named = clause.match(/\{([^}]*)\}/)?.[1].split(",") ?? [clause];
+    for (const specifier of named) {
+      const name = specifier.trim().split(/\s+as\s+/)[0];
+      if (!name || name.startsWith("type ") || TANSTACK_ROUTE_FACTORIES.has(name)) continue;
+      names[packageName as keyof typeof names].add(name === "*" ? "every name (*)" : name);
+    }
+  }
+  if (names.router.size) {
+    plan.manual.push(
+      `Review ${file}; it uses ${[...names.router].join(", ")} from @tanstack/react-router, which works only inside TanStack's router. Farm.js has Link in @farm.js/core/client, and useRouter, redirect, and notFound in @farm.js/core/navigation.`,
+    );
+  }
+  if (names.start.size) {
+    plan.manual.push(
+      `Review ${file}; it uses ${[...names.start].join(", ")} from @tanstack/react-start, which needs TanStack Start's build. Move server functions to API routes or server actions.`,
+    );
+  }
 }
 
 function transformTanStackContent(
@@ -1163,6 +1742,19 @@ function createMigratedPackageJson(packageJson: any, source: FarmFrameworkMigrat
     changes.push("devDependencies.@farm.js/cli -> latest");
   }
 
+  // Farm.js compiles Tailwind CSS 4 with its Vite plugin. Next.js apps have the PostCSS plugin,
+  // which works too, or the Turbopack one, which only Next.js can load.
+  const tailwind = findDependencyVersion(nextPackageJson, "tailwindcss");
+  if (
+    tailwind &&
+    /^(?:[~^]?4(?:\.\S*)?|latest)$/.test(tailwind) &&
+    !hasPackage(nextPackageJson, "@tailwindcss/vite") &&
+    !hasPackage(nextPackageJson, "@tailwindcss/postcss")
+  ) {
+    nextPackageJson.devDependencies["@tailwindcss/vite"] = tailwind;
+    changes.push(`devDependencies.@tailwindcss/vite -> ${tailwind}`);
+  }
+
   return { packageJson: nextPackageJson, changes };
 }
 
@@ -1173,10 +1765,15 @@ async function readPackageJson(root: string) {
 }
 
 function hasPackage(packageJson: any, packageName: string) {
-  return Boolean(
+  return findDependencyVersion(packageJson, packageName) !== undefined;
+}
+
+function findDependencyVersion(packageJson: any, packageName: string): string | undefined {
+  return (
     packageJson?.dependencies?.[packageName] ||
     packageJson?.devDependencies?.[packageName] ||
-    packageJson?.peerDependencies?.[packageName],
+    packageJson?.peerDependencies?.[packageName] ||
+    undefined
   );
 }
 

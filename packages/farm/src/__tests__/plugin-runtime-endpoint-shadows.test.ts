@@ -84,7 +84,7 @@ function observeShadows() {
   return () =>
     warn.mock.calls
       .map(([message]) => message)
-      .filter((message) => message.includes("shadows"))
+      .filter((message) => message.includes(" shadows app "))
       .sort();
 }
 

@@ -418,7 +418,7 @@ sequenceDiagram
   S->>W: load /__farm/desktop/handshake?t=token
   W->>F: GET handshake
   F->>F: token matches and is unused: consume it
-  F-->>W: Set-Cookie farm_desktop=secret; HttpOnly; SameSite=Strict; Path=/ + 303 to /
+  F-->>W: Set-Cookie farm_desktop=secret#59; HttpOnly#59; SameSite=Strict#59; Path=/ + 303 to /
   W->>F: every later request with the cookie
 ```
 

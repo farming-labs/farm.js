@@ -40,6 +40,8 @@ describe("PPR shell cache and locale", () => {
     renderer.routeManager = {
       loadRouteModule: async () => ({ default: () => null }),
       loadLayoutModule: async () => ({ default: () => null }),
+      generateClientManifest: () => ({ routes: [], layouts: [], slots: [] }),
+      getStatusPagePlan: () => undefined,
     };
     renderer.wrapWithIntegrationProviders = async (element: any) => element;
     renderer.createFullHTML = () => "<!doctype html><html><body>error</body></html>";

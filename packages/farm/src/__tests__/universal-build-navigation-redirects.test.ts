@@ -9,6 +9,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
+import { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 import {
   generateUniversalRouterStateProperties,
   generateUniversalRouterStateRuntime,
@@ -22,7 +23,10 @@ const methods = (name: string) =>
 const navigations = methods("navigate");
 const loaders = methods("fetchPage");
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setFarmTrailingSlashPreference(false);
+});
 
 function redirectedResponse(opaque = true) {
   const response = new Response("redirected HTML must not be swapped");
@@ -63,10 +67,12 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         "createFarmDeploymentMismatchError",
         "getFarmIslandValueHeaders",
         "runFarmNavigationDelegates",
+        "toFarmPageNavigationURL",
         `
           const isFarmExternalNavigationURL = () => false;
           const isFarmBlockedNavigationURL = () => false;
           const isFarmDocsPath = () => false;
+          const isFarmLocaleChange = (url) => url.pathname.startsWith("/base/fr");
           const matchRoute = () => null;
           const loadFarmClientRouteTable = () => null;
           const cancelPendingPageHydration = () => {};
@@ -90,6 +96,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         createFarmDeploymentMismatchError,
         getFarmIslandValueHeaders,
         runFarmNavigationDelegates,
+        toFarmPageNavigationURL,
       );
       const fetch = vi.fn().mockResolvedValue(redirectedResponse());
       vi.stubGlobal("fetch", fetch);
@@ -157,6 +164,62 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         expect(router.prefetchCache.size).toBe(0);
       },
     );
+
+    it.each([
+      [false, "/base/about/?x=1", "/base/about?x=1"],
+      [true, "/base/about?x=1", "/base/about/?x=1"],
+      // Only a page has a canonical spelling, and Back and Forward keep their entry's URL.
+      [true, "/base/feed.xml", "/base/feed.xml"],
+      [true, "/base/old", "/base/old", "pop"],
+    ])(
+      "with trailingSlash %s, asks for %s at %s",
+      async (trailingSlash, href, requested, action = "push") => {
+        const { router, window, fetch } = setup();
+        setFarmTrailingSlashPreference(trailingSlash);
+        await router.navigate(`${href}#details`, { action });
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([requested]);
+        // What the router can't swap loads as a document, at the URL the app named.
+        if (action === "push") {
+          expect(window.location.assign).toHaveBeenCalledWith(
+            `https://example.test${href}#details`,
+          );
+        }
+      },
+    );
+
+    it.each(["push", "replace"])(
+      "opens a page in another locale as a document for %s, without fetching it",
+      async (action) => {
+        const { router, window, runtime, fetch } = setup();
+        await router.navigate("/base/fr/about#team", { action });
+        if (action === "replace") {
+          expect(window.location.replace).toHaveBeenCalledWith("/base/fr/about#team");
+        } else {
+          expect(window.location.href).toBe("/base/fr/about#team");
+        }
+        expect(fetch).not.toHaveBeenCalled();
+        // Client plugins see no failed navigation.
+        expect(runtime.beginNavigation).not.toHaveBeenCalled();
+        expect(router.activeNavigation).toBeNull();
+      },
+    );
+
+    it("reloads when a navigation fails after its URL is already shown", async () => {
+      const { router, window, runtime, fetch } = setup();
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        fetch.mockImplementation(async () => {
+          // Assigning this URL again would only scroll to its hash.
+          window.location.href = "https://example.test/base/broken#team";
+          throw new Error("the page could not be shown");
+        });
+        await router.navigate("/base/broken#team");
+        expect(window.location.reload).toHaveBeenCalledTimes(1);
+        expect(runtime.failNavigation).toHaveBeenCalledTimes(1);
+      } finally {
+        error.mockRestore();
+      }
+    });
 
     it("shares a pending redirect without a second speculative request", async () => {
       const { router, fetch, prefetch, window } = setup();

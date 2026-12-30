@@ -3,7 +3,11 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { RouteManager } from "../routing/route-manager";
-import { collectDevStylesheetUrls } from "../server/dev-styles";
+import {
+  collectDevStylesheets,
+  collectDevStylesheetUrls,
+  type DevStyleModule,
+} from "../server/dev-styles";
 import { ServerRenderer } from "../server/renderer";
 
 describe("collectDevStylesheetUrls", () => {
@@ -46,17 +50,71 @@ describe("collectDevStylesheetUrls", () => {
     expect(urls).toEqual([]);
   });
 
-  it("leaves a component's style blocks to the component", () => {
+  it("links a component's style blocks by the address its compiler imports", () => {
+    const card = { id: "/app/src/Card.vue", url: "/src/Card.vue" };
+    const block = (query: string, importers: DevStyleModule[] = [card]) => ({
+      id: `/app/src/Card.vue?${query}`,
+      url: `/src/Card.vue?${query}`,
+      importers,
+    });
+    const scoped = "vue&type=style&index=0&scoped=7a7a37b1&lang.css";
+    const named = "vue&type=style&index=1&module=true&lang.module.css";
+    const svelte = {
+      id: "/app/src/Tag.svelte?svelte&type=style&lang.css",
+      url: "/src/Tag.svelte?svelte&type=style&lang.css",
+      importers: [{ id: "/app/src/Tag.svelte" }],
+    };
+    const stylesheets = collectDevStylesheets([
+      card,
+      block(scoped),
+      block(named),
+      svelte,
+      // An edit took this block out of the component.
+      block("vue&type=style&index=2&lang.css", []),
+      // The request of the document's link.
+      block(`direct&${scoped}`),
+      block("vue&type=script&setup=true&lang.ts"),
+    ]);
+    // Vite's client knows a stylesheet by its module id, and leaves one the document links alone.
+    expect(stylesheets).toEqual([
+      { href: `/src/Card.vue?${scoped}`, id: `/app/src/Card.vue?${scoped}` },
+      { href: `/src/Card.vue?${named}`, id: `/app/src/Card.vue?${named}` },
+      { href: svelte.url, id: svelte.id },
+    ]);
+  });
+
+  it("leaves out a stylesheet the app only reads or links itself", () => {
     const urls = collectDevStylesheetUrls(
       [
-        "/src/App.vue?vue&type=style&index=0&lang.css",
-        "/src/App.vue?vue&type=style&index=1&lang.module.css",
-        "/src/App.svelte?svelte&type=style&lang.css",
+        "/src/email.css?inline",
+        "/src/source.css?raw",
+        "/src/print.css?url",
+        // The request of the app's own <link href={printCss}>.
+        "/src/print.css?direct",
+        "/src/widget.module.css?inline",
+        // Imported both ways.
+        "/src/card.css?inline",
+        "/src/card.css",
       ].map((id) => ({ id, url: id })),
       undefined,
       { cssModules: true },
     );
-    expect(urls).toEqual([]);
+    expect(urls).toEqual(["/src/card.css"]);
+
+    // Vite has a module without the query as well where another one watches the file.
+    const file = (id: string, importers: DevStyleModule[] = []): DevStyleModule => ({
+      id,
+      url: id,
+      file: id.split("?")[0],
+      importers,
+    });
+    const listed = file("\0virtual:vite-rsc/css?type=ssr&id=%2Fsrc%2Fcard.tsx&lang.js");
+    expect(
+      collectDevStylesheetUrls([
+        file("/src/source.css", [file("/src/source.css?raw"), listed]),
+        file("/src/card.css", [file("/src/card.css?raw"), listed, file("/src/card.tsx")]),
+      ]),
+    ).toEqual(["/src/card.css"]);
   });
 
   it("links a CSS module as its compiled stylesheet", () => {
@@ -70,6 +128,65 @@ describe("collectDevStylesheetUrls", () => {
       { cssModules: true },
     );
     expect(urls).toEqual(["/src/badge.module.css?direct", "/src/page.css"]);
+  });
+});
+
+describe("the order of dev stylesheets", () => {
+  /** Vite's nodes for these files, each with what it imports, listed by name. */
+  function graph(files: Record<string, string[]>): DevStyleModule[] {
+    const nodes = new Map<string, DevStyleModule & { importedModules: DevStyleModule[] }>();
+    const node = (id: string) => {
+      const file = id.split("?")[0]!;
+      const existing = nodes.get(id) ?? { id, url: id, file, importedModules: [] };
+      nodes.set(id, existing);
+      return existing;
+    };
+    for (const [id, imports] of Object.entries(files)) node(id).importedModules = imports.map(node);
+    return [...nodes.values()].sort((a, b) => (a.id! < b.id! ? -1 : 1));
+  }
+
+  const modules = graph({
+    "/src/app/layout.tsx": ["/node_modules/lib/styles.css", "/src/header.tsx", "/src/app/root.css"],
+    "/src/header.tsx": ["/src/header.css", "/src/app/layout.tsx"],
+    "/src/app/blog/layout.tsx": ["/src/app/blog/blog.css"],
+    "/src/app/blog/page.tsx": ["/src/card.tsx", "/src/app/blog/list.module.css?used"],
+    "/src/card.tsx": ["/src/card.css", "/src/header.css"],
+    "/src/client.ts": ["/src/analytics.css"],
+  });
+  const routeFiles = [
+    "/src/app/layout.tsx",
+    "/src/app/blog/layout.tsx",
+    "/src/app/blog/page.tsx",
+    "/src/app/not-loaded/page.tsx",
+  ];
+
+  it("follows the layouts from the root down, then the pages, each in import order", () => {
+    expect(collectDevStylesheetUrls(modules, undefined, { cssModules: true, routeFiles })).toEqual([
+      "/node_modules/lib/styles.css",
+      "/src/header.css",
+      "/src/app/root.css",
+      "/src/app/blog/blog.css",
+      "/src/card.css",
+      "/src/app/blog/list.module.css?direct",
+      // No route imports it.
+      "/src/analytics.css",
+    ]);
+  });
+
+  it("names each stylesheet by its module id, which Vite's client looks a link up by", () => {
+    expect(
+      collectDevStylesheets(
+        [
+          { id: "/app/src/list.module.css?used", url: "/src/list.module.css?used" },
+          { id: "/app/src/card.css", url: "/src/card.css" },
+        ],
+        undefined,
+        { cssModules: true },
+      ),
+    ).toEqual([
+      { href: "/src/card.css", id: "/app/src/card.css" },
+      { href: "/src/list.module.css?direct", id: "/app/src/list.module.css" },
+    ]);
   });
 });
 

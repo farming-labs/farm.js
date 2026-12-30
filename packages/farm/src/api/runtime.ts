@@ -4,7 +4,7 @@ import {
   encodeFarmCacheInvalidations,
   FARM_CACHE_INVALIDATION_HEADER,
 } from "../cache-invalidation";
-import { isEndpointFailure, type EndpointFailure } from "./endpoint";
+import { isEndpointFailure, type EndpointFailure } from "./endpoint-failure";
 import {
   bufferFarmRequestBody,
   cloneFarmRequest,
@@ -19,8 +19,7 @@ import { getFarmRedirectError, isFarmNotFoundError } from "../navigation-errors"
 
 export { registerAPIRouteShape, type APIRouteShapeSource } from "./route-shape";
 export { parseRouteSchema } from "./route-schema";
-export { isEndpointFailure } from "./endpoint";
-export { mergePluginAPIRoutes } from "./plugin-route-runtime";
+export { isEndpointFailure } from "./endpoint-failure";
 
 export {
   matchAPIRoute,

@@ -4,12 +4,14 @@ import path from "node:path";
 import { createServer, type HotUpdateOptions, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadFarmDevModule } from "../dev-module";
+import { getResolvedEnv, setEnv } from "../env";
 import {
   createFarmRscDevServer,
   createFarmRscViteConfig,
   farmAppUsesRscPipeline,
   farmConfigUsesServerComponents,
 } from "../rsc-pipeline";
+import { inspectFarmServerComponents } from "../server-components-status";
 import { logger } from "../utils";
 import { getAvailablePort } from "./dev-server-port";
 
@@ -142,6 +144,7 @@ describe("experimental.serverComponents from farm.config", () => {
     // The app's own Tailwind plugin is not added twice; the package-import rewrite runs first.
     expect(names).toEqual([
       "farm:package-imports",
+      "farm:config-dirname",
       "app-plugin",
       "@tailwindcss/vite:scan",
       "rsc",
@@ -161,6 +164,26 @@ describe("experimental.serverComponents from farm.config", () => {
       preset: "node-server",
       outputDir: path.join(root, ".farm", ".output"),
     });
+  });
+
+  it("passes the theme on, with Tailwind's dark variant ahead of the app's plugins", async () => {
+    const root = createApp();
+    const theme = { default: "dark" as const };
+    const config = (await createFarmRscViteConfig(
+      { theme, vite: { plugins: [{ name: "@tailwindcss/vite:scan" }] } },
+      { root, command: "build" },
+    )) as Record<string, any>;
+    expect(config.theme).toEqual(theme);
+    const names = (config.plugins.flat(Infinity) as Array<{ name: string }>).map(
+      ({ name }) => name,
+    );
+    expect(names.indexOf("farm:theme-css")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("farm:theme-css")).toBeLessThan(names.indexOf("@tailwindcss/vite:scan"));
+    const status = inspectFarmServerComponents(
+      { experimental: { serverComponents: { mode: "rsc" } }, theme },
+      root,
+    );
+    expect(status.ignoredKeys).toEqual([]);
   });
 
   it("passes deploy.vercel.skewProtection to the Nitro build on Vercel", async () => {
@@ -442,6 +465,61 @@ describe("experimental.serverComponents from farm.config", () => {
     expect(config.compress).toBe(false);
   });
 
+  it("gives the bundles the app's declared env values", async () => {
+    vi.stubEnv("RSC_TEST_PORT", "42");
+    vi.stubEnv("RSC_TEST_URL", "https://example.com");
+    const required = (value?: string) => {
+      if (!value) throw new Error("required");
+      return value;
+    };
+    const userConfig = {
+      experimental: { serverComponents: { mode: "rsc" as const } },
+      env: { server: { RSC_TEST_PORT: Number }, public: { RSC_TEST_URL: required } },
+    };
+    const create = (command: "serve" | "build") =>
+      createFarmRscViteConfig(userConfig, { root: createApp(), command, preset: "node-server" });
+    try {
+      const { define, environments } = await create("build");
+      const publicEnv = { RSC_TEST_URL: "https://example.com" };
+      expect(JSON.parse(define!.__FARM_PUBLIC_ENV__)).toEqual(publicEnv);
+      for (const name of ["rsc", "ssr"]) {
+        // The server reads the value itself, so the bundle holds only its type.
+        expect(JSON.parse(environments![name]!.define!.__FARM_ENV__)).toEqual({
+          server: {},
+          public: publicEnv,
+          runtime: { server: { RSC_TEST_PORT: "number" } },
+        });
+      }
+      // The browser gets no server value, not even its name.
+      expect(JSON.stringify([define, environments!.client])).not.toContain("RSC_TEST_PORT");
+
+      setEnv({ server: {}, public: {} });
+      expect(JSON.parse((await create("serve")).define!.__FARM_PUBLIC_ENV__)).toEqual(publicEnv);
+      expect(getResolvedEnv().server).toEqual({ RSC_TEST_PORT: 42 });
+
+      vi.stubEnv("RSC_TEST_URL", "");
+      await expect(create("serve")).rejects.toThrow('Invalid public env "RSC_TEST_URL": required');
+      await expect(create("build")).rejects.toThrow('Invalid public env "RSC_TEST_URL": required');
+    } finally {
+      vi.unstubAllEnvs();
+      setEnv({ server: {}, public: {} });
+    }
+  });
+
+  it("serves the static files of the app's publicDir", async () => {
+    const root = createApp();
+    const config = await createFarmRscViteConfig(
+      {
+        experimental: { serverComponents: { mode: "rsc" as const } },
+        publicDir: "static",
+        // Farm.js's own option wins, as in its other pipelines.
+        vite: { publicDir: "elsewhere" },
+      },
+      { root, command: "build", preset: "node-server" },
+    );
+    expect(config.publicDir).toBe("static");
+  });
+
   it("hands config redirects(), rewrites() and headers() to the RSC pipeline", async () => {
     const redirects = () => [{ source: "/old", destination: "/new" }];
     const rewrites = () => [{ source: "/alias", destination: "/about" }];
@@ -705,6 +783,18 @@ describe("experimental.serverComponents from farm.config", () => {
     expect(warn.mock.calls[1]![0]).toContain(
       "which does not run `cron` yet. It is ignored. It also runs only the `configure` and browser `client` hooks of `plugins` and ignores their other hooks.",
     );
+  });
+
+  it("names the openapi reference and a configured 404 page among what RSC ignores", () => {
+    const ignoredKeys = (config: Record<string, unknown>) =>
+      inspectFarmServerComponents(
+        { ...config, experimental: { serverComponents: { mode: "rsc" as const } } },
+        createApp(),
+      ).ignoredKeys;
+    expect(
+      ignoredKeys({ openapi: { enabled: true }, notFound: { component: "src/missing.tsx" } }),
+    ).toEqual(["openapi", "notFound.component"]);
+    expect(ignoredKeys({ openapi: { enabled: false }, notFound: {} })).toEqual([]);
   });
 
   it("refuses a Content Security Policy it would not send", () => {

@@ -1,3 +1,4 @@
+import { sharedConfig } from "solid-js";
 import {
   generateHydrationScript,
   renderToStream as renderSolidToStream,
@@ -31,9 +32,41 @@ export function ErrorBoundary(props: Parameters<typeof ClientErrorBoundary>[0]) 
   return materializeSolidElement(props.children);
 }
 
-/** Farm passes the response's CSP nonce, which Solid puts on its hydration scripts. */
 interface FarmSolidRenderOptions {
+  /** The response's CSP nonce, which Solid puts on its hydration scripts. */
   nonce?: string;
+  onError?(error: unknown): void;
+}
+
+interface SolidStreamContext {
+  registerFragment(key: string): (value?: string, error?: unknown) => boolean;
+}
+
+const isFarmNavigation = (error: unknown) =>
+  /^FARM_(?:NOT_FOUND|REDIRECT)\b/.test(String((error as { digest?: unknown } | null)?.digest));
+
+/**
+ * Solid tells only the browser about an error in late content. Farm logs it, and recovers from a
+ * redirect() or notFound() in the document, so the browser gets no error for those.
+ */
+function reportLateErrors(onError: ((error: unknown) => void) | undefined): void {
+  const context = sharedConfig.context as unknown as SolidStreamContext | undefined;
+  if (!onError || !context?.registerFragment) return;
+  const { registerFragment } = context;
+  context.registerFragment = function (key) {
+    const complete = registerFragment.call(this, key);
+    let reported = false;
+    return (value, error) => {
+      if (error === undefined) return complete(value);
+      if (!reported) onError(error);
+      reported = true;
+      if (!isFarmNavigation(error)) return complete(value, error);
+      complete(value);
+      // Before the shell is sent, Solid throws an error that is not taken care of again. It then
+      // lands in the resource the content waited for, which sends it to the browser.
+      return true;
+    };
+  };
 }
 
 export async function renderToString(
@@ -49,6 +82,7 @@ export async function renderToString(
 function createSolidStream(
   element: unknown,
   onError: (error: unknown) => void,
+  onLateError: ((error: unknown) => void) | undefined,
   nonce: string | undefined,
 ) {
   const options = { onError, ...(nonce ? { nonce } : {}) } as Parameters<
@@ -56,7 +90,10 @@ function createSolidStream(
   >[1] & {
     onError(error: unknown): void;
   };
-  return renderSolidToStream(() => materializeSolidDocument(element), options);
+  return renderSolidToStream(() => {
+    reportLateErrors(onLateError);
+    return materializeSolidDocument(element);
+  }, options);
 }
 
 export function renderToReadableStream(
@@ -75,6 +112,7 @@ export function renderToReadableStream(
           closed = true;
           controller.error(error);
         },
+        renderOptions?.onError,
         renderOptions?.nonce,
       );
 
@@ -111,6 +149,7 @@ export function renderToPipeableStream(
       if (!shellReady) callbacks.onShellError(error);
       callbacks.onError(error);
     },
+    callbacks.onError,
     callbacks.nonce,
   );
 

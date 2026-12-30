@@ -6,7 +6,7 @@
  * carries an ETag so an agent can re-check a page with `If-None-Match`.
  */
 
-import { emitFarmAgentRead } from "./agent-identity";
+import { emitFarmAgentRead } from "./agent-read";
 import type { FarmPageFormAction } from "./markdown";
 
 export interface FarmMarkdownHeading {

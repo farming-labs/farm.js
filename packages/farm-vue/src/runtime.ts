@@ -301,11 +301,15 @@ export function materializeVueElement(value: unknown): VNodeChild {
     return materializeVueElement(rendered);
   }
 
-  const slots = children.length
-    ? {
-        default: () => asVNodeChildren(children),
-      }
-    : undefined;
+  const slots: Record<string, () => VNodeChild> = {};
+  if (children.length) slots.default = () => asVNodeChildren(children);
+  // A layout's route slots are elements in props of their own names. Vue takes content as slots:
+  // the layout shows one with `<slot name="team" />`.
+  for (const [name, prop] of Object.entries(props)) {
+    if (!isFarmVueElement(prop)) continue;
+    delete props[name];
+    slots[name] = () => materializeVueElement(prop);
+  }
   return h(value.type as Component, props, slots);
 }
 

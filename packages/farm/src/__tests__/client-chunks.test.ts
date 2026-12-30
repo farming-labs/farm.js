@@ -250,6 +250,21 @@ export default () => [${read.map((icon) => `Icon${icon}()`).join(", ")}];`;
     }
   });
 
+  it("keeps the entry's stylesheets in one chunk when a layout loaded later shares them", () => {
+    const { outputOptions } = createFarmClientChunksPlugin({
+      inlineCommonChunks: true,
+      islandsReact: true,
+      entryStylesheets: new Set(["/app/src/app/globals.css", "/app/src/app/blog/layout.css"]),
+    });
+    const { groups } = outputOptions.handler({ format: "esm" })!.codeSplitting as any;
+    expect(groups.map((group: { debugName: string }) => group.debugName)).toEqual([
+      "entry-styles",
+      "react",
+    ]);
+    expect(groups[0].name("/app/src/app/blog/layout.css")).toBe("farm-client-styles");
+    expect(groups[0].name("/app/src/components/card.css")).toBeNull();
+  });
+
   it("puts React in one chunk in islands mode, beside the copied chunks", () => {
     const islands = createFarmClientChunksPlugin({ inlineCommonChunks: true, islandsReact: true });
     expect(islands.outputOptions.handler({ format: "esm" })).toMatchObject({

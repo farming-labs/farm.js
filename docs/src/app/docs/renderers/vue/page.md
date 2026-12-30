@@ -66,6 +66,10 @@ defineOptions({ inheritAttrs: false });
 `inheritAttrs: false` prevents Farm.js route props such as `path` from falling through to the root
 DOM element. Declare the props with `defineProps` when the page needs them.
 
+Each `@name` folder beside the layout is a Vue slot of that name. `src/app/@team` renders where the
+layout has `<slot name="team" />`; see
+[Named slots and intercepted routes](/docs/routing#named-slots-and-intercepted-routes).
+
 ## Hydrate interactive routes
 
 Export `hydrate = true` from the route's normal script, then use Vue state and events normally:
@@ -101,6 +105,9 @@ A `redirect()`, `notFound()`, or error thrown:
 
 - **before that** sets the response status, in development and production.
 - **after it** arrives once the response has started, so the status stays 200.
+
+In a page or layout that hydrates, an `await` in `<script setup>` runs on the server and again in the
+browser. Vue keeps the server's markup in the meantime and makes it interactive once the wait ends.
 
 ## Call Farm.js server code
 

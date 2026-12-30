@@ -1,4 +1,5 @@
 import { isConnectLookupSupported } from "./connect-lookup-support";
+import { pauseOnDestroy } from "./pause-on-destroy";
 import { isPrivateAddress } from "./private-address";
 
 export { isPrivateAddress } from "./private-address";
@@ -348,7 +349,7 @@ function send(
         const responseBody =
           method === "HEAD" || NULL_BODY_STATUSES.has(status)
             ? null
-            : (node.Readable.toWeb(stream) as ReadableStream<Uint8Array>);
+            : (node.Readable.toWeb(pauseOnDestroy(stream)) as ReadableStream<Uint8Array>);
         if (responseBody === null) nodeResponse.resume();
         resolve(
           new Response(responseBody, {

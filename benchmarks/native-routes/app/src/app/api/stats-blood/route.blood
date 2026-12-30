@@ -1,0 +1,20 @@
+@derive(std.Json)
+struct Stats { count: u64, sum: i64, min: i64, max: i64, median: i64 }
+
+pub fn handle(request: polyroute.Request) -> polyroute.Response needs { polyroute.Incoming } {
+    let body = polyroute.Incoming.body()
+    let numbers = try { std.json.decode_bytes<Vec<i64>>(body)? } catch {
+        std.json.Bad { .. } => return polyroute.Response.empty(400)
+    }
+    numbers.sort()
+    let sum: i64 = 0
+    for n in numbers { sum += n }
+    let count = numbers.len()
+    polyroute.Response.json(Stats {
+        count,
+        sum,
+        min: numbers[0],
+        max: numbers[count - 1],
+        median: numbers[count / 2],
+    })
+}

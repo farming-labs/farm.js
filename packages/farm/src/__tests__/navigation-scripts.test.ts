@@ -4,14 +4,15 @@ import { FARM_NAVIGATION_SCRIPT_SOURCE } from "../client/navigation-scripts";
 
 type NavigationScripts = {
   createFarmNavigationScript(script: Element): HTMLScriptElement;
-  revealFarmStreamedContent(root: ParentNode): void;
+  revealFarmStreamedContent(root: ParentNode): boolean;
   adoptFarmParsedNodes(root: ParentNode): void;
+  dropFarmKeptLayouts(rest: ParentNode): void;
 };
 
 /** Evaluates the source as the client entry does: once, with the document as it is now. */
 function load(): NavigationScripts {
   return new Function(
-    `${FARM_NAVIGATION_SCRIPT_SOURCE}\nreturn { createFarmNavigationScript, revealFarmStreamedContent, adoptFarmParsedNodes };`,
+    `${FARM_NAVIGATION_SCRIPT_SOURCE}\nreturn { createFarmNavigationScript, revealFarmStreamedContent, adoptFarmParsedNodes, dropFarmKeptLayouts };`,
   )();
 }
 
@@ -55,6 +56,18 @@ describe("navigation scripts", () => {
     expect(script.getAttribute("nonce")).toBeNull();
   });
 
+  it("define the element of Preact's streamed content once", () => {
+    const { createFarmNavigationScript } = load();
+    const [define] = navigationScripts(
+      '<script>(function(){class e extends HTMLElement{}customElements.define("preact-island",e);}())</script>',
+    );
+    const source = define!.textContent!;
+    expect(createFarmNavigationScript(define!).textContent).toBe(source);
+
+    new Function(source)();
+    expect(createFarmNavigationScript(define!).textContent).toBe("");
+  });
+
   it("keep the nonce the page loaded with after a navigation adds scripts with another", () => {
     boot("page-nonce");
     const { createFarmNavigationScript } = load();
@@ -87,7 +100,7 @@ describe("streamed content in a parsed page", () => {
       '<script>$RS=function(a,b){};$RS("S:1","P:1")</script>' +
       '<script>$RC=function(a,b){};$RC("B:0","S:0")</script>' +
       '<script>$RX("B:9","","")</script>';
-    revealFarmStreamedContent(root);
+    expect(revealFarmStreamedContent(root)).toBe(true);
     expect(root.querySelector("section")!.innerHTML).toBe(
       '<!--$--><f-island><p data-note="">note</p></f-island><!--/$-->',
     );
@@ -104,6 +117,18 @@ describe("streamed content in a parsed page", () => {
     revealFarmStreamedContent(root);
     expect(root.querySelector("p")!.textContent).toBe("Loading");
     expect(root.querySelector("script")!.textContent).toBe('$RC("B:0","S:0")');
+  });
+
+  it("reports content that waits for its stylesheet", () => {
+    const { revealFarmStreamedContent } = load();
+    const root = document.createElement("div");
+    const reveal = '$RR("B:0","S:0",[["/late.css","default"]])';
+    root.innerHTML =
+      '<!--$?--><template id="B:0"></template><p>Loading</p><!--/$-->' +
+      `<div hidden id="S:0"><p>note</p></div><script>${reveal}</script>`;
+    expect(revealFarmStreamedContent(root)).toBe(false);
+    expect(root.querySelector("p")!.textContent).toBe("Loading");
+    expect(root.querySelector("script")!.textContent).toBe(reveal);
   });
 });
 
@@ -125,5 +150,26 @@ describe("nodes a navigation moves in from a parsed page", () => {
     expect(noscript.children).toHaveLength(0);
     expect(noscript.textContent).toBe('<img src="/pixel" alt=""><iframe src="/frame"></iframe>');
     expect(root.querySelector("p")!.textContent).toBe("Page");
+  });
+
+  it("leave out a kept layout, but not what the renderer streamed beside it", () => {
+    const { dropFarmKeptLayouts } = load();
+    const streamed = [
+      '<script type="f/props" id="p1">{}</script>',
+      '<div hidden="" id="S:0"><p>late</p></div>',
+      "<script>requestAnimationFrame(function(){$RT=performance.now()});</script>",
+      '<script>$RC("B:0","S:0")</script>',
+      "<script>addEventListener('submit',function(){this.$$reactFormReplay})</script>",
+      '<template id="0-1"><p>late</p></template>',
+      '<script>_$HY.r["0-1"]=1;$df("0-1")</script>',
+      '<div hidden=""><script>customElements.define("preact-island",e)</script></div>',
+    ].join("");
+    const root = document.createElement("div");
+    root.innerHTML =
+      "<script>analytics()</script><header>Shop <script>menu()</script></header> text " +
+      '<iframe src="/chat"></iframe><script src="/widget.js"></script>' +
+      `<script type="module">widget()</script>${streamed}<!-- end -->`;
+    dropFarmKeptLayouts(root);
+    expect(root.innerHTML).toBe(streamed);
   });
 });

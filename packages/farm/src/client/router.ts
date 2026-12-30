@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "../router";
 import {
   addFarmNavigationBlocker,
   getActiveFarmSPARouter,
+  getInstalledFarmRscRouter,
   getInstalledFarmSPARouter,
   IDLE_NAVIGATION_STATE,
   readPageState,
@@ -12,6 +13,7 @@ import {
 } from "./router-runtime";
 import type { FarmNavigationBlockerContext, FarmNavigationState } from "./spa-router";
 import { notifyHistoryChange, subscribeHistoryChange } from "./history-sync";
+import { useRenderedUrl } from "./use-rendered-url";
 import { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { getFarmI18nClientState } from "../i18n/client-state";
@@ -93,7 +95,7 @@ export function navigateViaRouter(
   if (typeof window === "undefined") return;
 
   const url = applyFarmBasePath(href, basePath);
-  const spaRouter = getInstalledFarmSPARouter();
+  const spaRouter = getInstalledFarmSPARouter() ?? getInstalledFarmRscRouter();
   if (spaRouter) {
     void spaRouter.navigate(url, {
       replace,
@@ -106,7 +108,7 @@ export function navigateViaRouter(
     return;
   }
 
-  // No Farm SPA router: the RSC router (or none) renders on the history change below. A host's
+  // No Farm router: whatever renders the page listens to the history change below. A host's
   // navigation delegate gets the move first, as Farm's routers offer it, and taking it leaves the
   // URL as it is. Without a delegate the history write stays synchronous.
   if (hasFarmNavigationDelegates()) {
@@ -155,8 +157,11 @@ export function useRouter(options: UseRouterOptions = {}) {
     () => (routeKey ? createFarmRouter(routeKey.split("\n")) : null),
     [routeKey],
   );
+  const renderedUrl = useRenderedUrl();
+  const withoutPageState = useRenderedWithoutPageState();
   const [state, setState] = useState<RouterState>(() => {
-    return readRouterState(basePath, routeMatcher);
+    const initial = readRouterState(basePath, routeMatcher, renderedUrl);
+    return withoutPageState ? { ...initial, pageState: null } : initial;
   });
 
   useEffect(() => {
@@ -227,7 +232,10 @@ export function useRouter(options: UseRouterOptions = {}) {
 }
 
 export function usePageState<TState = unknown>(): TState | null {
-  const [state, setState] = useState<TState | null>(() => readPageState<TState>());
+  const withoutPageState = useRenderedWithoutPageState();
+  const [state, setState] = useState<TState | null>(() =>
+    withoutPageState ? null : readPageState<TState>(),
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -245,7 +253,10 @@ export function usePageState<TState = unknown>(): TState | null {
 
 export function usePathname(): string {
   const basePath = getFarmBasePath();
-  const [pathname, setPathname] = useState<string>(() => readCurrentPathname(basePath));
+  const renderedUrl = useRenderedUrl();
+  const [pathname, setPathname] = useState<string>(() =>
+    readCurrentPathname(basePath, renderedUrl),
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -262,8 +273,9 @@ export function usePathname(): string {
 }
 
 export function useSearchParams(): URLSearchParams {
+  const renderedUrl = useRenderedUrl();
   const [searchParams, setSearchParams] = useState<URLSearchParams>(() =>
-    readCurrentSearchParams(),
+    readCurrentSearchParams(renderedUrl),
   );
 
   useEffect(() => {
@@ -341,18 +353,35 @@ export function useScrollRestoration<TElement extends HTMLElement = HTMLElement>
   return ref;
 }
 
-function readCurrentPathname(basePath: string): string {
-  const url = readCurrentUrl();
+const subscribeNever = () => () => {};
+
+const readFalse = () => false;
+const hasPageState = () => readPageState() !== null;
+
+/**
+ * True while a component hydrates and the history entry has page state, as after a reload. Only the
+ * browser has that state, so the first render leaves it out, as the server's did.
+ */
+function useRenderedWithoutPageState(): boolean {
+  return useSyncExternalStore(subscribeNever, readFalse, hasPageState);
+}
+
+function readCurrentPathname(basePath: string, renderedUrl?: string | null): string {
+  const url = readCurrentUrl(renderedUrl);
   if (!url) return "/";
   return normalizeClientPathname(url.pathname, basePath);
 }
 
-function readCurrentSearchParams(): URLSearchParams {
-  return readCurrentUrl()?.searchParams ?? new URLSearchParams();
+function readCurrentSearchParams(renderedUrl?: string | null): URLSearchParams {
+  return readCurrentUrl(renderedUrl)?.searchParams ?? new URLSearchParams();
 }
 
-function readRouterState(basePath: string, routeMatcher: FarmRouter | null): RouterState {
-  const url = readCurrentUrl();
+function readRouterState(
+  basePath: string,
+  routeMatcher: FarmRouter | null,
+  renderedUrl?: string | null,
+): RouterState {
+  const url = readCurrentUrl(renderedUrl);
   if (!url) {
     return {
       pathname: "/",
@@ -385,10 +414,10 @@ function readRouterState(basePath: string, routeMatcher: FarmRouter | null): Rou
  * another in the browser, which React reports as a hydration mismatch and
  * leaves the route without useful server rendered markup.
  */
-function readCurrentUrl(): URL | undefined {
+function readCurrentUrl(renderedUrl?: string | null): URL | undefined {
   if (typeof window !== "undefined") {
     try {
-      return new URL(window.location.href);
+      return new URL(renderedUrl ?? window.location.href, window.location.href);
     } catch {
       return undefined;
     }

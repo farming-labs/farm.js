@@ -99,7 +99,8 @@ import type { MetadataImageKind } from "../metadata";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRendererServerModule } from "../renderer";
 import { createFarmRouteRenderPlan, type FarmRouteRenderPlan } from "../navigation/render-plan";
-import { getFarmSourceRoots, type FarmSourceRoot } from "../layers";
+import { getFarmAppDirectories, getFarmSourceRoots, type FarmSourceRoot } from "../layers";
+import { resolveFarmNotFoundComponentPath } from "../not-found";
 import {
   inspectStaticMetadataImage,
   isStaticMetadataImageFile,
@@ -142,9 +143,10 @@ import {
   createRouteDirectoryPattern,
   formatRouteSegment,
   getRouteDirectoryDepth,
-  getRouteGroupScope,
-  isInRouteGroupScope,
+  getRouteFolderScope,
+  isInRouteFolderScope,
   routeBoundaryCoversDirectory,
+  type RouteFolderScope,
 } from "./route-groups";
 import {
   getFarmRendererComponentExtensions,
@@ -207,10 +209,10 @@ interface RouteEntry {
   sourceRoot: string;
 }
 
-/** A layout in nesting order, with the group directory that confines it, if any. */
+/** A layout in nesting order, with the folders that confine it, if any. */
 interface OrderedLayoutEntry {
   entry: RouteEntry;
-  groupScope: string | null;
+  scope: RouteFolderScope | null;
 }
 
 function getRouteEntryDirectory(entry: RouteEntry): string {
@@ -393,6 +395,8 @@ export class RouteManager {
     projectRoot: string;
     manifest: FarmClientRouteManifest;
     isolatedClientBoundaryModules: ReadonlySet<string>;
+    /** The plans of the error and not-found files, which hydrate as pages do. */
+    statusPlans: ReadonlyMap<string, ClientModuleHydrationPlan>;
     islandsErrors: string[];
   };
   private reportedIslandsErrors = new Set<string>();
@@ -609,7 +613,7 @@ export class RouteManager {
         (left, right) =>
           getRouteDirectoryDepth(left.pattern) - getRouteDirectoryDepth(right.pattern),
       )
-      .map((entry) => ({ entry, groupScope: getRouteGroupScope(entry.pattern) }));
+      .map((entry) => ({ entry, scope: getRouteFolderScope(entry.pattern) }));
     for (const slot of this.routeSlots.values()) {
       if (!this.routeSlotOwnerSegments.has(slot.ownerPattern)) {
         this.routeSlotOwnerSegments.set(
@@ -965,7 +969,7 @@ export class RouteManager {
    * matched only if a boundary inside a route group needs it.
    */
   getMatchingLoading(pathname: string, route?: RouteEntry | null): RouteEntry | null {
-    return this.findNearestBoundary(this.toRoutePathname(pathname), this.loadings, route);
+    return this.findBoundaries(this.toRoutePathname(pathname), this.loadings, route)[0] ?? null;
   }
 
   /**
@@ -973,7 +977,12 @@ export class RouteManager {
    * does for `getMatchingLoading`.
    */
   getMatchingError(pathname: string, route?: RouteEntry | null): RouteEntry | null {
-    return this.findNearestBoundary(this.toRoutePathname(pathname), this.errors, route);
+    return this.getMatchingErrors(pathname, route)[0] ?? null;
+  }
+
+  /** Every matching error boundary, nearest first: one above renders when a nearer one fails. */
+  getMatchingErrors(pathname: string, route?: RouteEntry | null): RouteEntry[] {
+    return this.findBoundaries(this.toRoutePathname(pathname), this.errors, route);
   }
 
   matchMetadataImage(pathname: string): {
@@ -1495,7 +1504,7 @@ export class RouteManager {
       }
     }
     const {
-      result: { layoutEntries, routeEntries },
+      result: { layoutEntries, routeEntries, statusPlans },
       written: writtenClientReferences,
     } = trackFarmWrittenClientReferences(() => {
       const layoutPlanOptions = islandsMode
@@ -1545,29 +1554,34 @@ export class RouteManager {
         };
       };
       const pagePlanOptions = { ...planOptions, serverOwners: islandsMode };
+      const planPage = (modulePath: string) =>
+        this.planRouteModule(
+          `page:${modulePath}`,
+          edited,
+          () =>
+            getClientModuleHydrationPlan(
+              modulePath,
+              normalizedProjectRoot,
+              isolatedMode,
+              pagePlanOptions,
+            ),
+          getClientModuleHydrationPlanKey(
+            modulePath,
+            normalizedProjectRoot,
+            isolatedMode,
+            pagePlanOptions,
+          ),
+        );
       const plannedRoutes = Array.from(this.routes.values()).map((entry) => ({
         entry,
         metadata: isFarmMarkdownPageFile(entry.modulePath)
           ? markdownPagePlan()
-          : this.planRouteModule(
-              `page:${entry.modulePath}`,
-              edited,
-              () =>
-                getClientModuleHydrationPlan(
-                  entry.modulePath,
-                  normalizedProjectRoot,
-                  isolatedMode,
-                  pagePlanOptions,
-                ),
-              getClientModuleHydrationPlanKey(
-                entry.modulePath,
-                normalizedProjectRoot,
-                isolatedMode,
-                pagePlanOptions,
-              ),
-            ),
+          : planPage(entry.modulePath),
       }));
-      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes };
+      const statusPlans = new Map(
+        this.listStatusPageFiles().map((modulePath) => [modulePath, planPage(modulePath)]),
+      );
+      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes, statusPlans };
     });
     // Every Markdown page shares the components module, so one warning covers them all.
     const markdownFallback = routeEntries.find(
@@ -1730,7 +1744,13 @@ export class RouteManager {
         }))
       : [];
     const isolatedClientBoundaryModules = new Set<string>();
-    for (const { metadata } of [...layoutEntries, ...routeEntries, ...slotPlans]) {
+    const statusEntries = [...statusPlans.values()].map((metadata) => ({ metadata }));
+    for (const { metadata } of [
+      ...layoutEntries,
+      ...routeEntries,
+      ...slotPlans,
+      ...statusEntries,
+    ]) {
       // A server-tree layout's client components load from its tree, as islands do.
       if (!metadata.hasIsolatedClientBoundaries && !metadata.serverTreeLayout) continue;
       for (const boundary of metadata.isolatedBoundaries) {
@@ -1766,6 +1786,7 @@ export class RouteManager {
       projectRoot: normalizedProjectRoot,
       manifest,
       isolatedClientBoundaryModules,
+      statusPlans,
       islandsErrors,
     };
     return manifest;
@@ -1815,6 +1836,42 @@ export class RouteManager {
     const normalizedProjectRoot = path.resolve(projectRoot);
     this.generateClientManifest(normalizedProjectRoot);
     return this.clientManifestCache?.isolatedClientBoundaryModules ?? new Set();
+  }
+
+  /** The app's error and not-found files. */
+  private listStatusPageFiles(): string[] {
+    const notFoundPath = resolveFarmNotFoundComponentPath(
+      this.config,
+      getFarmAppDirectories(this.config),
+      this.getRendererNotFoundPath(),
+    );
+    return [
+      ...Array.from(this.errors.values(), (entry) => entry.modulePath),
+      ...(notFoundPath ? [notFoundPath] : []),
+    ];
+  }
+
+  /** @internal What the browser runs of an error or not-found file. */
+  getStatusPagePlan(
+    modulePath: string,
+    projectRoot: string = this.config.root,
+  ): ClientModuleHydrationPlan | undefined {
+    this.generateClientManifest(path.resolve(projectRoot));
+    return this.clientManifestCache?.statusPlans.get(modulePath);
+  }
+
+  /** @internal The error pages the browser can show when the page at `pathname` fails there. */
+  getClientErrorPages(
+    pathname: string,
+    route: RouteEntry | null,
+    projectRoot: string = this.config.root,
+  ): Array<{ pattern: string; modulePath: string }> {
+    return this.getMatchingErrors(pathname, route)
+      .filter((entry) => this.getStatusPagePlan(entry.modulePath, projectRoot)?.shouldHydrate)
+      .map((entry) => ({
+        pattern: entry.pattern,
+        modulePath: toViteModuleId(entry.modulePath, projectRoot),
+      }));
   }
 
   /**
@@ -2307,8 +2364,8 @@ export class RouteManager {
   }
 
   /**
-   * Find all layouts that should wrap a given path. A layout inside a route group
-   * wraps only the pages in that group, so it needs the selected page.
+   * Find all layouts that should wrap a given path. A layout inside a route group or a
+   * dynamic folder wraps only the pages in it, so it needs the selected page.
    */
   private findMatchingLayouts(
     pathnameParts: readonly string[],
@@ -2316,12 +2373,9 @@ export class RouteManager {
   ): RouteEntry[] {
     const matchingLayouts: RouteEntry[] = [];
 
-    for (const { entry, groupScope } of this.orderedLayouts) {
+    for (const { entry, scope } of this.orderedLayouts) {
       if (!matchRoutePrefixParts(pathnameParts, entry.route.segments)) continue;
-      if (
-        groupScope !== null &&
-        !isInRouteGroupScope(route && getRouteEntryDirectory(route), groupScope)
-      ) {
+      if (scope !== null && !isInRouteFolderScope(route && getRouteEntryDirectory(route), scope)) {
         continue;
       }
       matchingLayouts.push(entry);
@@ -2459,37 +2513,31 @@ export class RouteManager {
     return matchRoutePrefixParts(pathnameParts, patternSegments);
   }
 
-  private findNearestBoundary(
+  private findBoundaries(
     pathname: string,
     boundaries: Map<string, RouteEntry>,
     route?: RouteEntry | null,
-  ): RouteEntry | null {
+  ): RouteEntry[] {
     const normalizedPath = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
-    let bestMatch: RouteEntry | null = null;
+    const matches: RouteEntry[] = [];
     let page = route;
 
     for (const boundaryEntry of boundaries.values()) {
       if (!matchRoutePrefix(normalizedPath, boundaryEntry.route.segments)) continue;
-      const groupScope = getRouteGroupScope(boundaryEntry.pattern);
-      if (groupScope !== null) {
+      const scope = getRouteFolderScope(boundaryEntry.pattern);
+      if (scope !== null) {
         if (page === undefined) page = this.matchPageRoute(splitRoutePath(normalizedPath));
-        if (!isInRouteGroupScope(page && getRouteEntryDirectory(page), groupScope)) continue;
+        if (!isInRouteFolderScope(page && getRouteEntryDirectory(page), scope)) continue;
       }
-
-      // The deepest URL wins; a group boundary beats its parent at the same URL.
-      const depth = boundaryEntry.route.segments.length;
-      const bestDepth = bestMatch?.route.segments.length ?? -1;
-      if (
-        !bestMatch ||
-        depth > bestDepth ||
-        (depth === bestDepth &&
-          getRouteDirectoryDepth(boundaryEntry.pattern) > getRouteDirectoryDepth(bestMatch.pattern))
-      ) {
-        bestMatch = boundaryEntry;
-      }
+      matches.push(boundaryEntry);
     }
 
-    return bestMatch;
+    // The deepest URL wins; a group boundary beats its parent at the same URL.
+    return matches.sort(
+      (a, b) =>
+        b.route.segments.length - a.route.segments.length ||
+        getRouteDirectoryDepth(b.pattern) - getRouteDirectoryDepth(a.pattern),
+    );
   }
 
   /**

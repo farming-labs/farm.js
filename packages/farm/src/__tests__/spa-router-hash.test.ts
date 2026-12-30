@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { scrollToFarmHash } from "../client/hash-target";
 import { getHashTargetElement } from "../client/spa-router";
 
 afterEach(() => {
@@ -37,5 +38,32 @@ describe("getHashTargetElement", () => {
   it("returns null without throwing when nothing matches", () => {
     expect(getHashTargetElement("#missing")).toBeNull();
     expect(getHashTargetElement("#")).toBeNull();
+  });
+});
+
+describe("scrollToFarmHash", () => {
+  it("scrolls where the browser does for a link to the fragment", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    document.body.innerHTML = `<h2 id="install">Install</h2>`;
+    const install = document.getElementById("install")!;
+    install.scrollIntoView = vi.fn();
+
+    scrollToFarmHash("#install");
+    expect(install.scrollIntoView).toHaveBeenCalledOnce();
+    scrollToFarmHash("#missing");
+    expect(scrollTo).not.toHaveBeenCalled();
+    // The top of the page, unless an element has the name.
+    scrollToFarmHash("");
+    scrollToFarmHash("#top");
+    scrollToFarmHash("#TOP");
+    expect(scrollTo.mock.calls).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    // A page just opened has no position to keep.
+    scrollToFarmHash("#missing", true);
+    expect(scrollTo).toHaveBeenCalledTimes(4);
+    scrollTo.mockRestore();
   });
 });

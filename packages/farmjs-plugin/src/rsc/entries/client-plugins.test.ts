@@ -69,7 +69,7 @@ function recordingRuntime() {
 function buildRefetch(deps: Record<string, unknown>) {
   return extract(
     generateClientEntry(withPlugins),
-    "async function refetch(url, navigation) {",
+    "let pending;",
     "// A root layout that renders <html>",
     {
       lastHistoryHref: "",
@@ -81,10 +81,11 @@ function buildRefetch(deps: Record<string, unknown>) {
       setPayloadRef: { current: vi.fn() },
       location: { href: "https://app.test/notes", assign: vi.fn() },
       history: { replaceState: vi.fn() },
+      payloadScroll: new WeakMap(),
       console: { error: () => {} },
       ...deps,
     },
-  )("return refetch;") as (url: string, navigation?: object) => Promise<void>;
+  )("return refetch;") as (url: string, scroll?: () => void, navigation?: object) => Promise<void>;
 }
 
 describe("the RSC browser entry and client plugins", () => {
@@ -95,6 +96,38 @@ describe("the RSC browser entry and client plugins", () => {
     ).toBe(entry);
     expect(entry).not.toContain("createClientPluginManager");
     expect(entry).not.toContain("farmClientRuntime");
+  });
+
+  it("shows errors in farm dev without client plugins too", async () => {
+    const entry = generateClientEntry({ ...context, development: true });
+    expect(entry).toContain(
+      "import { createClientPluginManager } from '@farm.js/core/internal/client-runtime';",
+    );
+    const manager = { start: vi.fn(async () => {}), close: vi.fn() };
+    const createClientPluginManager = vi.fn(() => manager);
+    const hot = { dispose: vi.fn() };
+    extract(
+      entry.replaceAll("import.meta", "importMeta"),
+      "const farmErrorOverlay",
+      "// A server component that fails",
+      { createClientPluginManager, importMeta: { hot } },
+    )("");
+    expect(createClientPluginManager).toHaveBeenCalledWith([], {
+      isDev: true,
+      announceRoutes: false,
+    });
+    expect(manager.start).toHaveBeenCalledOnce();
+    hot.dispose.mock.calls[0]![0]();
+    expect(manager.close).toHaveBeenCalledWith("hmr");
+    // A component can fail as soon as the page hydrates.
+    const started = entry.indexOf("await farmErrorOverlay.start();");
+    expect(started).toBeGreaterThan(0);
+    expect(started).toBeLessThan(entry.indexOf("hydrateRoot(rootElForHydrate"));
+
+    // The app's own manager shows them where it has client plugins.
+    expect(generateClientEntry({ ...withPlugins, development: true })).not.toContain(
+      "farmErrorOverlay",
+    );
   });
 
   it("starts the client plugin manager with the app's registrations", () => {
@@ -158,15 +191,16 @@ describe("the RSC browser entry and client plugins", () => {
     expect(manager.close).toHaveBeenCalledWith("hmr");
 
     refreshRef.current = vi.fn(async () => {});
-    const navigation = options.router.navigate("/notes/2", { replace: true });
+    const replace = { replace: true, scroll: false };
+    const navigation = options.router.navigate("/notes/2", replace);
     const push = options.router.navigate("/notes/3");
     const refresh = options.router.refresh();
     await Promise.resolve();
     expect(farmNavigateRef.current).not.toHaveBeenCalled();
     ready();
     await Promise.all([navigation, push, refresh]);
-    expect(farmNavigateRef.current).toHaveBeenNthCalledWith(1, "/notes/2", "replace");
-    expect(farmNavigateRef.current).toHaveBeenNthCalledWith(2, "/notes/3", "push");
+    expect(farmNavigateRef.current).toHaveBeenNthCalledWith(1, "/notes/2", "replace", replace);
+    expect(farmNavigateRef.current).toHaveBeenNthCalledWith(2, "/notes/3", "push", undefined);
     expect(refreshRef.current).toHaveBeenCalledOnce();
   });
 
@@ -181,7 +215,10 @@ describe("the RSC browser entry and client plugins", () => {
       createFromReadableStream: async () => payload,
     });
 
-    await refetch("https://app.test/notes/2", { action: "push", from: "https://app.test/notes" });
+    await refetch("https://app.test/notes/2", undefined, {
+      action: "push",
+      from: "https://app.test/notes",
+    });
     expect(runtime.beginNavigation).toHaveBeenCalledWith({
       from: "https://app.test/notes",
       to: "https://app.test/notes/2",
@@ -208,7 +245,10 @@ describe("the RSC browser entry and client plugins", () => {
       createFromReadableStream: async () => ({ rootContent: "target" }),
     });
 
-    await refetch("https://app.test/target", { action: "push", from: "https://app.test/form" });
+    await refetch("https://app.test/target", undefined, {
+      action: "push",
+      from: "https://app.test/form",
+    });
     expect(calls).toEqual(["begin", "loaded", "set"]);
     expect(runtime.resolveNavigation).not.toHaveBeenCalled();
   });
@@ -286,6 +326,70 @@ describe("the RSC browser entry and client plugins", () => {
     expect(setPayloadRef.current).toHaveBeenCalledWith({ rootContent: "page" });
   });
 
+  it("drops the answer of a navigation a newer one replaced", async () => {
+    const { calls, runtime } = recordingRuntime();
+    const answers: Record<string, () => void> = {};
+    const requests: Record<string, AbortSignal> = {};
+    const farmCommitPayload = vi.fn(async () => {});
+    const refetch = buildRefetch({
+      farmClientRuntime: runtime,
+      farmCommitPayload,
+      fetch: (url: URL, { signal }: { signal: AbortSignal }) => {
+        requests[url.pathname] = signal;
+        return new Promise((resolve, reject) => {
+          answers[url.pathname] = () => resolve({ ok: true, body: url.pathname });
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
+      },
+      createFromReadableStream: async (body: string) => ({ rootContent: body }),
+    });
+    const push = { action: "push", from: "https://app.test/notes" };
+
+    const slow = refetch("https://app.test/slow", undefined, push);
+    await vi.waitFor(() => expect(answers["/slow.rsc"]).toBeDefined());
+    const next = refetch("https://app.test/next", undefined, push);
+    await vi.waitFor(() => expect(answers["/next.rsc"]).toBeDefined());
+    expect(requests["/slow.rsc"]!.aborted).toBe(true);
+    answers["/next.rsc"]!();
+    await Promise.all([slow, next]);
+    expect(farmCommitPayload).toHaveBeenCalledOnce();
+    expect(farmCommitPayload).toHaveBeenCalledWith(
+      { rootContent: "/next.rsc" },
+      expect.any(AbortSignal),
+    );
+    // A canceled request is not a failure, which would load the page as a document.
+    expect(calls).not.toContain("failed");
+    // The page has its payload, so its stream goes on when the next navigation starts.
+    void refetch("https://app.test/later", undefined, push);
+    expect(requests["/next.rsc"]!.aborted).toBe(false);
+  });
+
+  it("keeps a navigation that is refreshed before it is shown", async () => {
+    const { calls, runtime } = recordingRuntime();
+    const payloadScroll = new WeakMap();
+    const farmCommitPayload = vi.fn(async (_payload: object) => {});
+    const refetch = buildRefetch({
+      farmClientRuntime: runtime,
+      farmCommitPayload,
+      payloadScroll,
+      fetch: async (_url: URL, { signal }: { signal: AbortSignal }) => {
+        await Promise.resolve();
+        signal.throwIfAborted();
+        return { ok: true, body: {} };
+      },
+      createFromReadableStream: async () => ({ rootContent: "page" }),
+    });
+    const scroll = () => {};
+    const navigation = { action: "push", from: "https://app.test/notes" };
+
+    const opened = refetch("https://app.test/notes/2", scroll, navigation);
+    // An edit in development, or a server action of the page before it.
+    await Promise.all([opened, refetch("https://app.test/notes/2")]);
+    expect(farmCommitPayload).toHaveBeenCalledOnce();
+    expect(payloadScroll.get(farmCommitPayload.mock.calls[0]![0])).toBe(scroll);
+    await vi.waitFor(() => expect(calls.at(-1)).toBe("rendered"));
+  });
+
   it("reports a failed navigation before loading the page as a document", async () => {
     const failures = [
       { fetch: async () => ({ ok: false, status: 500, body: {} }), error: "RSC fetch failed: 500" },
@@ -307,7 +411,7 @@ describe("the RSC browser entry and client plugins", () => {
         location,
       });
 
-      await refetch("https://app.test/notes/2", { action: "pop", from: null });
+      await refetch("https://app.test/notes/2", undefined, { action: "pop", from: null });
       expect(calls).toEqual(["begin", "failed"]);
       expect(runtime.failNavigation).toHaveBeenCalledWith(
         sessions[0],
@@ -331,7 +435,10 @@ describe("the RSC browser entry and client plugins", () => {
       location,
     });
 
-    await refetch("https://app.test/notes/2", { action: "push", from: "https://app.test/notes" });
+    await refetch("https://app.test/notes/2", undefined, {
+      action: "push",
+      from: "https://app.test/notes",
+    });
     expect(calls).toEqual(["begin", "failed"]);
     expect(runtime.failNavigation).toHaveBeenCalledWith(sessions[0], mismatch);
     expect(location.assign).toHaveBeenCalledWith("https://app.test/notes/2");
@@ -364,9 +471,21 @@ describe("the RSC browser entry and client plugins", () => {
         refetch: vi.fn(async () => {}),
       };
     })();
+    const scrollMemory = {
+      move: vi.fn((_options?: object): { x: number; y: number } | undefined => undefined),
+      restoreElements: vi.fn(),
+      isShown: vi.fn(() => false),
+    };
+    const farmRouter = {
+      blocks: () => false,
+      blocksTraversal: vi.fn((_from: string): false | Promise<boolean> => false),
+      reverted: vi.fn(() => false),
+      begin: vi.fn(),
+    };
+    const scrollToFarmPageStart = () => {};
     const navigate = extract(
       generateClientEntry(withPlugins),
-      "async function navigate(href, action) {",
+      "async function navigate(href, action, options) {",
       "farmNavigateRef.current = navigate;",
       {
         lastHistoryHref: location.href,
@@ -376,38 +495,85 @@ describe("the RSC browser entry and client plugins", () => {
         runFarmNavigationDelegates: async () => false,
         isFarmBlockedNavigationURL,
         URL,
+        scrollMemory,
+        scrollToFarmPageStart,
+        notifyRouterHistoryChange: () => {},
+        hasFarmNavigationDelegates: () => false,
+        farmRouter,
       },
     )("return navigate;") as (href: string, action: "push" | "replace") => Promise<void>;
 
     await navigate("/notes/2", "push");
-    expect(refetch).toHaveBeenCalledWith("https://app.test/notes/2", {
+    expect(refetch).toHaveBeenCalledWith("https://app.test/notes/2", scrollToFarmPageStart, {
       action: "push",
       from: "https://app.test/notes?tab=1",
     });
     expect(history.pushState).toHaveBeenCalledWith(null, "", "https://app.test/notes/2");
 
     // Back and forward are navigations too, from a page the browser already left.
+    const scrollTo = vi.fn();
     const pop = extract(
       generateClientEntry(withPlugins),
-      "const nav = (event) => {",
+      "const nav = async (event) => {",
       "// Handle browser back/forward",
       {
         location,
         lastHistoryHref: location.href,
         refetch,
+        scrollMemory,
+        scrollToFarmPageStart,
+        window: { scrollTo },
+        farmRouter,
       },
     )("return nav;");
     refetch.mockClear();
     history.pushState(null, "", "/notes/2#");
     await pop({ isTrusted: true });
     expect(refetch).not.toHaveBeenCalled();
+    // The browser has scrolled to the fragment: that isn't where the entry before it was.
+    expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: false });
+    // A second click on that link stays on the entry. Back between two entries of one URL doesn't.
+    scrollMemory.isShown.mockReturnValueOnce(true);
+    await pop({ isTrusted: true });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: false });
+    await pop({ isTrusted: true });
+    expect(refetch).toHaveBeenCalledOnce();
+    farmRouter.blocksTraversal.mockClear();
+    // A query state's own event leaves the page where it is.
     history.replaceState(null, "", "/notes/2#refresh");
     await pop({ isTrusted: false });
-    expect(refetch).toHaveBeenCalledWith(location.href, { action: "pop", from: null });
-    refetch.mockClear();
+    const navigation = { action: "pop", from: null };
+    expect(refetch).toHaveBeenLastCalledWith(location.href, false, navigation);
+    expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: true });
+    expect(farmRouter.blocksTraversal).not.toHaveBeenCalled();
+    // Back returns to the position saved for the entry, and else leaves it to the browser.
+    const scrollNow = () =>
+      (refetch.mock.calls as unknown as Array<[string, () => void]>).at(-1)![1]();
     history.pushState(null, "", "/notes/2?tab=1");
     await pop({ isTrusted: true });
-    expect(refetch).toHaveBeenCalledWith(location.href, { action: "pop", from: null });
+    scrollNow();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(farmRouter.begin).toHaveBeenLastCalledWith("/notes/2", "pop");
+    scrollMemory.move.mockReturnValueOnce({ x: 0, y: 900 });
+    history.pushState(null, "", "/notes/2?tab=2");
+    await pop({ isTrusted: true });
+    scrollNow();
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 900);
+    expect(scrollMemory.restoreElements).toHaveBeenCalledTimes(2);
+
+    // A blocker keeps the page, and the move that gives it its address back is not one of its own.
+    refetch.mockClear();
+    scrollMemory.move.mockClear();
+    farmRouter.blocksTraversal.mockReturnValueOnce(Promise.resolve(true));
+    history.pushState(null, "", "/notes/1");
+    await pop({ isTrusted: true });
+    expect(farmRouter.blocksTraversal).toHaveBeenLastCalledWith("/notes/2?tab=2");
+    farmRouter.reverted.mockReturnValueOnce(true);
+    history.pushState(null, "", "/notes/2?tab=2");
+    await pop({ isTrusted: true });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(scrollMemory.move).not.toHaveBeenCalled();
   });
 
   it("starts hydration hooks around hydrateRoot and reports a failed hydration", () => {

@@ -81,6 +81,13 @@ the Actions tab, because versions already on npm are skipped. When the failure w
 scripts, fix them on `main` and publish the same tag again with those scripts, without a new
 version: `gh workflow run publish.yml --ref main -f tag=v<version>`.
 
+A package that npm rejects does not stop the others. The run publishes and verifies the rest, then
+fails with the names of the rejected packages. Fix those and re-run it.
+
+`@farm.js/create-app` is published last, because its starters pin the exact versions of the release.
+When a package is rejected it is not published at all, so new apps keep installing the previous
+release.
+
 During verification, only a missing version can trigger another publish. If `npm view`
 fails because of permissions, a network error or a registry outage, verification stops
 with the npm error. Resolve the lookup failure and rerun the workflow for the same tag.
@@ -149,7 +156,8 @@ The shared browser configuration uses Google Chrome; install it before running t
 `examples/server-components` app outside the checkout, type-checks it, and runs the same production
 browser contract. ISLX is installed through core's published dependency declaration. The command
 does not publish. It removes successful temporary installs and retains a failed install and its
-browser traces at the path printed in the error. Framework E2E also runs this gate in CI.
+browser traces at the path printed in the error. The Core Browser and Packed Islands E2E job also
+runs this gate in CI.
 
 These checks supplement `pnpm release:check` and the Node/Linux/Windows CI matrix. Passing them
 does not change the experimental status of islands mode or make it the default for

@@ -54,6 +54,9 @@ const clientLifecycle = definePlugin({
         state.record(`navigation:error:${to.pathname}`);
       },
     },
+    error({ state, error, navigation }) {
+      if (!navigation) state.record(`error:${(error as Error).message}`);
+    },
   },
 });
 
@@ -69,6 +72,8 @@ export default defineConfig({
   experimental: {
     serverActions: true,
   },
+  // Light and dark modes (theme.spec.ts).
+  theme: { default: "light" },
   plugins: clientPlugins ? [clientLifecycle] : [],
   ...(cspNonce
     ? { security: { csp: { directives: { scriptSrc: ["'self'"], objectSrc: ["'none'"] }, nonce: true } } }

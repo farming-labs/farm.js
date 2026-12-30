@@ -1,9 +1,12 @@
 /** @vitest-environment jsdom */
-import { afterEach, describe, expect, it } from "vitest";
+import { act, createElement, useState } from "react";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFarmMetadataHeadReconciler,
   reconcileFarmDocumentHead,
 } from "../client/document-head";
+import { applyFarmMetadataToDocument } from "../client/metadata-reconciler";
 
 afterEach(() => {
   document.head.innerHTML = "";
@@ -70,6 +73,134 @@ describe("reconcileFarmDocumentHead", () => {
       "/opensearch.xml",
     );
     expect(document.querySelector('link[rel="stylesheet"]')?.getAttribute("href")).toBe("/app.css");
+  });
+});
+
+describe("head tags that React's components render", () => {
+  const description = () =>
+    Array.from(document.querySelectorAll('meta[name="description"]'), (tag) =>
+      tag.getAttribute("content"),
+    );
+  const openNext = {
+    production: () =>
+      reconcileFarmDocumentHead(
+        new DOMParser().parseFromString(
+          '<title>Next</title><meta name="description" content="next">',
+          "text/html",
+        ),
+      ),
+    development: () => applyFarmMetadataToDocument({ title: "Next", description: "next" }, "/next"),
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    document.head.innerHTML = '<title>Farm.js App</title><meta name="description" content="app">';
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function render() {
+    let setCount!: (count: number) => void;
+    const Page = () => {
+      const [count, set] = useState(0);
+      setCount = set;
+      return [
+        createElement("title", { key: "title" }, `Page ${count}`),
+        createElement("meta", { key: "meta", name: "description", content: `page ${count}` }),
+      ];
+    };
+    const root = createRoot(document.createElement("div"));
+    await act(() => root.render(createElement(Page)));
+    return { root, setCount };
+  }
+
+  it.each(["production", "development"] as const)(
+    "leave with their page after a navigation in %s",
+    async (mode) => {
+      const { root } = await render();
+      expect(document.title).toBe("Page 0");
+      openNext[mode]();
+      await act(() => root.unmount());
+      expect(document.title).toBe("Next");
+      expect(description()).toEqual(["next"]);
+      openNext[mode]();
+      expect(document.head.querySelectorAll("title")).toHaveLength(1);
+      expect(description()).toEqual(["next"]);
+    },
+  );
+
+  it.each(["production", "development"] as const)(
+    "stay and update in a layout that a navigation keeps in %s",
+    async (mode) => {
+      const { root, setCount } = await render();
+      openNext[mode]();
+      openNext[mode]();
+      await act(() => setCount(1));
+      expect(document.title).toBe("Page 1");
+      expect(description()).toEqual(["page 1", "next"]);
+      await act(() => root.unmount());
+      expect(document.title).toBe("Next");
+    },
+  );
+});
+
+describe("head tags that a page's server render writes, in development", () => {
+  const open = (head: string, metadata = {}) =>
+    applyFarmMetadataToDocument(metadata, "/page", head);
+  const contents = (selector: string) =>
+    Array.from(document.head.querySelectorAll(selector), (tag) => tag.getAttribute("content"));
+
+  it("replace the ones of the page before", () => {
+    open(
+      '<title>One</title><meta name="description" content="one"><meta name="custom" content="one">' +
+        '<link rel="next" href="/two"><link rel="stylesheet" href="/one.css" data-precedence="a">',
+    );
+    expect(document.title).toBe("One");
+    expect(contents("meta[name=description], meta[name=custom]")).toEqual(["one", "one"]);
+    expect(document.head.querySelectorAll('link[rel="next"]')).toHaveLength(1);
+    // Stylesheets have a path of their own (hoisted-tags.ts).
+    expect(document.head.querySelector('link[rel="stylesheet"]')).toBeNull();
+
+    open('<title>Two</title><meta name="description" content="two">');
+    expect(document.title).toBe("Two");
+    expect(contents("meta[name=description], meta[name=custom]")).toEqual(["two"]);
+    expect(document.head.querySelector('link[rel="next"]')).toBeNull();
+  });
+
+  it("add to the metadata, whose title comes first, as on a page load", () => {
+    document.head.innerHTML = '<meta name="theme-color" content="red">';
+    open(
+      '<meta name="theme-color" content="red"><title>Tag</title><meta name="description" content="b">',
+      { title: "Metadata", description: "b", keywords: "k" },
+    );
+    expect(document.title).toBe("Metadata");
+    expect(contents('meta[name="description"]')).toEqual(["b"]);
+    expect(contents('meta[name="keywords"]')).toEqual(["k"]);
+    expect(contents('meta[name="theme-color"]')).toEqual(["red"]);
+  });
+
+  it("leave with their component when React hydrated it", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    container.innerHTML = "<main></main>";
+    open('<title>Page</title><meta name="description" content="page">');
+    const tags = Array.from(document.head.querySelectorAll('title, [name="description"]'));
+    const root = await act(() =>
+      hydrateRoot(
+        container,
+        createElement(
+          "main",
+          null,
+          createElement("title", null, "Page"),
+          createElement("meta", { name: "description", content: "page" }),
+        ),
+      ),
+    );
+    expect(Array.from(document.head.querySelectorAll('title, [name="description"]'))).toEqual(tags);
+    open('<title>Next</title><meta name="description" content="next">');
+    await act(() => root.unmount());
+    expect(document.title).toBe("Next");
+    expect(contents('meta[name="description"]')).toEqual(["next"]);
+    vi.unstubAllGlobals();
   });
 });
 

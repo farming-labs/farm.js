@@ -203,8 +203,17 @@ export default function FeedLayout({
 }
 ```
 
-`default.tsx` renders when no page in that slot matches. Which page renders for the intercepted URL
-depends on how it is reached:
+A Vue layout renders the same slot with `<slot name="modal" />`. A Svelte layout takes it as a
+snippet: `let { children, modal } = $props()` and `{@render modal?.()}`.
+
+`default.tsx` renders when no page in that slot matches. When a client navigation keeps the layout on
+screen, its slots show their pages for the new URL. A slot that shows the same page keeps its state.
+
+The layout can be a Client Component, which may hide a slot and show it again. A server slot reaches
+the browser as the HTML the layout rendered, so show it in the first render, or make its page a
+Client Component.
+
+Which page renders for the intercepted URL depends on how it is reached:
 
 - **Client-side navigation.** A navigation from `/feed` to `/feed/photo/42` selects
   `@modal/(.)photo/[id]/page.tsx`, places it in the existing modal slot, and keeps the surrounding
@@ -370,8 +379,12 @@ request route data again.
 
 On `/docs`, both `#settings` and `/docs#settings` scroll to the anchor without loading
 route data. Back and Forward between fragments keep the page mounted. Native
-`hashchange` listeners still work, and `<a href="#">` scrolls to the top. A different
-pathname, query string, or intercepted-route context still performs route navigation.
+`hashchange` listeners still work. A different pathname, query string, or intercepted-route
+context still performs route navigation.
+
+Links scroll as they do in the browser. A link to the fragment the URL already has scrolls to it
+again, without a new history entry. `#` and `#top` scroll to the top, and a page whose URL names no
+element on it opens at its top.
 
 ### Native link behavior
 
@@ -392,12 +405,19 @@ Links keep the browser's own anchor behavior where it applies:
   current document in development and production. For example, `?tab=settings` from
   `/users/123?tab=profile` keeps `/users/123`, and `456` from `/users/123` resolves to
   `/users/456`.
+- **Search-only `Link`s.** `<Link href="?tab=settings">` keeps the page it is shown on, also in a
+  layout that several pages share. `query` and `hash` add to it, and `href="?"` clears the search.
+  To change the `locale` as well, give the link a path.
+- **Stylesheets and scripts in a React page.** A stylesheet or `<style>` with a `precedence`, and a
+  `<script async src>`, also work on a page that a link opens. The page shows when its stylesheets
+  have loaded. Both stay for later pages, as React keeps them.
 
 ### Prefetching
 
 `Link` prefetches automatically according to its `prefetch` mode. With `useRouter()` from
 `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or `router.refresh()`
-to reload the current page data.
+to reload the current page data. Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`)
+have no router prefetch, so `router.prefetch()` does nothing there.
 
 **Links that skip prefetch.** Farm.js skips automatic prefetch for downloads and links that open in
 another tab, window, or frame. This applies to every `Link` prefetch mode, including when the
@@ -681,6 +701,9 @@ export function ProductToolbar() {
 
 Page state is stored in `history.state`, so back/forward navigation restores the previous state
 without changing the URL unless you pass an href.
+
+A reload keeps it too. The server never sees page state, so it renders the page without it, and
+`usePageState()` returns the state right after hydration.
 
 ## Scroll restoration
 
@@ -1543,9 +1566,11 @@ The page must load over HTTPS inside X's iframe, so serve it without `X-Frame-Op
 
 ### Favicons
 
-Place favicon files in `public/`, then declare them through the root layout metadata. Files in
-`public/` are served from the application root, so `public/favicon.svg` is available at
-`/favicon.svg`.
+Place the favicon in `public/`. Farm.js links the first of `favicon.svg`, `favicon.ico`, and
+`favicon.png` it finds there on every page whose metadata names no icon.
+
+For another file, declare it through the root layout metadata. Files in `public/` are served from
+the application root, so `public/logo.svg` is available at `/logo.svg`.
 
 **src/app/layout.tsx**
 
@@ -1553,7 +1578,7 @@ Place favicon files in `public/`, then declare them through the root layout meta
 import type { Metadata } from "@farm.js/core";
 
 export const metadata: Metadata = {
-  icons: "/favicon.svg",
+  icons: "/logo.svg",
 };
 ```
 
@@ -1570,6 +1595,26 @@ export const metadata: Metadata = {
   },
 };
 ```
+
+Give an icon a `media` query to follow the visitor's color scheme, and use `other` for a `rel` that
+has no key of its own:
+
+```tsx
+import type { Metadata } from "@farm.js/core";
+
+export const metadata: Metadata = {
+  icons: {
+    icon: [
+      { url: "/favicon-light.svg", media: "(prefers-color-scheme: light)" },
+      { url: "/favicon-dark.svg", media: "(prefers-color-scheme: dark)" },
+    ],
+    other: { rel: "mask-icon", url: "/mask-icon.svg", color: "#16a34a" },
+  },
+};
+```
+
+`icons` can also be a plain list. Each entry is a URL, or an object with an optional `rel` that
+defaults to `icon`.
 
 Root layout metadata applies the favicon to every route. Nested layouts and pages can override
 individual icon entries through their own metadata.
@@ -1776,7 +1821,8 @@ An `llms.ts` replaces `agent.llmsTxt` at its path.
   link that has one.
 - A string is served as the complete file, with a final newline added when missing.
 - Its function also receives `markdown(url)`, which reads a page's mirror without the request's
-  cookies and returns `null` when the page is unavailable.
+  cookies and returns `null` when the page is unavailable. The URL can be a path, such as
+  `/pricing`.
 
 ```ts
 // src/app/llms-full.ts: reuse the llms.txt structure and let Farm.js inline each page
@@ -2121,7 +2167,10 @@ rendering.
 import type { ErrorProps } from "@farm.js/core";
 
 export default function DashboardError({ error, reset }: ErrorProps) {
-  const message = error instanceof Error ? error.message : "Something went wrong";
+  const message =
+    process.env.NODE_ENV !== "production" && error instanceof Error
+      ? error.message
+      : "Something went wrong";
 
   return (
     <section>
@@ -2134,8 +2183,40 @@ export default function DashboardError({ error, reset }: ErrorProps) {
 ```
 
 `error.tsx` receives `error`, `reset`, `params`, `path`, `search`, `searchParams`, middleware data,
-and plugin context. The closest route error boundary handles normal render/data failures.
+and plugin context. The closest route error boundary handles normal render/data failures. It renders
+inside the layouts of its folder and above, so when one of those is what failed, or the boundary fails
+too, the next `error.tsx` above it renders.
 Redirects and `notFound()` still escape to Farm.js's redirect and not-found handling.
+
+During server rendering `error` is the original error, in production too, so everything the
+component prints reaches the visitor. A failed database call can name hosts, tables, or users. Show
+the message only in development, as above, or for errors your app writes for visitors. In `rsc` mode,
+production passes a generic error instead.
+
+#### Errors in the browser
+
+A client component can also fail after the page has loaded: while it renders again, or in an effect.
+With React, the nearest `error.tsx` then takes the page's place, in development and production:
+
+- The layouts of its folder and above stay on screen and keep their state. A client layout below it
+  that fails is replaced too.
+- `error` is what the component threw. `reset()` renders the page again, with fresh state.
+- The other props are `params`, `path`, `search`, and `searchParams`. Middleware data and plugin
+  context stay on the server.
+- `window` still gets its `error` event, so error monitoring works as before.
+- When the error page fails too, the next `error.tsx` above it shows.
+
+The error page has to run in the browser: add `"use client"`, as above. The browser downloads it only
+when a page fails. Errors in event handlers and promises do not reach it, as with any React error
+boundary.
+
+Without an `error.tsx` that runs in the browser, a short message with a "Try again" button that loads
+the page again takes the page's place, inside its layouts.
+
+A client component that hydrates as an [island](/docs/server-rendering/islands) of its own is not
+part of the page, so only that island stops when it fails, and its server HTML stays. The other
+renderers leave a failed page as it was. For `{ mode: "rsc" }`, see
+[below](#with-react-server-components).
 
 ### redirect() and notFound()
 
@@ -2168,8 +2249,33 @@ Next.js, Farm.js finishes the document so it recovers in the browser:
 - `notFound()` swaps the page for the app's not-found page, marks the document `noindex`, and
   skips hydrating the page that threw.
 
+A page opened with a link recovers the same way. The redirect loads its target as a document.
+
 The layouts are already on screen, so the not-found page renders without them; if it needs context
 a layout provides, Farm.js shows its built-in not-found page instead.
+
+**After the page has loaded,** a client component of a React app can still call `redirect()` while it
+renders again or in an effect, for example in a layout whose user signed out:
+
+```tsx
+"use client";
+import { redirect } from "@farm.js/core/navigation";
+
+export default function AccountLayout({ children }: { children: React.ReactNode }) {
+  const { user } = useSession();
+  if (!user) redirect("/sign-in");
+  return children;
+}
+```
+
+The target opens as with a link, in the page's place in the history, and the layouts above stay on
+screen. In an event handler, use [`useRouter()`](#imperative-navigation) instead.
+
+`notFound()` works there too, for example when a data hook finds nothing. The browser loads the
+not-found page as a link to a missing page does, with the `404` status and at the same URL. With
+`serverComponents: { mode: "rsc" }`, it shows in place, without a page load.
+
+The other renderers do not follow a `redirect()` or a `notFound()` in the browser.
 
 #### Not-found and error pages
 
@@ -2193,7 +2299,7 @@ every lazy component, `use()` read, or other Suspense boundary in the page and i
 resolved, in development and production. A document that does not suspend renders in one
 synchronous pass.
 
-If no boundary exists, or the boundary itself fails during SSR, Farm.js returns a generic
+If no boundary exists, or every one above the page fails during SSR, Farm.js returns a generic
 non-cacheable 500 response. Failures after streaming starts cannot change the already-sent status
 code and remain subject to React's streaming recovery behavior.
 
@@ -2207,22 +2313,30 @@ nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: pr
   `/users/new/page.tsx`.
 - Failures before page selection, such as middleware errors, use only the root error boundary when
   one exists.
-- This fallback uses a standalone document shell, outside the failed page/layout tree, so a broken
-  layout cannot prevent the error UI from rendering.
+- The error page renders inside the layouts of its folder and above, so navigation and styles stay.
+  When one of those layouts is what failed, the next `error.tsx` above it renders. With none, the
+  nearest one renders in a standalone document, so a broken layout cannot hide the error page.
+- An `error.tsx` that itself fails is replaced by the next one above it, too.
+- With no matching boundary, or when all of them fail, a browser gets Farm.js's default error
+  page. In production, a request that does not accept `text/html` gets a JSON body instead.
+- With `{ mode: "rsc" }`, a part that fails after the shell streamed, or a client component that
+  throws in the browser outside an error boundary of its own, also shows the page's `error.tsx` in
+  its place. The status is already `200` then, and `window` still gets its `error` event. Without
+  an `error.tsx`, or a server to render it, a short message with a button to try again shows instead.
 - Client boundaries receive a client-owned `reset()` that reloads the current URL.
 - Production responses show a generic error message; the original exception stays in server logs.
   Development responses can show the error message.
 
 **Not found.** `{ mode: "rsc" }` answers unmatched URLs and `notFound()` (in a page, in middleware,
 or in the action of a form posted without JavaScript) with a `404` and the app's not-found page
-inside the root layout, or a plain `404` when the app has none.
+inside the root layout, or Farm.js's built-in one when the app has none.
 
 - A client navigation to such a URL renders the not-found page in place without loading a
-  document, so Back returns to the previous page; with no not-found page, it loads the URL as a
-  document.
+  document, so Back returns to the previous page.
 - When `notFound()` runs after the shell streamed, the browser loads the not-found page for the URL
-  in the page's place, inside the root layout, and marks the document `noindex`; an app without
-  one gets Farm.js's built-in not-found page.
+  in the page's place, inside the root layout, and marks the document `noindex`.
+- In an app without a not-found page, a request for neither a page nor a navigation, such as a
+  missing image or a plain `fetch()`, gets a plain-text `404`.
 
 **Redirects.** A `redirect()` after the shell streamed replaces the page with its target. A form
 posted without JavaScript whose action calls `redirect()` gets a `303`, so the browser loads the

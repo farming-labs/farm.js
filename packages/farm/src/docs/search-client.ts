@@ -41,11 +41,34 @@ export function generateFarmDocsSearchBootstrapRuntime(): string {
   return `(()=>{if(window.__farmDocsSearchBootstrap)return;window.__farmDocsSearchBootstrap=true;const queue=(trigger,event)=>{if(window.__FARM_DOCS_SEARCH_BRIDGE_ACTIVE__)return;event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();window.__FARM_DOCS_SEARCH_PENDING__=trigger;window.__FARM_MOUNT_DOCS_SEARCH__?.()};document.addEventListener("click",(event)=>{const target=event.target instanceof Element?event.target.closest("[data-search-full]"):null;if(target)queue("button",event)},true);document.addEventListener("keydown",(event)=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k")queue("keyboard",event)},true)})();`;
 }
 
+/**
+ * `loadFarmDocsSearchRenderer`, for a client entry without a renderer: search is a component, so its
+ * first mount loads the renderer it needs. `rendererClient` is the client module of a renderer other
+ * than React.
+ */
+export function generateFarmDocsSearchRendererLoader(rendererClient?: string): string {
+  return `
+let React;
+let createRoot;
+async function loadFarmDocsSearchRenderer() {${
+    rendererClient
+      ? `
+  React = await import(${JSON.stringify(rendererClient)});
+  createRoot = React.createRoot;`
+      : `
+  const [react, reactDom] = await Promise.all([import("react"), import("react-dom/client")]);
+  React = react.default;
+  createRoot = reactDom.createRoot;`
+  }
+}
+`;
+}
+
 export function generateFarmDocsSearchClientRuntime(
   enabled: boolean,
   moduleId?: string,
   frameworkModuleId = moduleId ? resolveFarmDocsSearchFrameworkModule(moduleId) : undefined,
-  /** The generated function that loads `createRoot` when the entry loads React DOM lazily. */
+  /** The generated function that loads `React` and `createRoot` when the entry has neither yet. */
   loadRenderer?: string,
 ): string {
   if (!enabled || !moduleId) {

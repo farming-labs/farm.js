@@ -4,16 +4,21 @@
     Fragment,
     Suspense,
     createElement,
+    createFarmSvelteSlotSnippets,
     getFarmSvelteChildren,
     getFarmSvelteInnerHtml,
+    getFarmSvelteRouteSlotContent,
+    getFarmSvelteRouteSlotRef,
     isFarmFunctionComponent,
     isFarmSvelteElement,
+    isFarmSvelteRouteSlot,
     normalizeFarmSvelteProps,
     renderFarmFunctionComponent,
   } from "../runtime";
 
   let { element: initialElement } = $props();
-  let element = $state(initialElement);
+  // Raw: a page gets the props it was given, not deep proxies of them. render() replaces them all.
+  let element = $state.raw(initialElement);
 
   export function render(nextElement) {
     element = nextElement;
@@ -46,6 +51,17 @@
           }))}
         {/snippet}
       </svelte:boundary>
+    {:else if isFarmSvelteRouteSlot(value)}
+      {@const content = getFarmSvelteRouteSlotContent(value, renderChildren)}
+      {#key value.props.key}
+        <svelte:element
+          this={type}
+          {...normalizeFarmSvelteProps(value)}
+          {@attach getFarmSvelteRouteSlotRef(value)}
+        >
+          {@render content(childNodes)}
+        </svelte:element>
+      {/key}
     {:else if typeof type === "string"}
       {@const props = normalizeFarmSvelteProps(value)}
       {@const innerHtml = getFarmSvelteInnerHtml(value)}
@@ -62,7 +78,8 @@
       {@render renderNode(renderFarmFunctionComponent(type, value))}
     {:else}
       {@const Component = type}
-      {@const props = normalizeFarmSvelteProps(value)}
+      {@const slotSnippets = createFarmSvelteSlotSnippets(renderNode, () => value)}
+      {@const props = { ...normalizeFarmSvelteProps(value), ...slotSnippets() }}
       {#if childNodes.length > 0}
         <Component {...props}>
           {#each childNodes as child}
@@ -76,6 +93,12 @@
   {:else if value !== null && value !== undefined && value !== false && value !== true}
     {value}
   {/if}
+{/snippet}
+
+{#snippet renderChildren(childNodes)}
+  {#each childNodes as child}
+    {@render renderNode(child)}
+  {/each}
 {/snippet}
 
 {@render renderNode(element)}

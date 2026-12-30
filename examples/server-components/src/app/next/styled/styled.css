@@ -1,3 +1,11 @@
 .next-styled {
   color: rgb(10, 20, 30);
 }
+
+.next-styled-over-global {
+  color: rgb(100, 110, 120);
+}
+
+.next-styled-over-layout {
+  color: rgb(160, 170, 180);
+}

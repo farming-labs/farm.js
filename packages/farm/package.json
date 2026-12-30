@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/core",
-  "version": "0.2.17",
+  "version": "0.2.20",
   "description": "The core of Farm.js, the framework for the web and agents",
   "keywords": [
     "@farm.js/core",
@@ -200,11 +200,17 @@
       "internal/docs-precompiled-runtime": [
         "./dist/internal/docs-precompiled-runtime.d.ts"
       ],
+      "internal/client-callers": [
+        "./dist/internal/client-callers.d.ts"
+      ],
       "internal/client-runtime": [
         "./dist/internal/client-runtime.d.ts"
       ],
       "internal/viewport-prefetch": [
         "./dist/internal/viewport-prefetch.d.ts"
+      ],
+      "internal/hoisted-tags": [
+        "./dist/internal/hoisted-tags.d.ts"
       ],
       "internal/client-error-overlay": [
         "./dist/internal/client-error-overlay.d.ts"
@@ -721,6 +727,11 @@
       "import": "./dist/internal/vercel-edge-middleware.mjs",
       "require": "./dist/internal/vercel-edge-middleware.cjs"
     },
+    "./internal/client-callers": {
+      "types": "./dist/internal/client-callers.d.ts",
+      "import": "./dist/internal/client-callers.mjs",
+      "require": "./dist/internal/client-callers.cjs"
+    },
     "./internal/client-runtime": {
       "types": "./dist/internal/client-runtime.d.ts",
       "import": "./dist/internal/client-runtime.mjs",
@@ -736,10 +747,30 @@
       "import": "./dist/internal/viewport-prefetch.mjs",
       "require": "./dist/internal/viewport-prefetch.cjs"
     },
+    "./internal/hoisted-tags": {
+      "types": "./dist/internal/hoisted-tags.d.ts",
+      "import": "./dist/internal/hoisted-tags.mjs",
+      "require": "./dist/internal/hoisted-tags.cjs"
+    },
+    "./internal/root-neutral": {
+      "types": "./dist/internal/root-neutral.d.ts",
+      "import": "./dist/internal/root-neutral.mjs",
+      "require": "./dist/internal/root-neutral.cjs"
+    },
+    "./internal/client-neutral": {
+      "types": "./dist/internal/client-neutral.d.ts",
+      "import": "./dist/internal/client-neutral.mjs",
+      "require": "./dist/internal/client-neutral.cjs"
+    },
     "./internal/navigation-neutral": {
       "types": "./dist/internal/navigation-neutral.d.ts",
       "import": "./dist/internal/navigation-neutral.mjs",
       "require": "./dist/internal/navigation-neutral.cjs"
+    },
+    "./internal/i18n-client-neutral": {
+      "types": "./dist/internal/i18n-client-neutral.d.ts",
+      "import": "./dist/internal/i18n-client-neutral.mjs",
+      "require": "./dist/internal/i18n-client-neutral.cjs"
     },
     "./internal/client-error-overlay": {
       "types": "./dist/internal/client-error-overlay.d.ts",

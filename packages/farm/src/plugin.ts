@@ -1,4 +1,8 @@
 export { loadFarmDevModule, FarmDevEnvironmentError, type FarmDevModuleServer } from "./dev-module";
+/** @internal For `@farm.js/plugin`'s RSC dev server. */
+export { invalidateFailedFarmDevModules as _invalidateFailedFarmDevModules } from "./dev-module";
+/** @internal For `@farm.js/plugin`'s RSC dev server. */
+export { createFarmDevViteCorsMiddleware as _createFarmDevViteCorsMiddleware } from "./server/dev-cors";
 import type { PluginRoutes, PluginRoutesFactory } from "./api/route";
 // Plugin factories must emit declarations through public exports, never bundled
 // declaration chunk paths, even when they only import @farm.js/core/plugin.

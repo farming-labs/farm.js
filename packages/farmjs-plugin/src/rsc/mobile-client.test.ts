@@ -191,6 +191,7 @@ describe("the RSC mobile client", () => {
       path.join(clientDir, "assets", "farm-mobile-client-Bx9_k2Qa.js"),
       "import './index-C1d2E3f4.js';",
     );
+    writeFileSync(path.join(clientDir, "assets", "index-S5e6R7v8.css"), "body{margin:0}");
     const plugin = createFarmRscMobileClientManifestPlugin(() => root);
     const bundle = {
       "assets/index-C1d2E3f4.js": { type: "chunk", name: "index", isEntry: true },
@@ -220,7 +221,13 @@ describe("the RSC mobile client", () => {
         root,
         clientDir,
         webEntry: "/assets/index-C1d2E3f4.js",
-        stylesheet: "/assets/index-Q8w7e6R5.css",
+        // The server modules' CSS is in the output, not in the bundle above. The last two are not
+        // files of the build.
+        stylesheets: [
+          "/assets/index-S5e6R7v8.css",
+          "/assets/gone-S5e6R7v8.css",
+          "https://cdn.example.com/index-S5e6R7v8.css",
+        ],
       });
     };
     patchFarmRscMobileShellClient(rscDir, resolve);
@@ -239,12 +246,13 @@ describe("the RSC mobile client", () => {
       version: 1,
       webEntry: "/assets/index-C1d2E3f4.js",
       entry: "/assets/farm-mobile-client-Bx9_k2Qa.js",
-      stylesheet: "/assets/index-Q8w7e6R5.css",
+      stylesheet: "/assets/index-S5e6R7v8.css",
       files: [
         "/assets/counter-Dk3-a9Zq.js",
         "/assets/farm-mobile-client-Bx9_k2Qa.js",
         "/assets/index-C1d2E3f4.js",
         "/assets/index-Q8w7e6R5.css",
+        "/assets/index-S5e6R7v8.css",
       ],
       clientDir: ".nitro/vite/dist/client",
     });
@@ -263,7 +271,7 @@ describe("the RSC mobile client", () => {
         root,
         clientDir: path.join(root, "client"),
         webEntry: "/assets/index-C1d2E3f4.js",
-        stylesheet: "",
+        stylesheets: [],
       }),
     ).toBeNull();
     const rscDir = path.join(root, "rsc");

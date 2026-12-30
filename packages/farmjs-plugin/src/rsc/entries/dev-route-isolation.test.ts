@@ -55,8 +55,8 @@ describe("RSC route module loading", () => {
     const globs = globLines(entry(true));
     const isolated = globs.filter((line) => line.includes("loadFarmDevRouteModules("));
     expect(isolated.map((line) => line.match(/^const (\w+?)\d+ =/)?.[1])).toEqual([
-      "pages",
       "layouts",
+      "pages",
       "loadings",
       "errors",
       "notFounds",
@@ -65,6 +65,19 @@ describe("RSC route module loading", () => {
     for (const line of globs.filter((line) => !isolated.includes(line))) {
       expect(line).toContain("{ eager: true }");
     }
+  });
+
+  it("leaves an error no error.tsx handles to the dev server, and answers it in production", () => {
+    const answer = "JSON.stringify({ error: true, url: request.url, status: 500, message })";
+    const unhandled =
+      "if (request.method !== 'POST' && !getMatchingBoundary(matchedPage?.pattern, errors, 'error')) {\n      throw err;";
+    expect(entry(true)).toContain(unhandled);
+    expect(entry(true)).not.toContain(answer);
+    expect(entry(false)).toContain(answer);
+    expect(entry(false)).not.toContain(unhandled);
+    // The production error page is not loaded in development, which has its own.
+    expect(entry(false)).toContain("createDefaultErrorMarkup(");
+    expect(entry(true)).not.toContain("createDefaultErrorMarkup");
   });
 
   it("loads modules in order and replaces a failed one with a stub that rethrows", async () => {

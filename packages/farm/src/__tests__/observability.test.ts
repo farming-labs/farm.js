@@ -5,10 +5,11 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { _runWithFarmRequestSpan } from "../tracing";
+import { _runWithFarmRequestSpan, startFarmDevtoolsTraffic } from "../tracing";
 import {
   configureFarmObservability,
   emitFarmEvent,
+  getFarmTrafficSummary,
   onFarmEvent,
   resetFarmObservability,
   runWithFarmRequestSpan,
@@ -20,14 +21,19 @@ const processor = new SimpleSpanProcessor(exporter);
 const sdk = new NodeSDK({ spanProcessors: [processor] });
 
 describe("observability", () => {
+  let traffic: ReturnType<typeof startFarmDevtoolsTraffic> | undefined;
+
   beforeAll(() => {
     sdk.start();
   });
 
   afterEach(() => {
+    traffic?.dispose();
+    traffic = undefined;
     resetFarmObservability();
     exporter.reset();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -460,5 +466,320 @@ describe("observability", () => {
     expect(JSON.stringify(cacheEvent?.attributes ?? {})).not.toContain("alice@example.com");
     // A stable digest is exported instead so traces stay correlatable.
     expect(typeof cacheEvent?.attributes?.["farm.key_hash"]).toBe("string");
+  });
+
+  it("leaves traffic classification off when tracing is enabled without classifyTraffic", async () => {
+    traffic = startFarmDevtoolsTraffic();
+    configureFarmObservability({ tracing: true });
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/docs", { headers: { "user-agent": "GPTBot/1.2" } }),
+      () => new Response("ok"),
+      traffic.options,
+    );
+    await processor.forceFlush();
+
+    const span = exporter.getFinishedSpans()[0];
+    expect(span?.attributes).not.toHaveProperty("farm.traffic.category");
+    expect(span?.attributes).not.toHaveProperty("farm.traffic.agent");
+    expect(getFarmTrafficSummary()).toMatchObject({ enabled: false, recent: [] });
+    expect(Object.values(getFarmTrafficSummary().counts).every((count) => count === 0)).toBe(true);
+  });
+
+  it.each([
+    ["MistralAI-User/1.0", {}, "agent", "MistralAI-User"],
+    ["Amazonbot/1.0", {}, "crawler", "Amazonbot"],
+    ["Googlebot/2.1", {}, "search", undefined],
+    ["curl/8.7.1", {}, "script", undefined],
+    ["Claude-User (claude-code/2.1.319)", {}, "harness", "Claude Code"],
+    ["node", { "mcp-protocol-version": "2025-06-18" }, "harness", "MCP client"],
+    ["Chrome/131", { "signature-agent": '"https://chatgpt.com"' }, "agent", "ChatGPT agent"],
+    [
+      "Mozilla/5.0 (Macintosh) Chrome/131.0",
+      { "sec-fetch-site": "none", "sec-fetch-dest": "document" },
+      "browser",
+      undefined,
+    ],
+    ["GPTBot/1.2 ClaudeBot/1.0", {}, "unknown", undefined],
+    ["unlisted/1.2", {}, "unknown", undefined],
+  ] as const)(
+    "uses the declared client of %s for request spans",
+    async (ua, headers, category, agent) => {
+      configureFarmObservability({ tracing: { classifyTraffic: true } });
+      const request = new Request("https://farm.test/docs?private=1", {
+        headers: { "user-agent": ua, ...headers },
+      });
+      await runWithFarmRequestSpan(request, () => new Response("ok"));
+      await processor.forceFlush();
+
+      const attributes = exporter.getFinishedSpans()[0]!.attributes;
+      expect(attributes["farm.traffic.category"]).toBe(category);
+      expect(attributes["farm.traffic.agent"]).toBe(agent);
+      expect(JSON.stringify(attributes)).not.toContain(ua);
+      expect(JSON.stringify(attributes)).not.toContain("private=1");
+    },
+  );
+
+  it("does not store request paths without a development server even with NODE_ENV unset", async () => {
+    vi.stubEnv("NODE_ENV", undefined);
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/no-devtools"),
+      () => new Response(),
+    );
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+  });
+
+  it("keeps each development server's requests separate from other traced requests", async () => {
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    const first = startFarmDevtoolsTraffic();
+    const second = startFarmDevtoolsTraffic();
+    try {
+      const respond = () => new Response();
+      await Promise.all([
+        runWithFarmRequestSpan(new Request("https://farm.test/one"), respond, first.options),
+        runWithFarmRequestSpan(new Request("https://farm.test/two"), respond, second.options),
+        runWithFarmRequestSpan(new Request("https://farm.test/outside"), respond),
+      ]);
+      expect(getFarmTrafficSummary().recent).toEqual([]);
+      expect(first.summary().recent.map((row) => row.pathname)).toEqual(["/one"]);
+      expect(second.summary().recent.map((row) => row.pathname)).toEqual(["/two"]);
+      first.dispose();
+      expect(getFarmTrafficSummary().recent.map((row) => row.pathname)).toEqual(["/two"]);
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
+  });
+
+  it("excludes DevTools URLs without hiding similarly named app routes", async () => {
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    const server = startFarmDevtoolsTraffic();
+    try {
+      for (const path of [
+        "devtools",
+        "devtools.json",
+        "devtools/assets/panel.js",
+        "devtools-demo",
+      ]) {
+        await runWithFarmRequestSpan(
+          new Request("https://farm.test/__farm/" + path),
+          () => new Response(),
+          server.options,
+        );
+      }
+      expect(getFarmTrafficSummary().recent.map((row) => row.pathname)).toEqual([
+        "/__farm/devtools-demo",
+      ]);
+    } finally {
+      server.dispose();
+    }
+  });
+
+  it("forgets traffic when tracing stops, including requests finishing after restart", async () => {
+    traffic = startFarmDevtoolsTraffic();
+    const config = { tracing: { classifyTraffic: true } };
+    configureFarmObservability(config);
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/past"),
+      () => new Response(),
+      traffic.options,
+    );
+    expect(getFarmTrafficSummary().recent).toHaveLength(1);
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/running"),
+      () => {
+        configureFarmObservability({ tracing: true });
+        expect(getFarmTrafficSummary().enabled).toBe(false);
+        expect(getFarmTrafficSummary().recent).toEqual([]);
+        configureFarmObservability(config);
+        return new Response();
+      },
+      traffic.options,
+    );
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+    expect(Object.values(getFarmTrafficSummary().counts).every((count) => count === 0)).toBe(true);
+  });
+
+  it("does not report active traffic when request spans are disabled", async () => {
+    traffic = startFarmDevtoolsTraffic();
+    configureFarmObservability({ tracing: { classifyTraffic: true, spans: ["render"] } });
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/"),
+      () => new Response(),
+      traffic.options,
+    );
+    expect(getFarmTrafficSummary().enabled).toBe(false);
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+    expect(exporter.getFinishedSpans()).toEqual([]);
+  });
+
+  it("tags request spans and records recent requests when classifyTraffic is enabled", async () => {
+    traffic = startFarmDevtoolsTraffic();
+    configureFarmObservability({ tracing: { classifyTraffic: true, ignorePaths: ["/ignored"] } });
+    const cases: Array<[string, string | null, string, string | undefined]> = [
+      ["/train", "GPTBot/1.2", "training-crawler", "GPTBot"],
+      ["/search", "OAI-SearchBot/1.0", "search-crawler", "OAI-SearchBot"],
+      ["/user?secret=1", "ChatGPT-User/1.0", "agent", "ChatGPT-User"],
+      ["/home", "Mozilla/5.0 Chrome/131.0.0.0", "unknown", undefined],
+      ["/none", null, "unknown", undefined],
+    ];
+    for (const [pathname, ua] of cases) {
+      await runWithFarmRequestSpan(
+        new Request(`https://farm.test${pathname}`, {
+          headers: ua ? { "user-agent": ua } : {},
+        }),
+        () => {
+          if (pathname === "/user?secret=1") {
+            emitFarmEvent({ type: "route.matched", pathname: "/user", route: "/users/:id" });
+          }
+          return new Response("ok");
+        },
+        traffic.options,
+      );
+    }
+    // DevTools and ignored paths should not appear in traffic history.
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/__farm/devtools.json", {
+        headers: { "user-agent": "GPTBot/1.2" },
+      }),
+      () => new Response("ok"),
+      traffic.options,
+    );
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/ignored/health", {
+        headers: { "user-agent": "GPTBot/1.2" },
+      }),
+      () => new Response("ok"),
+      traffic.options,
+    );
+    await processor.forceFlush();
+
+    const spans = exporter.getFinishedSpans();
+    for (const [pathname, , category, agent] of cases) {
+      const pathOnly = pathname.split("?")[0]!;
+      const span = spans.find((entry) => entry.attributes["url.path"] === pathOnly);
+      expect(span?.attributes["farm.traffic.category"]).toBe(category);
+      if (agent) {
+        expect(span?.attributes["farm.traffic.agent"]).toBe(agent);
+      } else {
+        expect(span?.attributes).not.toHaveProperty("farm.traffic.agent");
+      }
+      expect(span?.attributes).not.toHaveProperty("user_agent.original");
+    }
+
+    const summary = getFarmTrafficSummary();
+    expect(summary.enabled).toBe(true);
+    expect(summary.counts).toMatchObject({
+      "training-crawler": 1,
+      "search-crawler": 1,
+      agent: 1,
+      unknown: 2,
+    });
+    expect(Object.values(summary.counts).reduce((total, count) => total + count, 0)).toBe(5);
+    expect(summary.recent.map((entry) => entry.pathname)).toEqual([
+      "/none",
+      "/home",
+      "/user",
+      "/search",
+      "/train",
+    ]);
+    const agentEntry = summary.recent.find((entry) => entry.pathname === "/user");
+    expect(agentEntry).toMatchObject({
+      method: "GET",
+      pathname: "/user",
+      route: "/users/:id",
+      status: 200,
+      traffic: { category: "agent", agent: "ChatGPT-User" },
+    });
+    expect(JSON.stringify(summary)).not.toContain("secret=1");
+
+    resetFarmObservability();
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+    expect(getFarmTrafficSummary().counts.unknown).toBe(0);
+  });
+
+  it("records errors once and isolates restarted servers and snapshot readers", async () => {
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    traffic = startFarmDevtoolsTraffic();
+    const request = new Request("https://farm.test/failure?hidden=1", {
+      headers: { "user-agent": "Claude-User/1.0" },
+    });
+    const failure = new Error("failed");
+    await expect(
+      runWithFarmRequestSpan(
+        request,
+        () => {
+          throw failure;
+        },
+        traffic.options,
+      ),
+    ).rejects.toBe(failure);
+    const summary = getFarmTrafficSummary();
+    expect(summary.counts.agent).toBe(1);
+    expect(summary.recent).toHaveLength(1);
+    expect(summary.recent[0]).toMatchObject({ pathname: "/failure", status: 500 });
+    summary.counts.agent = 2;
+    summary.recent[0]!.traffic.agent = "edited";
+    expect(getFarmTrafficSummary().counts.agent).toBe(1);
+    expect(getFarmTrafficSummary().recent[0]?.traffic.agent).toBe("Claude-User");
+
+    const previous = traffic;
+    traffic = startFarmDevtoolsTraffic();
+    previous.dispose();
+    expect(getFarmTrafficSummary()).toMatchObject({ enabled: true, recent: [] });
+    await runWithFarmRequestSpan(
+      request,
+      () => {
+        resetFarmObservability();
+        return new Response();
+      },
+      traffic.options,
+    );
+    expect(getFarmTrafficSummary()).toMatchObject({ enabled: false, recent: [] });
+  });
+
+  it("caps buffered traffic entries at 100 and skips buffering in production", async () => {
+    traffic = startFarmDevtoolsTraffic();
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    for (let index = 0; index < 105; index += 1) {
+      await runWithFarmRequestSpan(
+        new Request(`https://farm.test/items/${index}`, {
+          headers: { "user-agent": "PerplexityBot/1.0" },
+        }),
+        () => new Response("ok"),
+        traffic.options,
+      );
+    }
+    const devSummary = getFarmTrafficSummary();
+    expect(devSummary.counts["search-crawler"]).toBe(105);
+    expect(devSummary.recent).toHaveLength(100);
+    expect(devSummary.recent[0]?.pathname).toBe("/items/104");
+
+    traffic.dispose();
+    expect(getFarmTrafficSummary()).toMatchObject({ enabled: false, recent: [] });
+    resetFarmObservability();
+    exporter.reset();
+    vi.stubEnv("NODE_ENV", "production");
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/prod", { headers: { "user-agent": "Claude-User/1.0" } }),
+      () => new Response("ok"),
+    );
+    await processor.forceFlush();
+
+    expect(exporter.getFinishedSpans()[0]?.attributes).toMatchObject({
+      "farm.traffic.category": "agent",
+      "farm.traffic.agent": "Claude-User",
+    });
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+    expect(getFarmTrafficSummary().counts.agent).toBe(0);
+
+    vi.unstubAllEnvs();
+    vi.stubGlobal("__env__", {});
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/worker", { headers: { "user-agent": "GPTBot/1.2" } }),
+      () => new Response("ok"),
+    );
+    expect(getFarmTrafficSummary().recent).toEqual([]);
   });
 });

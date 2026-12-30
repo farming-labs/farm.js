@@ -7,9 +7,10 @@ import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/confi
 import type { FarmConfig } from "../types";
 import { readForProgrammaticRouteCache, type ProgrammaticRouteCache } from "../routes.server";
 import {
+  farmClientRootPlugin,
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
-  farmNavigationPlugin,
+  farmRendererNeutralEntriesPlugin,
   farmPlugin,
   farmServerOnlyEntriesPlugin,
 } from "../vite";
@@ -27,10 +28,14 @@ import { setEnv, type EnvParser } from "../env";
 import { DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT } from "../server-http";
 import { PluginManager } from "../plugin";
 import { createFarmDevLifecyclePlugin, createViteDevServer } from "./dev-lifecycle";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
+import { farmDevComponentStylesPlugin } from "./dev-component-styles";
+import { farmDevCssModulesPlugin } from "./dev-css-modules";
 import { farmDevServerStylesheetsPlugin, getFarmAppGlobalStylesheetFile } from "./dev-styles";
+import { getFarmClientEntryDependencies } from "./client-entry-dependencies";
 import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
@@ -43,7 +48,7 @@ import {
   isPolyrouteRouteDeclarationFileName,
   isPolyrouteRouteFileName,
 } from "../api/route-files";
-import { farmDevDeletedEntriesPlugin } from "../dev-module";
+import { farmDevDeletedEntriesPlugin, farmDevSavedFilesPlugin } from "../dev-module";
 import { getFarmAppClientEntryFiles } from "../client-plugin-build";
 import {
   getFarmAppDirectories,
@@ -525,6 +530,7 @@ export async function createServer(
 
     const programmaticRoutes: ProgrammaticRouteCache = new Map();
     const sourceDir = path.resolve(projectRoot, finalConfig.srcDir || "src") + path.sep;
+    const clientEntryDependencies = await getFarmClientEntryDependencies(finalConfig, projectRoot);
     server = await createViteDevServer(
       mergeFarmViteConfig(
         {
@@ -545,6 +551,7 @@ export async function createServer(
                 if (mounted) return [];
               },
             },
+            farmDevSavedFilesPlugin(),
             farmDevDeletedEntriesPlugin(),
             farmDesktopDevGuardPlugin(finalConfig.basePath),
             createFarmThemeCssPlugin(finalConfig.theme, finalConfig.basePath),
@@ -553,7 +560,10 @@ export async function createServer(
             ...reactRefreshPlugins,
             createDevDependencyStubsPlugin(),
             farmDevServerStylesheetsPlugin(),
+            farmDevCssModulesPlugin(),
+            farmDevComponentStylesPlugin(),
             farmI18nClientBridgePlugin(),
+            farmClientRootPlugin(),
             farmServerOnlyEntriesPlugin({
               prebundleServerPackages: true,
               distDir: resolvedConfig.distDir || ".farm",
@@ -562,7 +572,7 @@ export async function createServer(
                   ? readForProgrammaticRouteCache(programmaticRoutes, file, read)
                   : read(file),
             }),
-            farmNavigationPlugin(finalConfig.renderer),
+            farmRendererNeutralEntriesPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,
@@ -572,6 +582,7 @@ export async function createServer(
               },
             }),
             farmEnvironmentFunctionsPlugin(finalConfig),
+            farmCloudflareModulesPlugin("node", { devRoot: root }),
             createBrandingPlugin(),
             createFarmDevLoopbackPlugin(),
             createFarmDevLifecyclePlugin(pluginManager, instrumentation),
@@ -590,9 +601,17 @@ export async function createServer(
           },
           optimizeDeps: {
             ...createFarmClientOptimizeDepsConfig(
-              createFarmClientOptimizeDepsEntries(projectRoot, getFarmAppDirectories(finalConfig)),
+              [
+                ...createFarmClientOptimizeDepsEntries(
+                  projectRoot,
+                  getFarmAppDirectories(finalConfig),
+                  finalConfig.renderer.componentExtensions,
+                ),
+                ...clientEntryDependencies.entries,
+              ],
               finalConfig.renderer,
               projectRoot,
+              clientEntryDependencies.include,
             ),
             exclude: [
               "@farm.js/core/server",
@@ -773,6 +792,9 @@ export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
 
 type FarmDevServer = Awaited<ReturnType<typeof createServer>>;
 
+/** How long a restart waits for the text of a .env file that a save has just emptied. */
+const EMPTIED_ENV_FILE_WAIT_MS = 200;
+
 /**
  * Start the development server
  */
@@ -952,17 +974,20 @@ export async function startDevServer(
   };
 
   // With no server watching, waits for the next edit to a config file. An edit saved before the
-  // watch opened ends the wait too, as does a change reported meanwhile.
-  const waitForEdit = (seen: ConfigSnapshot) =>
-    new Promise<void>((resolve) => {
+  // watch opened ends the wait too, as does a change reported meanwhile. Resolves to false when
+  // `timeoutMs` passes without one.
+  const waitForEdit = (seen: ConfigSnapshot, timeoutMs?: number) =>
+    new Promise<boolean>((resolve) => {
       const watchers: fs.FSWatcher[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
       let done = false;
-      const finish = () => {
+      const finish = (edited = true) => {
         if (done) return;
         done = true;
         wake = null;
+        clearTimeout(timer);
         for (const watcher of watchers) watcher.close();
-        resolve();
+        resolve(edited);
       };
       if (dirty || stopped) return finish();
       wake = finish;
@@ -989,8 +1014,10 @@ export async function startDevServer(
       void snapshot().then((now) => {
         if (!sameConfigSnapshot(now, seen)) finish();
       });
-    }).then(() => {
-      dirty = true;
+      if (timeoutMs !== undefined) timer = setTimeout(() => finish(false), timeoutMs);
+    }).then((edited) => {
+      if (edited) dirty = true;
+      return edited;
     });
 
   // The file a restart names: the last one reported when its text changed, else the first that
@@ -1018,9 +1045,18 @@ export async function startDevServer(
       if (current && rejected && sameConfigSnapshot(before, rejected)) continue;
       // An editor that saves in place empties the file before it writes it. A watcher can report
       // the emptied file and drop the write as a second change within its throttle, so wait for
-      // the write here instead of starting a server with an empty config. A .env file may be empty.
-      if ([...before].some(([file, text]) => text === "" && !isEnvFile(file))) {
+      // the write here instead of starting a server with an empty config. A .env file may stay
+      // empty, so that wait ends: without it, a config that needs one of the variables would fail
+      // to load, and the dropped write would never apply.
+      const emptied = [...before.keys()].filter((file) => before.get(file) === "");
+      if (emptied.some((file) => !isEnvFile(file))) {
         await waitForEdit(before);
+        continue;
+      }
+      if (
+        emptied.some((file) => loaded.get(file) !== "") &&
+        (await waitForEdit(before, EMPTIED_ENV_FILE_WAIT_MS))
+      ) {
         continue;
       }
       let preloadedConfig: PreloadedFarmConfig;

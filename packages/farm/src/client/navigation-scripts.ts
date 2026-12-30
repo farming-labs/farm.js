@@ -1,13 +1,17 @@
 /**
  * Scripts a client navigation adds to the page (React's reveal scripts in a streamed navigation, a
- * swapped document's scripts) and the nodes it moves in from a parsed response, as source. The
- * production client entry (nitro/universal-build.ts) and the `farm dev` client entry (vite.ts)
- * both include it.
+ * swapped document's scripts), the nodes it moves in from a parsed response and the ones it leaves
+ * out, as source. The production client entry (nitro/universal-build.ts) and the `farm dev` client
+ * entry (vite.ts) both include it.
  *
  * With a nonce Content Security Policy (`security.csp.nonce`), the page trusts only the nonce of the
  * response that loaded the document, and each navigation response carries a nonce of its own. The
  * server stamps that nonce on the scripts it trusts and strips it from every other script, so a
  * script from a navigation response runs with the page's nonce only when the response nonced it.
+ *
+ * Preact streams Suspense content with a script that defines the `preact-island` element, so every
+ * streamed page brings one. The source matches that name with a pattern: a client without a renderer
+ * includes it too, and must not name one (status-page.test.ts).
  */
 export const FARM_NAVIGATION_SCRIPT_SOURCE = `// The nonce the page's Content Security Policy trusts: the one of the response that loaded the
 // document, read once, before a navigation adds scripts that carry another response's nonce.
@@ -27,7 +31,11 @@ function createFarmNavigationScript(script) {
   if (farmDocumentScriptNonce && (script.nonce || script.getAttribute("nonce"))) {
     freshScript.nonce = farmDocumentScriptNonce;
   }
-  freshScript.textContent = script.textContent || "";
+  const source = script.textContent || "";
+  // The page keeps the element a streaming script defined for an earlier response, and defining it
+  // again throws.
+  const element = source.match(/customElements\\.define\\("(p\\w+-island)"/);
+  freshScript.textContent = element && customElements.get(element[1]) ? "" : source;
   return freshScript;
 }
 // Readies nodes parsed outside the page (DOMParser, a <template>) for the page they move into.
@@ -39,16 +47,71 @@ function adoptFarmParsedNodes(root) {
     noscript.textContent = noscript.innerHTML;
   }
 }
+// Whether the renderer wrote a script to put late content into place: $R functions and form replay,
+// $df and _$HY, or the script that defines an element for it.
+function isFarmRendererScript(script) {
+  return /\\$R|FormReplay|\\$df|_\\$HY|customElements\\.define\\("p\\w+-island"/.test(script.textContent || "");
+}
+// Drops the layouts a navigation keeps from what is left of its response once the changed part is
+// taken out. A layout that renders <html> has no element of its own, so its markup is there beside
+// the content the renderer streams after the page. That layout stays on screen as it is: another
+// copy would run its scripts and load its frames again. Of the scripts, only data and the
+// renderer's own stay. Late content arrives in a hidden div or a template.
+function dropFarmKeptLayouts(rest) {
+  for (const node of Array.from(rest.childNodes)) {
+    const keeps = node.localName === "script"
+      ? (node.type && !/^module$|javascript/i.test(node.type)) || isFarmRendererScript(node)
+      : node.nodeType === 1 && node.matches("link, style, template, div[hidden]");
+    if (!keeps) node.remove();
+  }
+}
+// A redirect() or notFound() after the response started arrives as markup a document recovers with
+// (late-navigation-recovery.ts), after the page: the last children of the root. A swap runs no script
+// there, so a navigation does the same in the parsed page. Returns the target of a redirect, or
+// whether the not-found page took the page's place.
+function takeFarmLateNavigation(doc) {
+  for (const script of Array.from(doc.querySelectorAll("#root > script, body > script"))) {
+    const redirect = (script.textContent || "").match(/^window\\.location\\.replace\\((".*")\\)$/);
+    if (!redirect || (farmDocumentScriptNonce && !(script.nonce || script.getAttribute("nonce")))) continue;
+    return JSON.parse(redirect[1]);
+  }
+  const notFound = doc.getElementById("__farm_late_not_found__");
+  const page = notFound && doc.getElementById("__farm_page__");
+  if (!page) return false;
+  page.replaceChildren(notFound.content);
+  if (notFound.nextElementSibling) notFound.nextElementSibling.remove();
+  notFound.remove();
+  const robots = doc.createElement("meta");
+  robots.name = "robots";
+  robots.content = "noindex";
+  doc.head.appendChild(robots);
+  return true;
+}
+// Ends a navigation whose target loads as a document: where a late redirect() leads, or this page.
+function leaveFarmNavigation(target) {
+  const error = new Error("Farm navigation requires a document load");
+  error.name = "FarmNavigationRedirect";
+  error.target = target;
+  throw error;
+}
+function openFarmDocument(target, push) {
+  if (target === window.location.href) window.location.reload();
+  else if (push) window.location.assign(target);
+  else window.location.replace(target);
+}
 // React streams Suspense content after its fallback, in a hidden segment that a reveal script
 // ($RC for a boundary, $RS for a segment placeholder) moves into place. This makes the same moves
 // in a parsed page, before it goes on screen, and drops the calls it made, so the islands in that
-// content are where the swap looks for them (a refresh keeps them).
+// content are where the swap looks for them (a refresh keeps them). False when content is left that
+// only its script can reveal: $RR waits for the stylesheets the content brings.
 function revealFarmStreamedContent(root) {
+  let complete = true;
   const find = function(id) {
     return root.querySelector('[id="' + id.replace(/"/g, "") + '"]');
   };
   for (const script of Array.from(root.querySelectorAll("script:not([type]), script[type='text/javascript']"))) {
     const source = script.textContent || "";
+    if (source.indexOf('$RR("') !== -1) complete = false;
     if (source.indexOf("$RC(") === -1 && source.indexOf("$RS(") === -1) continue;
     let rest = source;
     for (const call of source.matchAll(/\\$R([CS])\\("([^"]+)","([^"]+)"\\);?/g)) {
@@ -91,5 +154,27 @@ function revealFarmStreamedContent(root) {
     }
     script.textContent = rest;
   }
+  return complete;
 }
 `;
+
+/**
+ * Adds the stylesheets with a precedence and the async scripts of a page that a navigation opens.
+ * React writes them into the document's head (a fragment starts with them), so a swap of the page
+ * leaves them out. A page that shows when it is `whole`, with its late content in place, needs the
+ * stylesheets of that content too. Returns the page's HTML. The first page that has any loads the
+ * code (hoisted-tags.ts). Other renderers hoist nothing.
+ */
+export function createFarmHoistedTagsSource(isReact: boolean): string {
+  if (!isReact) return "async function addFarmHoistedTags(html) { return html; }";
+  return `async function addFarmHoistedTags(html, whole) {
+  const end = html.indexOf("</head>");
+  const head = end === -1 ? html : html.slice(0, end);
+  const hoisted = /<(?:link|style)\\b[^>]*\\sdata-precedence=|<script\\b[^>]*\\sasync\\b/i.test(head);
+  const late = whole && html.includes('$RR("');
+  if (!hoisted && !late) return html;
+  const hoistedTags = await import("@farm.js/core/internal/hoisted-tags");
+  if (hoisted) await hoistedTags.addFarmHoistedTags(head, createFarmNavigationScript);
+  return late ? hoistedTags.settleFarmLateStylesheets(html) : html;
+}`;
+}

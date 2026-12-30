@@ -2023,7 +2023,9 @@ export function Chart() {}
       "async function loadLayoutComponents(layouts = [], params = {}, source)",
     );
     expect(source).toContain("for (const layout of layouts)");
-    expect(source).toContain("function wrapWithLoadedLayouts(element, loadedLayouts, params)");
+    expect(source).toContain(
+      "function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages, layoutSlots)",
+    );
     expect(source).toContain("for (let index = loadedLayouts.length - 1; index >= 0; index--)");
     expect(source).toContain("const layouts = Array.isArray(window.__FARM_LAYOUTS__)");
     expect(source).toContain("? window.__FARM_LAYOUTS__");
@@ -2309,9 +2311,8 @@ export function Chart() {}
     expect(source).toContain("stripFarmBasePath(pathname)");
     expect(source).toContain("writePageState: function(action, state, href)");
     expect(source).toContain("runViewTransition: async function(enabled, callback)");
-    expect(source.match(/getHashTargetElement\(url\.hash\)\?\.scrollIntoView\(\)/g)).toHaveLength(
-      4,
-    );
+    expect(source.match(/scrollToFarmHash\(url\.hash\)/g)).toHaveLength(2);
+    expect(source.match(/scrollToFarmHash\(url\.hash, true\)/g)).toHaveLength(2);
     expect(source).not.toContain("document.querySelector(url.hash)");
     expect(
       source.match(/isFarmExternalNavigationURL\(url, window\.location\.origin\)/g),
@@ -2372,7 +2373,7 @@ export function Chart() {}
     expect(source).toContain("MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION");
     expect(source).toContain("pageData.fragment?.html");
     expect(source).toContain("replaceNavigationBoundary(");
-    expect(source).toContain("activeLayoutPatterns");
+    expect(source).toContain("activeLayoutKeys");
     expect(source).not.toContain("async function moduleLooksClient(");
     expect(source).toContain(
       "if (document.documentElement.dataset.farmDocsRuntime === 'true') return;",

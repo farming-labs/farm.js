@@ -28,6 +28,17 @@ export function getFarmLayoutKey(pattern: string, params?: FarmLayoutParams): st
 }
 
 /**
+ * The key a layout's boundary carries outside islands mode, which keys every boundary: only a
+ * layout with params needs one, to render again when they change.
+ */
+export function getFarmDynamicLayoutKey(
+  pattern: string,
+  params?: FarmLayoutParams,
+): string | undefined {
+  return pattern.includes("[") ? getFarmLayoutKey(pattern, params) : undefined;
+}
+
+/**
  * How many leading layouts the navigating browser keeps (`F-Layouts`). Keeping one keeps nothing:
  * the root layout always renders, since it may own the document.
  */

@@ -98,9 +98,18 @@ Client navigation keeps every layout the two pages share. Moving from `/sign-in`
 the `(auth)` layout mounted, so state in a `"use client"` group layout survives the navigation.
 Moving from `/sign-in` to a page in another group swaps the group layout and keeps the root layout.
 
+A layout under a dynamic folder belongs to its params. With `teams/[id]/layout.tsx`, moving from
+`/teams/1` to `/teams/1/members` keeps the layout, and moving to `/teams/2` renders it for the new
+team. A page beside a dynamic folder is not in it: `teams/[id]/[tab]/layout.tsx` does not wrap
+`teams/[id]/members/page.tsx`. The same goes for that folder's `loading.tsx` and `error.tsx`.
+
 A URL that matches no page belongs to no group, so the not-found page renders with the ungrouped
 layouts only (the root layout, when there is one). An app can skip the top-level `layout.tsx` and
 give each group its own layout instead.
+
+When a layout below the root renders the `<html>` document, such as a group's layout or
+`[lang]/layout.tsx`, a link to a page with another document loads that page instead of swapping it
+in. Links between pages of the same document stay client navigations.
 
 ## Route boundaries
 
@@ -136,12 +145,23 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
   return (
     <section>
       <h2>Dashboard failed to load</h2>
-      <p>{error.message}</p>
+      {process.env.NODE_ENV !== "production" && <p>{error.message}</p>}
       <button onClick={reset}>Try again</button>
     </section>
   );
 }
 ```
+
+The error page renders inside its folder's layouts and those above. Both run in the browser, as on
+any other page. `reset()` loads the page from the server again.
+
+With React, it also takes the page's place when the page fails in the browser, on a click for
+example. The layouts around it keep their state, and `reset()` shows the page again without a
+request. See [errors in the browser](/docs/routing#errors-in-the-browser).
+
+In production, the browser gets `error.message` only when your error page shows it. Otherwise
+`error.message` is `Internal Server Error` there, so a detail from the server stays on the server.
+Log the error on the server to see it.
 
 ## Not found UI
 
@@ -149,6 +169,9 @@ Add `not-found.tsx` at the root of `src/app` to replace Farm.js's built-in 404 p
 the root layout for `notFound()` calls and for URLs that match no route. Farm.js reads only the root
 file; a `not-found.tsx` inside a nested folder is ignored, and `farm dev` and `farm doctor` warn
 about it.
+
+The 404 page and its layout run in the browser as any other page does, so a `"use client"` search
+box or a menu in the layout works there too.
 
 **src/app/not-found.tsx**
 

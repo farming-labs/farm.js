@@ -151,8 +151,8 @@ export function finalizeFarmRscMobileClient(options: {
   clientDir: string;
   /** The web entry the bootstrap script imports, such as `/assets/index-<hash>.js`. */
   webEntry: string;
-  /** The stylesheet documents link, or "". */
-  stylesheet: string;
+  /** The stylesheets every document links, the app's own first. */
+  stylesheets: readonly string[];
 }): FarmRscMobileShellClient | null {
   const record = readRecord(options.root);
   if (!record || !options.webEntry) return null;
@@ -161,11 +161,16 @@ export function finalizeFarmRscMobileClient(options: {
   const files = new Set(
     record.files.filter((file) => HASHED_FILE.test(file)).map((file) => `/${file}`),
   );
+  // @vitejs/plugin-rsc adds the server modules' CSS to the client output while the build lists its
+  // files, so the list lacks it. iOS page shells inline only listed stylesheets.
+  for (const href of options.stylesheets) {
+    if (HASHED_FILE.test(href) && existsSync(path.join(options.clientDir, href))) files.add(href);
+  }
   const manifest: FarmRscMobileClientManifest = {
     version: 1,
     webEntry: options.webEntry,
     entry: `/${record.entry}`,
-    stylesheet: options.stylesheet,
+    stylesheet: options.stylesheets[0] ?? "",
     files: [...files].sort(),
     clientDir: path.relative(options.root, options.clientDir).split(path.sep).join("/"),
   };

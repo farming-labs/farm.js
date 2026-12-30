@@ -6,6 +6,7 @@ import React from "react";
 import { describe, expect, it } from "vitest";
 import { generateClientHydrationEntry } from "../nitro/universal-build";
 import { createFarmSearchParams } from "../search-params";
+import { createFarmStatusPageProps } from "../client/status-page";
 
 // Both client entries are emitted as template literals, so these tests run the
 // emitted source for the initial page props against stubs.
@@ -82,6 +83,7 @@ describe("development client initial page props", () => {
       "window",
       "findRoute",
       "getCurrentSearchParams",
+      "createFarmStatusPageProps",
       `${extractBlock(source, "function normalizeServerProps(rawProps) {")}
 ${resolveProps}
 return pageProps;`,
@@ -90,6 +92,7 @@ return pageProps;`,
       { __FARM_PROPS__: rawProps, location: { pathname: "/check" } },
       () => route,
       () => ({ url: "https://example.com" }),
+      createFarmStatusPageProps,
     );
   }
 
@@ -132,8 +135,8 @@ return pageProps;`,
       .map((call) => call.split(",")[5]?.trim());
 
     expect(revive).not.toBeNull();
-    expect(propsArguments).toHaveLength(2);
-    expect(propsArguments).toEqual([revive![1], revive![1]]);
+    // A layout's live root, a page's live root on a refresh, and a page that hydrates.
+    expect(propsArguments).toEqual([revive![1], revive![1], revive![1]]);
   });
 });
 

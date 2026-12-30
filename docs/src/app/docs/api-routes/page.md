@@ -85,12 +85,14 @@ completely, so handlers do not receive parameters named by the lower-priority ro
 
 <span id="experimental-rust-routes" />
 <span id="experimental-rust-and-go-routes" />
+<span id="experimental-rust-go-and-python-routes" />
 
-## Experimental Rust, Go, and Python routes
+## Experimental Rust, Go, Python, and Blood routes
 
 Opt in by adding Polyroute to `vite.plugins`. Farm.js then discovers `src/app/api/**/route.rs`,
-`src/app/api/**/route.go`, and `src/app/api/**/route.py` and serves them through the same API
-router and middleware as a TypeScript handler. Removing the plugin turns this discovery off.
+`src/app/api/**/route.go`, `src/app/api/**/route.py`, and `src/app/api/**/route.blood` and serves
+them through the same API router and middleware as a TypeScript handler. Removing the plugin turns
+this discovery off.
 
 This early integration has been tested with Polyroute’s default V8 WebAssembly runtime, on the
 targets listed below.
@@ -100,8 +102,8 @@ API client in `0.2.1`. To use the versions tested together, install Farm.js core
 Polyroute in your app. Add the Rust target on the machine where you build the app.
 
 ```sh
-pnpm add --save-exact @farm.js/core@0.2.7
-pnpm add -D --save-exact @farm.js/cli@0.2.7 @farming-labs/polyroute@0.1.0-beta.7
+pnpm add --save-exact @farm.js/core@0.2.17
+pnpm add -D --save-exact @farm.js/cli@0.2.17 @farming-labs/polyroute@0.1.0-beta.8
 rustup target add wasm32-wasip2
 ```
 
@@ -116,7 +118,7 @@ export default defineConfig({
 
 ### Rust routes
 
-For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/primes/route.rs)
+For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.8/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
 
@@ -125,7 +127,7 @@ at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limi
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
 
-Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.7/examples/polyglot/app/api/slug)
+Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.8/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
 `/api/slug?text=Hello%20Farm.js` to get `{"slug":"hello-farm-js","text":"Hello Farm.js"}`.
 
@@ -142,24 +144,64 @@ Build it with componentize-py 0.26 (`pip install componentize-py==0.26.0`). comp
 the route’s top-level code once, at build time, and snapshots the result.
 
 Copy Polyroute’s
-[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/stats/route.py)
+[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.8/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`.
+
+### Blood routes
+
+[Blood](https://github.com/anomalyco/blood) is a systems language that compiles to small WebAssembly
+modules. It's in early pre-alpha, changes between releases, and its authors say not to use it in
+production yet, so treat a Blood route as an experiment.
+
+Blood routes need Farm.js `0.2.17` and Polyroute `0.1.0-beta.8` or newer. The machine that
+builds the app needs [Blood 0.0.21](https://github.com/anomalyco/blood#get-started), Clang 16 or
+newer, and `wasm-ld`.
+
+A Blood route defines `handle`, which takes a request and returns a response:
+
+```rust title="src/app/api/greet/route.blood"
+@derive(std.Json)
+struct Greeting { message: str }
+
+pub fn handle(request: polyroute.Request) -> polyroute.Response {
+    let name = request.query("name") ?? "world"
+    polyroute.Response.json(Greeting { message: "Hello, $name" })
+}
+```
+
+Request `/api/greet?name=Farm.js` to get `{"message":"Hello, Farm.js"}`.
+
+The method and URL come with the request. A handler that reads headers or the body says so in its
+signature, and one that doesn't never pays for them:
+
+```rust title="src/app/api/echo/route.blood"
+pub fn handle(request: polyroute.Request) -> polyroute.Response needs { polyroute.Incoming } {
+    let type = polyroute.Incoming.header("content-type") ?? "application/octet-stream"
+    polyroute.Response.typed(type, polyroute.Incoming.body())
+}
+```
+
+Other `.blood` files in the directory belong to the route, but only `route.blood` defines the URL.
+A `package.blood` beside it adds dependencies. A Blood route can't send HTTP requests or read the
+clock or the environment yet. [Polyroute's README](https://github.com/farming-labs/polyroute#blood)
+lists what it can use.
 
 ### In the generated API client
 
 From Farm.js `0.2.1`, the generated API client includes these routes. Farm.js can’t read a schema
-from Rust, Go, or Python, so by default the route gets every HTTP method, untyped: a call accepts
+from Rust, Go, Python, or Blood, so by default the route gets every HTTP method, untyped: a call accepts
 any `query` and `body`, and `data` is `any`. A method the handler doesn’t accept returns the
 handler’s own response, such as a 405.
 
 To type a route, add a TypeScript declaration file beside it:
 
-| Route file | Declaration file |
-| ---------- | ---------------- |
-| `route.rs` | `route.d.rs.ts`  |
-| `route.go` | `route.d.go.ts`  |
-| `route.py` | `route.d.py.ts`  |
+| Route file    | Declaration file   |
+| ------------- | ------------------ |
+| `route.rs`    | `route.d.rs.ts`    |
+| `route.go`    | `route.d.go.ts`    |
+| `route.py`    | `route.d.py.ts`    |
+| `route.blood` | `route.d.blood.ts` |
 
 Declare each method the handler accepts with `TypedEndpoint<Body, Query, Response>`:
 
@@ -197,6 +239,8 @@ Limits by target:
 
 - **Vercel and Netlify.** Called locally, the built Vercel and Netlify functions served Rust, Go,
   and Python routes; they haven't run on a deployment yet.
+- **Blood** has been tested on the Node server and, locally with `wrangler dev`, on Cloudflare
+  Workers. It hasn't run on the other targets or on a deployment.
 - **Deno.** A `deno-server` build from Farm.js `0.2.7` runs on Deno 2.4 or newer. Earlier versions
   import Node’s built-in modules without the `node:` prefix, so their builds need Deno 2.9 or newer
   (see [Nitro preset pass-through](/docs/deployment#nitro-preset-pass-through)).
@@ -241,13 +285,18 @@ route's from 20 ms to 17 ms, and the server took 29 ms longer to start listening
 
 ### When to use a native route
 
-Use a Rust, Go, or Python route for an endpoint whose latency is dominated by computation. Measure
+Use a Rust, Go, Python, or Blood route for an endpoint whose latency is dominated by computation. Measure
 your own endpoint before choosing a language.
 
 - **A CPU-heavy request in Rust.** In the local Farm.js benchmark at ten connections, Rust lowered
   warm p95 for the CPU-heavy request from 57.92 ms to 35.00 ms.
 - **A light request in Rust.** For a light request on that same route, it increased p95 from
   3.08 ms to 4.06 ms.
+- **Blood.** In a [benchmark on an Intel server](https://github.com/farming-labs/farm.js/tree/main/benchmarks/native-routes),
+  a Blood route served about 2.5 times the requests of plain TypeScript when it parsed and sorted
+  JSON or ran a fuzzy search, and 20% fewer when it did almost nothing. TypeScript tuned with typed
+  arrays matched or beat it. Rust was faster than Blood on both data-heavy routes, and Blood's
+  WebAssembly was 2.5 to 4.8 times smaller.
 - **Go and Python** add more fixed cost per request: Polyroute measured routes that do almost no
   work at about 4× a TypeScript one.
 
@@ -395,8 +444,9 @@ Plain handlers always receive that `Request`; parameter names such as `request`,
 `HEAD` follows normal HTTP semantics. A route can export a dedicated `HEAD` handler, otherwise
 Farm.js uses its `GET` handler and returns the same status and headers without a response body.
 
-This also applies to production RSC builds. They support `QUERY` exports, prefer an explicit
-`HEAD` handler, and return `405` with an `Allow` header for unsupported methods.
+This also applies to RSC apps, in development and production. They support `QUERY` exports, prefer
+an explicit `HEAD` handler, and return `405` with an `Allow` header for unsupported methods,
+including `OPTIONS` on a route without an `OPTIONS` handler.
 
 ### Unicode and duplicate routes
 

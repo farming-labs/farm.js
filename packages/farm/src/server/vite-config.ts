@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { UserConfig as ViteUserConfig } from "vite";
 import { isPackageSpecifier } from "../build/node-module-bundle";
+import { FARM_CLIENT_ROOT_MODULES } from "../client-root-exports";
 import {
   getFarmRendererCapabilities,
   isFarmRendererDisabled,
@@ -9,8 +10,7 @@ import {
 } from "../renderer";
 import { findFarmAppPackageDir } from "../server-components-status";
 
-const FARM_CLIENT_ENTRY_PATTERN =
-  "**/{page,layout,loading,error,not-found,default}.{js,jsx,ts,tsx}";
+const FARM_CLIENT_ENTRY_NAMES = "**/{page,layout,loading,error,not-found,default}";
 
 /**
  * Client runtimes that must be optimized in the same generation as React.
@@ -23,7 +23,9 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
   "react-dom/client",
   "react/jsx-runtime",
   "react/jsx-dev-runtime",
-  "@farm.js/core/client",
+  // `@farm.js/core/client`, and what else the root entry stands for in browser code: Vite's scan
+  // does not follow that import, so it would find these on the first page request.
+  ...FARM_CLIENT_ROOT_MODULES,
   "@farm.js/core/plugin/client",
   "@farm.js/core/deferred",
   "@farm.js/core/deployment",
@@ -52,11 +54,24 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
 ] as const;
 
 /**
+ * React's island runtimes, which only Farm's browser entry imports: the first two once a page
+ * hydrates in parts (an `async` page is enough), the others in islands mode. Vite's scan sees no
+ * import of them, so it found them on the first page request, bundled again, and reloaded the page
+ * while it loaded.
+ */
+const FARM_REACT_ISLAND_RUNTIMES = [
+  "@farm.js/core/internal/isolated-boundary",
+  "@farm.js/core/internal/server-tree",
+  "@farm.js/core/internal/islands-boot",
+  "@farm.js/core/internal/islands-runtime",
+] as const;
+
+/**
  * Whether the package `specifier` names is installed in a `node_modules` directory for the app
  * in `root`. A workspace package linked into `node_modules` resolves outside it, and Vite serves
  * such a package as source, as it does when an app file imports one.
  */
-function isInstalledPackage(root: string, specifier: string): boolean {
+export function isInstalledPackage(root: string, specifier: string): boolean {
   const parts = specifier.split("/");
   const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!;
   const directory = findFarmAppPackageDir(root, name);
@@ -67,6 +82,7 @@ export function getFarmClientOptimizeDepsInclude(renderer?: FarmRenderer, root?:
   return Array.from(
     new Set([
       ...FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE,
+      ...(isReactRenderer(renderer) ? FARM_REACT_ISLAND_RUNTIMES : []),
       ...(renderer?.optimizeDeps || []),
       // Farm's browser entry imports a renderer's client module, and no app file does, so Vite's
       // scan never sees it and finds it only on the first page request, then bundles again. The
@@ -99,15 +115,27 @@ export function getFarmClientOptimizeDepsInclude(renderer?: FarmRenderer, root?:
 export function createFarmClientOptimizeDepsEntries(
   projectRoot: string,
   appDirectories: readonly string[],
+  /**
+   * The renderer's own file formats, such as `.vue`. Vite's scan reads the imports of `.vue` and
+   * `.svelte` files and skips formats it does not know.
+   */
+  componentExtensions: readonly string[] = [],
 ): string[] {
   const resolvedProjectRoot = path.resolve(projectRoot);
+  const extensions = [
+    "js",
+    "jsx",
+    "ts",
+    "tsx",
+    ...componentExtensions.map((extension) => extension.replace(/^\./, "")),
+  ];
 
   return appDirectories.map((appDirectory) => {
     const relativeAppDirectory = path
       .relative(resolvedProjectRoot, path.resolve(appDirectory))
       .replace(/\\/g, "/");
     const prefix = relativeAppDirectory || ".";
-    return `${prefix}/${FARM_CLIENT_ENTRY_PATTERN}`;
+    return `${prefix}/${FARM_CLIENT_ENTRY_NAMES}.{${extensions.join(",")}}`;
   });
 }
 
@@ -116,6 +144,8 @@ export function createFarmClientOptimizeDepsConfig(
   renderer?: FarmRenderer | false,
   /** The app root, which a custom renderer's client module is resolved from. */
   root?: string,
+  /** Packages the browser entry imports for this app. See `getFarmClientEntryDependencies`. */
+  include: readonly string[] = [],
 ): ViteUserConfig["optimizeDeps"] {
   // `renderer: false` serves no browser code, so there is nothing to pre-bundle, and Farm's
   // browser runtimes would pull in React, which a backend-only app does not install.
@@ -128,7 +158,9 @@ export function createFarmClientOptimizeDepsConfig(
     // Waiting for the crawl avoids serving a partial optimizer generation and
     // then changing browser hashes while hydration is already in progress.
     holdUntilCrawlEnd: true,
-    include: getFarmClientOptimizeDepsInclude(renderer || undefined, root),
+    include: [
+      ...new Set([...getFarmClientOptimizeDepsInclude(renderer || undefined, root), ...include]),
+    ],
     // Farm's HTML boots through a virtual module and imports route UI lazily.
     // Explicit entries let Vite finish that crawl before a navigation can
     // rotate the optimizer hash underneath a hydrated React runtime.

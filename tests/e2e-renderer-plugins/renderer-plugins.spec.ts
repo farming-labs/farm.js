@@ -1,4 +1,7 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { findServedApp } from "./served-app";
 
 // @farm.js/prefetch and @farm.js/scroll-restoration on every renderer, in `farm dev` and the
 // production build: each project serves a copy of a renderer example with both plugins registered
@@ -339,4 +342,116 @@ test("reduced motion disables the transition", async ({ page }) => {
   expect(await readTransitions(page)).toHaveLength(0);
   expect(await readDocumentMark(page)).toBe("first");
   expect(errors).toEqual([]);
+});
+
+test("a click made as soon as a navigation shows a page waits for it to hydrate", async ({
+  page,
+}) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(renderer === "leaf", "Its page hydrates as islands");
+  const errors = collectErrors(page);
+  await openProbe(page);
+
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const button = document.querySelector<HTMLButtonElement>(".server-demo button");
+      if (!button) return;
+      observer.disconnect();
+      button.click();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+    const link = document.querySelector<HTMLAnchorElement>("#probe-link")!;
+    link.href = "/";
+    link.click();
+  });
+
+  await expect(page.locator(".server-demo")).toContainText("server invocation");
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
+test("a page that crashes while it hydrates comes back once it is fixed", async ({ page }) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(isProduction() || renderer === "leaf", "Edits while farm dev hydrates the whole page");
+  const extension = renderer === "vue" || renderer === "svelte" ? renderer : "tsx";
+  const file = path.join(
+    await findServedApp(),
+    `src/features/greeting/greeting-panel.${extension}`,
+  );
+  const original = await readFile(file, "utf8");
+  const setup = /^.*\bcallServer\b/m;
+  const crash = 'if (typeof window !== "undefined") throw new Error("browser only");\n';
+  const crashing = original.replace(setup, (line) => crash + line);
+
+  const overlay = page.getByRole("alertdialog", { name: "Application failed in the browser" });
+  try {
+    await expect(async () => {
+      // Again on each try: Vite can read the file while it is being written, and keep that.
+      await writeFile(file, crashing);
+      await page.goto("/");
+      await expect(overlay).toBeVisible({ timeout: 2_000 });
+    }).toPass();
+    // The overlay reads the source from the server, so the fix waits for it.
+    const source = overlay.locator(".farm-default-error__source-line--active");
+    await expect(source).toContainText("browser only");
+  } finally {
+    await writeFile(file, original);
+  }
+
+  await expect(overlay).toHaveCount(0);
+  await page.locator(".server-demo button").click();
+  await expect(page.locator(".server-demo button")).toHaveText(/from the FARMJS server/);
+});
+
+test("an edit to a component that only the server renders shows in the open page", async ({
+  page,
+}) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(isProduction() || (renderer !== "vue" && renderer !== "svelte"), "farm dev edits");
+  const file = path.join(await findServedApp(), `src/app/styled-page/Card.${renderer}`);
+  const original = await readFile(file, "utf8");
+
+  await page.goto("/styled-page");
+  const card = page.locator("#styled-card");
+  await expect(card).toHaveText("Card");
+  try {
+    await writeFile(file, original.replace(">Card<", ">Edited card<"));
+    await expect(card).toHaveText("Edited card");
+  } finally {
+    await writeFile(file, original);
+  }
+  await expect(card).toHaveText("Card");
+});
+
+test("an edit to a component that another page runs shows on a page the server renders", async ({
+  page,
+}) => {
+  const renderer = test.info().project.name.split("-")[0];
+  test.skip(isProduction() || renderer === "leaf", "farm dev edits");
+  const extension = renderer === "vue" || renderer === "svelte" ? renderer : "tsx";
+  const file = path.join(await findServedApp(), `src/app/shared-page/Card.${extension}`);
+  const original = await readFile(file, "utf8");
+  const card = page.locator("#shared-card");
+  const count = page.locator("#shared-count");
+
+  // The browser runs the component from here on.
+  await page.goto("/shared-page/live");
+  await count.click();
+  await expect(count).toHaveText("1");
+  try {
+    await page.goto("/shared-page");
+    await expect(card).toHaveText("Card");
+    await writeFile(file, original.replace(">Card<", ">Edited card<"));
+    await expect(card).toHaveText("Edited card");
+
+    // The page that runs it takes the update in place and keeps its state.
+    await page.goto("/shared-page/live");
+    await count.click();
+    await expect(count).toHaveText("1");
+    await writeFile(file, original);
+    await expect(card).toHaveText("Card");
+    await expect(count).toHaveText("1");
+  } finally {
+    await writeFile(file, original);
+  }
 });

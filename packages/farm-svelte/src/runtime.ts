@@ -1,3 +1,5 @@
+import { untrack } from "svelte";
+
 const FARM_SVELTE_ELEMENT = Symbol.for("farm.svelte.element");
 const FARM_SVELTE_FRAGMENT = Symbol.for("farm.svelte.fragment");
 const FARM_SVELTE_SUSPENSE = Symbol.for("farm.svelte.suspense");
@@ -125,6 +127,92 @@ export function getFarmSvelteInnerHtml(element: FarmSvelteElement): string | und
   return raw.__html == null ? "" : String(raw.__html);
 }
 
+/**
+ * What Svelte compiles a snippet to: a function that takes the node to insert before and getters in
+ * the browser, and the renderer and values on the server.
+ */
+type FarmSvelteSnippet = (target: object, ...args: unknown[]) => void;
+
+/** The names of the elements a component receives in props, such as the route slots of a layout. */
+function getFarmSvelteSlotNames(element: FarmSvelteElement): string[] {
+  const props = element.props ?? {};
+  return Object.keys(props).filter(
+    (name) => name !== "children" && isFarmSvelteElement(props[name]),
+  );
+}
+
+/**
+ * The elements a component receives in props, as snippets, which is how Svelte takes content: a layout
+ * shows its `team` slot with `{@render team?.()}`. `readElement` returns the component's current
+ * element. Each name keeps one snippet, so a new element updates what is on screen.
+ */
+export function createFarmSvelteSlotSnippets(
+  renderNode: FarmSvelteSnippet,
+  readElement: () => FarmSvelteElement,
+): () => Record<string, FarmSvelteSnippet> {
+  const snippets = new Map<string, FarmSvelteSnippet>();
+  const createSnippet = (name: string): FarmSvelteSnippet => {
+    const readSlot = () => readElement().props?.[name];
+    return (target) => renderNode(target, "nodeType" in target ? readSlot : readSlot());
+  };
+  return () => {
+    const slots: Record<string, FarmSvelteSnippet> = {};
+    for (const name of getFarmSvelteSlotNames(readElement())) {
+      if (!snippets.has(name)) snippets.set(name, createSnippet(name));
+      slots[name] = snippets.get(name)!;
+    }
+    return slots;
+  };
+}
+
+/** The element of a route slot, as the server and a layout that hydrates render it. */
+export function isFarmSvelteRouteSlot(element: FarmSvelteElement): boolean {
+  return typeof element.type === "string" && element.props?.["data-farm-route-slot"] != null;
+}
+
+/**
+ * The snippet with a route slot's content. The server renders the slot's page. In the browser the
+ * content is that page's HTML or the root of a client slot, so Svelte must not own or replace it:
+ * it only goes into an element that Svelte creates, which is not in the document yet.
+ */
+export function getFarmSvelteRouteSlotContent(
+  element: FarmSvelteElement,
+  children: FarmSvelteSnippet,
+): FarmSvelteSnippet {
+  const html = getFarmSvelteInnerHtml(element);
+  if (html === undefined) return children;
+  return (target) => {
+    const anchor = target as ChildNode;
+    if (anchor.isConnected) return;
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    anchor.before(template.content);
+  };
+}
+
+const routeSlotRefs = new WeakMap<object, (container: Element) => () => void>();
+
+/**
+ * Core's `ref` of a route slot as a Svelte attachment. Core expects it called as React does: with
+ * the element once it is in the document, and with null when it leaves.
+ */
+export function getFarmSvelteRouteSlotRef(
+  element: FarmSvelteElement,
+): ((container: Element) => () => void) | undefined {
+  const ref = element.props?.ref as ((container: Element | null) => void) | undefined;
+  if (typeof ref !== "function") return undefined;
+  // One attachment per ref: Svelte runs an attachment again when it gets another function.
+  let attachment = routeSlotRefs.get(ref);
+  if (!attachment) {
+    attachment = (container) => {
+      untrack(() => ref(container));
+      return () => ref(null);
+    };
+    routeSlotRefs.set(ref, attachment);
+  }
+  return attachment;
+}
+
 // CSS properties whose numeric values are unitless in React's style objects.
 const UNITLESS_STYLE_PROPERTIES = new Set([
   "animation-iteration-count",
@@ -196,6 +284,8 @@ export function normalizeFarmSvelteProps(element: FarmSvelteElement): Record<str
   const props = { ...element.props };
   delete props.children;
   delete props.suppressHydrationWarning;
+  // createFarmSvelteSlotSnippets passes these.
+  for (const name of getFarmSvelteSlotNames(element)) delete props[name];
 
   if ("className" in props && !("class" in props)) {
     props.class = props.className;

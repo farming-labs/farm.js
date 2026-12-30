@@ -1,7 +1,8 @@
+import { PassThrough, Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { generateSsrEntry } from "./ssr.js";
 
-const entry = generateSsrEntry({
+const context = {
   srcDir: "src",
   outDir: "dist",
   basePath: "/",
@@ -9,7 +10,8 @@ const entry = generateSsrEntry({
   serverActions: { allowedOrigins: [], bodySizeLimit: 500_000 },
   deploymentId: "test",
   debug: false,
-});
+};
+const entry = generateSsrEntry(context);
 // Execute the emitted implementation, not a second copy of the algorithm.
 const start = entry.indexOf("function injectBeforeStream(");
 const end = entry.indexOf("/** Collect Node stream", start);
@@ -83,7 +85,36 @@ it("injects only once and handles marker-only and string chunks", async () => {
   );
 });
 
-it("emits a bounded prefix before EOF and propagates cancellation", async () => {
+it("sends the tag with the text around it, and holds back only what may begin the marker", async () => {
+  // Every chunk is a write of its own on the socket, and a flush of the compressed page.
+  const chunks = async (input: string[], injector: Inject) => {
+    const source = new ReadableStream({
+      start(controller) {
+        for (const chunk of input) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    const sent: string[] = [];
+    const reader = source.pipeThrough(injector("</body></html>", "<script></script>")).getReader();
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      sent.push(new TextDecoder().decode(next.value));
+    }
+    return sent;
+  };
+  for (const injector of [inject, injectWithoutBuffer]) {
+    await expect(chunks(["<main>a</main>", "</body></html>"], injector)).resolves.toEqual([
+      "<main>a</main>",
+      "<script></script></body></html>",
+    ]);
+    await expect(chunks(["<p>a</p></bo", "ld></body></ht", "ml>"], injector)).resolves.toEqual([
+      "<p>a</p>",
+      "</bold>",
+      "<script></script></body></html>",
+    ]);
+  }
+});
+
+it("emits a chunk before EOF and propagates cancellation", async () => {
   const cancel = vi.fn();
   const source = new ReadableStream({
     start(controller) {
@@ -93,7 +124,7 @@ it("emits a bounded prefix before EOF and propagates cancellation", async () => 
   });
   const reader = source.pipeThrough(inject("</head>", "x")).getReader();
   const first = await reader.read();
-  expect(first.value?.length).toBe(1018);
+  expect(first.value?.length).toBe(1024);
   await reader.cancel("navigation cancelled");
   await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith("navigation cancelled"));
 });
@@ -101,4 +132,54 @@ it("emits a bounded prefix before EOF and propagates cancellation", async () => 
 it("uses the same byte-safe injector for streaming and legacy client scripts", () => {
   expect(entry.match(/injectBeforeStream\('<\/body><\/html>', clientScriptTag\)/g)).toHaveLength(2);
   expect(entry).toContain("injectBeforeStream('</head>', tag)");
+});
+
+it("leaves a server component's error to the RSC render's log in development only", () => {
+  const onError = (code: string, error: unknown) => {
+    const helpers = code.slice(
+      code.indexOf("function isFarmNavigationError(error) {"),
+      code.indexOf("const CLIENT_ENTRY_STYLESHEETS"),
+    );
+    const start = code.indexOf("      onError(error) {");
+    const handler = code.slice(start, code.indexOf("\n      },", start) + 8);
+    const log = vi.fn();
+    new Function("passThrough", "console", "error", `${helpers}; ({${handler}}).onError(error);`)(
+      { destroyed: false },
+      { error: log },
+      error,
+    );
+    return log.mock.calls.length;
+  };
+  const development = generateSsrEntry({ ...context, development: true });
+  const copied = Object.assign(new Error("server component"), { environmentName: "Server" });
+  expect(onError(development, copied)).toBe(0);
+  expect(onError(development, new Error("client component"))).toBe(1);
+  expect(onError(entry, copied)).toBe(1);
+});
+
+it("survives a client that leaves right after the response asked for more", async () => {
+  const start = entry.indexOf("const passThrough = new PassThrough(");
+  const create = new Function(
+    "PassThrough",
+    `${entry.slice(start, entry.indexOf("});", start) + 3)} return passThrough;`,
+  ) as (stream: typeof PassThrough) => PassThrough;
+  // Node throws from a timer tick, which only this event hears of.
+  const listeners = process.listeners("uncaughtException");
+  const uncaught = vi.fn();
+  process.removeAllListeners("uncaughtException").on("uncaughtException", uncaught);
+  try {
+    const stream = create(PassThrough);
+    for (let chunk = 0; chunk < 6; chunk++) stream.write(Buffer.alloc(40_000));
+    const reader = Readable.toWeb(stream).getReader();
+    await reader.read();
+    await reader.read();
+    void reader.read();
+    await reader.cancel();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stream.destroyed).toBe(true);
+    expect(uncaught).not.toHaveBeenCalled();
+  } finally {
+    process.removeAllListeners("uncaughtException");
+    for (const listener of listeners) process.on("uncaughtException", listener);
+  }
 });

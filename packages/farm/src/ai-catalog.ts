@@ -14,7 +14,7 @@
  *
  * Kept free of Node built-ins: the production server runs on edge runtimes too.
  */
-import { emitFarmAgentRead } from "./agent-identity";
+import { emitFarmAgentRead } from "./agent-read";
 import { resolveFarmAPIServerRoutePath } from "./api/server-path";
 import { applyFarmBasePath } from "./base-path";
 import type { FarmLlmsTxtLink } from "./llms-txt";

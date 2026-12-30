@@ -6,7 +6,7 @@ import {
 } from "../router";
 import { isFarmScriptURL, resolveFarmNavigationURL } from "./navigation-url";
 import type { FarmViewTransitionMode } from "./spa-router";
-import { localizeActiveFarmHref } from "../i18n/client-state";
+import { getActiveFarmRoutePathname, localizeActiveFarmHref } from "../i18n/client-state";
 import type { FarmI18nLocale } from "../i18n/types";
 import { getFarmTrailingSlashPreference } from "../trailing-slash";
 import { applyFarmBasePath, getFarmBasePath } from "../base-path";
@@ -325,11 +325,16 @@ export function resolveFarmLink(
 ): FarmResolvedLink {
   const prefetchModes = normalizePrefetch(prefetch);
   const linkTrailingSlash = trailingSlash ?? getFarmTrailingSlashPreference();
-  const baseHref = resolveLinkHref(href, params, {
-    query,
-    hash,
-    trailingSlash: linkTrailingSlash,
-  });
+  const baseHref = resolveLinkHref(
+    href,
+    params,
+    {
+      query,
+      hash,
+      trailingSlash: linkTrailingSlash,
+    },
+    locale,
+  );
   // A locale home ("/" localized to "/fr") gets the slash the link asked for too.
   const localizedHref = withLinkTrailingSlash(
     localizeActiveFarmHref(baseHref, locale, linkTrailingSlash),
@@ -426,6 +431,7 @@ function resolveLinkHref(
   href: string,
   params: FarmRouterPathParams | undefined,
   options: FarmRouterBuildOptions,
+  locale: FarmI18nLocale | undefined,
 ) {
   if (isExternalUrl(href)) return href;
   // A link to a place on this page: the browser resolves it against the current URL, as it does
@@ -439,6 +445,12 @@ function resolveLinkHref(
     hash: options.hash ?? hash,
     trailingSlash: options.trailingSlash,
   });
+
+  // "?tab=2" is this page with another search, so it stays relative as well. An emptied one keeps
+  // its "?", which clears the search. A `locale` needs a path to put its prefix on.
+  if (href.startsWith("?") && !locale) {
+    return applyPreservedSearchParams(resolvedHref.replace(/^\/\??/, "?"));
+  }
 
   return applyPreservedSearchParams(resolvedHref);
 }
@@ -502,7 +514,9 @@ function applyPreservedSearchParams(href: string): string {
   if (!documentUrl) return href;
 
   const url = resolveFarmNavigationURL(href, documentUrl.href);
-  const route = routes.find((candidate: any) => matchManifestRoute(url.pathname, candidate));
+  const samePage = href.startsWith("?");
+  const pathname = samePage ? getActiveFarmRoutePathname(url.pathname) : url.pathname;
+  const route = routes.find((candidate: any) => matchManifestRoute(pathname, candidate));
   const preserve = Array.isArray((route as any)?.search?.preserve)
     ? ((route as any).search.preserve as string[])
     : [];
@@ -520,7 +534,7 @@ function applyPreservedSearchParams(href: string): string {
   }
 
   if (!changed) return href;
-  return `${url.pathname}${url.search}${url.hash}`;
+  return `${samePage ? "" : url.pathname}${url.search}${url.hash}`;
 }
 
 function matchManifestRoute(pathname: string, route: any): boolean {

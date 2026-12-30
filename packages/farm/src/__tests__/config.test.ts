@@ -1199,6 +1199,21 @@ describe("resolveConfig", () => {
     ]);
   });
 
+  it("drops a redirect that only adds or removes a trailing slash", async () => {
+    const config = await resolveConfig(
+      {
+        basePath: "/console",
+        redirects: [
+          { source: "/:path*/", destination: "/:path*", permanent: true },
+          { source: "/about", destination: "/console/about/" },
+          { source: "/old/", destination: "/new" },
+        ],
+      },
+      "production",
+    );
+    expect(config.redirects()).toEqual([{ source: "/old/", destination: "/new" }]);
+  });
+
   it("applies security.csp after ordinary and route-rule headers", async () => {
     const config = await resolveConfig(
       {
@@ -1324,6 +1339,30 @@ describe("resolveDeployConfig platform detection", () => {
     expect(deploy.target).toBe("cloudflare");
   });
 
+  it("reads FARM_DEPLOY_TARGET when nothing else selects a preset", () => {
+    const env = { FARM_DEPLOY_TARGET: "cloudflare", VERCEL: "1" };
+    expect(resolveDeployConfig({}, { env })).toMatchObject({
+      target: "cloudflare",
+      preset: "cloudflare-pages",
+      outputDir: ".farm/.output",
+    });
+    expect(resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "vercel" } })).toMatchObject({
+      target: "vercel",
+      preset: "vercel",
+      outputDir: ".vercel/output",
+    });
+
+    expect(resolveDeployConfig({ deploy: { target: "netlify" } }, { env }).target).toBe("netlify");
+    expect(resolveDeployConfig({ deploy: { preset: "bun" } }, { env }).preset).toBe("bun");
+    expect(resolveDeployConfig({}, { preset: "node-server", env }).target).toBe("node");
+    expect(resolveDeployConfig({}, { target: "netlify", env }).target).toBe("netlify");
+
+    expect(() => resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "vercle" } })).toThrow(
+      'Unknown deploy target "vercle"',
+    );
+    expect(resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "" } }).target).toBe("node");
+  });
+
   it("keeps the node-server default outside platform CI", () => {
     const deploy = resolveDeployConfig({}, { env: {} });
     expect(deploy.target).toBe("node");
@@ -1410,6 +1449,28 @@ describe("resolveDeployConfig", () => {
     // "Nitro entry is missing! Is "vercel-edge" preset correct?".
     expect(() => resolveDeployConfig(config, overrides)).toThrow(
       'Deploy preset "vercel-edge" is not supported: Farm\'s Nitro version has no vercel-edge preset. Use the "vercel" preset instead',
+    );
+  });
+
+  it.each([
+    ["cloudflare", '"cloudflare-pages" or "cloudflare-module"'],
+    ["azure", '"azure-swa"'],
+    ["firebase", '"firebase-app-hosting"'],
+    ["self-host", '"node-server"'],
+    ["farm", '"node-server"'],
+  ])("names the preset to use instead of %s", (preset, instead) => {
+    // The client and server were built first, and then Nitro asked "Is "cloudflare" preset correct?".
+    const message = `Deploy preset "${preset}" is not supported: Nitro has no preset with that name. Use ${instead} instead.`;
+    expect(() => resolveDeployConfig({ deploy: { preset } })).toThrow(message);
+    expect(() => resolveDeployConfig({}, { preset })).toThrow(message);
+  });
+
+  it("leaves other preset names to Nitro, and cloudflare as a target", () => {
+    expect(resolveDeployConfig({ deploy: { preset: "my-company-preset" } }).preset).toBe(
+      "my-company-preset",
+    );
+    expect(resolveDeployConfig({ deploy: { target: "cloudflare" } }).preset).toBe(
+      "cloudflare-pages",
     );
   });
 

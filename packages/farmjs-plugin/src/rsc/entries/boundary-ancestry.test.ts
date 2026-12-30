@@ -76,7 +76,36 @@ it.each(["loading", "error"] as const)(
 it("wires loading, render errors and pre-shell failures to the same selected page", () => {
   expect(entry).toContain("getMatchingBoundary(pattern, loadings, 'loading')");
   expect(entry).toContain("getMatchingBoundary(pattern, errors, 'error')");
-  expect(entry).toContain("getMatchingBoundary(matchedPage?.pattern, errors, 'error')");
+  expect(entry).toContain("getErrorBoundaries(matchedPage?.pattern)");
   expect(entry).toContain("matchedPage = matched;");
   expect(entry).not.toContain("boundaryPathToRoute");
+});
+
+it("renders each error.tsx in the layouts of its folder and above, nearest first", () => {
+  const start = entry.indexOf("function getRouteModules(");
+  const end = entry.indexOf("/**\n * Main request handler", start);
+  const [RootLayout, TeamLayout, TabLayout, RootError, TeamError] = Array.from(
+    { length: 5 },
+    () => ({ default: () => null }),
+  );
+  const boundariesOf = new Function(
+    "errors",
+    "layouts",
+    `${entry.slice(start, end)}; return getErrorBoundaries;`,
+  )(
+    { "/error.tsx": RootError, "/teams/[id]/error.tsx": TeamError },
+    {
+      "/layout.tsx": RootLayout,
+      "/teams/[id]/layout.tsx": TeamLayout,
+      "/teams/[id]/[tab]/layout.tsx": TabLayout,
+    },
+  );
+  const root = { ErrorComponent: RootError!.default, layoutModules: [RootLayout] };
+  expect(boundariesOf("/teams/[id]/[tab]/page.tsx")).toEqual([
+    { ErrorComponent: TeamError!.default, layoutModules: [RootLayout, TeamLayout] },
+    root,
+  ]);
+  expect(boundariesOf("/teams/page.tsx")).toEqual([root]);
+  // Before a page is selected, such as a middleware failure.
+  expect(boundariesOf(undefined)).toEqual([root]);
 });

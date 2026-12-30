@@ -18,3 +18,14 @@ export function getHashTargetElement(hash: string): Element | null {
     null
   );
 }
+
+/**
+ * @internal Scrolls to the place a URL's fragment names, as the browser does for a plain link: an
+ * empty fragment and "#top" are the top of the page. A name that is not on the page leaves it where
+ * it is, unless the page was just `opened`: that one starts at the top.
+ */
+export function scrollToFarmHash(hash: string, opened = false): void {
+  const target = getHashTargetElement(hash);
+  if (target) target.scrollIntoView();
+  else if (opened || !hash || hash.toLowerCase() === "#top") window.scrollTo(0, 0);
+}

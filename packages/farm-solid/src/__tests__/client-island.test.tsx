@@ -1,7 +1,10 @@
-import { createSignal, createUniqueId, sharedConfig } from "solid-js";
+import { createResource, createSignal, createUniqueId, sharedConfig } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as clientRuntime from "../client";
 import {
+  ELEMENT_PAGE_LAYOUT_HTML,
+  LATE_CONTENT_HTML,
+  LATE_CONTENT_SCRIPT,
   ROOT_RENDER_HTML,
   SERVER_LAYOUT_ISLAND_HTML,
   UNIQUE_ID_ISLAND_HTML,
@@ -28,6 +31,12 @@ function UniqueIdIsland() {
       count: {count()}
     </button>
   );
+}
+
+// The same shape: createResource takes the id that createUniqueId takes above.
+function ResourceIsland(props: { load(): Promise<string> }) {
+  const [count] = createResource(() => props.load());
+  return <button type="button">count: {count()}</button>;
 }
 
 let removeBootstrap: (() => void) | undefined;
@@ -104,6 +113,42 @@ describe("Solid island hydration", () => {
     root.unmount();
   });
 
+  it("replaces a server page made of elements in a layout that hydrates", () => {
+    function Layout(props: { children?: any }) {
+      return (
+        <section>
+          <b>Menu</b>
+          {props.children}
+        </section>
+      );
+    }
+    const container = document.createElement("div");
+    container.innerHTML = ELEMENT_PAGE_LAYOUT_HTML;
+    document.body.append(container);
+    const serverPage = container.querySelector("#__farm_page__")!;
+    const route = (page: unknown) => ({
+      page,
+      params: {},
+      layouts: [{ pattern: "/", Component: Layout }],
+    });
+    const { createElement } = clientRuntime;
+    // Core keeps the page's server HTML.
+    const page = createElement("div", {
+      id: "__farm_page__",
+      dangerouslySetInnerHTML: { __html: serverPage.innerHTML },
+    });
+
+    const root = clientRuntime.hydrateRoot(container, page, route(page) as never);
+    expect(container.querySelector("#__farm_page__")).toBe(serverPage);
+    expect(container.textContent).toBe("Menu404Not found");
+
+    root.renderRoute(route(createElement("div", null, "Next page")) as never);
+    expect(container.textContent).toBe("MenuNext page");
+
+    root.unmount();
+    container.remove();
+  });
+
   it("hydrates a root render whose outermost key ends in 00 without naming a render id", () => {
     // a100 is the root context's eleventh id, a10, then its element, 0: not
     // render id a1 followed by 00.
@@ -129,6 +174,102 @@ describe("Solid island hydration", () => {
     root.unmount();
   });
 
+  it("loads what the server left out of a page, instead of taking an earlier page's data", async () => {
+    // Every page counts its keys from the start, so both pages have data by this one.
+    const open = (data?: string) => {
+      // A navigation reveals the parsed page, puts it in the document, and runs its scripts.
+      clientRuntime.revealStreamedContent(document.createElement("div"));
+      const container = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+      const key = container.querySelector("button")!.id;
+      if (data) globalThis._$HY!.r[key] = data;
+      let loads = 0;
+      const load = async () => `${(loads += 1)}, loaded`;
+      const root = clientRuntime.hydrateRoot(
+        container,
+        clientRuntime.createElement(ResourceIsland, { load }),
+      );
+      return { container, root, loads: () => loads };
+    };
+
+    const first = open("0");
+    expect(first.container.textContent).toBe("count: 0");
+    expect(first.loads()).toBe(0);
+    first.root.unmount();
+    first.container.remove();
+
+    const second = open();
+    await expect.poll(() => second.container.textContent).toBe("count: 1, loaded");
+    second.root.unmount();
+  });
+
+  it("keeps the data of islands in a layout that stays when it opens a page", () => {
+    const attribute = "data-farm-solid-render-id";
+    const page = mountServerHtml(
+      `<div><header ${attribute}="001"></header><section ${attribute}="002">` +
+        `<div data-farm-segment="page" ${attribute}="0020"><p ${attribute}="00201"></p></div>` +
+        "</section></div>",
+    );
+    expect(page.isConnected).toBe(true);
+    const data = globalThis._$HY!.r;
+    Object.assign(data, {
+      "0010": "header",
+      "0021": "layout",
+      "00200": "page",
+      "002010": "island",
+    });
+
+    clientRuntime.revealStreamedContent(document.createElement("div"));
+
+    expect(data).toEqual({ "0010": "header" });
+  });
+
+  // farm dev renders the page a link opens, inside the element the server rendered for it.
+  it.each([
+    ["renderRoute", "after"],
+    ["render", "after"],
+    ["renderRoute", "before"],
+  ] as const)("runs a page that %s() puts in %s something hydrated", (method, order) => {
+    const hydrateFirstPage = () =>
+      clientRuntime.hydrateRoot(
+        mountServerHtml(UNIQUE_ID_ISLAND_HTML),
+        clientRuntime.createElement(UniqueIdIsland),
+      );
+    let first = order === "after" ? hydrateFirstPage() : undefined;
+    const container = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+    const root = clientRuntime.createRoot(container);
+    const page = clientRuntime.createElement(UniqueIdIsland);
+    if (method === "render") root.render(page);
+    else root.renderRoute({ page, layouts: [], params: {} } as never);
+    first ??= hydrateFirstPage();
+
+    const button = container.querySelector("button")!;
+    button.click();
+    button.click();
+    expect(button.textContent).toBe("count: 2");
+
+    root.unmount();
+    first.unmount();
+  });
+
+  it("lets the content of a page opened after an event show, and runs that page", () => {
+    const first = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+    const firstRoot = clientRuntime.hydrateRoot(first, clientRuntime.createElement(UniqueIdIsland));
+    // Solid's first event after hydration.
+    first.querySelector("button")!.click();
+    firstRoot.unmount();
+    // Solid's streaming script drops late content while this is set (see renderer.test.ts).
+    expect((globalThis._$HY as { done?: boolean }).done).toBeFalsy();
+
+    const container = mountServerHtml(UNIQUE_ID_ISLAND_HTML);
+    const root = clientRuntime.hydrateRoot(container, clientRuntime.createElement(UniqueIdIsland));
+    expect(container.querySelectorAll("button")).toHaveLength(1);
+    const button = container.querySelector("button")!;
+    button.click();
+    expect(button.textContent).toBe("count: 1");
+
+    root.unmount();
+  });
+
   it("keeps an island interactive when hydration falls back to a client render", () => {
     // Without the server's render id the inferred id misses, so FARMJS
     // renders the island again instead of claiming the server nodes.
@@ -146,5 +287,33 @@ describe("Solid island hydration", () => {
     expect(button.textContent).toBe("count: 2");
 
     root.unmount();
+  });
+});
+
+describe("Solid content that arrives late in a parsed page", () => {
+  it("replaces each fallback, one inside another too", () => {
+    const { body } = new DOMParser().parseFromString(LATE_CONTENT_HTML, "text/html");
+    clientRuntime.revealStreamedContent(body);
+    const page = '<main data-hk="20"><b>outer</b><b>inner</b><p data-hk="10">After</p></main>';
+    expect(body.querySelector("main")!.outerHTML).toBe(page);
+
+    // Solid's script still runs when the page moves into the document, and removes the templates.
+    installSolidHydrationScript();
+    const host = document.createElement("div");
+    host.append(...body.childNodes);
+    document.body.append(host);
+    new Function(`${LATE_CONTENT_SCRIPT};$df("000");$df("000010")`)();
+    expect(host.innerHTML).toBe(page);
+    removeBootstrap?.();
+    host.remove();
+  });
+
+  it("leaves other templates and a fallback whose content is missing", () => {
+    const markup =
+      '<main><template id="mine"><p>Mine</p></template>' +
+      '<template id="pl-000"></template><i>Loading</i><!--pl-000--></main>';
+    const { body } = new DOMParser().parseFromString(markup, "text/html");
+    clientRuntime.revealStreamedContent(body);
+    expect(body.innerHTML).toBe(markup);
   });
 });

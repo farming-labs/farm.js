@@ -138,6 +138,10 @@ Vue, `Callout` can be a `.vue` component, and its slot gets the Markdown inside 
 
 Set `mdx.markdownRoutes` to `false` when source-authored pages should render as HTML only.
 
+`farm build` compiles Markdown pages, so a page's first visit doesn't wait for a compiler. For a page
+that doesn't compile the build prints a warning, and the page answers 500. A build for Cloudflare
+stops instead.
+
 ### Interactive components
 
 A `"use client"` component the components module imports hydrates as an island in React apps, so
@@ -306,6 +310,9 @@ in production. What a request at the page's URL gets when its `Accept` names `te
 
 Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
 the header or request the `.md` URL directly.
+
+The Markdown is converted from the HTML file the build wrote, so it matches what visitors see. It
+also works for a page that reads files only the build machine has, such as a blog post's source.
 
 ### Cookies and caching
 

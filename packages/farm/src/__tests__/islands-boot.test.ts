@@ -7,8 +7,10 @@ import { FARM_ISLAND_REPLAYABLE_SELECTOR } from "../island";
 import {
   FARM_ISLANDS_BOOT_DEPLOYMENT_HEADER,
   FARM_ISLANDS_BOOT_FORM_REF_PREFIX,
+  FARM_ISLANDS_BOOT_HISTORY_KEY,
   FARM_ISLANDS_BOOT_PREFETCHING_LINK,
   FARM_ISLANDS_BOOT_REPLAYABLE_SELECTOR,
+  FARM_ISLANDS_BOOT_SCROLL_PREFIX,
   FARM_ISLANDS_BOOT_VISIBLE_MARGIN,
   type FarmEarlyNavigation,
   isFarmIslandsBootCurrentPage,
@@ -35,6 +37,22 @@ let pageRequests: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   pageRequests = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}));
   vi.stubGlobal("fetch", pageRequests);
+});
+
+// A boot whose runtime never runs keeps answering Back and Forward: each test ends that.
+const traversals: EventListenerOrEventListenerObject[] = [];
+beforeEach(() => {
+  const add = window.addEventListener.bind(window);
+  const spy = vi
+    .spyOn(window, "addEventListener")
+    .mockImplementation((type: string, listener: any, options?: any) => {
+      if (type === "popstate") traversals.push(listener);
+      add(type, listener, options);
+    });
+  return () => {
+    spy.mockRestore();
+    for (const listener of traversals.splice(0)) window.removeEventListener("popstate", listener);
+  };
 });
 
 let finishLoad: (() => void) | undefined;
@@ -616,6 +634,94 @@ describe("the boot's request for a held link click", () => {
     await settle();
     click(next!);
     expect(pageRequests).not.toHaveBeenCalled();
+  });
+});
+
+describe("Back and Forward before the runtime runs", () => {
+  const reload = vi.fn();
+  let scroll: ReturnType<typeof vi.spyOn>;
+
+  /** Moves to `href` as the browser does for an entry of this document. */
+  function traverse(href: string, state: unknown = null) {
+    history.replaceState(state, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  }
+
+  function start(load: () => Promise<unknown>) {
+    history.replaceState(null, "", "/shown?tab=1");
+    document.body.innerHTML = "<p>server only</p>";
+    startFarmIslandsBoot(load, true, reload);
+  }
+
+  beforeEach(() => {
+    reload.mockClear();
+    scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    // Ends the boot, as after every test.
+    document.body.innerHTML = '<a href="/end">end</a>';
+    document.querySelector("a")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.farmDocsRuntime;
+    sessionStorage.clear();
+    history.replaceState(null, "", "/");
+    scroll.mockRestore();
+  });
+
+  it("loads the page the address names, where the router left it", async () => {
+    start(async () => {});
+    sessionStorage.setItem(`${FARM_ISLANDS_BOOT_SCROLL_PREFIX}entry-1`, '{"x":3,"y":900}');
+    traverse("/previous", { [FARM_ISLANDS_BOOT_HISTORY_KEY]: "entry-1" });
+    expect(scroll).toHaveBeenLastCalledWith({ left: 3, top: 900, behavior: "instant" });
+    expect(document.documentElement.style.minHeight).toBe(`${900 + innerHeight}px`);
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // An entry without a saved position starts at the top.
+    traverse("/shown");
+    expect(scroll).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: "instant" });
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays on the page for a fragment, and leaves docs pages to their script", () => {
+    start(async () => {});
+    traverse("/shown?tab=1#part");
+    expect(reload).not.toHaveBeenCalled();
+    document.documentElement.dataset.farmDocsRuntime = "true";
+    traverse("/docs/next");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("is the router's once the runtime runs, and stays here when it failed to load", async () => {
+    const link = '<a href="/next">next</a>';
+    const intent = () =>
+      document.querySelector("a")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    start(async () => {});
+    document.body.innerHTML = link;
+    intent();
+    await settle();
+    traverse("/previous");
+    expect(reload).not.toHaveBeenCalled();
+
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    start(() => Promise.reject(new Error("offline")));
+    document.body.innerHTML = link;
+    intent();
+    await settle();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    traverse("/previous");
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the positions the routers save", () => {
+    for (const file of ["../client/spa-router.ts", "../nitro/universal-build.ts"]) {
+      const source = readFileSync(resolve(__dirname, file), "utf8");
+      expect(source).toContain(`const FARM_HISTORY_KEY = "${FARM_ISLANDS_BOOT_HISTORY_KEY}";`);
+      expect(source).toMatch(
+        new RegExp(`sessionStorage\\.setItem\\(\\s*["\`]${FARM_ISLANDS_BOOT_SCROLL_PREFIX}`),
+      );
+    }
   });
 });
 

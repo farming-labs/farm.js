@@ -239,6 +239,10 @@ export default defineConfig({
         source: '/api/:path*',
         destination: 'https://api.example.com/:path*',
       },
+      {
+        source: '/store-rewrite',
+        destination: '/store-e2e?via=rewrite',
+      },
     ];
   },
 

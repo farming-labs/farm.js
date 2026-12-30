@@ -110,6 +110,27 @@ test.describe("Farm internationalization", () => {
     });
   });
 
+  test("opens a plain link to another locale, with its hash, as a document", async ({ page }) => {
+    const browserErrors: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error") browserErrors.push(message.text());
+    });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "English" })).toBeVisible();
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/am#visits";
+      link.textContent = "Amharic page";
+      document.querySelector("main")!.append(link);
+    });
+
+    await page.getByRole("link", { name: "Amharic page" }).click();
+    await expect(page).toHaveURL(/\/am#visits$/);
+    await expect(page.locator("html")).toHaveAttribute("lang", "am");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("አንድ መተግበሪያ፣ ለሁሉም ቋንቋ");
+    expect(browserErrors).toEqual([]);
+  });
+
   test("hydrates translated content and switches persisted RTL locale", async ({
     context,
     page,

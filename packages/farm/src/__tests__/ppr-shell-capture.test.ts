@@ -103,6 +103,43 @@ describe("PPR shell capture stores only renderer-split static content", () => {
     expect(String(onComplete.mock.calls[0]![0])).toContain("visitor-1");
   });
 
+  it("sends a document it could not foresee as is, and caches no shell of it", async () => {
+    const onComplete = vi.fn();
+    const renderer = createRenderer({
+      findStaticShellBoundary: () => -1,
+      renderToPipeableStream: (_element: unknown, hooks: any) => {
+        queueMicrotask(() => hooks.onShellReady());
+        return {
+          pipe(writable: any) {
+            // React's first chunk can end inside the opening tags.
+            writable.write('<div style="display:contents"><ht');
+            writable.write('ml lang="fr"><body class="app">visitor-1');
+            writable.write("</body></html></div>");
+            writable.end();
+          },
+        };
+      },
+    });
+    const sent: string[] = [];
+    const res = fakeRes();
+    const write = res.write;
+    res.write = (chunk: unknown, ...rest: unknown[]) => {
+      sent.push(String(chunk));
+      return write(chunk, ...rest);
+    };
+
+    await renderer.renderWithSSR({}, fakeReq("/ppr-document"), res, undefined, {
+      captureStaticShell: true,
+      onComplete,
+      observabilityRoute: "/ppr-document",
+    });
+
+    const html = sent.join("");
+    expect(html.match(/<html\b[^>]*>/g)).toEqual(['<html lang="fr">']);
+    expect(html).toContain('<body class="app">');
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
   it("never caches a buffered per-request document as the shell", async () => {
     const onComplete = vi.fn();
     const renderer = createRenderer({

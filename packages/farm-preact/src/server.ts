@@ -1,5 +1,12 @@
 import { Transform } from "node:stream";
-import { Fragment as PreactFragment, h, type VNode } from "preact";
+import {
+  Fragment as PreactFragment,
+  h,
+  options as preactOptions,
+  type ComponentChild,
+  type ComponentType,
+  type VNode,
+} from "preact";
 import { renderToStringAsync } from "preact-render-to-string";
 import { renderToPipeableStream as preactRenderToPipeableStream } from "preact-render-to-string/stream-node";
 import { renderToReadableStream as preactRenderToReadableStream } from "preact-render-to-string/stream";
@@ -68,11 +75,70 @@ function createInitScriptNonce(nonce: string) {
   };
 }
 
+/** A vnode as Preact renders it: `__` is its parent. */
+interface RenderedVNode {
+  type: unknown;
+  props: Record<string, unknown>;
+  __?: RenderedVNode | null;
+}
+
+/** Preact's hooks before it renders a vnode, and for an error below a component. */
+interface PreactRenderHooks {
+  __b?(vnode: RenderedVNode): void;
+  __e?(error: unknown, vnode: RenderedVNode, ...rest: unknown[]): void;
+}
+
+type ReportError = (error: unknown) => void;
+
+/** Who hears about the errors of a stream's late content, by the vnode the stream renders. */
+const lateErrorReporters = new WeakMap<object, ReportError>();
+
+function LateContent({ content }: { content: ComponentChild; report: ReportError }) {
+  return content;
+}
+
+/**
+ * Preact drops an error that content throws after its `<Suspense>` waited, so the page would stay
+ * on the fallback, and a redirect() or notFound() would never reach Farm. Preact's error hook runs
+ * for the components above the one that threw, so late content gets one around it.
+ */
+function installLateErrorHooks(): void {
+  const hooks = preactOptions as unknown as PreactRenderHooks;
+  const { __b: beforeRender, __e: catchError } = hooks;
+  hooks.__b = (vnode) => {
+    beforeRender?.(vnode);
+    if (typeof vnode.type !== "function" || vnode.type === LateContent) return;
+    let owner = vnode.__;
+    while (owner && typeof owner.type !== "function") owner = owner.__;
+    // In the first pass, `<Suspense>` renders a fragment around its children.
+    if (!owner || owner.type !== Suspense) return;
+    let report: ReportError | undefined;
+    while (owner && !(report = lateErrorReporters.get(owner))) owner = owner.__;
+    if (!report) return;
+    vnode.props = { content: h(vnode.type as ComponentType, vnode.props), report };
+    vnode.type = LateContent;
+  };
+  hooks.__e = (error, vnode, ...rest) => {
+    if (vnode.type === LateContent && typeof (error as PromiseLike<void>)?.then !== "function") {
+      (vnode.props.report as ReportError)(error);
+    }
+    catchError?.(error, vnode, ...rest);
+  };
+}
+
+installLateErrorHooks();
+
+function createStreamRoot(onError: ReportError | undefined, ...children: ComponentChild[]): VNode {
+  const root = h(PreactFragment, null, ...children);
+  if (onError) lateErrorReporters.set(root, onError);
+  return root;
+}
+
 export function renderToReadableStream(
   element: unknown,
-  options?: { nonce?: string },
+  options?: { nonce?: string; onError?(error: unknown): void },
 ): ReadableStream<Uint8Array> {
-  const stream = preactRenderToReadableStream(element as VNode);
+  const stream = preactRenderToReadableStream(createStreamRoot(options?.onError, element as VNode));
   // A failed render rejects allReady as well as erroring the stream, and the
   // stream already carries the error to whoever reads it.
   stream.allReady.catch(() => {});
@@ -107,7 +173,7 @@ export function renderToPipeableStream(
   };
   let shellReady = false;
   const stream = preactRenderToPipeableStream(
-    h(PreactFragment, null, element as VNode, h(ShellRendered, null)),
+    createStreamRoot(callbacks.onError, element as VNode, h(ShellRendered, null)),
     {
       onShellReady() {
         if (!shellRendered) return;

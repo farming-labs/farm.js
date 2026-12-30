@@ -359,4 +359,43 @@ describe("production middleware HTTP behavior", () => {
     const repeat = await call("203.0.113.10");
     expect(repeat.response?.status).toBe(429);
   });
+
+  it("leaves a request alone when its path meets no middleware", async () => {
+    const seen: string[] = [];
+    const runner = createProductionMiddlewareRunner({
+      config: [
+        { matcher: "/account/:path*", handler: () => void seen.push("config") },
+        { matcher: /^\/reports/g, handler: () => void seen.push("regex") },
+      ],
+      modules: [{ path: "/admin", module: { default: () => void seen.push("file") } }],
+    });
+    // Reading either one makes a Node server build a full Request for the page.
+    const reads: string[] = [];
+    const createRequest = (pathname: string) => {
+      const request = new Request(`https://example.com${pathname}`, {
+        method: "POST",
+        body: "hello",
+      });
+      for (const name of ["headers", "body"] as const) {
+        const value = request[name];
+        Object.defineProperty(request, name, { get: () => (reads.push(name), value) });
+      }
+      return request;
+    };
+
+    const page = createRequest("/about");
+    const result = await runner(page, { clientAddress: "203.0.113.7" });
+    expect(reads).toEqual([]);
+    expect(seen).toEqual([]);
+    expect(result).toMatchObject({ response: null, handled: false, guarded: false });
+    // The page still learns the client address, and reads the body itself.
+    expect(result.request).toBe(page);
+    expect(page).toMatchObject({ socket: { remoteAddress: "203.0.113.7" } });
+    await expect(page.text()).resolves.toBe("hello");
+
+    for (const pathname of ["/admin/users", "/account/me", "/reports", "/reports"]) {
+      await expect(runner(createRequest(pathname))).resolves.toMatchObject({ guarded: true });
+    }
+    expect(seen).toEqual(["file", "config", "regex", "regex"]);
+  });
 });

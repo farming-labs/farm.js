@@ -284,6 +284,33 @@ test("client components before and inside slow Suspense content both hydrate", a
   await clickStreamCounter(page, late, "Late: 1");
 });
 
+test("every click made while the client starts counts once its island hydrates", async ({
+  page,
+}) => {
+  test.skip(mode !== "islands", "The RSC client hydrates the whole document at once.");
+  // The client waits for this promise before it schedules the islands.
+  await page.addInitScript(() => {
+    const scope = window as unknown as Record<string, unknown>;
+    const started = new Promise((resolve) => (scope.startIslands = resolve));
+    Object.defineProperty(window, "__FARM_PPR_REFRESH_PROMISE__", {
+      get() {
+        scope.clientRuns = true;
+        return started;
+      },
+    });
+  });
+  await page.goto("/stream");
+  const early = page.getByRole("button", { name: /^Early: / });
+  // The boot script holds this click and loads the client, then stops holding.
+  await early.click();
+  await page.waitForFunction(() => (window as unknown as Record<string, unknown>).clientRuns);
+  await page.waitForLoadState("networkidle");
+  await early.click();
+  await expect(early).toHaveText("Early: 0");
+  await page.evaluate(() => (window as unknown as { startIslands(): void }).startIslands());
+  await expect(early).toHaveText("Early: 2");
+});
+
 async function heldStreamLink(page: Page) {
   const token = randomUUID();
   const url = `/stream?hold=${token}`;
@@ -850,6 +877,40 @@ test("a server action reads what route middleware put in its context", async ({ 
   await expect(page.getByTestId("action-user")).toHaveText("Ada");
 });
 
+test("a page reads its path, query and middleware data from its props", async ({ page }) => {
+  const errors = collectErrors(page);
+  const props = async (path: string, query: string) => {
+    await expect(page.getByTestId("path")).toHaveText(path);
+    await expect(page.getByTestId("query")).toHaveText(query);
+    await expect(page.getByTestId("reader")).toHaveText("Ada");
+  };
+  await page.goto("/route-props?q=one");
+  await hydrated(page);
+  await props("/route-props", "one");
+  await expect(page).toHaveTitle(/\/route-props for Ada/);
+
+  // The browser renders a client page from the props the server sent it.
+  await page.getByRole("link", { name: "Client page" }).click();
+  await props("/route-props/client", "two");
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await page.reload();
+  await hydrated(page);
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await props("/route-props/client", "two");
+  expect(errors).toEqual([]);
+});
+
+test("an error boundary reads the same props as the page that failed", async ({ request }) => {
+  const response = await request.get("/route-props/broken?q=one");
+  expect(response.status()).toBe(500);
+  const html = await response.text();
+  expect(html).toContain('<dd data-testid="path">/route-props/broken</dd>');
+  expect(html).toContain('<dd data-testid="query">one</dd>');
+  expect(html).toContain('<dd data-testid="reader">Ada</dd>');
+});
+
 test("a server action updates the server layout around its page and keeps the layout's client state", async ({
   page,
 }) => {
@@ -1040,6 +1101,27 @@ test("a server action returns elements, with a server component's output and a l
   await counter.click();
   await expect(summary.getByRole("button", { name: "Returned clicks: 2" })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("a prerendered page posts server actions, from a client component and from a form", async ({
+  browser,
+  page,
+}) => {
+  const errors = collectErrors(page);
+  await page.goto("/static-action/call");
+  await hydrated(page);
+  await page.getByRole("button", { name: "Summarize" }).click();
+  await expect(page.getByTestId("action-element")).toContainText("Saved 3 items");
+  expect(errors).toEqual([]);
+
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const noScript = await context.newPage();
+  await noScript.goto("/static-action/form");
+  const response = noScript.waitForResponse((sent) => sent.request().method() === "POST");
+  await noScript.getByRole("button", { name: "Reserve" }).click();
+  // The status that the action sets, not the 405 of a static file.
+  expect((await response).status()).toBe(409);
+  await context.close();
 });
 
 test("a server action passed as a prop works before JavaScript loads", async ({ browser }) => {
@@ -1258,6 +1340,20 @@ test("the app's stylesheet loads", async ({ page }) => {
   expect(await page.locator(".shell nav").evaluate((nav) => getComputedStyle(nav).display)).toBe(
     "flex",
   );
+});
+
+test("a reload keeps the page state", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto("/hooks");
+  await hydrated(page);
+  await expect(page.getByTestId("probe-page-state")).toHaveAttribute("data-ready", "true");
+  await page.getByRole("button", { name: "page state: none" }).click();
+  await expect(page.getByRole("button", { name: "page state: details" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("probe-page-state")).toHaveAttribute("data-ready", "true");
+  await expect(page.getByRole("button", { name: "page state: details" })).toBeVisible();
+  // The server renders the page without it. React would report HTML that does not match.
+  expect(errors).toEqual([]);
 });
 
 test("client components use Farm's router hooks, page state, blocker and Link", async ({
@@ -1948,6 +2044,32 @@ test("the next page of a layout that hydrates as one root updates the page on sc
   expect(errors).toEqual([]);
 });
 
+test("another page with the same elements starts with its own state, and the layout keeps its own", async ({
+  page,
+}) => {
+  const errors = collectErrors(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  await page.goto("/context/a");
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("clicker-item").click();
+  await expect(page.getByTestId("clicker-item")).toHaveText("item: 1");
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+  for (const heading of ["Twin", "Item a"]) {
+    await page.click("[data-twin]");
+    await expect(page.locator("h1")).toHaveText(heading);
+    await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+    await expect(page.getByTestId("clicker-item")).toHaveText("item: 0");
+    await page.getByTestId("clicker-item").click();
+    await expect(page.getByTestId("clicker-item")).toHaveText("item: 1");
+  }
+  expect(documents).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 test("once the page is idle, the boot fetches what a link runs and runs none of it", async ({
   page,
 }) => {
@@ -1997,4 +2119,70 @@ test("once the page is idle, the boot fetches what a link runs and runs none of 
   await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
   expect(rootModules.filter((file) => !requested.includes(`/${file}`))).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("Link and hooks from the root entry work in server and client components", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/core-root");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).not.toHaveText("/core-root: 0", { timeout: 250 });
+  }).toPass();
+
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  await page.getByRole("link", { name: "Server link" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nav page A");
+  await page.goBack();
+  await page.getByRole("link", { name: "Client link" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nav page B");
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("one module with createStore serves server components and the browser", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/shared-store");
+  await expect(page.getByTestId("server-read")).toHaveText("1 of 7");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).not.toHaveText("Items: 1", { timeout: 1000 });
+  }).toPass();
+  expect(errors).toEqual([]);
+});
+
+test("one module with createApiClients serves server components and the browser", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/api-callers");
+  await expect(page.getByTestId("server-call")).toHaveText("server");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).toHaveText("Call: browser", { timeout: 1000 });
+  }).toPass();
+  expect(errors).toEqual([]);
+});
+
+test("the app owns /assets: its pages and public files", async ({ page, request }) => {
+  await page.goto("/assets/42");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Asset 42");
+  await expect(page.locator('link[href$="banner.css"]')).toHaveCount(0);
+
+  const file = await request.get("/assets/banner.css");
+  expect(file.status()).toBe(200);
+  expect(file.headers()["content-type"]).toContain("text/css");
+  // Its name stays the same when its content changes, so a browser asks for it again.
+  expect(file.headers()["cache-control"] ?? "").not.toContain("immutable");
+  if (dev || target) return;
+  const href = await page.locator('link[rel="stylesheet"]').first().getAttribute("href");
+  const hashed = await request.get(href!);
+  expect(hashed.headers()["cache-control"]).toContain("immutable");
 });

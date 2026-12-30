@@ -38,6 +38,7 @@ function createStandIn() {
     fetchPage: vi.fn(async () => "html"),
     prefetch: vi.fn(async () => {}),
     observeForPrefetch: vi.fn(),
+    handlePopState: vi.fn(),
   };
   // The router module installs itself as the global when it runs.
   const load = vi.fn(async () => {
@@ -270,6 +271,24 @@ describe("the lazy router stand-in", () => {
     expect(standIn.subscribeNavigation(listen)).toBe(cleanup);
   });
 
+  it("tells a router that Back or Forward loads which page is still on screen", async () => {
+    const entry = { __farmHistoryKey: "shown" };
+    history.replaceState(entry, "", "/shown?tab=1");
+    onTestFinished(() => history.replaceState(null, "", "/"));
+    const { standIn, realRouter } = createStandIn();
+    // The browser has changed the address by the time the event fires.
+    history.replaceState(null, "", "/previous");
+    const event = new PopStateEvent("popstate");
+    await standIn.handlePopState(event);
+    expect(realRouter.handlePopState.mock.calls).toEqual([
+      [event, { path: "/shown?tab=1", state: entry }],
+    ]);
+
+    // The loaded router tracks the page itself.
+    await standIn.handlePopState(event);
+    expect(realRouter.handlePopState).toHaveBeenLastCalledWith(event);
+  });
+
   it("reads and writes the router's own members through the stand-in once it loads", async () => {
     const { standIn, realRouter } = createStandIn();
     expect("fetchPage" in standIn).toBe(false);
@@ -280,6 +299,20 @@ describe("the lazy router stand-in", () => {
     const wrapped = vi.fn();
     standIn.fetchPage = wrapped;
     expect(realRouter.fetchPage).toBe(wrapped);
+  });
+
+  // `useQueryState()` calls the router's `writeURLSearch` with the global router as `this`.
+  it("lets a method of the loaded router set the path it is on", async () => {
+    const { standIn, realRouter } = createStandIn();
+    const writeURLSearch = vi.fn(function (this: { currentPath: string }, path: string) {
+      this.currentPath = path;
+    });
+    Object.assign(realRouter, { writeURLSearch });
+    expect(standIn.writeURLSearch).toBeUndefined();
+    await standIn.prefetch("/next");
+    standIn.writeURLSearch("/loaded?q=wheat");
+    expect(realRouter.currentPath).toBe("/loaded?q=wheat");
+    expect(standIn.currentPath).toBe("/loaded?q=wheat");
   });
 
   it("ignores an ineligible Link before loading and rechecks the marker during handoff", async () => {

@@ -53,6 +53,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("an island that fails", () => {
+  it("keeps its server HTML and tells the client plugins' error hook", async () => {
+    const { runtime, roots, load } = setup({});
+    const error = new Error("load failed");
+    load.mockRejectedValue(error);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const reportError = vi.fn();
+    vi.stubGlobal("__FARM_CLIENT_RUNTIME__", { reportError });
+    document.body.innerHTML = island("/src/counter.leaf", "Counter", {});
+    await runtime.hydrate();
+    vi.unstubAllGlobals();
+
+    expect(roots).toHaveLength(0);
+    expect(document.querySelector("f-island")!.innerHTML).toBe("<button>server</button>");
+    expect(reportError.mock.calls).toEqual([[error, "hydration"]]);
+  });
+});
+
 describe("updateModule", () => {
   const Counter = () => null;
   const Badge = () => null;

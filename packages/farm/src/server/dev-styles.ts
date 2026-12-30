@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Plugin } from "vite";
 import { FONT_CSS_PREFIX } from "../font-vite";
+import { isFarmDevStyleBlock } from "./dev-component-styles";
 // Stylesheets the dev document must link beyond globals.css.
 //
 // The dev shell links `/src/app/globals.css` and nothing else, so CSS that
@@ -15,6 +16,16 @@ export interface DevStyleModule {
   url?: string | null;
   id?: string | null;
   file?: string | null;
+  /** What the module imports, in import order. */
+  importedModules?: Iterable<DevStyleModule>;
+  importers?: Iterable<DevStyleModule>;
+}
+
+/** A stylesheet the document links. */
+export interface DevStylesheet {
+  href: string;
+  /** Its module id, by which Vite's client knows the link (`data-vite-dev-id`). */
+  id: string;
 }
 
 /** The app's global stylesheet, `<srcDir>/app/globals.css`, which every page gets, imported or not. */
@@ -33,51 +44,129 @@ export function resolveDevGlobalStylesheetHref(root: string, srcDir = "src"): st
   return `/${path.relative(root, file).split(path.sep).join("/")}`;
 }
 
-/** A stylesheet file, matched on the path before any query: a component's style block (a `.vue` or
- * `.svelte` file with a `lang.css` query) comes with the component's own JavaScript. */
+/** The module id Vite gives the app's `globals.css`: its real path. */
+export function resolveDevGlobalStylesheetId(root: string, srcDir = "src"): string | undefined {
+  try {
+    const file = fs.realpathSync.native(getFarmAppGlobalStylesheetFile(root, srcDir));
+    return file.split(path.sep).join("/");
+  } catch {
+    return undefined;
+  }
+}
+
+/** A stylesheet file, matched on the path before any query. */
 const STYLE_EXTENSIONS = /\.(css|scss|sass|less|styl|stylus)$/;
+
+/** Queries of a request for a stylesheet's text or address, which applies nothing: a module's
+ * `?inline`, `?raw` and `?url` imports, and the `?direct` request of a `<link>`, the app's own too. */
+const UNAPPLIED_STYLE_QUERY = /[?&](?:inline|raw|url|direct)(?:[&=]|$)/;
 
 /** The stylesheet link the shell already emits by default; its own `@import`s
  * resolve inside that response, so neither it nor its query variants repeat here. */
 const ALREADY_LINKED = "/src/app/globals.css";
 
 /**
- * Stylesheet URLs from the module graph that the document should link,
- * deduped and sorted for a deterministic head. With `cssModules`, a CSS module
- * (`.module.css`) is linked as `?direct`, which Vite answers with the compiled
- * stylesheet, hashed classes included: a server-only page or server component
- * that imports one has no client module to bring it. A client module's copy and
- * the link are the same rules, and Vite updates both on an edit.
+ * Whether `importer` has the stylesheet among its imports only to hear of edits to the file: the
+ * stylesheet's own `?raw` module, or the list `@vitejs/plugin-rsc` makes of a module's stylesheets.
  */
+function onlyWatches(importer: DevStyleModule, stylesheet: DevStyleModule): boolean {
+  return (
+    (importer.file != null && importer.file === stylesheet.file) ||
+    importer.id?.startsWith("\0virtual:vite-rsc/css?") === true
+  );
+}
+
+interface CollectDevStylesheetsOptions {
+  cssModules?: boolean;
+  /**
+   * The files of the app's layouts, root first, then its pages: the order in which a production
+   * build puts their stylesheets. A stylesheet they reach comes in import order.
+   */
+  routeFiles?: Iterable<string>;
+}
+
+/**
+ * Stylesheets from the module graph that the document should link, deduped, in
+ * the order of `routeFiles` and then by URL, for a deterministic head. With
+ * `cssModules`, a CSS module (`.module.css`) is linked as `?direct`, which Vite
+ * answers with the compiled stylesheet, hashed classes included: a server-only
+ * page or server component that imports one has no client module to bring it.
+ */
+export function collectDevStylesheets(
+  modules: Iterable<DevStyleModule>,
+  alreadyLinked: string = ALREADY_LINKED,
+  options: CollectDevStylesheetsOptions = {},
+): DevStylesheet[] {
+  const readStylesheet = (mod: DevStyleModule): DevStylesheet | null => {
+    const rawFile = mod.id ?? mod.file;
+    if (!rawFile) return null;
+    const queryIndex = rawFile.indexOf("?");
+    const file = queryIndex === -1 ? rawFile : rawFile.slice(0, queryIndex);
+    const block = isFarmDevStyleBlock(rawFile);
+    if (!block && !STYLE_EXTENSIONS.test(file)) return null;
+    if (queryIndex !== -1 && UNAPPLIED_STYLE_QUERY.test(rawFile)) return null;
+    const importers = [...(mod.importers ?? [])];
+    if (block) {
+      // A block an edit removed from its component is still in the graph, without an importer.
+      return mod.url?.startsWith("/") && importers.length > 0
+        ? { href: mod.url, id: rawFile }
+        : null;
+    }
+    if (importers.length > 0 && importers.every((importer) => onlyWatches(importer, mod))) {
+      return null;
+    }
+    const cssModule = file.includes(".module.");
+    if (cssModule && !options.cssModules) return null;
+    const url = mod.url;
+    if (!url || !url.startsWith("/")) return null;
+    const urlQueryIndex = url.indexOf("?");
+    const bare = urlQueryIndex === -1 ? url : url.slice(0, urlQueryIndex);
+    if (bare === alreadyLinked) return null;
+    return { href: cssModule ? `${bare}?direct` : bare, id: file };
+  };
+
+  const found = new Map<string, DevStylesheet>();
+  const routeFiles = new Map<string, DevStyleModule[]>();
+  for (const file of options.routeFiles ?? []) routeFiles.set(file, []);
+  for (const mod of modules) {
+    if (mod.file) routeFiles.get(mod.file)?.push(mod);
+    const stylesheet = readStylesheet(mod);
+    if (stylesheet && !found.has(stylesheet.href)) found.set(stylesheet.href, stylesheet);
+  }
+  if (found.size <= 1) return [...found.values()];
+
+  const ordered = new Map<string, DevStylesheet>();
+  const visited = new Set<DevStyleModule>();
+  const visit = (mod: DevStyleModule) => {
+    if (visited.has(mod)) return;
+    visited.add(mod);
+    const href = readStylesheet(mod)?.href;
+    const stylesheet = href === undefined ? undefined : found.get(href);
+    if (stylesheet) ordered.set(stylesheet.href, stylesheet);
+    for (const imported of mod.importedModules ?? []) visit(imported);
+  };
+  for (const routeModules of routeFiles.values()) routeModules.forEach(visit);
+  for (const href of [...found.keys()].sort()) ordered.set(href, found.get(href)!);
+  return [...ordered.values()];
+}
+
+/** The URLs of {@link collectDevStylesheets}. */
 export function collectDevStylesheetUrls(
   modules: Iterable<DevStyleModule>,
   alreadyLinked: string = ALREADY_LINKED,
-  options: { cssModules?: boolean } = {},
+  options: CollectDevStylesheetsOptions = {},
 ): string[] {
-  const seen = new Set<string>();
-  for (const mod of modules) {
-    const rawFile = mod.id ?? mod.file;
-    if (!rawFile) continue;
-    const queryIndex = rawFile.indexOf("?");
-    const file = queryIndex === -1 ? rawFile : rawFile.slice(0, queryIndex);
-    if (!STYLE_EXTENSIONS.test(file)) continue;
-    const cssModule = file.includes(".module.");
-    if (cssModule && !options.cssModules) continue;
-    const url = mod.url;
-    if (!url || !url.startsWith("/")) continue;
-    const urlQueryIndex = url.indexOf("?");
-    const bare = urlQueryIndex === -1 ? url : url.slice(0, urlQueryIndex);
-    if (bare === alreadyLinked) continue;
-    seen.add(cssModule ? `${bare}?direct` : bare);
-  }
-  if (seen.size === 0) return [];
-  if (seen.size === 1) return [seen.values().next().value!];
-  return [...seen].sort();
+  return collectDevStylesheets(modules, alreadyLinked, options).map(({ href }) => href);
 }
 
 /** A stylesheet file Vite compiles. Requests with a query (`?inline`, `?raw`, `?url`, `?direct`,
  * a framework's style block) are left out: those return the CSS. */
 const SERVER_STYLESHEET_FILE = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
+
+/** Whether `file` is a stylesheet Vite compiles, a CSS module included. */
+export function isFarmStylesheetFile(file: string): boolean {
+  return SERVER_STYLESHEET_FILE.test(file);
+}
 
 /**
  * In development Vite keeps no CSS from a plain stylesheet in the server environment: the module

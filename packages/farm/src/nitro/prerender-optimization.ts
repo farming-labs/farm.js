@@ -1,15 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { compressFarmBrotliText } from "./client-brotli-assets";
 
-const PRERENDER_GZIP_MIN_BYTES = 1024;
-const PRERENDER_GZIP_DEFAULT_CONCURRENCY = 2;
+const PRERENDER_COMPRESSION_MIN_BYTES = 1024;
+const PRERENDER_COMPRESSION_DEFAULT_CONCURRENCY = 2;
 
 /**
  * Text extensions whose MIME types are in Nitro's `COMPRESSIBLE_MIMES_RE` set, so
- * precompressing them during `prerender:route` matches `compressPublicAssets` exactly.
+ * precompressing them during `prerender:route` matches `compressPublicAssets` exactly. Nitro
+ * takes a page's RSC payload (`.rsc`) for plain text.
  */
-const PRERENDER_GZIP_TEXT_EXT_RE = /\.(?:html?|json|xml|txt|css|m?js|svg|csv|rss|xhtml)$/i;
+const PRERENDER_COMPRESSION_TEXT_EXT_RE =
+  /\.(?:html?|json|xml|txt|css|m?js|svg|csv|rss|xhtml|rsc)$/i;
 
 /**
  * Whether a Nitro route rule carries only the build-time `prerender: true` marker
@@ -103,15 +106,15 @@ export function isGzipOnlyCompressPublicAssets(option: unknown): boolean {
   return config.gzip === true && !config.brotli && !config.zstd;
 }
 
-export interface PrerenderGzipRouteInput {
+export interface PrerenderCompressionRouteInput {
   fileName?: string;
   contents?: string;
   skip?: boolean;
   error?: unknown;
 }
 
-export interface PrerenderGzipQueue {
-  enqueue(route: PrerenderGzipRouteInput): void;
+export interface PrerenderCompressionQueue {
+  enqueue(route: PrerenderCompressionRouteInput): void;
   flush(): Promise<void>;
 }
 
@@ -133,21 +136,25 @@ function gzipBuffer(payload: Buffer): Promise<Buffer> {
 }
 
 /**
- * Overlaps gzip compression of prerendered text assets with remaining prerender
- * worker renders so Nitro's post-prerender `compressPublicAssets` pass finds the
- * `.gz` sidecars already on disk. Concurrency is capped below Node's default
- * libuv threadpool size so background compression does not starve prerender I/O.
+ * Writes a gzip and a Brotli copy of each prerendered text file while the other pages still
+ * render. Nitro's `compressPublicAssets` pass then finds the `.gz` file on disk and skips the page,
+ * and its static handler sends the copy that fits the request. Concurrency is capped below Node's
+ * default libuv threadpool size so background compression does not starve prerender I/O.
  */
-export function createPrerenderGzipQueue(
+export function createPrerenderCompressionQueue(
   publicDir: string,
   options: { concurrency?: number } = {},
-): PrerenderGzipQueue {
+): PrerenderCompressionQueue {
   const resolvedPublicDir = path.resolve(publicDir);
   const publicDirPrefix = resolvedPublicDir.endsWith(path.sep)
     ? resolvedPublicDir
     : `${resolvedPublicDir}${path.sep}`;
-  const concurrency = Math.max(1, options.concurrency ?? PRERENDER_GZIP_DEFAULT_CONCURRENCY);
-  const pending: Array<{ targetPath: string; payload: Buffer }> = [];
+  const concurrency = Math.max(1, options.concurrency ?? PRERENDER_COMPRESSION_DEFAULT_CONCURRENCY);
+  const pending: Array<{
+    targetPath: string;
+    payload: Buffer;
+    compress: (payload: Buffer) => Promise<Buffer>;
+  }> = [];
   let active = 0;
   let firstError: unknown;
   let idleResolvers: Array<() => void> = [];
@@ -166,7 +173,7 @@ export function createPrerenderGzipQueue(
       active++;
       void (async () => {
         try {
-          const compressed = await gzipBuffer(job.payload);
+          const compressed = await job.compress(job.payload);
           await fs.promises.writeFile(job.targetPath, compressed);
         } catch (error) {
           if (firstError === undefined) firstError = error;
@@ -183,7 +190,10 @@ export function createPrerenderGzipQueue(
     enqueue(route) {
       if (route.skip || route.error) return;
       if (typeof route.fileName !== "string") return;
-      if (route.fileName.endsWith(".map") || !PRERENDER_GZIP_TEXT_EXT_RE.test(route.fileName)) {
+      if (
+        route.fileName.endsWith(".map") ||
+        !PRERENDER_COMPRESSION_TEXT_EXT_RE.test(route.fileName)
+      ) {
         return;
       }
       const filePath = path.join(resolvedPublicDir, route.fileName);
@@ -192,8 +202,11 @@ export function createPrerenderGzipQueue(
       const contents = route.contents;
       if (typeof contents !== "string") return;
       const payload = Buffer.from(contents, "utf8");
-      if (payload.length < PRERENDER_GZIP_MIN_BYTES) return;
-      pending.push({ targetPath: `${filePath}.gz`, payload });
+      if (payload.length < PRERENDER_COMPRESSION_MIN_BYTES) return;
+      pending.push(
+        { targetPath: `${filePath}.gz`, payload, compress: gzipBuffer },
+        { targetPath: `${filePath}.br`, payload, compress: (page) => compressFarmBrotliText(page) },
+      );
       pump();
     },
 

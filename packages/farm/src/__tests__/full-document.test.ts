@@ -408,6 +408,20 @@ describe("navigation outlets", () => {
     );
   });
 
+  it("keeps the slots of the layouts it leaves out, after the outlet", () => {
+    const slot = (name: string) =>
+      `<${tag}-${name}><div id="${name}">${name}</div></${tag}-${name}>`;
+    const markup = `<aside>${slot("side")}</aside>${outlet}<footer>${slot("tools")}</footer>`;
+    const slotTags = [`${tag}-side`, `${tag}-tools`, `${tag}-unused`];
+    expect(takeFarmNavigationOutlet(markup, tag, slotTags)).toBe(
+      '<main>Pricing</main><div id="side">side</div><div id="tools">tools</div>',
+    );
+    // A layout without an outlet stays whole.
+    expect(takeFarmNavigationOutlet(`<aside>${slot("side")}</aside>`, tag, slotTags)).toBe(
+      '<aside><div id="side">side</div></aside>',
+    );
+  });
+
   it("keeps what a layout renders when it omits or repeats its outlet", () => {
     expect(takeFarmNavigationOutlet("<main>Closed</main>", tag)).toBe("<main>Closed</main>");
     expect(takeFarmNavigationOutlet("<section>" + outlet + outlet + "</section>", tag)).toBe(
@@ -523,6 +537,21 @@ describe("full-document composition", () => {
     expect(html.indexOf("/@farm/client.js")).toBeLessThan(html.indexOf("</body>"));
   });
 
+  it("puts the app's stylesheets before those of the layout and the page", () => {
+    const html = composeFarmFullDocument(
+      '<html><head><link rel="stylesheet" href="/layout.css"/></head><body>hi</body></html>',
+      {
+        stylesheets: '<link rel="stylesheet" href="/globals.css?$&">',
+        headAssets: '<script src="/runtime.js"></script>',
+        bodyFooter: "",
+      },
+    );
+
+    expect(
+      Array.from(html.matchAll(/(?:charset|href|src)="([^"]+)"/g), ([, value]) => value),
+    ).toEqual(["utf-8", "/globals.css?$&", "/layout.css", "/runtime.js"]);
+  });
+
   it("keeps Farm's head assets when the layout renders no <head>", () => {
     // <head> is optional; without one the client props and runtime were dropped
     // and the page never hydrated in development.
@@ -543,24 +572,25 @@ describe("full-document composition", () => {
   });
 
   it("adds a fallback icon only when the document links none", () => {
+    const fallbackIcon = '<link rel="icon" href="/favicon.ico">';
     const bare = composeFarmFullDocument("<html><head></head><body></body></html>", {
       headAssets: "",
       bodyFooter: "",
-      fallbackIcon: true,
+      fallbackIcon,
     });
-    expect(bare).toContain('<link rel="icon" href="data:,">');
+    expect(bare).toContain(fallbackIcon);
 
     const withIcon = composeFarmFullDocument(
       '<html><head><link rel="icon" href="/favicon.svg"></head><body></body></html>',
-      { headAssets: "", bodyFooter: "", fallbackIcon: true },
+      { headAssets: "", bodyFooter: "", fallbackIcon },
     );
-    expect(withIcon).not.toContain("data:,");
+    expect(withIcon).not.toContain(fallbackIcon);
 
     const notRequested = composeFarmFullDocument("<html><head></head><body></body></html>", {
       headAssets: "",
       bodyFooter: "",
     });
-    expect(notRequested).not.toContain("data:,");
+    expect(notRequested).not.toContain('rel="icon"');
   });
 
   it("inserts injected markup literally even with $-replacement sequences", () => {
@@ -594,7 +624,7 @@ describe("full-document composition", () => {
 
 describe("streamed full documents", () => {
   const assets = {
-    fallbackIcon: true,
+    fallbackIcon: '<link rel="icon" href="data:,">',
     viewport: "",
     headAssets: '<script type="module" src="/@vite/client"></script>',
     bodyFooter: "",

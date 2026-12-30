@@ -57,6 +57,7 @@ the separate Hints plugin.
 | Systems     | Integration routes, middleware/provider/model counts, request middleware, and KV mount metadata.                                |
 | Plugins     | Active Farm.js plugins in execution order, with versions and declared server/client hook names.                                 |
 | Runtime     | Deployment target, Nitro preset, output directory, schedules, workflows, layers, feature switches, and environment key names.   |
+| Traffic     | Session counts and the last 100 requests, grouped by purpose, named client and route.                                           |
 | Inspect     | Source and served JavaScript for already-transformed browser modules, with imports and importers.                               |
 | Diagnostics | Runtime configuration checks shared with `farm doctor`. These are not TypeScript or accessibility checks.                       |
 | Snapshot    | The current JSON snapshot, with syntax highlighting and copy support.                                                           |
@@ -64,7 +65,40 @@ the separate Hints plugin.
 Use **Refresh** to capture the latest workspace state. The footer pairs Hints-style
 **Development only** and **Esc to close** labels with the snapshot time and copy feedback.
 If the server becomes unavailable, DevTools identifies the stale snapshot instead
-of silently presenting it as current. Press `/` in Routes or API to focus its filter.
+of silently presenting it as current. Press `/` in Routes, API or Traffic to focus its filter.
+
+### Inspect local traffic
+
+Set [`observability.tracing.classifyTraffic`](/docs/observability#tag-ai-crawler-and-agent-traffic-in-request-spans)
+to `true` and start `farm dev`. To simulate a request from an AI crawler, use your development URL.
+
+```bash
+curl -A "GPTBot/1.2" http://localhost:3000/
+```
+
+Open **Traffic**, select **Refresh** and choose **Crawler pages**. Select a path to see
+which AI crawlers requested it, or select **GPTBot** to see the paths it requested.
+The report groups the last 100 requests by exact path and crawler name. It shows
+HTTP errors and the latest request time for each pair. Select a count to inspect
+those requests. Open one to see its path, matched route when available and start time.
+
+Choose **All traffic** to see other clients, including on-demand fetches like `ChatGPT-User`.
+If the request has a trace ID, you can copy it to find the span in your tracing service.
+
+- **This session** shows totals since the development server started tracing.
+- **Purpose**, **Named clients** and **Routes** filter the last 100 requests. A request without
+  a route uses its path. Select a row again to remove that filter.
+- **Errors** shows 4xx and 5xx responses. **> 500 ms** finds requests that took longer than
+  half a second. You can also search by method, path, route, client, category or status.
+- **Clear filters** restores the recent list for the selected view. Refresh to pick up new requests.
+
+Client names are self-reported. A training crawler label describes a client's usual role.
+It cannot tell you whether a model used the page.
+
+The development server skips DevTools requests and ignored paths. It keeps paths in memory
+without query strings or raw headers. Reconfiguring tracing or restarting the server clears
+the history. Production traces go to your configured exporter. To see production requests in
+a dashboard, [connect Farm.js Infra analytics](/docs/infra-analytics#explore-production-traffic).
 
 ### Plugin registration
 

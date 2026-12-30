@@ -1,4 +1,4 @@
-import { emitFarmAgentRead } from "./agent-identity";
+import { emitFarmAgentRead } from "./agent-read";
 import {
   serializeFarmLlmsTxt,
   type FarmLlmsTxt,
@@ -94,7 +94,10 @@ export namespace MetadataRoute {
    * serves it as the complete file.
    */
   export interface LlmsFullTxtContext extends LlmsTxtContext {
-    /** A page's Markdown mirror, read without the request's cookies; `null` if unavailable. */
+    /**
+     * The Markdown mirror of a page, by its URL or path (`/pricing`), read without the request's
+     * cookies; `null` if unavailable.
+     */
     markdown(url: string): Promise<string | null>;
   }
 }

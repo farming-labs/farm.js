@@ -111,6 +111,37 @@ describe("bundleNodeModule", () => {
     expect((await import(pathToFileURL(outfile).href)).default).toBe(1);
   });
 
+  it("names the source file in import.meta, not the bundle", async () => {
+    const root = await createRoot();
+    const entry = path.join(root, "src", "instrumentation.tsx");
+    const outfile = path.join(root, ".farm", "out.mjs");
+    await mkdir(path.dirname(entry));
+    await writeFile(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true } }),
+    );
+    await writeFile(path.join(root, "src", "effect.ts"), "globalThis.farmEffect = 'ran';\n");
+    await writeFile(
+      entry,
+      [
+        'import type { Missing } from "./missing";',
+        'import * as unused from "./effect";',
+        "export const url = import.meta.url satisfies string as Missing;",
+        "export const { env } = import.meta;",
+        "export const element = <div title={import.meta.dirname} />;",
+      ].join("\n"),
+    );
+
+    await bundleNodeModule({ root, entry, outfile, target: "node20", externalPackages: true });
+
+    const code = await readFile(outfile, "utf8");
+    expect(code).toContain(JSON.stringify(pathToFileURL(entry).href));
+    expect(code).toContain(`title: ${JSON.stringify(path.dirname(entry))}`);
+    expect(code).toMatch(/from ["']react\/jsx-runtime["']/);
+    // The project's tsconfig still decides which unused imports stay.
+    expect(code).toContain("farmEffect");
+  });
+
   it("reports load errors as plain text", async () => {
     const root = await createRoot();
     await writeFile(path.join(root, "broken.ts"), "export default { a: 1 ;\n");

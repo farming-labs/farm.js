@@ -112,6 +112,7 @@ describe("RSC config redirects, rewrites and headers under farm dev", () => {
       ],
       rewrites: () => [
         { source: "/alias", destination: "/about" },
+        { source: "/alias-slash", destination: "/about/" },
         // /about is a page, so this never applies.
         { source: "/about", destination: "/" },
         { source: "/hello-alias", destination: "/api/hello" },
@@ -183,6 +184,14 @@ describe("RSC config redirects, rewrites and headers under farm dev", () => {
     const rewritten = await request("/console/alias");
     expect(rewritten.status).toBe(200);
     expect(await rewritten.text()).toContain("About page");
+
+    // A rewrite keeps the requested URL, so the destination's other spelling is no redirect.
+    for (const alias of ["/console/alias-slash", "/console/alias-slash.rsc"]) {
+      const kept = await request(alias);
+      expect(kept.status, alias).toBe(200);
+      expect(await kept.text()).toContain("About page");
+    }
+    expect((await request("/console/about/")).headers.get("location")).toBe("/console/about");
 
     const about = await request("/console/about");
     expect(about.status).toBe(200);

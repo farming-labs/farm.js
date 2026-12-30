@@ -23,6 +23,9 @@ import {
   renderToString,
 } from "../server";
 import {
+  ELEMENT_PAGE_LAYOUT_HTML,
+  LATE_CONTENT_HTML,
+  LATE_CONTENT_SCRIPT,
   ROOT_RENDER_HTML,
   SERVER_LAYOUT_ISLAND_HTML,
   UNIQUE_ID_ISLAND_HTML,
@@ -133,7 +136,32 @@ describe("Solid renderer", () => {
     expect(generateHydrationScript()).toContain("window._$HY");
   });
 
-  it("renders children passed as a prop, as core wraps layouts and slots", async () => {
+  it("renders the elements a layout receives for its route slots", async () => {
+    // What vite-plugin-solid compiles `<main><aside>{props.side}</aside>{props.children}</main>` to.
+    function Layout(props: { children?: unknown; side?: unknown }) {
+      return ssr(
+        ["<main><aside>", "</aside>", "</main>"] as unknown as TemplateStringsArray,
+        escape(props.side) as string,
+        escape(props.children) as string,
+      );
+    }
+    const slot = createElement(
+      "div",
+      { id: "__farm_slot_side__", "data-farm-route-slot": "side" },
+      createElement("p", null, "side page"),
+    );
+
+    const html = await renderToString(
+      createElement(Layout, { side: slot, children: createElement("p", null, "page body") }),
+    );
+
+    expect(html).toContain('data-farm-route-slot="side"');
+    expect(html).toContain("side page");
+    expect(html).toContain("page body");
+    expect(html).not.toContain("undefined");
+  });
+
+  it("renders children passed as a prop, as core wraps layouts", async () => {
     // vite-plugin-solid compiles `<main class="shell"><nav>nav</nav>{props.children}</main>`
     // to this ssr()/escape() shape. Core wraps every layout as
     // createElement(Layout, { children: element }), so the child arrives as a
@@ -214,6 +242,143 @@ describe("Solid renderer", () => {
     );
 
     expect(html).toBe(ROOT_RENDER_HTML);
+  });
+
+  it("streams late content after the page", async () => {
+    const html = (parts: string[], ...values: unknown[]) =>
+      ssr(parts as unknown as TemplateStringsArray, ...(values as string[]));
+    const Late = (props: { name: string; delay: number; children?: unknown }) => {
+      const [text] = createResource(
+        () => new Promise<string>((resolve) => setTimeout(resolve, props.delay, props.name)),
+      );
+      return html(["<b>", "</b>", ""], escape(text()), escape(props.children));
+    };
+    const late = (name: string, delay: number, inner?: () => unknown) =>
+      createComponent(Suspense, {
+        fallback: html(["<i>Loading ", "</i>"], name) as never,
+        get children() {
+          return createComponent(Late, {
+            name,
+            delay,
+            get children() {
+              return inner?.();
+            },
+          }) as never;
+        },
+      });
+    const Page = () => late("outer", 20, () => late("inner", 80));
+
+    const streamed = await new Response(
+      renderToReadableStream(
+        createElement("main", null, createElement(Page), createElement("p", null, "After")),
+      ),
+    ).text();
+
+    expect(streamed.replace(/<script>[^]*?<\/script>/g, "")).toBe(LATE_CONTENT_HTML);
+    // What the script does with it depends on `_$HY.done`, which client.ts ends with the page load.
+    expect(streamed).toContain(LATE_CONTENT_SCRIPT);
+    expect(LATE_CONTENT_SCRIPT).toContain("_$HY.done?o.remove():o.replaceWith(n.content)");
+  });
+
+  it.each([
+    ["an app error", new Error("early failure"), true],
+    ["notFound()", Object.assign(new Error("FARM_NOT_FOUND"), { digest: "FARM_NOT_FOUND" }), false],
+  ])("reports %s in content that ends before the shell is sent once", async (_, failure, sent) => {
+    const Late = () => {
+      const [ready] = createResource(
+        () => new Promise<boolean>((resolve) => setTimeout(resolve, 0, true)),
+      );
+      if (ready()) throw failure;
+      return ssr(["<b>late content</b>"] as never) as never;
+    };
+    const Slow = () => {
+      // The content's timer is due before Solid gets to send the shell.
+      const end = performance.now() + 20;
+      while (performance.now() < end);
+      return ssr(["<p>shell</p>"] as never) as never;
+    };
+    const page = createElement(
+      "main",
+      null,
+      createElement(
+        () =>
+          createComponent(Suspense, {
+            fallback: ssr(["<i>waiting</i>"] as never) as never,
+            get children() {
+              return createComponent(Late, {}) as never;
+            },
+          }) as never,
+      ),
+      createElement(() => createComponent(Slow, {}) as never),
+    );
+    const errors: unknown[] = [];
+    const onError = (error: unknown) => void errors.push(error);
+    const html = await new Response(renderToReadableStream(page, { onError })).text();
+    expect(html).toContain("<p>shell</p>");
+    expect(errors).toEqual([failure]);
+    // The browser hears about an app error only.
+    expect(html.includes(failure.message)).toBe(sent);
+  });
+
+  it("reports an error in late content, and finishes the rest of the page", async () => {
+    const late = (name: string, delay: number, finish: () => string) => {
+      const Late = () => {
+        const [ready] = createResource(
+          () => new Promise<boolean>((resolve) => setTimeout(resolve, delay, true)),
+        );
+        return ssr(["<b>", "</b>"] as never, ready() ? finish() : "") as never;
+      };
+      return createComponent(Suspense, {
+        fallback: ssr(["<i>waiting for ", "</i>"] as never, name) as never,
+        get children() {
+          return createComponent(Late, {}) as never;
+        },
+      });
+    };
+    const missing = Object.assign(new Error("FARM_NOT_FOUND"), { digest: "FARM_NOT_FOUND" });
+    const failure = new Error("late failure");
+    const fail = (error: Error) => () => {
+      throw error;
+    };
+    const page = () =>
+      createElement(
+        "main",
+        null,
+        createElement(() => late("missing", 5, fail(missing)) as never),
+        createElement(() => late("failure", 10, fail(failure)) as never),
+        createElement(() => late("fine", 20, () => "late content") as never),
+      );
+    const expectFinished = (html: string, errors: unknown[]) => {
+      expect(errors).toEqual([missing, failure]);
+      expect(html).toContain("<b>late content</b>");
+      // The browser hears about an app error, for its error boundaries. Farm answers the other.
+      expect(html).toContain("late failure");
+      expect(html).not.toContain("FARM_NOT_FOUND");
+    };
+
+    const errors: unknown[] = [];
+    const onError = (error: unknown) => void errors.push(error);
+    expectFinished(await new Response(renderToReadableStream(page(), { onError })).text(), errors);
+
+    errors.length = 0;
+    const piped = await new Promise<string>((resolve, reject) => {
+      let html = "";
+      const destination = new Writable({
+        write(chunk, _encoding, callback) {
+          html += String(chunk);
+          callback();
+        },
+      });
+      destination.once("finish", () => resolve(html));
+      const stream = renderToPipeableStream(page(), {
+        onShellReady() {
+          stream.pipe(destination);
+        },
+        onShellError: reject,
+        onError,
+      });
+    });
+    expectFinished(piped, errors);
   });
 
   describe("server-only segments", () => {
@@ -354,6 +519,48 @@ describe("Solid renderer", () => {
       );
 
       expect(html).toBe(SERVER_LAYOUT_ISLAND_HTML);
+    });
+
+    it("counts a server page as one id of the layout that hydrates around it", async () => {
+      // Compiled form of the layout in client-island.test.tsx (see above).
+      function Layout(props: { children?: unknown }) {
+        return ssr(
+          template(["<section", "><b>Menu</b><!--$-->", "<!--/--></section>"]),
+          ssrHydrationKey(),
+          escape(props.children),
+        );
+      }
+      // Made of elements, as Farm's own not-found page is.
+      function NotFound() {
+        return createElement(
+          "main",
+          null,
+          createElement("h1", null, "404"),
+          createElement("p", null, "Not found"),
+        );
+      }
+
+      const html = await renderToString(
+        createElement(
+          "div",
+          { "data-farm-layout-boundary": "true", "data-farm-layout-pattern": "/" },
+          createElement(Layout, {
+            children: createElement(
+              "div",
+              {
+                id: "__farm_page__",
+                "data-farm-segment": "page",
+                "data-farm-client": "false",
+                "data-farm-layout-client": "true",
+                "data-farm-island": "page",
+              },
+              createElement(NotFound),
+            ),
+          }),
+        ),
+      );
+
+      expect(html).toBe(ELEMENT_PAGE_LAYOUT_HTML);
     });
   });
 });

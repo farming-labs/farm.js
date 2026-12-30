@@ -1,6 +1,6 @@
 /** @internal islx's browser runtime, as islands mode uses it. Apps reach islx through Farm. */
 import { createServerReference as createIslxServerReference } from "@farm.js/islx/client";
-import { preloadFarmIslandsActionClient } from "../islands-action-call";
+import { installFarmIslandsActions, preloadFarmIslandsActionClient } from "../islands-action-call";
 
 export * from "@farm.js/islx/client";
 export * from "@farm.js/islx/react/client";
@@ -12,6 +12,7 @@ export * from "@farm.js/islx/react/client";
 export function createServerReference(
   ...args: Parameters<typeof createIslxServerReference>
 ): ReturnType<typeof createIslxServerReference> {
+  installFarmIslandsActions();
   preloadFarmIslandsActionClient();
   return createIslxServerReference(...args);
 }

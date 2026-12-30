@@ -7,6 +7,9 @@ export const CLIENT_ENTRY_CORE_IMPORTS = [
   "@farm.js/core/deployment",
   "@farm.js/core/internal/client-runtime",
   "@farm.js/core/server-query/client",
+  // `Link` is built on islx. A linked `@farm.js/core` is served as source when a server component
+  // renders `Link`, so Vite found this import on the first page and reloaded it.
+  "@farm.js/core > @farm.js/islx/react",
 ] as const;
 
 /** What the browser entry of an app with i18n imports as well. */
@@ -59,8 +62,10 @@ export const serverFnTransportErrorClientRuntime = `function createFarmServerFnT
  */
 export function generateClientEntry(ctx: EntryContext): string {
   const debugLog = `// Debug disabled`;
-  const globalStylesheetImport = ctx.globalCssPath
-    ? `const farmGlobalStylesheets = import.meta.glob(${JSON.stringify(ctx.globalCssPath)}, {
+  // Development only: a build has it in the stylesheet the RSC entry links.
+  const globalStylesheetImport =
+    ctx.development && ctx.globalCssPath
+      ? `const farmGlobalStylesheets = import.meta.glob(${JSON.stringify(ctx.globalCssPath)}, {
   eager: true,
   import: 'default',
   query: '?url',
@@ -72,7 +77,7 @@ if (import.meta.hot) {
   import.meta.hot.accept(${JSON.stringify(`${ctx.globalCssPath}?url`)}, () => {});
 }
 `
-    : "";
+      : "";
   let imports = `${globalStylesheetImport}
 import React from 'react';
 import { hydrateRoot } from 'react-dom/client';
@@ -86,7 +91,15 @@ import {
 import {
   createFarmMetadataHeadReconciler,
   createFarmRouteAnnouncer,
+  createFarmScrollMemory,
+  hasFarmNavigationDelegates,
+  installFarmRscRouter,
+  scrollToFarmHash,
+  scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
+  loadFarmTraversedPage,
+  notifyRouterHistoryChange,
+  rememberFarmRenderedUrl,
   runFarmNavigationDelegates,
 } from '@farm.js/core/internal/client-runtime';
 `;
@@ -119,13 +132,13 @@ function farmIsLocaleChange(url) {
   return (target.locale || snapshot.defaultLocale) !== snapshot.locale;
 }
 
-// A redirect() thrown while a navigation renders goes to its target in the page's locale, as the
-// server localizes the redirects it answers.
+// A redirect() thrown while a navigation renders goes to its target in the locale the
+// target names, else in the page's, as the server localizes the redirects it answers.
 function farmLocalizeRedirect(url) {
   const snapshot = window.__FARM_I18N__;
-  return snapshot && url.startsWith('/') && !url.startsWith('//')
-    ? localizeFarmHref(url, snapshot.locale, snapshot)
-    : url;
+  if (!snapshot || !url.startsWith('/') || url.startsWith('//')) return url;
+  const named = resolveFarmLocalePath(new URL(url, 'http://farm.local').pathname, snapshot).locale;
+  return localizeFarmHref(url, named ?? snapshot.locale, snapshot);
 }
 `;
   }
@@ -137,9 +150,11 @@ function farmLocalizeRedirect(url) {
 
   // The app's client plugins and src/client.ts. Without any, the entry has no plugin runtime.
   const clientPlugins = ctx.clientPlugins?.empty === false ? ctx.clientPlugins : undefined;
-  if (clientPlugins) {
+  // Their manager also shows farm dev's error overlay, so an app without any has one there for that.
+  const errorOverlay = ctx.development && !clientPlugins;
+  if (clientPlugins || errorOverlay) {
     imports += `import { createClientPluginManager } from '@farm.js/core/internal/client-runtime';
-${clientPlugins.imports}
+${clientPlugins?.imports ?? ""}
 `;
   }
 
@@ -162,10 +177,11 @@ import {
 ${serverFnTransportErrorClientRuntime}
 
 // Refs for payload setter and router navigation. refetch() is defined inside
-// main(), so the action callback reaches it through this ref rather than by
+// main(), so the action callback reaches it through these refs rather than by
 // closing over it.
 const setPayloadRef = { current: null };
 const farmNavigateRef = { current: null };
+const farmRefetchRef = { current: null };
 
 // Ensure __viteRscCallServer is a function before any other chunk may call it (avoids "is not a function")
 if (typeof globalThis.__viteRscCallServer !== 'function') {
@@ -183,6 +199,7 @@ setServerCallback(async (id, args) => {
   });
   if (typeof body === 'string') headers.set('Content-Type', 'text/plain; charset=utf-8');
   else if (!(body instanceof FormData)) headers.set('Content-Type', 'application/octet-stream');
+  const sentFrom = location.pathname + location.search;
   const res = await fetch(location.href, {
     method: 'POST',
     headers,
@@ -212,7 +229,13 @@ setServerCallback(async (id, args) => {
     return;
   }
   if (shouldApplyFarmServerQueryActionResult(serverQueryInvocation)) {
-    setPayloadRef.current?.(p);
+    if (sentFrom === location.pathname + location.search) {
+      setPayloadRef.current?.(p);
+    } else if (!p.returnValue?.redirect?.url) {
+      // The payload is the page the action was sent from, and another one is open now. That one may
+      // show what the action changed.
+      void farmRefetchRef.current?.(location.href);
+    }
     applyFarmCacheInvalidations(p.returnValue?.invalidations);
   }
   if (!p.returnValue || !p.returnValue.ok) {
@@ -256,7 +279,7 @@ const farmClientRuntime = createClientPluginManager(
       // The router exists once the page hydrates; a hook that navigates earlier waits for it.
       async navigate(href, options) {
         await farmRouterStarted;
-        await farmNavigateRef.current(href, options?.replace === true ? 'replace' : 'push');
+        await farmNavigateRef.current(href, options?.replace === true ? 'replace' : 'push', options);
       },
       async refresh() {
         await farmRouterStarted;
@@ -292,7 +315,15 @@ function farmCommitPayload(payload, signal) {
   });
 }
 `
-    : "";
+    : errorOverlay
+      ? `
+const farmErrorOverlay = createClientPluginManager([], { isDev: true, announceRoutes: false });
+void farmErrorOverlay.start();
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => farmErrorOverlay.close('hmr'));
+}
+`
+      : "";
 
   return `${imports}
 ${ctx.clientCachePersistence?.imports ?? ""}
@@ -314,50 +345,80 @@ function debug(...args) {
 ${clientPluginRuntime}
 // A server component that fails while a client navigation renders it: a redirect() becomes a
 // client navigation to its target, a notFound() shows the not-found page in its place, and anything
-// else loads the URL as a document, so the server answers with its status and error.tsx. In the
-// first render, a notFound() or a redirect() comes from a Suspense boundary that streamed after the
-// page's 200 shell, and is handled the same way. Other errors in the first render are left to React.
+// else loads the URL as a document, so the server answers with its status and error.tsx. In a page
+// already on screen, a notFound() or a redirect() comes from a Suspense boundary that streamed after
+// its shell, and is handled the same way. Anything else there, a client component that throws
+// included, shows the page's error.tsx in its place: a document would only fail again, or would
+// hide the error by starting the page over.
 class FarmNavigationErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { error: null, payload: props.payload };
+    this.state = { error: null, failed: false, payload: props.payload };
   }
   static getDerivedStateFromProps(props, state) {
-    return props.payload === state.payload ? null : { error: null, payload: props.payload };
+    return props.payload === state.payload ? null : { error: null, failed: false, payload: props.payload };
   }
   static getDerivedStateFromError(error) {
     return { error };
   }
+  componentDidMount() {
+    this.componentDidUpdate();
+  }
+  componentDidUpdate() {
+    if (!this.state.error) this.shown = this.props.payload;
+  }
   componentDidCatch(error) {
     const digest = error && typeof error.digest === 'string' ? error.digest : '';
     if (digest.startsWith('FARM_REDIRECT;')) {
-      farmNavigateRef.current?.(${i18n ? "farmLocalizeRedirect(digest.split(';').slice(2).join(';'))" : "digest.split(';').slice(2).join(';')"}, 'replace');
+      const target = ${i18n ? "farmLocalizeRedirect(digest.split(';').slice(2).join(';'))" : "digest.split(';').slice(2).join(';')"};
+      // As in a document load, the target keeps the requested fragment unless it names one.
+      farmNavigateRef.current?.(target.includes('#') ? target : target + location.hash, 'replace');
       return;
     }
-    if (isFarmNotFoundError(error)) {
-      farmNotFoundRef.current?.(this.props.payload);
+    const { payload, navigated } = this.props;
+    const notFound = digest === 'FARM_NOT_FOUND';
+    const standIn = farmStandIns.has(payload);
+    const opening = navigated && this.shown !== payload;
+    if (!notFound && !standIn && (opening${ctx.development ? " || farmEditedRef.current" : ""})) {
+      location.reload();
       return;
     }
-    if (this.props.navigated) location.reload();
+    // For error monitoring and the error overlay, as an error no boundary caught.
+    if (!notFound) globalThis.reportError?.(error);
+    if (this.asked === payload) return;
+    this.asked = payload;
+    const giveUp = () => this.props.payload === payload && this.setState({ failed: true });
+    if (standIn) giveUp();
+    else farmShowStandInRef.current?.(payload, notFound).catch((reason) => {
+      console.error('[Farm.js] The ' + (notFound ? 'not-found' : 'error') + ' page failed to load:', reason);
+      giveUp();
+    });
   }
   render() {
-    if (this.state.error && !this.props.navigated && !isFarmLateNavigationError(this.state.error)) {
-      throw this.state.error;
-    }
-    return this.state.error ? null : this.props.children;
+    if (!this.state.error) return this.props.children;
+    return this.state.failed ? React.createElement(FarmPageError, { payload: this.props.payload }) : null;
   }
 }
-const farmNotFoundRef = { current: null };
-function isFarmNotFoundError(error) {
-  return Boolean(error) && error.digest === 'FARM_NOT_FOUND';
-}
-function isFarmLateNavigationError(error) {
-  return (
-    isFarmNotFoundError(error) ||
-    (Boolean(error) && typeof error.digest === 'string' && error.digest.startsWith('FARM_REDIRECT;'))
+// For a failed page without an error.tsx, or whose error.tsx or not-found page can't render or load.
+function FarmPageError({ payload }) {
+  const h = React.createElement;
+  const page = h('main', { lang: 'en', role: 'alert', style: { padding: '2rem', fontFamily: 'system-ui, sans-serif' } },
+    h('h1', null, 'Something went wrong'),
+    h('button', { type: 'button', onClick: () => location.reload() }, 'Try again'),
   );
+  return payload.ownsDocument ? h('html', null, h('body', null, page)) : page;
 }
-
+const farmShowStandInRef = { current: null };
+// The error and not-found payloads shown in place of a page: one that fails is not asked for again.
+const farmStandIns = new WeakSet();
+${
+  ctx.development
+    ? `// Set once Vite applies an edit here. A component that then fails would leave an empty page: the
+// page loads again instead, and the server answers with the error.
+const farmEditedRef = { current: false };
+`
+    : ""
+}
 async function main() {
   // Prevent double execution (e.g. script loaded twice)
   if (globalThis.__FARM_RSC_HYDRATED) return;
@@ -383,6 +444,9 @@ async function main() {
     return;
   }
 
+  // Back or Forward since the page loaded: the address is another page's, which loads instead.
+  if (loadFarmTraversedPage()) return;
+
   // The page the document loaded with is the baseline: it is never announced.
   const announceRoute = createFarmRouteAnnouncer();
   // The head tags the server rendered from the page's metadata, which navigations replace.
@@ -395,7 +459,23 @@ ${
     : ""
 }
   let lastHistoryHref = location.href;
-  // Root component that manages RSC state
+  const scrollMemory = createFarmScrollMemory();
+  // What useNavigation(), useBlocker(), useRouter() and the other router hooks work with.
+  const farmRouter = installFarmRscRouter({ navigate: routerNavigate, refresh }, scrollMemory);
+  // What scrolls the window once React shows a navigation's payload.
+  const payloadScroll = new WeakMap();
+${
+  ctx.development
+    ? `  let shownPayload = initial;
+  // False once an error no boundary caught took the page down: React has nothing left to render.
+  let pageMounted = false;
+  // Where a page failed after its document loaded. The edit that brings it back can be to a module
+  // only the browser runs, so the document loads again.
+  let crashedHref = null;
+  const pageCrashed = () => !pageMounted || crashedHref === location.href;
+`
+    : ""
+}  // Root component that manages RSC state
   function BrowserRoot() {
     const [payload, set] = React.useState(initial);
     
@@ -409,6 +489,14 @@ ${
       };
       farmRouterReady();`
           : "(p) => React.startTransition(() => set(p));"
+      }${
+        ctx.development
+          ? `
+      pageMounted = true;
+      return () => {
+        pageMounted = false;
+      };`
+          : ""
       }
     }, []);
 
@@ -417,7 +505,9 @@ ${
     // robots, Open Graph...), replaced as a page load of the route renders them.
     React.useEffect(() => {
       document.title = typeof payload.metadata?.title === 'string' ? payload.metadata.title : '';
-      applyMetadataHead(payload.metadataHead ?? '');
+      applyMetadataHead(payload.metadataHead ?? '');${
+        ctx.development ? "\n      shownPayload = payload;" : ""
+      }
     }, [payload]);
 ${
   i18n
@@ -430,6 +520,24 @@ ${
 `
     : ""
 }
+${
+  ctx.theme?.enabled
+    ? `    // When the page doesn't match its HTML, React renders the document again and drops the attributes
+    // the props don't name. Put the theme back before the browser paints.
+    React.useLayoutEffect(() => {
+      const theme = window.__FARM_THEME__?.snapshot.resolvedTheme;
+      const { dataset } = document.documentElement;
+      if (theme && !dataset.theme) dataset.theme = theme;
+    }, []);
+`
+    : ""
+}    React.useLayoutEffect(() => {
+      payloadScroll.get(payload)?.();
+      payloadScroll.delete(payload);
+      // The navigation is over, unless a newer one still waits for its page.
+      if (!pending) farmRouter.finish();
+    }, [payload]);
+
     // Announce a client navigation to screen readers once its page and title are in place.
     React.useEffect(() => {
       if (payload !== initial) announceRoute();
@@ -445,15 +553,30 @@ ${withPlugins(`
 `)}    
     // Set up client-side navigation
     React.useEffect(() => {
-      const nav = (event) => {
+      const nav = async (event) => {
+        if (event.isTrusted && farmRouter.reverted()) return;
         const previous = lastHistoryHref;
-        lastHistoryHref = location.href;
         // Native fragment clicks and traversal emit popstate. Synthetic events can request a refresh.
-        if (
-          event.isTrusted && previous !== lastHistoryHref &&
-          previous.split('#', 1)[0] === lastHistoryHref.split('#', 1)[0]
-        ) return;
-        return refetch(location.href${withPlugins(", { action: 'pop', from: null }")});
+        // So does a click on a link to the fragment the URL already has, on the same entry.
+        const withinPage = event.isTrusted &&
+          previous.split('#', 1)[0] === location.href.split('#', 1)[0] &&
+          (previous !== location.href || scrollMemory.isShown());
+        const traversed = event.isTrusted && !withinPage;
+        const { pathname, search } = new URL(previous);
+        if (traversed) {
+          const kept = farmRouter.blocksTraversal(pathname + search);
+          if (kept && (await kept)) return;
+        }
+        lastHistoryHref = location.href;
+        const saved = scrollMemory.move({ save: !withinPage });
+        if (withinPage) return;
+        // A synthetic event, such as a query state's, leaves the page where it is.
+        const scroll = traversed && (() => {
+          if (saved) window.scrollTo(saved.x, saved.y);
+          scrollMemory.restoreElements();
+        });
+        if (traversed) farmRouter.begin(pathname + search, 'pop');
+        return refetch(location.href, scroll${withPlugins(", { action: 'pop', from: null }")});
       };
       
       // Handle browser back/forward
@@ -507,7 +630,9 @@ ${
 
           e.preventDefault();
           // Link replace marks its anchor; a plain anchor pushes.
-          navigate(a.href, a.hasAttribute('data-replace') ? 'replace' : 'push');
+          navigate(a.href, a.hasAttribute('data-replace') ? 'replace' : 'push', {
+            scroll: !a.hasAttribute('data-no-scroll'),
+          });
         }
       };
       
@@ -533,11 +658,13 @@ ${
     );
   }
   
-  // An in-app navigation (a link click, a redirect after a server action). Navigation delegates
-  // get it first, after the router's own checks, as Farm's other routers offer it: one that takes
-  // it (a native shell showing the URL on its own screen) leaves the page and URL as they are.
-  // Back/forward, refreshes and same-page moves are not offered; other origins load as documents.
-  async function navigate(href, action) {
+  // An in-app navigation (a link click, useRouter(), a redirect after a server action). Blockers
+  // and then navigation delegates get it first, after the router's own checks, as Farm's other
+  // routers offer it: a delegate that takes it (a native shell showing the URL on its own screen)
+  // leaves the page and URL as they are. Refreshes and same-page moves are not offered, nor is
+  // back/forward to delegates; other origins load as documents. Without anyone to ask, history is
+  // written before this returns.
+  async function navigate(href, action, options) {
     const url = new URL(href, location.href);
     // A javascript: URL would run as script: redirect(searchParams.get('next')) must not do that.
     if (isFarmBlockedNavigationURL(url)) return;
@@ -549,57 +676,122 @@ ${
     }
     const from = location.pathname + location.search;
     const to = url.pathname + url.search;
-    if (to !== from && (await runFarmNavigationDelegates({ url: url.href, from, to, action }))) {
-      return;
+    if (to !== from) {
+      const blocked = farmRouter.blocks({ from, to, action });
+      if (blocked && (await blocked)) return;
+      if (
+        hasFarmNavigationDelegates() &&
+        (await runFarmNavigationDelegates({ url: url.href, from, to, action }))
+      ) {
+        return;
+      }
     }
 ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'replace') history.replaceState(null, '', url.href);
     else history.pushState(null, '', url.href);
     lastHistoryHref = location.href;
-    await refetch(location.href${withPlugins(", { action, from: fromHref }")});
+    // usePathname() and the other hooks that read the address.
+    notifyRouterHistoryChange();
+    scrollMemory.move();
+    farmRouter.begin(from, action);
+    const scroll = options?.scroll === false ? undefined : scrollToFarmPageStart;
+    await refetch(location.href, scroll${withPlugins(", { action, from: fromHref }")});
+  }
+  // What useRouter() calls. A place on this page needs nothing from the server. Redirects call
+  // navigate() itself: the server renders their target, also when it only adds a fragment.
+  async function routerNavigate(href, action, options) {
+    const url = new URL(href, location.href);
+    const [page, fragment] = url.href.split('#', 2);
+    if (fragment === undefined || page !== location.href.split('#', 1)[0]) {
+      return navigate(href, action, options);
+    }
+    if (url.href !== location.href) {
+      if (action === 'replace') history.replaceState(null, '', url.href);
+      else history.pushState(null, '', url.href);
+      lastHistoryHref = location.href;
+      notifyRouterHistoryChange();
+      scrollMemory.move();
+    }
+    if (options?.scroll !== false) scrollToFarmHash(url.hash);
+  }
+  function refresh() {
+    farmRouter.begin(location.pathname + location.search, 'replace');
+    return refetch(location.href${withPlugins(", undefined, { action: 'replace', from: location.href }")});
   }
   farmNavigateRef.current = navigate;
-${withPlugins("  farmRefreshRef.current = () => refetch(location.href, { action: 'replace', from: location.href });\n")}
-  // A page that called notFound() as it rendered, in a client navigation or after its shell
-  // streamed (the document is then already a 200): the not-found page's payload for this URL takes
-  // its place, marked noindex, as core's late not-found recovery does. History stays as it is, so
-  // Back works without loading a document. Once per payload, and never for the not-found page's own.
-  const farmNotFoundRecovered = new WeakSet();
-  farmNotFoundRef.current = async (failedPayload) => {
-    if (farmNotFoundRecovered.has(failedPayload)) return;
-    farmNotFoundRecovered.add(failedPayload);
-    const href = location.href;
-    try {
-      // The page's payload URL, as refetch() requests it.
-      const payloadUrl = new URL(location.href);
-      payloadUrl.pathname += payloadUrl.pathname.endsWith('/') ? 'index.rsc' : '.rsc';
-      const res = await fetch(payloadUrl, {
-        headers: createFarmDeploymentRequestHeaders(farmDeploymentId, {
-          Accept: 'text/x-component',
-          'X-Farm-Not-Found': '1',
-        }),
-      });
-      // A newer deployment answers for its own client code: its document recovers the same way.
-      if (isFarmDeploymentMismatchResponse(res, farmDeploymentId)) {
-        location.reload();
-        return;
-      }
-      // Anything else, such as the page's own payload from a cache, would throw again.
-      if (res.status !== 404 || !(res.headers.get('content-type') || '').includes('text/x-component')) {
-        throw new Error('the server answered ' + res.status);
-      }
-      const notFoundPayload = await createFromReadableStream(res.body);
-      farmNotFoundRecovered.add(notFoundPayload);
-      // A navigation since then shows its own page.
-      if (location.href !== href) return;
-      setPayloadRef.current?.(notFoundPayload);
-    } catch (error) {
-      console.error('[Farm.js] The not-found page failed to load:', error);
+${ctx.actionsEnabled ? "  farmRefetchRef.current = refetch;\n" : ""}${withPlugins("  farmRefreshRef.current = refresh;\n")}
+  // A page that failed in the browser, or that called notFound() as it rendered in a client
+  // navigation or after its shell streamed (the document is then already a 200): the payload of the
+  // error or not-found page for this URL takes its place, as the server renders it for a document.
+  farmShowStandInRef.current = async (failedPayload, notFound) => {
+    const href = location.href;${
+      ctx.development
+        ? `
+    if (!notFound) crashedHref = href;`
+        : ""
     }
+    // The page's payload URL, as refetch() requests it${
+      ctx.development
+        ? ""
+        : `, below a segment that names what is asked for: a
+    // prerendered page is a file, which answers with the page whatever the request's headers say`
+    }.
+    const payloadUrl = new URL(href);${
+      ctx.development
+        ? ""
+        : `
+    payloadUrl.pathname = payloadUrl.pathname.replace(
+      /\\/?$/,
+      (slash) => (notFound ? '/__farm_not_found' : '/__farm_error') + slash,
+    );`
+    }
+    payloadUrl.pathname += payloadUrl.pathname.endsWith('/') ? 'index.rsc' : '.rsc';
+    const res = await fetch(payloadUrl, {
+      headers: createFarmDeploymentRequestHeaders(farmDeploymentId, {
+        Accept: 'text/x-component',
+        [notFound ? 'X-Farm-Not-Found' : 'X-Farm-Error']: '1',
+      }),
+    });
+    // A newer deployment answers for its own client code: its document recovers the same way.
+    if (isFarmDeploymentMismatchResponse(res, farmDeploymentId)) {
+      location.reload();
+      return;
+    }
+    // Anything else, such as the page's own payload from a cache, would throw again.
+    if (
+      res.status !== (notFound ? 404 : 500) ||
+      !(res.headers.get('content-type') || '').includes('text/x-component')
+    ) {
+      throw new Error('the server answered ' + res.status);
+    }
+    const payload = await createFromReadableStream(res.body);
+    // An error.tsx outside every layout can't take the place of a document its root layout owns.
+    if (Boolean(payload.ownsDocument) !== Boolean(failedPayload.ownsDocument)) {
+      throw new Error('it does not render in the root layout');
+    }
+    farmStandIns.add(payload);
+    // The page it replaces never showed, so what would have scrolled for it scrolls now.
+    const scroll = payloadScroll.get(failedPayload);
+    if (scroll) payloadScroll.set(payload, scroll);
+    // A navigation since then shows its own page.
+    if (location.href !== href) return;
+    setPayloadRef.current?.(payload);
   };
 
-  // Fetch new RSC payload for a URL
-  async function refetch(url${withPlugins(", navigation")}) {
+  // The last request, until React has its payload. A newer one ends it, so a page that answers late
+  // never replaces the page opened after it. A page React has goes on streaming until then.
+  let pending;
+
+  // Fetch new RSC payload for a URL. scroll, if any, runs once React shows it.
+  async function refetch(url, scroll${withPlugins(", navigation")}) {
     debug('Fetching RSC for:', url);
+    if (pending?.url === url) {
+      // A refresh of the page being opened: it is still that navigation.
+      scroll ??= pending.scroll;${withPlugins("\n      navigation ??= pending.navigation;")}
+    }
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending = { url, scroll,${withPlugins(" navigation,")} controller };
     ${withPlugins("let session;")}
     try {
 ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs the client plugins' hooks.
@@ -609,6 +801,7 @@ ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs 
           to: url,
           action: navigation.action,
         });
+        if (signal.aborted) return;
       }
 `)}      // Request the page's RSC payload, '<page>.rsc', which a prerendered page serves as a
       // static file. The page URL itself may be static HTML.
@@ -620,7 +813,9 @@ ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs 
         headers: createFarmDeploymentRequestHeaders(farmDeploymentId, {
           Accept: 'text/x-component',
         }),
+        signal,
       });
+      if (signal.aborted) return;
       if (isFarmDeploymentMismatchResponse(res, farmDeploymentId)) {
         ${
           clientPlugins
@@ -632,8 +827,8 @@ ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs 
         return;
       }
       
-      // A 404 with a payload is the app's not-found page, rendered like any page. Without one (an
-      // app with no not-found page), the URL loads as a document and shows the server's 404.
+      // A 404 with a payload is the not-found page, rendered like any page. Without one (it failed
+      // to render), the URL loads as a document and shows the server's 404.
       const notFoundPayload =
         res.status === 404 && (res.headers.get('content-type') || '').includes('text/x-component');
       if (!res.ok && !notFoundPayload) {
@@ -656,31 +851,41 @@ ${withPlugins(`        if (session) {
           const page = dest.pathname.slice(0, -'.rsc'.length);
           dest.pathname = page.endsWith('/index') ? page.slice(0, -'index'.length) : page;
         }
+        // As in a document load, the target keeps the requested fragment. res.url never has one.
+        dest.hash = new URL(url, location.href).hash;
         if (dest.origin === location.origin) {
           const target = dest.pathname + dest.search + dest.hash;
           if (target !== location.pathname + location.search + location.hash) {
-            history.replaceState(null, '', target);
+            history.replaceState(history.state, '', target);
             lastHistoryHref = location.href;
+            notifyRouterHistoryChange();
           }
         }
       }
       const newPayload = await createFromReadableStream(res.body);
+      if (signal.aborted) return;
+      if (scroll) payloadScroll.set(newPayload, scroll);
       ${
         clientPlugins
           ? `if (session) {
         await farmClientRuntime.markNavigationLoaded(session);
+        if (signal.aborted) return;
+        pending = undefined;
         // Not awaited: a server action that redirects awaits this navigation, and React commits
         // the payload only once that action is done.
         void farmCommitPayload(newPayload, session.signal)
           .then(() => farmClientRuntime.resolveNavigation(session))
           .then(() => farmClientRuntime.scheduleNavigationRendered(session));
       } else {
+        pending = undefined;
         setPayloadRef.current?.(newPayload);
       }`
-          : "setPayloadRef.current?.(newPayload);"
+          : `pending = undefined;
+      setPayloadRef.current?.(newPayload);`
       }
       debug('RSC navigation complete');
     } catch (e) {
+      if (signal.aborted) return;
       console.error('[Farm.js] RSC navigation failed:', e);
 ${withPlugins("      if (session) await farmClientRuntime.failNavigation(session, e);\n")}      // Fall back to full page navigation
       location.href = url;
@@ -697,12 +902,21 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
     container: initial.ownsDocument ? document.documentElement : rootElForHydrate,
     mode: 'hydrate',
   });
-`)}  if (!initial.ownsDocument) {
+`)}${
+    errorOverlay
+      ? `  // The overlay has loaded before a component can fail.
+  await farmErrorOverlay.start();
+`
+      : ""
+  }  if (!initial.ownsDocument) {
     // Final cleanup pass before hydrate (in case DOM changed during async)
     while (rootElForHydrate.children.length > 1) rootElForHydrate.lastElementChild.remove();
     while (rootElForHydrate.nextElementSibling) rootElForHydrate.nextElementSibling.remove();
   }
   debug('Hydrating application');
+  // Only the initial document hydrates with the URL the server read. Later RSC navigations
+  // render new payloads in the same root, so the hooks read the address bar directly.
+  rememberFarmRenderedUrl(initial.url);
   globalThis.__FARM_RSC_HYDRATED = true;
   // The server renders #root inside <html>{[<head>, <body>]}</html>. That two-child fork is part of
   // every useId below it, so the client hydrates #root at the same position (second of two) and
@@ -726,15 +940,38 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
   });`
   }
   
-  // Handle HMR for server components
+${
+  ctx.development
+    ? `  // Handle HMR for server components
   // When server code changes, re-fetch and re-render
   if (import.meta.hot) {
-    import.meta.hot.on('rsc:update', () => {
+    const renderAgain = () => {
+      if (pageCrashed()) return location.reload();
       debug('HMR update received, refetching...');
+      // The server module compiles again, so an error it was reported with is over.
+      document.querySelectorAll('vite-error-overlay').forEach((overlay) => overlay.close());
       refetch(location.href);
+    };
+    // While error.tsx or not-found.tsx stands in for the page, the edit that brings it back can be
+    // to a client component this document never loaded, which Vite doesn't report. So any edit to
+    // a module the server runs renders it again.
+    import.meta.hot.on('rsc:update', () => {
+      if (!shownPayload.standsIn) renderAgain();
+    });
+    import.meta.hot.on('farm:rsc-edit', () => {
+      if (shownPayload.standsIn || pageCrashed()) renderAgain();
+    });
+    // The edit that brings a crashed page back can be to a module only the browser runs.
+    import.meta.hot.on('vite:afterUpdate', () => {
+      if (pageCrashed()) location.reload();
+    });
+    import.meta.hot.on('vite:beforeUpdate', () => {
+      farmEditedRef.current = true;
     });
   }
-}
+`
+    : ""
+}}
 
 // Start the application
 main().catch((e) => {

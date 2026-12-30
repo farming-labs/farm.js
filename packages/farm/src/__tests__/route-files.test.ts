@@ -28,12 +28,11 @@ describe("hasPolyroutePluginOption", () => {
 });
 
 it("names each route's TypeScript declaration file", () => {
-  expect(["route.rs", "route.go", "route.py"].map(getPolyrouteRouteDeclarationFileName)).toEqual([
-    "route.d.rs.ts",
-    "route.d.go.ts",
-    "route.d.py.ts",
-  ]);
-  for (const name of ["route.d.rs.ts", "route.d.go.ts", "route.d.py.ts"]) {
+  const declarations = ["route.d.rs.ts", "route.d.go.ts", "route.d.py.ts", "route.d.blood.ts"];
+  expect(
+    ["route.rs", "route.go", "route.py", "route.blood"].map(getPolyrouteRouteDeclarationFileName),
+  ).toEqual(declarations);
+  for (const name of declarations) {
     expect(isPolyrouteRouteDeclarationFileName(name)).toBe(true);
   }
   for (const name of ["route.ts", "route.d.ts", "route.rs.d.ts", "route.d.rb.ts"]) {
