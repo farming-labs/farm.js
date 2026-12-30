@@ -5679,6 +5679,7 @@ export function farmPlugin(
                       islandStrategy: hydrationIslandStrategy,
                       serverTree:
                         "serverTree" in moduleMetadata && moduleMetadata.serverTree === true,
+                      refresh: request.headers.get("x-farm-refresh") === "1",
                     }),
                   ),
                 );
@@ -5723,6 +5724,7 @@ export function farmPlugin(
                   fragment: {
                     html: fragment.html,
                     head: fragment.head,
+                    documentShell: fragment.documentShell,
                     layoutPatterns: layouts.map((layout) => layout.pattern),
                     layoutKeys: destinationLayoutKeys,
                     opensDocument:
@@ -9550,6 +9552,7 @@ function replaceNavigationBoundary(
     ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(container);" : ""}
     container.replaceChildren(fragment);
     activateFragmentScripts(container);
+    window.__FARM_SHELL__?.capture();
     return container;
   }
 ${
@@ -9741,7 +9744,11 @@ async function fetchFarmNavigationDocument(path, context) {
       href: link.getAttribute('href'),
       id: link.getAttribute('data-vite-dev-id'),
     })),
-    farmDocument: { stream: stream.next ? stream : null, layoutKeys: readDocumentLayoutKeys(doc) },
+    farmDocument: {
+      stream: stream.next ? stream : null,
+      layoutKeys: readDocumentLayoutKeys(doc),
+      root: context.refresh ? nextRoot : null,
+    },
   };
 }
 
@@ -10068,6 +10075,13 @@ async function renderPage(pageData, info) {
       const keepValues = keepFarmIslandValues(container);`
           : ""
       }
+      // A refresh updates a root layout that renders <html> in place (document-shell.ts).
+      const documentShell =
+        info?.refresh === true && window.__FARM_SHELL__ && !activeLayoutShouldHydrate && !layoutShouldHydrate
+          ? await import("@farm.js/core/internal/document-shell")
+          : null;
+      if (generation !== farmPageRenderGeneration) return true;
+      let shellChanged = false;
       releaseRouteSlotRoots(nextRouteSlots);
       // A route whose layouts hydrate renders them for its own root (inline client components,
       // islands mode's layout trees), so the HTML of shared layouts is replaced too.
@@ -10078,11 +10092,27 @@ async function renderPage(pageData, info) {
         ${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();\n        "}adoptFarmParsedNodes(fragment);
         container.replaceChildren(fragment);
         activateFragmentScripts(container);
+        if (!layoutShouldHydrate) window.__FARM_SHELL__?.capture();
       } else {
         ${islandValues ? "if (!livePage) {\n        " : ""}if (appRoot) { try { appRoot.unmount(); } catch (error) {} appRoot = null; }
         if (reactRoot) { try { reactRoot.unmount(); } catch (error) {} reactRoot = null; }
         delete window.__FARM_REACT_ROOT__;${islandValues ? "\n        }" : ""}
         ${isReactRenderer(renderer) ? "" : "void showFarmRenderedHead();"}
+        shellChanged = documentShell?.updateFarmDocumentShell(
+          ${islandValues ? "pageData.farmDocument?.root || " : ""}
+            (pageData.fragment?.documentShell &&
+              new DOMParser().parseFromString(pageData.fragment.documentShell, 'text/html').body),
+          {
+            reveal: revealFarmStreamedContent,
+            adopt: adoptFarmParsedNodes,
+            activate: activateFragmentScripts,${
+              isolatedHydrationEnabled
+                ? `${islandValues ? "\n            carryOver: farmIsolatedHydrationRuntime.carryOver," : ""}
+            dispose: disposeFarmIsolatedClientBoundaries,`
+                : ""
+            }
+          },
+        ) === true;
         ${
           isolatedHydrationEnabled
             ? islandValues
@@ -10093,6 +10123,7 @@ async function renderPage(pageData, info) {
               : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true, nextRouteSlots);"
         }
       }
+      ${isolatedHydrationEnabled ? "if (shellChanged) isolatedHydrationScope = container;" : ""}
       ${islandValues ? "keepValues();" : ""}
       if (nextRouteSlots.length > 0 || routeSlotDefinitions.size > 0) {
         await showRouteSlots(nextRouteSlots);

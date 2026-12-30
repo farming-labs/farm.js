@@ -34,12 +34,14 @@ import {
   markFarmDocumentLayouts,
   readFarmRenderedHead,
   takeFarmHoistedHead,
+  takeFarmDocumentShell,
   takeFarmNavigationOutlet,
   appendFarmHead,
   markFarmRenderedHead,
   openFarmStreamedDocument,
   removeFarmDocumentTitles,
 } from "./full-document";
+import { FARM_DOCUMENT_SHELL_SCRIPT } from "../client/document-shell-script";
 import {
   createFarmDocsLayoutTree,
   farmDocsLayoutsWrapPage,
@@ -478,6 +480,8 @@ export interface FarmNavigationFragmentInput {
   islandStrategy?: FarmIslandStrategy | null;
   /** The page renders as a server tree inside its hydrating layout's root. */
   serverTree?: boolean;
+  /** A refresh: also return the document that a kept layout renders (`documentShell`). */
+  refresh?: boolean;
 }
 
 const warnedSuppressedAsyncHydrationModules = new Set<string>();
@@ -1379,7 +1383,7 @@ export class ServerRenderer {
   /** The fragment and the head tags that the page and all its layouts render themselves. */
   async renderNavigationFragmentWithHead(
     input: FarmNavigationFragmentInput,
-  ): Promise<{ html: string; head: string }> {
+  ): Promise<{ html: string; head: string; documentShell?: string }> {
     await this.initialize();
     if (this.viteServer) await this.applyRendererAppSetup();
     setFarmBasePath(this.config.basePath);
@@ -1425,7 +1429,7 @@ export class ServerRenderer {
     // Render the changed subtree under its actual providers, then keep only its markup.
     // A per-render tag cannot collide with markup from a layout or the page.
     const rendersEveryLayout = Boolean(
-      this.reactRenderer || this.rendererRuntime.renderToStringWithHead,
+      this.reactRenderer || this.rendererRuntime.renderToStringWithHead || input.refresh,
     );
     const fragmentTag =
       rendersEveryLayout && layoutStartIndex > 0 ? "farm-fragment-" + createFarmFlushToken() : null;
@@ -1515,7 +1519,13 @@ export class ServerRenderer {
       head = readFarmRenderedHead(html);
     }
     if (fragmentTag) {
-      return { html: takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags), head };
+      return {
+        html: takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags),
+        head,
+        documentShell: input.refresh
+          ? takeFarmDocumentShell(html, fragmentTag, keptSlotTags)
+          : undefined,
+      };
     }
     // Other renderers render no layout above the outlet, so its slots render by themselves.
     let slots = "";
@@ -4397,6 +4407,7 @@ window.__FARM_I18N__ = ${serializedI18n};
             rendererHydrationScript,
             bootstrapScript,
             holdScript,
+            (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ ? "" : FARM_DOCUMENT_SHELL_SCRIPT,
           ]
             .filter(Boolean)
             .join("\n  "),
@@ -4859,6 +4870,9 @@ window.__FARM_I18N__ = ${serializedI18n};
                           rendererHydrationScript,
                           propsScript,
                           hydrationClickQueueScript,
+                          (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__
+                            ? ""
+                            : FARM_DOCUMENT_SHELL_SCRIPT,
                         ]
                           .filter(Boolean)
                           .join("\n  "),

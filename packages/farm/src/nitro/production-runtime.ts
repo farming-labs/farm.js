@@ -119,6 +119,7 @@ export {
   ensureFarmDocumentMeta,
   markFarmRenderedHead,
 } from "../server/full-document";
+export { FARM_DOCUMENT_SHELL_SCRIPT } from "../client/document-shell-script";
 export { createFarmMetadataRouteResponse } from "../metadata-route";
 export { generateNativeMCPPluginSource } from "./native-mcp-source";
 export {
