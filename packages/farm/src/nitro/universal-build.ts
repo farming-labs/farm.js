@@ -519,6 +519,8 @@ type UniversalPageRoute = {
    * a page that suspends: other renderers fail there, or send the page without its data.
    */
   loadingModulePath?: string;
+  /** A Markdown page that the docs adapter answers. The adapter compiles its pages itself. */
+  docsAdapterPage?: boolean;
 };
 type UniversalBoundaryRoute = {
   pattern: string;
@@ -1773,6 +1775,28 @@ function resolveBuildDocsContentDir(
   return existsSync(rootDocsDir) ? rootDocsDir : null;
 }
 
+/** Whether the docs adapter answers a page: one below a docs entry, from that docs' content. */
+function createDocsAdapterPageCheck(
+  docs: ResolvedFarmConfig["docs"],
+  root: string,
+  srcDir: string | undefined,
+): (pattern: string, filePath: string) => boolean {
+  if (!hasFarmDocsRuntimeAdapter(docs)) return () => false;
+  const docsRoots = getFarmDocsRoots(docs).flatMap((docsRoot) => {
+    const contentDir = resolveBuildDocsContentDir(docsRoot, root, srcDir);
+    return contentDir ? [{ entry: `/${trimSlashes(docsRoot.entry || "docs")}`, contentDir }] : [];
+  });
+  return (pattern, filePath) =>
+    docsRoots.some(({ entry, contentDir }) => {
+      const relativePath = path.relative(contentDir, filePath);
+      return (
+        (entry === "/" || pattern === entry || pattern.startsWith(`${entry}/`)) &&
+        !relativePath.startsWith("..") &&
+        !path.isAbsolute(relativePath)
+      );
+    });
+}
+
 /**
  * Where each extra docs root's content sits inside its farm-docs-roots/<index> directory: its
  * path from the app root, so the adapter derives the same page source paths that the compiled
@@ -1982,6 +2006,7 @@ export async function buildUniversal(
     const loadings = isReactRenderer(config.renderer)
       ? []
       : [...routeManager.getLoadings().values()];
+    const isDocsAdapterPage = createDocsAdapterPageCheck(config.docs, root, srcDir);
     const collectPageRoutes = () => {
       for (const [pattern, entry] of routeManager.getRoutes()) {
         const markdownSourcePath =
@@ -2003,6 +2028,7 @@ export async function buildUniversal(
           modulePath: entry.modulePath,
           ...(searchPreserve ? { searchPreserve } : {}),
           ...(loadingModulePath ? { loadingModulePath } : {}),
+          ...(isDocsAdapterPage(entry.pattern, entry.modulePath) ? { docsAdapterPage: true } : {}),
           ...(markdownSourcePath && markdownSource !== undefined
             ? {
                 source: markdownSource,
@@ -2027,7 +2053,7 @@ export async function buildUniversal(
         });
     const routeRuntimeManifestResultPromise = Promise.allSettled([routeRuntimeManifestPromise]);
     markdownPrecompile = precompileFarmMarkdownPages(
-      collectFarmMarkdownPageBodies(pageRoutes).map(({ body }) => body),
+      collectFarmCompiledMarkdownPages(pageRoutes, preset).map(({ body }) => body),
       farmCoreRoot,
       {
         cacheFile: path.join(root, distDir, "cache", "mdx-precompile.json"),
@@ -2290,35 +2316,73 @@ export async function buildUniversal(
   }
 }
 
+interface FarmMarkdownPageBody {
+  body: string;
+  source: string;
+  filePath: string;
+  docsAdapterPage?: boolean;
+}
+
+/** About as long as the Markdown compiler, which a server without every page's code carries. */
+const MARKDOWN_COMPILER_LENGTH = 512 * 1024;
+
 /**
  * The Markdown pages whose compiled code goes into the server bundle, so that a page's first visit
  * neither loads the compiler nor waits for it. Pages the build will likely prerender are left out,
  * because the server rarely renders them: those whose literal route config makes them static without
- * revalidation, as collectSSGPages reads it. A server that can't compile a page gets them all.
+ * revalidation, as collectSSGPages reads it. So are the docs adapter's pages, which it answers with
+ * code of its own, unless they are shorter than the compiler that only they would add. A server
+ * that can't compile a page gets them all.
  */
 function collectFarmBundledMarkdownPages(
   pageRoutes: readonly UniversalPageRoute[],
   preset: string,
-): Array<{ body: string; filePath: string }> {
+): FarmMarkdownPageBody[] {
   const pages = collectFarmMarkdownPageBodies(pageRoutes);
   if (needsCompiledFarmMarkdownPages(preset)) return pages;
-  return pages.filter(({ body, source }) => {
+  const rendered = pages.filter(({ body, source }) => {
     const rendering = resolveRouteRenderingConfig(
       readFarmMarkdownRouteConfig(body) as RouteModule,
       source,
     );
     return !rendering.ssg || rendering.revalidate !== undefined;
   });
+  const docsLength = rendered.reduce(
+    (length, { body, docsAdapterPage }) => length + (docsAdapterPage ? body.length : 0),
+    0,
+  );
+  const hasCompiler = rendered.length < pages.length || docsLength > MARKDOWN_COMPILER_LENGTH;
+  return hasCompiler ? rendered.filter(({ docsAdapterPage }) => !docsAdapterPage) : rendered;
+}
+
+/** The Markdown pages the build compiles: every one but the docs adapter's that it leaves out. */
+function collectFarmCompiledMarkdownPages(
+  pageRoutes: readonly UniversalPageRoute[],
+  preset: string,
+): FarmMarkdownPageBody[] {
+  const bundled = new Set(
+    collectFarmBundledMarkdownPages(pageRoutes, preset).map(({ filePath }) => filePath),
+  );
+  return collectFarmMarkdownPageBodies(pageRoutes).filter(
+    ({ docsAdapterPage, filePath }) => !docsAdapterPage || bundled.has(filePath),
+  );
 }
 
 /** The Markdown pages of the app: the files that are a route's module, without their frontmatter. */
 function collectFarmMarkdownPageBodies(
   pageRoutes: readonly UniversalPageRoute[],
-): Array<{ body: string; source: string; filePath: string }> {
-  return pageRoutes.flatMap(({ source, modulePath }) =>
+): FarmMarkdownPageBody[] {
+  return pageRoutes.flatMap(({ source, modulePath, docsAdapterPage }) =>
     source === undefined || !isFarmMarkdownPageFile(modulePath)
       ? []
-      : [{ body: parseMarkdownFrontmatter(source).body, source, filePath: modulePath }],
+      : [
+          {
+            body: parseMarkdownFrontmatter(source).body,
+            source,
+            filePath: modulePath,
+            docsAdapterPage,
+          },
+        ],
   );
 }
 
