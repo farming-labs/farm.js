@@ -25,14 +25,18 @@ import { BlogFigure } from "./components/blog/figures";
 import { BlogVideo } from "./components/blog/video";
 import { getSectionId } from "./lib/blog";
 
-// Farm.js loads this map only on the server for source-authored Markdown routes.
-// Load the blog's grammars once, with the same dark palette as the docs.
-const highlighter = createHighlighterCoreSync({
-  themes: [vesper],
-  langs: [bash, dotenv, html, http, javascript, json, jsx, markdown, rust, tsx, typescript],
-  engine: createJavaScriptRegexEngine(),
-});
-const languages = new Set(highlighter.getLoadedLanguages());
+// Farm.js loads this map only on the server for source-authored Markdown routes, and with the server
+// itself, so the grammars wait for the first code block instead of adding to every cold start.
+// Highlight with the same dark palette as the docs.
+function createBlogHighlighter() {
+  const highlighter = createHighlighterCoreSync({
+    themes: [vesper],
+    langs: [bash, dotenv, html, http, javascript, json, jsx, markdown, rust, tsx, typescript],
+    engine: createJavaScriptRegexEngine(),
+  });
+  return { highlighter, languages: new Set(highlighter.getLoadedLanguages()) };
+}
+let blogHighlighter: ReturnType<typeof createBlogHighlighter> | undefined;
 // The launch film's code palette over vesper: plain code soft grey, keywords and punctuation dim,
 // names a step brighter, strings brightest (the docs map the same colours in docs-overrides.css).
 const FILM_PALETTE: Record<string, string> = {
@@ -48,13 +52,14 @@ const filmColor = (color?: string) => (color && FILM_PALETTE[color.toUpperCase()
 
 function Code({ children, className, ...props }: ComponentPropsWithoutRef<"code">) {
   const language = className?.match(/(?:^|\s)language-([^\s]+)/)?.[1];
-  if (typeof children !== "string" || !language || !languages.has(language)) {
-    return (
-      <code {...props} className={className}>
-        {children}
-      </code>
-    );
-  }
+  const plain = (
+    <code {...props} className={className}>
+      {children}
+    </code>
+  );
+  if (typeof children !== "string" || !language) return plain;
+  const { highlighter, languages } = (blogHighlighter ??= createBlogHighlighter());
+  if (!languages.has(language)) return plain;
 
   const lines = highlighter.codeToTokensBase(children, { lang: language, theme: "vesper" });
   return (
