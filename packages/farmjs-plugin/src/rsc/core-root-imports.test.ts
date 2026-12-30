@@ -81,19 +81,28 @@ describe("@farm.js/core imports in an rsc app", () => {
     }
   });
 
-  it("gives a server component in development a reference to Link, and the rest as it was", async () => {
+  it("gives server code in development each name from its subpath, as a build does", async () => {
     const { applyToEnvironment, transform } = plugin("@farm.js/plugin/rsc:core-runtime-dev");
     expect(["client", "ssr", "rsc"].filter((name) => applyToEnvironment({ name }))).toEqual([
+      "ssr",
       "rsc",
     ]);
-    const rewrite = async (code: string) => (await transform(code, "/src/app/page.tsx"))?.code;
+    const rewrite = async (code: string) =>
+      (await transform.call({ environment: { name: "rsc" } }, code, "/src/app/page.tsx"))?.code;
     expect(await rewrite('import { Link } from "@farm.js/core";\nLink;\n')).toBe(
       'import { Link } from "@farm.js/core/client";\nLink;\n',
     );
     expect(await rewrite('import { after, Link as A } from "@farm.js/core";\nA;\n')).toBe(
-      'import { after } from "@farm.js/core"; import { Link as A } from "@farm.js/core/client";\nA;\n',
+      'import { after } from "@farm.js/core/after"; import { Link as A } from "@farm.js/core/client";\nA;\n',
     );
-    expect(await rewrite('import { after, getTheme } from "@farm.js/core";\n')).toBeUndefined();
+    // The dev server can load what a standalone server cannot.
+    expect(await rewrite('import { after, createStorageClient } from "@farm.js/core";\n')).toBe(
+      'import { after } from "@farm.js/core/after"; import { createStorageClient } from "@farm.js/core/storage";\n',
+    );
+    expect(await rewrite('import { after, defineConfig } from "@farm.js/core";\n')).toBe(
+      'import { after } from "@farm.js/core/after"; import { defineConfig } from "@farm.js/core";\n',
+    );
+    expect(await rewrite('import { defineConfig } from "@farm.js/core";\n')).toBeUndefined();
     expect(await rewrite('import * as core from "@farm.js/core";\n')).toBeUndefined();
   });
 
@@ -103,7 +112,10 @@ describe("@farm.js/core imports in an rsc app", () => {
       'import { createApiClients as clients, Link } from "@farm.js/core/client";\nclients();\n';
     const rewritten = `import { createApiClients as clients } from "${callers}"; import { Link } from "@farm.js/core/client";\nclients();\n`;
     const development = plugin("@farm.js/plugin/rsc:core-runtime-dev").transform;
-    expect((await development(source, "/src/lib/api.ts")).code).toBe(rewritten);
+    const develop = async (name: string) =>
+      (await development.call({ environment: { name } }, source, "/src/lib/api.ts"))?.code;
+    expect(await develop("rsc")).toBe(rewritten);
+    expect(await develop("ssr")).toBeUndefined();
 
     const { transform } = plugin("@farm.js/plugin/rsc:core-runtime");
     const build = async (name: string, code: string) =>
