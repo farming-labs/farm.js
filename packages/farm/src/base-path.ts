@@ -101,7 +101,11 @@ export function normalizeFarmBasePath(basePath: string | undefined): string {
     }
   }
 
-  return `/${pathname}`.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  // Request pathnames come from parsed URLs, so spell the base the way the WHATWG URL parser
+  // does: spaces and non-ASCII are percent-encoded and existing escapes are left alone.
+  // Dot segments were rejected above, so the parser cannot rewrite the path itself.
+  const collapsed = `/${pathname}`.replace(/\/{2,}/g, "/");
+  return new URL(collapsed, "http://farm.local").pathname.replace(/\/+$/, "");
 }
 
 /** Normalize a configured application base path while preserving `/` for root. */
