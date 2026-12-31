@@ -19,6 +19,11 @@ output's `config.json`. Enable Skew Protection in the Vercel project before depl
 Each page covers one part of the server components contract, and
 `tests/e2e-server-components` checks all of them in both modes.
 
+To check that `after()` leaves the response free to finish, open
+`/after?token=demo&hold=demo` with a fresh token. The page loads while
+`/api/after?token=demo` reports a pending write. Visit `/stream?release=demo` to
+release the work, then check the record. Omit `hold` for the ordinary example.
+
 From the repository root, `pnpm test:packed-islands` installs this app with locally packed Farm
 packages outside the checkout, type-checks it, and runs the production islands contract. Build the
 packages with `pnpm build` first and install Google Chrome for the shared browser configuration.
