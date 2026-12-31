@@ -1,14 +1,16 @@
-// CI has already built every package. As in build-packages.js, one compiler can read
-// the shared declarations once while checking each project's own tsconfig.
+// CI already built every package. Check packages and their consumers in parallel.
+// Within each group, one compiler reads the shared declarations once.
 const fs = require("node:fs");
 const path = require("node:path");
 const { run } = require("./build-packages.js");
 const { listWorkspaceProjectDirs } = require("./test-packages.js");
 
 const tsc = require.resolve("typescript/bin/tsc");
+const packagesRoot = path.resolve(__dirname, "../packages") + path.sep;
 
 function planTypeChecks(dirs) {
-  const shared = [];
+  const packages = [];
+  const apps = [];
   const custom = [];
   for (const dir of dirs) {
     const { name, scripts } = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
@@ -20,22 +22,24 @@ function planTypeChecks(dirs) {
       fs.existsSync(path.join(dir, "tsconfig.json")) &&
       require.resolve("typescript/bin/tsc", { paths: [dir] }) === tsc
     ) {
-      shared.push(dir);
+      if (dir.startsWith(packagesRoot)) packages.push(dir);
+      else apps.push(dir);
     } else {
       custom.push(name);
     }
   }
-  return { shared, custom };
+  return { packages, apps, custom };
 }
 
 async function main() {
-  const { shared, custom } = planTypeChecks(listWorkspaceProjectDirs());
+  const { packages, apps, custom } = planTypeChecks(listWorkspaceProjectDirs());
   console.log(
-    `Type checking ${shared.length} projects with tsc and ${custom.length} with their own scripts`,
+    `Type checking ${packages.length} packages and ${apps.length} apps with tsc and ${custom.length} projects with their own scripts`,
   );
   const checks = [];
-  if (shared.length) {
-    checks.push(run(process.execPath, [tsc, "--build", "--force", "--noEmit", ...shared]));
+  for (const group of [packages, apps]) {
+    if (group.length)
+      checks.push(run(process.execPath, [tsc, "--build", "--force", "--noEmit", ...group]));
   }
   if (custom.length) {
     const turbo = require.resolve("turbo/bin/turbo");
