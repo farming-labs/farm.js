@@ -96,27 +96,35 @@ jobs:
         include:
           - os: ubuntu-latest
             node-version: "22.13"
-            shard: "1/3"
+            shard: "1/4"
             test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "22.13"
-            shard: "2/3"
+            shard: "2/4"
             test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "22.13"
-            shard: "3/3"
+            shard: "3/4"
+            test_args: --skip-incompatible --only-with-node-engine
+          - os: ubuntu-latest
+            node-version: "22.13"
+            shard: "4/4"
             test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "24"
-            shard: "1/3"
+            shard: "1/4"
             test_args: --skip-incompatible
           - os: ubuntu-latest
             node-version: "24"
-            shard: "2/3"
+            shard: "2/4"
             test_args: --skip-incompatible
           - os: ubuntu-latest
             node-version: "24"
-            shard: "3/3"
+            shard: "3/4"
+            test_args: --skip-incompatible
+          - os: ubuntu-latest
+            node-version: "24"
+            shard: "4/4"
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
@@ -195,7 +203,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Check committed generated types
-        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
+        if: matrix.node-version == '22.13' && startsWith(matrix.shard, '3/')
         run: pnpm --dir docs exec farm generate --check
 
       - name: Run script tests
@@ -590,7 +598,7 @@ jobs:
 
   build-examples:
     name: Build Examples and Packed Apps
-    needs: [lint, inputs]
+    needs: inputs
     if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
@@ -682,6 +690,7 @@ jobs:
       - name: Build framework packages
         run: pnpm --filter @farm.js/core --filter @farm.js/cli build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       # The dev suite edits the basic app, so its production build must wait for it.
@@ -691,6 +700,7 @@ jobs:
           test:e2e test:e2e:production:run
           --parallel test:e2e:production:sites:run
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Upload Playwright failure artifacts
@@ -706,7 +716,7 @@ jobs:
 
   renderer-e2e:
     name: Renderer and DevTools E2E
-    needs: [lint, inputs]
+    needs: inputs
     if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
@@ -737,6 +747,7 @@ jobs:
           pnpm --filter @farm.js/core --filter @farm.js/cli --filter @farm.js/plugin
           --filter @farm.js/hints --filter @farm.js/devtools --filter @farm.js/wasm build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Verify renderer plugins, internationalization, RSC, isolated hydration and WebAssembly
@@ -746,6 +757,7 @@ jobs:
           --parallel test:e2e:i18n:run test:e2e:rsc:run
           test:e2e:isolated-hydration:run test:e2e:wasm:run
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       # Plugins build the packages DevTools uses and copy the custom renderer fixture.
@@ -755,6 +767,7 @@ jobs:
           node scripts/run-browser-suites.js
           test:e2e:devtools:run --parallel test:e2e:custom-renderer:run
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Upload Playwright failure artifacts
@@ -801,6 +814,7 @@ jobs:
       - name: Build framework packages
         run: pnpm test:e2e:build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       # The Test job has no Chromium (it does not install on ubuntu-latest yet),
@@ -842,6 +856,7 @@ jobs:
           wait "$islands" || status=$?
           exit "$status"
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
           FARM_REQUIRE_TEST_BROWSER: "1"
           TMPDIR: ${{ runner.temp }}
@@ -909,6 +924,7 @@ jobs:
       - name: Build framework packages
         run: pnpm test:e2e:build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Verify server components and islands
@@ -917,6 +933,7 @@ jobs:
             pnpm "test:e2e:server-components:$suite"
           done
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Upload Playwright failure artifacts
