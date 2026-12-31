@@ -274,6 +274,8 @@ export class SPARouter {
   };
   /** The navigation whose page is on screen and still loads its code or its late content. */
   private shownNavigation?: { id: number; controller: AbortController };
+  /** Back or Forward moved the address, and the page on screen is still the one before it. */
+  private awaitsTraversedPage = false;
   /**
    * The plugin session of the navigation `activeNavigation` is running, if
    * one was started. `cancelActiveNavigation` aborts it alongside the
@@ -428,7 +430,7 @@ export class SPARouter {
     }
 
     // Same page navigation - update fragment history without fetching route data.
-    if (!refresh && isFarmCurrentPage(url, window.location)) {
+    if (!refresh && !this.awaitsTraversedPage && isFarmCurrentPage(url, window.location)) {
       this.cancelActiveNavigation();
       const moves = url.hash !== window.location.hash;
       if (moves) {
@@ -714,6 +716,7 @@ export class SPARouter {
     navigation: { id: number; controller: AbortController },
     pageData: PageData,
   ): void {
+    this.awaitsTraversedPage = false;
     if (pageData.interception) return;
     if (this.shownNavigation !== navigation) this.shownNavigation?.controller.abort("superseded");
     this.shownNavigation = navigation;
@@ -1087,6 +1090,7 @@ export class SPARouter {
       this.saveScrollPosition(this.currentScrollKey());
     }
 
+    this.awaitsTraversedPage = true;
     this.currentHistoryPath = path;
     this.currentHistoryHash = window.location.hash;
     this.currentInterceptFrom = event.state?.[FARM_INTERCEPT_FROM_KEY];

@@ -209,12 +209,15 @@ describe("SPA router plugin sessions", () => {
     window.history.pushState(null, "", "/target");
     window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
     await settle(() => expect(signals).toHaveLength(1));
-    await router.navigate("/target#missing");
+    const link = router.navigate("/target#missing");
+    await settle(() => expect(signals).toHaveLength(2));
     release();
+    await link;
 
-    await settle(() => expect(signals[0]!.aborted).toBe(true));
-    expect(fetchPage).not.toHaveBeenCalled();
-    expect(rendered).toEqual([]);
+    expect(signals[0]!.aborted).toBe(true);
+    // The address names a page that was not on screen yet: the link opens it.
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(rendered).toEqual(["/src/app/target/page.tsx"]);
   });
 
   it("passes refresh and viewTransition through to beginNavigation", async () => {

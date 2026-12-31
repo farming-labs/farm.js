@@ -5735,12 +5735,14 @@ ${generateUniversalRouterStateProperties()}
     const to = url.pathname + url.search;
     if (!options.refresh && action !== "pop" && to === this.currentPath) {
       this.cancelActiveNavigation();
-      const moves = url.hash !== window.location.hash;
+      // Back or Forward moved the address already, and its page has not arrived.
+      const elsewhere = window.location.pathname + window.location.search !== to;
+      const moves = elsewhere || url.hash !== window.location.hash;
       if (moves) {
-        const pageState = options.state === undefined
+        const pageState = options.state === undefined && !elsewhere
           ? window.history.state?.[FARM_PAGE_STATE_KEY]
           : options.state;
-        this.writeHistoryEntry(action, to, pageState, url);
+        this.writeHistoryEntry(action, to, pageState, url, "url-search", true, elsewhere ? null : undefined);
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
@@ -7601,12 +7603,14 @@ ${
     const to = url.pathname + url.search;
     if (!options.refresh && action !== "pop" && to === this.currentPath) {
       this.cancelActiveNavigation();
-      const moves = url.hash !== window.location.hash;
+      // Back or Forward moved the address already, and its page has not arrived.
+      const elsewhere = window.location.pathname + window.location.search !== to;
+      const moves = elsewhere || url.hash !== window.location.hash;
       if (moves) {
-        const pageState = options.state === undefined
+        const pageState = options.state === undefined && !elsewhere
           ? window.history.state?.[FARM_PAGE_STATE_KEY]
           : options.state;
-        this.writeHistoryEntry(action, to, pageState, url);
+        this.writeHistoryEntry(action, to, pageState, url, "url-search", true, elsewhere ? null : undefined);
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
@@ -7690,24 +7694,26 @@ ${
         preloadFarmNavigationRenderer();
       }
 
-      if (!options.refresh && activeRouteInterception && clearRouteInterception(to)) {
-        // A link or router.replace() to the page below. Back moved the address already.
-        this.writeHistoryEntry(action, to, options.state, url, "url-search", true, null);
-        this.currentPath = to;
-        if (options.scroll !== false && url.href.includes("#")) scrollToFarmHash(url.hash);
-        await farmClientRuntime.markNavigationLoaded(clientNavigation, {
-          routeSlots: "restored",
-        });
-        if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-        await farmClientRuntime.resolveNavigation(clientNavigation);
-        if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-        void farmClientRuntime.scheduleNavigationRendered(clientNavigation);
-        this.finishNavigation(navigation);
-        return;
-      }
       // A refresh leaves an open modal on screen until what replaces it renders.
       if (activeRouteInterception && !options.refresh) {
-        clearRouteInterception(to);
+        const below = activeRouteInterception.from;
+        const closed = clearRouteInterception(to);
+        // The page below is the one on screen now, also when this navigation is cancelled.
+        this.currentPath = below;
+        if (closed) {
+          // A link or router.replace() to the page below. Back moved the address already.
+          this.writeHistoryEntry(action, to, options.state, url, "url-search", true, null);
+          if (options.scroll !== false && url.href.includes("#")) scrollToFarmHash(url.hash);
+          await farmClientRuntime.markNavigationLoaded(clientNavigation, {
+            routeSlots: "restored",
+          });
+          if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          await farmClientRuntime.resolveNavigation(clientNavigation);
+          if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          void farmClientRuntime.scheduleNavigationRendered(clientNavigation);
+          this.finishNavigation(navigation);
+          return;
+        }
       }
 
       // Back and Forward restore an interception only for an entry that was opened as one,
