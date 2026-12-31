@@ -143,6 +143,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  createFarmNavigationStreamSource,
 } from "../client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "../client/refresh-fields";
 import { fileURLToPath } from "url";
@@ -4532,14 +4533,15 @@ ${
   followNavigationStream: function(stream) {
     if (!stream) return;
     this.streamingNavigation = stream;
-    void streamFarmNavigation(
+    void followFarmNavigationStream(
       stream,
       document.getElementById("root") || document.body,
       () => this.streamingNavigation === stream,
+      activateNavigationScripts,
     );
   },
+  // The stream ends itself once nothing in the page waits for it.
   stopNavigationStream: function() {
-    this.streamingNavigation?.cancel();
     this.streamingNavigation = null;
   },
 `
@@ -4830,7 +4832,7 @@ ${
         : "false"
     };
     const request = async () => {
-      const response = await fetchFarmNavigationDocument(url, {
+      ${streamNavigations ? "const link = linkFarmNavigationRequest(signal);\n      " : ""}const response = await fetchFarmNavigationDocument(url, {
         "Accept": "text/html",
         ...(interceptFrom ? { "X-Farm-Intercept-From": interceptFrom } : {}),
         // Islands mode: the server leaves out island values this browser holds (the swap keeps
@@ -4838,7 +4840,7 @@ ${
         ...getFarmIslandValueHeaders(${streamNavigations ? 'document.getElementById("root") || document.body' : ""}),
         ...partialHeaders,
         ...(streamShell ? { "F-Stream": "flush" } : {}),
-      }, recover, signal);
+      }, recover, ${streamNavigations ? "link.signal" : "signal"});
       if (!response.ok) throw new Error("Failed to fetch page: " + response.status);
       const store = (html) => {
         if (cacheResult && !signal?.aborted && generation === this.prefetchGeneration &&
@@ -4854,7 +4856,13 @@ ${
           store(streamed.shell);
           return streamed.shell;
         }
-        this.navigationStream = { html: streamed.shell, next: streamed.next, cancel: streamed.cancel, store };
+        this.navigationStream = {
+          html: streamed.shell,
+          next: streamed.next,
+          cancel: streamed.cancel,
+          release: link.release,
+          store,
+        };
         return streamed.shell;
       }
 `
@@ -6217,12 +6225,6 @@ function runFarmIslandsWaiting() {
     entry.run(farmIslandsRuntime);
   }
 }
-// Behind a load under way, calls wait for it; one that fails reports itself to whoever awaited it.
-function whenFarmIslandsRuntime(scope, call) {
-  if (farmIslandsRuntime) call(farmIslandsRuntime);
-  else if (farmRendererLoading) farmRendererLoading.then(function() { call(farmIslandsRuntime); }, function() {});
-  else farmIslandsWaiting.push({ scope: scope, run: call });
-}
 const farmIsolatedHydrationRuntime = {
   hydrate: function(scope, signal) {
     if (farmIslandsRuntime) return farmIslandsRuntime.hydrate(scope, signal);
@@ -6253,9 +6255,6 @@ const farmIsolatedHydrationRuntime = {
   // Only a hydrated island has state to carry over.
   carryOver: function(from, to) {
     if (farmIslandsRuntime) farmIslandsRuntime.carryOver(from, to);
-  },
-  endStream: function(root) {
-    whenFarmIslandsRuntime(root, function(runtime) { runtime.endStream(root); });
   },
 };`
     : rendererIslands
@@ -7343,65 +7342,7 @@ function activateNavigationScripts(root) {
   }
 }
 
-${
-  islandValues
-    ? `// Adds the flushes after a streamed navigation's shell: React's staged Suspense content and the
-// scripts that reveal it. In islands mode, the islands React reveals hydrate as they appear, and
-// the ones it removes (a replaced fallback) are released.
-async function streamFarmNavigation(stream, root, isCurrent) {
-  let html = stream.html;
-  let streaming = true;
-  ${
-    isolatedHydrationEnabled
-      ? `const removed = new Set();
-  let queued = false;
-  const run = function() {
-    queued = false;
-    if (!isCurrent()) return observer.disconnect();
-    for (const node of removed) if (!node.isConnected) disposeFarmIsolatedClientBoundaries(node);
-    removed.clear();
-    if (!streaming && !root.querySelector('div[hidden][id^="S:"]')) observer.disconnect();
-    hydrateFarmIsolatedClientBoundaries(root).catch(function(error) {
-      console.error("[Farm.js] Hydrating streamed islands failed:", error);
-    });
-  };
-  const observer = new MutationObserver(function(records) {
-    for (const record of records) for (const node of record.removedNodes) removed.add(node);
-    if (queued) return;
-    queued = true;
-    queueMicrotask(run);
-  });
-  observer.observe(root, { childList: true, subtree: true });`
-      : "const observer = { disconnect: function() {} };"
-  }
-  try {
-    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
-      if (!isCurrent()) return stream.cancel();
-      html += flush;
-      const parsed = new DOMParser()
-        .parseFromString('<div id="root">' + flush, "text/html")
-        .getElementById("root");
-      adoptFarmParsedNodes(parsed);
-      const fragment = document.createDocumentFragment();
-      for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
-      activateNavigationScripts(fragment);
-      root.appendChild(fragment);
-    }
-  } catch (error) {
-    streaming = false;
-    if (!isCurrent()) return observer.disconnect();
-    console.error("[Farm.js] A streamed navigation failed:", error);
-    ${isolatedHydrationEnabled ? "farmIsolatedHydrationRuntime.endStream?.(root);\n    if (!queued) run();" : ""}
-    return;
-  }
-  // A cancelled stream ends early: keep its partial document out of the cache.
-  if (!isCurrent()) return observer.disconnect();
-  streaming = false;
-  stream.store(html);
-  ${isolatedHydrationEnabled ? "farmIsolatedHydrationRuntime.endStream?.(root);\n  if (!queued) run();" : ""}
-}`
-    : ""
-}
+${islandValues ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}
 
 // Suspense content streams, so a fresh response holds its fallback where the live DOM holds the
 // result. Compare without it.
@@ -7918,7 +7859,7 @@ ${
           // Nothing of the page this one replaces may start now.
           cancelPendingPageHydration();
           this.showNavigation(navigation);
-          let stream = this.takeNavigationStream(html);
+          const stream = this.takeNavigationStream(html);
           this.writeHistoryEntry(
             action,
             historyUrl.pathname + historyUrl.search,
@@ -7935,11 +7876,12 @@ ${
             navigation,
             clientNavigation,
             scroll,
+            stream,
           );
-          if (!this.isCurrentNavigation(navigation, clientNavigation)) return stream?.cancel();
+          // Once its page shows, the stream goes on by itself (followNavigationStream).
+          if (stream && !stream.followed) stream.cancel();
+          if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
           if (swapped === "segment-mismatch") {
-            stream?.cancel();
-            stream = null;
             // The page changed since this segment was requested (a prefetch, a later
             // navigation): fetch the whole document instead.
             const documentHtml = await this.fetchPage(
@@ -7963,7 +7905,6 @@ ${
           if (!swapped || swapped === "segment-mismatch") {
             throw new Error("Farm could not swap the target document");
           }
-          this.followNavigationStream(stream);
         });
       }
 
@@ -8012,7 +7953,7 @@ ${
     return this.fetchPrefetchedDocument(url, interceptFrom, fresh, recover, signal, true, layoutChain);
   },
   
-  swapContent: async function(html, targetPath, navigation, clientNavigation, scroll) {
+  swapContent: async function(html, targetPath, navigation, clientNavigation, scroll, stream) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
     requireFarmSameDocument(doc);
@@ -8058,6 +7999,8 @@ ${
       if (!isNavigationCurrent()) return false;
       return this.swapDocument(doc);
     }
+    const lateContent = nameFarmLateContent(newRoot);
+    if (stream) stream.lateContent = lateContent;
     ${
       isReactRenderer(renderer)
         ? ""
@@ -8204,6 +8147,7 @@ ${
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "dropDetachedRouteSlotRoots();\n    hydrateInitialRouteSlots();" : ""}
     scroll?.shown();
+    ${islandValues ? "this.followNavigationStream(stream);" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {

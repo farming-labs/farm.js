@@ -44,7 +44,120 @@ async function readFarmNavigationStream(body, flushToken) {
     next: next,
     cancel: function() { reader.cancel().catch(function() {}); },
   };
+}
+
+// The signal of a navigation's request. The next page aborts the navigation, but a stream that
+// follows its page (followFarmNavigationStream) lets go of it, and ends on its own.
+function linkFarmNavigationRequest(signal) {
+  const controller = new AbortController();
+  const abort = function() { controller.abort(signal.reason); };
+  if (signal && signal.aborted) abort();
+  else if (signal) signal.addEventListener("abort", abort, { once: true });
+  return {
+    signal: controller.signal,
+    release: function() { if (signal) signal.removeEventListener("abort", abort); },
+  };
 }`;
+
+/**
+ * Adds the flushes after a streamed navigation's shell, as source, included by both client entries
+ * in islands mode. With `isolatedHydration`, the islands in that content hydrate as they appear, and
+ * the ones it takes the place of (a fallback's) are released.
+ */
+export function createFarmNavigationStreamSource(isolatedHydration: boolean): string {
+  return `// The places in the page that wait for late content of a response (nameFarmLateContent). One inside
+// content that is itself still waiting does not count.
+function findFarmLateContentPlaces(prefix) {
+  return Array.from(document.querySelectorAll('template[id^="B:' + prefix + '"]')).filter(function(place) {
+    return !place.closest('[id^="S:"]');
+  });
+}
+
+// Adds the flushes after a streamed navigation's shell: React's staged Suspense content and the
+// scripts that reveal it.${
+    isolatedHydration
+      ? " The islands React reveals hydrate as they appear, and the ones it\n// removes (a replaced fallback) are released."
+      : ""
+  }
+// The stream of an earlier page goes on while a layout that stayed waits for content of it: the
+// response of the next page leaves that layout out, or comes with content of its own for it.
+async function followFarmNavigationStream(stream, root, isCurrent, activate) {
+  stream.release();
+  stream.followed = true;
+  let html = stream.html;
+  let streaming = true;
+  let open = true;
+  let queued = false;
+  const findAreas = function() {
+    return findFarmLateContentPlaces(stream.lateContent).map(function(place) { return place.parentElement; });
+  };
+  let areas = findAreas();${isolatedHydration ? "\n  const removed = new Set();" : ""}
+  const run = function() {
+    queued = false;
+    if (!open) return;
+    const current = isCurrent();
+    ${isolatedHydration ? "const filled = current ? [root] : areas;\n    " : ""}areas = findAreas();
+    if (
+      (!current && areas.length === 0) ||
+      (!streaming && !root.querySelector('[id^="S:' + stream.lateContent + '"]'))
+    ) {
+      open = false;
+      observer.disconnect();
+      if (streaming) stream.cancel();
+    }${
+      isolatedHydration
+        ? `
+    for (const node of removed) if (!node.isConnected) disposeFarmIsolatedClientBoundaries(node);
+    removed.clear();
+    for (const area of filled) {
+      if (!area.isConnected) continue;
+      hydrateFarmIsolatedClientBoundaries(area).catch(function(error) {
+        console.error("[Farm.js] Hydrating streamed islands failed:", error);
+      });
+    }`
+        : ""
+    }
+  };
+  const observer = new MutationObserver(function(${isolatedHydration ? "records" : ""}) {${
+    isolatedHydration
+      ? "\n    for (const record of records) for (const node of record.removedNodes) removed.add(node);"
+      : ""
+  }
+    if (queued) return;
+    queued = true;
+    queueMicrotask(run);
+  });
+  observer.observe(root, { childList: true, subtree: true });
+  try {
+    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
+      if (!open) return;
+      html += flush;
+      const parsed = new DOMParser()
+        .parseFromString('<div id="root">' + flush, "text/html")
+        .getElementById("root");
+      nameFarmLateContent(parsed, stream.lateContent);
+      adoptFarmParsedNodes(parsed);
+      const fragment = document.createDocumentFragment();
+      for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
+      activate(fragment);
+      root.appendChild(fragment);
+    }
+    // A cancelled stream ends early: keep its partial document out of the cache.
+    if (!open) return;
+    if (stream.store) stream.store(html);
+  } catch (error) {
+    if (!open) return;
+    console.error("[Farm.js] A streamed navigation failed:", error);
+  }
+  streaming = false;
+  // Content that never came renders in the browser, as React has it on a first load.
+  for (const place of findFarmLateContentPlaces(stream.lateContent)) {
+    const start = place.previousSibling;
+    if (start && start.data === "$?") start.data = "$!";
+  }
+  if (!queued) run();
+}`;
+}
 
 /**
  * The routers' half of the boot script's early request (islands-boot.ts, `FarmEarlyNavigation`),

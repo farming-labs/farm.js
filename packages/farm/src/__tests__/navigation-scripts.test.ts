@@ -7,12 +7,13 @@ type NavigationScripts = {
   revealFarmStreamedContent(root: ParentNode): boolean;
   adoptFarmParsedNodes(root: ParentNode): void;
   dropFarmKeptLayouts(rest: ParentNode): void;
+  nameFarmLateContent(root: ParentNode, prefix?: string): string;
 };
 
 /** Evaluates the source as the client entry does: once, with the document as it is now. */
 function load(): NavigationScripts {
   return new Function(
-    `${FARM_NAVIGATION_SCRIPT_SOURCE}\nreturn { createFarmNavigationScript, revealFarmStreamedContent, adoptFarmParsedNodes, dropFarmKeptLayouts };`,
+    `${FARM_NAVIGATION_SCRIPT_SOURCE}\nreturn { createFarmNavigationScript, revealFarmStreamedContent, adoptFarmParsedNodes, dropFarmKeptLayouts, nameFarmLateContent };`,
   )();
 }
 
@@ -129,6 +130,50 @@ describe("streamed content in a parsed page", () => {
     expect(revealFarmStreamedContent(root)).toBe(false);
     expect(root.querySelector("p")!.textContent).toBe("Loading");
     expect(root.querySelector("script")!.textContent).toBe(reveal);
+  });
+});
+
+describe("the names of late content", () => {
+  const parse = (html: string) =>
+    new DOMParser().parseFromString(`<body>${html}`, "text/html").body;
+
+  it("differ between responses, in the page and in the scripts that name them", () => {
+    const { nameFarmLateContent } = load();
+    const html =
+      '<!--$?--><template id="B:0"></template><i>waits</i><!--/$-->' +
+      '<div hidden id="S:0"><template id="P:1"></template></div><div hidden id="S:1">late</div>' +
+      '<script>$RS=function(a,b){};$RS("S:1","P:1")</script><script>$RC("B:0","S:0")</script>';
+    const [first, second] = [parse(html), parse(html)];
+    expect([nameFarmLateContent(first), nameFarmLateContent(second)]).toEqual(["1.", "2."]);
+    const named = (root: Element) => ({
+      ids: Array.from(root.querySelectorAll("[id]"), (node) => node.id),
+      scripts: Array.from(root.querySelectorAll("script"), (script) => script.textContent),
+    });
+    expect(named(second)).toEqual({
+      ids: ["B:2.0", "S:2.0", "P:2.1", "S:2.1"],
+      scripts: ['$RS=function(a,b){};$RS("S:2.1","P:2.1")', '$RC("B:2.0","S:2.0")'],
+    });
+
+    // A later part of a response takes the names of the part before it.
+    const rest = parse(
+      '<table hidden><tbody id="S:a"></tbody></table>' +
+        '<script>$RR("B:a","S:a",[["/late.css","high"]]);$RX("B:b","digest")</script>',
+    );
+    nameFarmLateContent(rest, "1.");
+    expect(named(rest)).toEqual({
+      ids: ["S:1.a"],
+      scripts: ['$RR("B:1.a","S:1.a",[["/late.css","high"]]);$RX("B:1.b","digest")'],
+    });
+  });
+
+  it("leave the page's own ids and scripts alone", () => {
+    const { nameFarmLateContent } = load();
+    const html =
+      '<h2 id="S:pecial">Offers</h2><p id="B:0">text</p>' +
+      '<script>open("B:0","S:0")</script><script type="application/json">{"a":"S:0"}</script>';
+    const root = parse(html);
+    nameFarmLateContent(root);
+    expect(root.innerHTML).toBe(html);
   });
 });
 

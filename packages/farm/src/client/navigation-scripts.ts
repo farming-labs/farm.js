@@ -97,6 +97,24 @@ function takeFarmLateNavigation(doc) {
   doc.head.appendChild(robots);
   return true;
 }
+// React numbers the late content of every response from the start, and its script takes the first
+// element in the page with that number. Content of an earlier page can still be there: a layout that
+// stays waits for its own, and React holds content back for up to 300 ms. So the numbers of each
+// response get a prefix of their own, in the parsed page and in the scripts that name them. Returns
+// the prefix, for the parts of the response that follow.
+let farmLateContentCount = 0;
+function nameFarmLateContent(root, prefix = ++farmLateContentCount + ".") {
+  for (const node of Array.from(root.querySelectorAll('template[id^="B:"], template[id^="P:"], [id^="S:"]'))) {
+    if (/^.:[0-9a-f]+$/.test(node.id)) node.id = node.id.slice(0, 2) + prefix + node.id.slice(2);
+  }
+  for (const script of Array.from(root.querySelectorAll("script"))) {
+    if (!isFarmRendererScript(script)) continue;
+    script.textContent = script.textContent.replace(/\\$R[CRSX]\\("[^"]*"(,"[^"]*")?/g, function(call) {
+      return call.replace(/"[BPS]:/g, function(start) { return start + prefix; });
+    });
+  }
+  return prefix;
+}
 // Ends a navigation whose target loads as a document: where a late redirect() leads, or this page.
 function leaveFarmNavigation(target) {
   const error = new Error("Farm navigation requires a document load");
