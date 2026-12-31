@@ -13,7 +13,10 @@ default = ["node"]
 node = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
 
 [dependencies]
-napi = { version = "3", optional = true, default-features = false, features = ["napi8", "dyn-symbols"] }
+napi = { version = "3", optional = true, default-features = false, features = [
+  "napi8",
+  "dyn-symbols",
+] }
 napi-derive = { version = "3", optional = true }
 
 [build-dependencies]
