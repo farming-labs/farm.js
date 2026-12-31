@@ -1,0 +1,33 @@
+namespace mini
+
+/// Only the configured renderer can supply head and body markup.
+pub fn render(lang: str, title: str, description: Option<str>, head: str, body: str, trusted: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(192 + lang.len() + title.len() + head.len() + body.len())
+    out.push_str("<!doctype html><html lang=\"")
+    html.escape_attr_into(lang, mut out)
+    out.push_str("\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
+    html.escape_text_into(title, mut out)
+    out.push_str("</title>")
+    if description is .Some(value) {
+        out.push_str("<meta name=\"description\" content=\"")
+        html.escape_attr_into(value, mut out)
+        out.push_str("\">")
+    }
+    out.push_str(head)
+    out.push_str("</head><body>")
+    if trusted {
+        out.push_str(body)
+    } else {
+        html.escape_text_into(body, mut out)
+    }
+    out.push_str("</body></html>")
+    out.into_vec()
+}
+
+test "text stays text beside renderer markup" {
+    let page = render("en", "A & B", .Some("\""), "", "<h1>", false)
+    let html_text = std.bytes.to_str(page)?
+    assert html_text.contains("<title>A &amp; B</title>")
+    assert html_text.contains("content=\"&quot;\">")
+    assert html_text.contains("<body>&lt;h1&gt;</body>")
+}

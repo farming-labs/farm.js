@@ -1,0 +1,18 @@
+{
+  "name": "farm-mini-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node example.mjs",
+    "serve": "bun server.mjs",
+    "serve:links": "bun server.mjs --links",
+    "test:links": "node --test links.test.mjs",
+    "test:server": "bun test server.test.mjs",
+    "export:static": "node export-static.mjs",
+    "serve:static": "cargo run --manifest-path static-server/Cargo.toml --release --locked -- .farm/public.json",
+    "test:static": "cargo build --manifest-path static-server/Cargo.toml --release --locked && node --test static.test.mjs"
+  },
+  "dependencies": {
+    "@farm.js/mini": "workspace:*"
+  }
+}

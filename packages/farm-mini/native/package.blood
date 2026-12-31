@@ -1,0 +1,5 @@
+Package {
+    name: "mini"
+    caps: []
+    deps: [Dep { name: "html", source: .Blood }]
+}

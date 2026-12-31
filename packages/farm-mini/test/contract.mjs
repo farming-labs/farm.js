@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { h } from "preact";
+import { useState as usePreactState } from "preact/hooks";
+import { renderToStringAsync } from "preact-render-to-string";
+import { defineConfig } from "@farm.js/mini/config";
+import { escapeHtml } from "@farm.js/mini/js";
+
+const before =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
+const after = "</body></html>";
+const text = `雪 <&>"' 🌱`;
+const escaped = "雪 &lt;&amp;&gt;&quot;&#39; 🌱";
+const title = "<title>" + escaped + "</title>";
+const metadata = { title: text };
+const page = (body) => ({ metadata, default: () => body });
+
+export function checkPages(createFarmApp) {
+  const plain = createFarmApp();
+
+  test("writing a document never constructs a Web response", async (t) => {
+    const response = t.mock.method(globalThis, "Response");
+    const result = await plain.renderDocument(page("a & b"));
+    assert.equal(Buffer.from(result).toString(), before + title + "</head><body>a &amp; b" + after);
+    assert.equal(response.mock.callCount(), 0);
+  });
+
+  test("direct output has the same bytes as a response, including escaping and renderer markup", async () => {
+    const input = { metadata: { title: text, description: text }, default: () => text };
+    const custom = createFarmApp({
+      renderer: {
+        renderToString: escapeHtml,
+        renderToStringWithHead: (value) => ({
+          html: "<b>" + escapeHtml(value) + "</b>",
+          head: '<meta name="author" content="A">',
+        }),
+      },
+    });
+    for (const app of [plain, custom]) {
+      const bytes = Buffer.from(await app.renderDocument(input));
+      assert.deepEqual(bytes, Buffer.from(await (await app.renderPage(input)).bytes()));
+      assert(bytes.toString().includes(title));
+      assert(!bytes.toString().includes(text));
+    }
+  });
+
+  test("direct output validates input, preserves errors and never caches a page", async () => {
+    const error = new Error("render failed");
+    const props = { value: text };
+    let calls = 0;
+    const post = {
+      generateMetadata(input) {
+        assert.equal(input, props);
+        return { title: input.value };
+      },
+      async default(input) {
+        assert.equal(input, props);
+        if (++calls === 1) throw error;
+        return String(calls);
+      },
+    };
+    await assert.rejects(plain.renderDocument(post, props), (e) => e === error);
+    for (const i of [2, 3]) {
+      const result = await plain.renderDocument(post, props);
+      assert.equal(Buffer.from(result).toString(), before + title + "</head><body>" + i + after);
+    }
+    for (const bad of ["x\0", "\ud800"]) {
+      await assert.rejects(plain.renderDocument(page(bad)), { code: "INVALID_INPUT" });
+      const invalid = createFarmApp({ renderer: { renderToString: () => bad } });
+      await assert.rejects(invalid.renderDocument(page(text)), { code: "INVALID_OUTPUT" });
+    }
+  });
+
+  test("plain text and metadata cannot add markup or attributes", async () => {
+    const app = createFarmApp(defineConfig({ lang: 'en" onload="bad' }));
+    const response = await app.renderPage({
+      metadata: { title: text, description: text },
+      default: async () => text,
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8");
+    assert.equal(
+      await response.text(),
+      before.replace('lang="en"', 'lang="en&quot; onload=&quot;bad"') +
+        title +
+        '<meta name="description" content="' +
+        escaped +
+        '"></head><body>' +
+        escaped +
+        after,
+    );
+    const empty = await plain.renderPage({ metadata: { title: "" }, default: () => "" });
+    assert.equal(await empty.text(), before + "<title></title></head><body>" + after);
+  });
+
+  test("a page and its generated metadata receive the same props once", async () => {
+    const props = { params: { slug: text } };
+    const calls = [];
+    const app = createFarmApp({
+      renderer: {
+        renderToString() {
+          throw new Error("Rendered twice.");
+        },
+        async renderToStringWithHead(value) {
+          calls.push("renderer");
+          assert.equal(value, props.params);
+          return {
+            html: "<h1>" + escapeHtml(value.slug) + "</h1>",
+            head: '<link rel="stylesheet" href="/site.css">',
+          };
+        },
+      },
+    });
+    const response = await app.renderPage(
+      {
+        async generateMetadata(input) {
+          calls.push("metadata");
+          assert.equal(input, props);
+          return { title: input.params.slug };
+        },
+        async default(input) {
+          calls.push("page");
+          assert.equal(input, props);
+          return input.params;
+        },
+      },
+      props,
+    );
+    assert.equal(
+      await response.text(),
+      before +
+        title +
+        '<link rel="stylesheet" href="/site.css"></head><body><h1>' +
+        escaped +
+        "</h1>" +
+        after,
+    );
+    assert.deepEqual(calls, ["metadata", "page", "renderer"]);
+  });
+
+  for (const [name, element, renderToString, useValue, heading] of [
+    ["React", createElement, renderToStaticMarkup, useState, "A &amp; &lt;B&gt;"],
+    ["Preact", h, renderToStringAsync, usePreactState, "A &amp; &lt;B>"],
+  ]) {
+    test(name + " owns page component execution and hooks", async () => {
+      function Post({ heading }) {
+        const [value] = useValue(heading);
+        return element("article", null, element("h1", null, value));
+      }
+      const app = createFarmApp(
+        defineConfig({ renderer: { createElement: element, renderToString } }),
+      );
+      const response = await app.renderPage({ metadata, default: Post }, { heading: "A & <B>" });
+      assert.equal(
+        await response.text(),
+        before + title + "</head><body><article><h1>" + heading + "</h1></article>" + after,
+      );
+    });
+  }
+
+  test("invalid config and page metadata fail before the component runs", async () => {
+    for (const renderer of [
+      null,
+      undefined,
+      {},
+      { renderToString: true },
+      { renderToString() {}, renderToStringWithHead: 42 },
+      { renderToString() {}, createElement: "button" },
+      { name: 3, server: "invalid" },
+      { name: "custom", server: "" },
+      { name: "custom", server: "invalid", appSetup: "setup" },
+    ]) {
+      assert.throws(() => createFarmApp({ renderer }), /renderer/);
+    }
+    assert.throws(
+      () => createFarmApp({ renderer: { name: "missing", server: "./no-server.cjs" } }),
+      (error) => error.code === "INVALID_OPTIONS" && error.cause.code === "MODULE_NOT_FOUND",
+    );
+    for (const config of [
+      null,
+      "blood",
+      { blood: true },
+      { experimental: {} },
+      { lang: null },
+      { lang: "en\0" },
+    ]) {
+      assert.throws(() => createFarmApp(config), { code: "INVALID_OPTIONS" });
+    }
+    const fail = () => assert.fail("Invalid input reached the page.");
+    for (const input of [
+      null,
+      { metadata },
+      { default: fail },
+      { default: fail, metadata, generateMetadata: () => metadata },
+      { default: fail, generateMetadata: true },
+      { default: fail, generateMetadata: () => null },
+      { default: fail, metadata: { title: 1 } },
+      { default: fail, metadata: { title: "\ud800" } },
+      { default: fail, metadata: { title: "", description: 0 } },
+    ]) {
+      await assert.rejects(plain.renderPage(input), { code: "INVALID_INPUT" });
+    }
+    await assert.rejects(plain.renderPage({ default: fail, metadata }, null), {
+      code: "INVALID_INPUT",
+    });
+    for (const body of [null, { html: "<b>" }, "x\0y", "\udc00"]) {
+      await assert.rejects(plain.renderPage(page(body)), /body/);
+    }
+  });
+
+  test("malformed renderer results reject", async () => {
+    for (const renderer of [
+      { renderToString: () => null },
+      { renderToString: () => "bad\0html" },
+      { renderToString: () => "", renderToStringWithHead: () => null },
+      { renderToString: () => "", renderToStringWithHead: () => ({ html: "body", head: 3 }) },
+    ]) {
+      await assert.rejects(createFarmApp({ renderer }).renderPage(page(1)), {
+        code: "INVALID_OUTPUT",
+        message: /renderer/,
+      });
+    }
+  });
+
+  test("page and renderer errors propagate and later requests still render", async () => {
+    const cause = new Error("Page failed.");
+    const fail = () => {
+      throw cause;
+    };
+    const app = createFarmApp({
+      renderer: {
+        async renderToString(value) {
+          if (value === 0) throw cause;
+          return "<p>" + value + "</p>";
+        },
+      },
+    });
+    for (const input of [
+      page(0),
+      { metadata, default: fail },
+      { generateMetadata: fail, default: fail },
+    ]) {
+      await assert.rejects(app.renderPage(input), (error) => error === cause);
+    }
+    const next = await app.renderPage(page(1));
+    assert.equal(await next.text(), before + title + "</head><body><p>1</p>" + after);
+  });
+}

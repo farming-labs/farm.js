@@ -1175,6 +1175,12 @@ importers:
         specifier: 8.4.1
         version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
 
+  examples/mini:
+    dependencies:
+      '@farm.js/mini':
+        specifier: workspace:*
+        version: link:../../packages/farm-mini
+
   examples/mobile:
     dependencies:
       '@farm.js/core':
@@ -3314,6 +3320,27 @@ importers:
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
+
+  packages/farm-mini:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.5
+        version: 22.20.5
+      preact:
+        specifier: 10.29.8
+        version: 10.29.8(preact-render-to-string@6.7.0)
+      preact-render-to-string:
+        specifier: 6.7.0
+        version: 6.7.0(preact@10.29.8)
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      typescript:
+        specifier: ^5.3.3
+        version: 5.9.3
 
   packages/farm-mobile:
     devDependencies:

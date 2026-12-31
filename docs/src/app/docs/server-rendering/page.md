@@ -996,6 +996,64 @@ flag does not require an application boundary component or a direct Strata depen
 The current Strata runtime uses a native Node binding. Keep this experiment on Node deployments
 until a Wasm or JavaScript fallback is available for edge and Cloudflare worker targets.
 
+## Standalone HTML responses (local experiment)
+
+If your server already handles routing and content, `@farm.js/mini` can turn one page
+module into a Web `Response`. This private workspace experiment uses the Farm.js page
+and config conventions. It adds no client script or build step to existing apps.
+
+```ts
+// src/app/docs/start/page.ts
+export const metadata = { title: "Pages & layouts" };
+
+export default function Page() {
+  return "Create a page.tsx file.";
+}
+```
+
+```ts
+// server.ts
+import { createFarmApp } from "@farm.js/mini";
+import * as start from "./src/app/docs/start/page";
+
+const app = createFarmApp();
+export function GET() {
+  return app.renderPage(start);
+}
+```
+
+Without a renderer, Mini escapes page text and metadata. For components, pass a config
+such as `defineConfig({ renderer: preact() })` using `@farm.js/mini/config` and
+`@farm.js/preact`. Mini trusts the renderer's HTML, including head markup. Sanitize
+untrusted content before returning markup.
+
+Run `pnpm --filter @farm.js/mini build:rust` followed by
+`pnpm --filter farm-mini-example start` to try the default Rust writer locally.
+Use `@farm.js/mini/blood` with a Blood build or `@farm.js/mini/js` for JavaScript alone.
+Missing native bindings fail at app creation. See `packages/farm-mini/README.md` for
+build instructions, renderer examples and a repeatable benchmark.
+
+To write a file or send a buffered body, use `await app.renderDocument(start)`.
+It runs the same validation and escaping as `renderPage`, then returns a string
+with the JavaScript writer or UTF-8 bytes with a native writer. Your HTTP host sets
+the status and `Content-Type: text/html; charset=utf-8`.
+
+With Bun installed, run `pnpm --filter @farm.js/mini build` and
+`pnpm --filter farm-mini-example serve`. The example serves a fixed public page
+at `/docs/start` and renders `/live` on each request. Restart to refresh the fixed
+page. Keep request-specific content out of the public route table.
+
+To try in-page navigation, use `pnpm --filter farm-mini-example serve:links`.
+Follow **Run locally**, then go back. The example fetches fresh HTML for those two
+pages and lets the host update the visible content. Browsers without the Navigation
+API or JavaScript follow ordinary links. Mini itself ships no browser runtime.
+
+For a static-only site, the optional Rust example serves an explicit JSON export
+from memory. Build Mini as above, then run `pnpm --filter farm-mini-example export:static`
+and `pnpm --filter farm-mini-example serve:static` with Rust installed. Open
+`/docs/start` at the printed address. The listener has no live routes. Only export
+trusted public content. Rebuild the export and restart the listener after changes.
+
 ## Choosing a mode
 
 | Need                                   | Use                                     |

@@ -1,0 +1,22 @@
+[package]
+name = "farm-mini"
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.88"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi8", "dyn-symbols"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+strip = "symbols"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

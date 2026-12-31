@@ -1,0 +1,13 @@
+import { appFactory } from "./app.js";
+import { loadWriter } from "./native.js";
+export { defineConfig, escapeHtml, MiniError } from "./app.js";
+export type {
+  FarmApp,
+  FarmConfig,
+  FarmRenderer,
+  Metadata,
+  MiniRenderer,
+  RouteModule,
+} from "./app.js";
+
+export const createFarmApp = appFactory(() => loadWriter("blood"));
