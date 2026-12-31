@@ -1622,6 +1622,13 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         // route's own OPTIONS export never ran, and it adds headers production does not send. As in
         // core's dev server, it applies only to what Vite serves. An app's server.cors wins.
         farmOwnsDevCors = env.command === "serve" && c.server?.cors === undefined;
+        // On macOS Chokidar can choose FSEvents before it reads the polling variable.
+        const watch = c.server?.watch;
+        const pollFiles =
+          env.command === "serve" &&
+          watch !== null &&
+          watch?.usePolling === undefined &&
+          /^(1|true)$/i.test(process.env.CHOKIDAR_USEPOLLING ?? "");
         // A build inlines the catalogs, read and validated as core's build reads them (a strict
         // mismatch fails the build), so the server needs no catalog files.
         let i18nCatalogs: EntryContext["i18nCatalogs"];
@@ -1850,6 +1857,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           build: { assetsDir: c.build?.assetsDir ?? RSC_ASSETS_DIR },
           server: {
             ...(farmOwnsDevCors ? { cors: false } : {}),
+            ...(pollFiles ? { watch: { usePolling: true } } : {}),
             ...(c.layers?.length
               ? { fs: { allow: [root, ...c.layers.map((layer) => layer.root)] } }
               : {}),
