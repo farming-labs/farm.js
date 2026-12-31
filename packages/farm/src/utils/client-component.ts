@@ -26,11 +26,13 @@ import {
   describeFarmIslandPlacement,
   ensureFarmIslandContainerReference,
   findFarmIslandContainers,
+  getFarmChildrenPlace,
   getFarmExposedIslandBindings,
   getFarmExposedIslands,
   mergeFarmExposedIslands,
   NO_EXPOSED_ISLANDS,
   type FarmExposedIslands,
+  type ResolveFarmChildrenPlace,
 } from "../islands-containers";
 import { isReactRenderer, type FarmRenderer } from "../renderer";
 import type { FarmIsolatedClientHydrationMode } from "../types";
@@ -892,6 +894,37 @@ export function getFarmClientRenderingBindings(code: string, file: string, root:
     bindings.push(...(getFarmExposedIslandBindings(code, file, specifier, exposed) ?? locals));
   }
   return bindings;
+}
+
+/**
+ * What the components that the server module `file` imports put around their children. Unknown for
+ * a component of an installed package.
+ */
+export function createFarmChildrenPlaceResolver(
+  file: string,
+  root: string | undefined,
+  visiting: Set<string> = new Set(),
+): ResolveFarmChildrenPlace {
+  return (specifier, exported) => {
+    const imported = resolveImportedModule(file, specifier, root);
+    if (!imported.path) return undefined;
+    const modulePath = imported.local ? imported.path : farmWorkspaceServerEntry(imported.path);
+    if (!modulePath) return undefined;
+    const key = `${farmSourceSnapshotPathKey(modulePath)}\0${exported}`;
+    if (visiting.has(key)) return undefined;
+    visiting.add(key);
+    try {
+      return memoizeInFarmSourceSnapshot(`children-place:${root ?? ""}`, key, () => {
+        const content = readModuleCode(modulePath) ?? "";
+        // What a client component gets as children is a part of its island.
+        if (parseImportedModuleMetadata(content).isClientComponent) return "flow";
+        const resolve = createFarmChildrenPlaceResolver(modulePath, root, visiting);
+        return getFarmChildrenPlace(content, modulePath, exported, resolve);
+      });
+    } finally {
+      visiting.delete(key);
+    }
+  };
 }
 
 /** What a local module exposes, as the plan of an async page that renders it sees it. */
@@ -2519,6 +2552,9 @@ function collectIsolatedClientBoundaries(
       let staticImportScan: StaticImportScanResult | undefined;
       const getStaticImports = () => (staticImportScan ??= getStaticImportScan(content));
       const getImportedBindings = () => getStaticImports().localBindings;
+      let childrenPlaceResolver: ResolveFarmChildrenPlace | undefined;
+      const getChildrenPlaceResolver = () =>
+        (childrenPlaceResolver ??= createFarmChildrenPlaceResolver(moduleSourcePath, root));
 
       for (const specifier of staticSpecifiers) {
         const imported = resolveImportedModule(moduleSourcePath, specifier, root);
@@ -2644,7 +2680,14 @@ function collectIsolatedClientBoundaries(
           );
           if (exposedBindings === null) {
             container = findParserSensitiveJsxContainer(content, localBindings);
-          } else if (findFarmIslandContainers(code, moduleSourcePath, exposedBindings)?.length) {
+          } else if (
+            findFarmIslandContainers(
+              code,
+              moduleSourcePath,
+              exposedBindings,
+              getChildrenPlaceResolver(),
+            )?.length
+          ) {
             // The element around the component becomes the island (RFC 0006).
             const child = visit(ensureFarmIslandContainerReference(projectRoot));
             const failure = mergeChild(child);
@@ -2654,7 +2697,13 @@ function collectIsolatedClientBoundaries(
             ? true
             : mergeFarmExposedIslands(
                 exposed,
-                getFarmExposedIslands(code, moduleSourcePath, specifier, importedExposed),
+                getFarmExposedIslands(
+                  code,
+                  moduleSourcePath,
+                  specifier,
+                  importedExposed,
+                  getChildrenPlaceResolver(),
+                ),
               );
         } else {
           container = findParserSensitiveJsxContainer(content, localBindings);
