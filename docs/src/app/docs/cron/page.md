@@ -127,9 +127,10 @@ import { createEndpoint } from "@farm.js/core/api";
 import { cronRoute } from "@farm.js/core/cron";
 
 export const GET = cronRoute(
-  createEndpoint(async ({ context }) =>
-    Response.json({ deleted: await deleteSessionsOlderThan(context.cron.input.olderThanDays) }),
-  ),
+  createEndpoint(async ({ context }) => {
+    const { olderThanDays } = context.cron.input as { olderThanDays: number };
+    return Response.json({ deleted: await deleteSessionsOlderThan(olderThanDays) });
+  }),
   {
     schedule: "0 2 * * *",
     name: "cleanup",
@@ -167,6 +168,9 @@ In the endpoint form the handler reads `context.cron`:
 | `scheduledAt` | A `Date` from the `x-farm-cron-scheduled-at` header (a millisecond epoch); also optional. |
 | `input`       | The literal `input` from the options; `undefined` when unset.                             |
 | `signal`      | An `AbortSignal` that aborts when the handler outlives `timeoutMs`.                       |
+
+TypeScript knows these fields when `createEndpoint()` is written inside the `cronRoute()` call, as
+above. `input` has the type of any JSON value, so name the shape you wrote in the options.
 
 A plain `(request) => ...` handler gets no `context.cron`; it reads the same headers from the
 `Request` itself. `timeoutMs` and `overlap` guard both forms.

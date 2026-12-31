@@ -3,6 +3,7 @@ import { applyFarmCacheInvalidationTargets, type FarmCacheInvalidationTarget } f
 import { EndpointFailure } from "./endpoint-failure";
 import { isMultipartSchema, type MultipartSchema, type TypedFormData } from "./transport";
 import type { RouteSchema, RouteSchemaInput, RouteSchemaOutput } from "./route-schema";
+import type { FarmCronContext } from "../cron";
 import type { EndpointOpenAPIMetadata, RouteOpenAPIConfig } from "../openapi/types";
 
 // Part of every endpoint's public shape (`openapi` and `__openapi` below). An
@@ -299,6 +300,20 @@ export type TypedEndpoint<
   headers?: THeadersInput;
 }) => Promise<TResponse>);
 
+/** What a function around an endpoint can add to the `context` of its handler. */
+export type EndpointWrapperContext = {
+  /** Added by `cronRoute()`. */
+  cron?: FarmCronContext;
+};
+
+/**
+ * Types only: names the context that the function around an endpoint adds. A handler written
+ * inside the call of that function gets it from there: `cronRoute(createEndpoint(handler))`.
+ */
+export type EndpointInWrapper<TWrapperContext extends EndpointWrapperContext> = {
+  __wrapperContext?: (context: TWrapperContext) => void;
+};
+
 type CreatedEndpoint<
   TBody extends AnySchema,
   TQuery extends AnySchema,
@@ -349,18 +364,23 @@ type EndpointErrorsFromOptions<TOptions> = TOptions extends {
   ? TErrors
   : {};
 type MethodlessEndpointOptions = Omit<AnyEndpointOptions, "method">;
-type EndpointHandlerFromOptions<TOptions, TResponse> = EndpointHandler<
+type EndpointHandlerFromOptions<
+  TOptions,
+  TResponse,
+  TWrapperContext extends EndpointWrapperContext = {},
+> = EndpointHandler<
   EndpointBodyFromOptions<TOptions>,
   EndpointQueryFromOptions<TOptions>,
   EndpointHeadersFromOptions<TOptions>,
   TResponse,
-  InferEndpointMiddlewareContext<EndpointMiddlewaresFromOptions<TOptions>>,
+  InferEndpointMiddlewareContext<EndpointMiddlewaresFromOptions<TOptions>> & TWrapperContext,
   EndpointErrorsFromOptions<TOptions>
 >;
-type ValidatedEndpointHandlerFromOptions<TOptions, TResponse> = EndpointHandlerFromOptions<
+type ValidatedEndpointHandlerFromOptions<
   TOptions,
-  TResponse
-> &
+  TResponse,
+  TWrapperContext extends EndpointWrapperContext = {},
+> = EndpointHandlerFromOptions<TOptions, TResponse, TWrapperContext> &
   (EndpointMiddlewaresFromOptions<TOptions> extends ValidateEndpointMiddlewares<
     EndpointMiddlewaresFromOptions<TOptions>
   >
@@ -387,18 +407,29 @@ type CreatedEndpointFromOptions<TOptions, TResponse> = CreatedEndpoint<
  *    HTTP method and defaults to GET:
  *    `createEndpoint('/api/hello', { method: 'POST', body: schema }, handler)`
  */
-export function createEndpoint<TResponse = any>(
-  handler: EndpointHandler<never, never, never, TResponse>,
-): CreatedEndpoint<never, never, never, TResponse>;
-export function createEndpoint<const TOptions extends AnyEndpointOptions, TResponse = any>(
+export function createEndpoint<
+  TResponse = any,
+  TWrapperContext extends EndpointWrapperContext = {},
+>(
+  handler: EndpointHandler<never, never, never, TResponse, TWrapperContext>,
+): CreatedEndpoint<never, never, never, TResponse> & EndpointInWrapper<TWrapperContext>;
+export function createEndpoint<
+  const TOptions extends AnyEndpointOptions,
+  TResponse = any,
+  TWrapperContext extends EndpointWrapperContext = {},
+>(
   options: TOptions,
-  handler: ValidatedEndpointHandlerFromOptions<TOptions, TResponse>,
-): CreatedEndpointFromOptions<TOptions, TResponse>;
-export function createEndpoint<const TOptions extends AnyEndpointOptions, TResponse = any>(
+  handler: ValidatedEndpointHandlerFromOptions<TOptions, TResponse, TWrapperContext>,
+): CreatedEndpointFromOptions<TOptions, TResponse> & EndpointInWrapper<TWrapperContext>;
+export function createEndpoint<
+  const TOptions extends AnyEndpointOptions,
+  TResponse = any,
+  TWrapperContext extends EndpointWrapperContext = {},
+>(
   path: string,
   options: TOptions,
-  handler: ValidatedEndpointHandlerFromOptions<TOptions, TResponse>,
-): CreatedEndpointFromOptions<TOptions, TResponse>;
+  handler: ValidatedEndpointHandlerFromOptions<TOptions, TResponse, TWrapperContext>,
+): CreatedEndpointFromOptions<TOptions, TResponse> & EndpointInWrapper<TWrapperContext>;
 export function createEndpoint<
   TBody extends AnySchema = never,
   TQuery extends AnySchema = never,
@@ -757,13 +788,17 @@ function forbiddenEndpointResponse() {
 /**
  * Convenience method for GET requests
  */
-export function GET<T = any>(
-  handler: EndpointHandler<never, never, never, T>,
-): CreatedEndpoint<never, never, never, T>;
-export function GET<const TOptions extends MethodlessEndpointOptions, TResponse = any>(
+export function GET<T = any, TWrapperContext extends EndpointWrapperContext = {}>(
+  handler: EndpointHandler<never, never, never, T, TWrapperContext>,
+): CreatedEndpoint<never, never, never, T> & EndpointInWrapper<TWrapperContext>;
+export function GET<
+  const TOptions extends MethodlessEndpointOptions,
+  TResponse = any,
+  TWrapperContext extends EndpointWrapperContext = {},
+>(
   options: TOptions,
-  handler: ValidatedEndpointHandlerFromOptions<TOptions, TResponse>,
-): CreatedEndpointFromOptions<TOptions, TResponse>;
+  handler: ValidatedEndpointHandlerFromOptions<TOptions, TResponse, TWrapperContext>,
+): CreatedEndpointFromOptions<TOptions, TResponse> & EndpointInWrapper<TWrapperContext>;
 export function GET<
   TQuery extends AnySchema = never,
   THeaders extends AnySchema = never,
