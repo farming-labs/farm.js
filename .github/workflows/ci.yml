@@ -808,6 +808,7 @@ jobs:
             src/__tests__/modal-close-navigation.test.ts \
             src/__tests__/dev-late-module-navigation.test.ts \
             src/__tests__/navigation-page-keeps-loading.test.ts \
+            src/__tests__/lazy-part-interactions.test.ts \
             src/__tests__/late-navigation-links.test.ts \
             src/__tests__/hoisted-tags-links.test.ts \
             src/__tests__/hash-document-load.test.ts \
