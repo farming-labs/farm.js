@@ -578,9 +578,8 @@ Client components that come from a package, such as the icons in `lucide-react`,
 yet. An async page renders them as static HTML and still hydrates its own client components as
 islands, and Farm.js logs which packages it left static.
 
-In islands mode every page does the same, and so does a layout where each element of the package
-closes itself and takes no element props, as icons do. A package component that wraps content,
-such as a provider, fails the build instead: render it from a local `"use client"` module.
+In islands mode they hydrate as islands too, and a layout can render a provider straight from a
+package. See [Islands mode](/docs/server-rendering/islands#providers).
 
 ### Islands without server components
 
@@ -594,6 +593,8 @@ Some routes keep the route-wide root:
 
 - Unsupported routes keep the existing route-wide ownership model.
 - This experiment is disabled when RSC owns the route.
+- So does a layout that gives its pages to a client component, such as
+  `<Providers>{children}</Providers>`: the pages read its context.
 - Integration providers also keep the route-wide root unless they declare `islands: true`: that
   they can be created again around each island.
 
@@ -691,8 +692,12 @@ pages run 2.4 KB of JavaScript and fetch 27.6 KB in all (`"rsc"`: 71.0 KB). See
 
 #### Layouts that hydrate as one root
 
-A server page under a layout that hydrates (a client provider, say) hydrates inside that layout's
-tree, so its client components read the provider's context. So do:
+A layout hydrates as one root with its pages when it gives them to a client component, such as
+`<Providers>{children}</Providers>`. It can be `async`, and the provider can be in one of its
+server components.
+
+Pages under such a layout hydrate inside its tree, so their client components read the provider's
+context. So do:
 
 - a Markdown page's MDX components
 - client components that declare a deferred `island` strategy: inside the tree they hydrate with
@@ -702,8 +707,9 @@ That layout, and the other server layouts on its pages, render as server trees t
 rebuilds them from the HTML, so their modules and their server-only imports never reach it, and a
 navigation keeps the provider's state.
 
-A provider imported straight from a package fails the build; render it from a local `"use client"`
-module (a `providers.tsx`) instead.
+A server tree cannot describe a server component that calls one of React's hooks, such as `useId`.
+A layout with such a component around its pages keeps its client components as islands instead, and
+the pages do not read the provider's context. Move the hook into a client component.
 
 #### Client navigation
 

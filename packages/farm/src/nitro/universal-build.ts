@@ -2718,6 +2718,7 @@ async function buildClient(
   };
   const layoutPlanOptions = {
     ...planOptions,
+    layout: true,
     serverTreeLayouts: pagePlanOptions.serverOwners,
   };
 
@@ -9808,7 +9809,11 @@ function generateVirtualEntryCode(
         config.root,
         isolatedHydrationMode,
         hydrationPlanCache,
-        { ...hydrationPlanOptions, serverTreeLayouts: pageHydrationPlanOptions.serverOwners },
+        {
+          ...hydrationPlanOptions,
+          layout: true,
+          serverTreeLayouts: pageHydrationPlanOptions.serverOwners,
+        },
       ),
     }));
     const markdownPagePlan = createMarkdownPageHydrationPlanner(

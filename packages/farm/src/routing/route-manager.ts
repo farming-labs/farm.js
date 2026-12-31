@@ -1507,9 +1507,7 @@ export class RouteManager {
       result: { layoutEntries, routeEntries, statusPlans },
       written: writtenClientReferences,
     } = trackFarmWrittenClientReferences(() => {
-      const layoutPlanOptions = islandsMode
-        ? { ...planOptions, serverTreeLayouts: true }
-        : planOptions;
+      const layoutPlanOptions = { ...planOptions, layout: true, serverTreeLayouts: islandsMode };
       const plannedLayouts = Array.from(this.layouts.values()).map((entry) => ({
         entry,
         metadata: this.planRouteModule(

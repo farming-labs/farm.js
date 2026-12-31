@@ -10,7 +10,7 @@ import { memoizeInFarmSourceSnapshot } from "./source-snapshot";
 
 type AstNode = Record<string, any>;
 
-interface ImportedName {
+export interface ImportedName {
   specifier: string;
   /** The export's name; `"*"` for the whole module. */
   name: string;
@@ -22,10 +22,15 @@ interface ImportedName {
  */
 type PlainProps = boolean | "inherited";
 
-interface ComponentUse {
+export interface ComponentUse {
   /** The binding: `Row`, or `Parts` in `<Parts.Row />`. */
   name: string;
   member?: string;
+  /**
+   * The props that carry a prop of the component around it, as `[prop, its prop]`: `"children"` for
+   * what is between the tags, and `"*"` for all of them (`{...props}`).
+   */
+  passes: ReadonlyArray<readonly [prop: string, from: string]>;
   /**
    * Every render has it, and outside the elements of other components: one of those may be a
    * `<Suspense>`, or render one around its children.
@@ -34,16 +39,18 @@ interface ComponentUse {
   plain: PlainProps;
 }
 
-interface ComponentSource {
+export interface ComponentSource {
   async: boolean;
   uses: ComponentUse[];
   /** The other bindings its code reads: a function it calls may return elements too. */
   references: Set<string>;
   /** Its own code needs the browser: an event handler, a ref, a form action or a hook. */
   interactive: boolean;
+  /** The hooks it calls: a binding, or the object of `React.useId()`. */
+  hooks: Set<string>;
 }
 
-interface ModuleComponents {
+export interface ModuleComponents {
   components: Map<string, ComponentSource>;
   imports: Map<string, ImportedName>;
   exports: Map<string, string | ImportedName>;
@@ -72,7 +79,7 @@ export interface FarmAsyncChildrenResolver {
 export const FARM_ASYNC_SOURCE = /\basync\b/;
 
 /** Ends a cycle of modules that export each other's names. */
-const MAX_REEXPORTS = 20;
+export const MAX_REEXPORTS = 20;
 const COMPONENT_NAME = /^[A-Z]/;
 const HOOK_NAME = /^use[A-Z]/;
 const INTERACTIVE_ATTRIBUTE = /^(?:on[A-Z]\w*|ref|action|formAction)$/;
@@ -219,7 +226,7 @@ export function describeFarmModuleComponents(code: string, file: string): unknow
   const uses = (component: ComponentSource) => [
     ...new Set(
       component.uses.map((use) =>
-        [use.name, use.member ?? "", use.certain ? "certain" : "", use.plain].join(),
+        [use.name, use.member ?? "", use.certain ? "certain" : "", use.plain, ...use.passes].join(),
       ),
     ),
   ];
@@ -228,6 +235,7 @@ export function describeFarmModuleComponents(code: string, file: string): unknow
       name,
       component.async,
       component.interactive,
+      [...component.hooks],
       uses(component),
       [...component.references],
     ]),
@@ -237,7 +245,7 @@ export function describeFarmModuleComponents(code: string, file: string): unknow
   ];
 }
 
-function readFarmModuleComponents(code: string, file: string): ModuleComponents | null {
+export function readFarmModuleComponents(code: string, file: string): ModuleComponents | null {
   const extension = path.extname(file).slice(1);
   const lang = /^[cm]?ts$/.test(extension) ? "ts" : /^[cm]?jsx?$/.test(extension) ? "jsx" : "tsx";
   return memoizeInFarmSourceSnapshot(`module-components:${lang}`, code, () => {
@@ -324,6 +332,8 @@ class ComponentScan {
   private readonly pending: Array<() => void> = [];
   /** The names that the component being read binds its props to. */
   private props: ReadonlySet<string> = new Set();
+  /** The names in that component that hold its props, or something made of them. */
+  private held: HeldProps = new Map();
 
   constructor(private readonly module: ModuleComponents) {}
 
@@ -352,11 +362,13 @@ class ComponentScan {
       uses: [],
       references: new Set(),
       interactive: false,
+      hooks: new Set(),
     };
     this.module.components.set(name, component);
     this.noteFunctions(source);
     this.pending.push(() => {
       this.props = isFunction ? boundNames(source.params) : new Set();
+      this.held = isFunction ? readHeldProps(source) : new Map();
       const body = isFunction ? (source.body as AstNode) : null;
       if (body?.type !== "BlockStatement") {
         this.visit(body ?? source, component, isFunction);
@@ -404,9 +416,12 @@ class ComponentScan {
     }
     if (node.type === "CallExpression") {
       const callee = unwrap(node.callee);
-      const name =
-        callee.type === "MemberExpression" ? callee.property?.name : (callee.name as string);
+      const isMember = callee.type === "MemberExpression";
+      const name = isMember ? callee.property?.name : (callee.name as string);
       if (typeof name === "string" && HOOK_NAME.test(name)) component.interactive = true;
+      if (name === "use" || HOOK_NAME.test(name)) {
+        component.hooks.add(isMember ? String(unwrap(callee.object).name) : name);
+      }
     }
     const childCertain = certain && !CONDITIONAL_TYPES.has(node.type);
     for (const [key, child] of Object.entries(node)) {
@@ -424,7 +439,13 @@ class ComponentScan {
     if (this.module.imports.get(name)?.specifier === "react") {
       // <Suspense> and the like: React's own, on both sides.
     } else if (isComponent) {
-      component.uses.push({ name, member, certain, plain: this.readProps(node) });
+      component.uses.push({
+        name,
+        member,
+        passes: this.readPasses(node),
+        certain,
+        plain: this.readProps(node),
+      });
     } else if (
       (attributes as AstNode[]).some(
         (attribute) =>
@@ -437,6 +458,20 @@ class ComponentScan {
     }
     this.visit(attributes, component, certain && !isComponent);
     this.visit(node.children, component, certain && !isComponent);
+  }
+
+  private readPasses(node: AstNode): ComponentUse["passes"] {
+    if (this.held.size === 0) return [];
+    const passes: Array<readonly [string, string]> = [];
+    const note = (prop: string, value: AstNode | null) => {
+      for (const from of propsIn(value, this.held)) passes.push([prop, from]);
+    };
+    for (const attribute of node.openingElement.attributes as AstNode[]) {
+      if (attribute.type === "JSXSpreadAttribute") note("*", attribute.argument);
+      else note(nameOf(attribute.name), attribute.value);
+    }
+    for (const child of node.children as AstNode[]) note("children", child);
+    return passes;
   }
 
   private readProps(node: AstNode): PlainProps {
@@ -491,6 +526,58 @@ function boundNames(params: AstNode[]): Set<string> {
   };
   params.forEach(bind);
   return names;
+}
+
+/** The props that a name holds: `"*"` for the whole props object, or what a rest element took. */
+type HeldProps = Map<string, ReadonlySet<string>>;
+
+/** The names in a component's function that hold its props, or something made of them. */
+function readHeldProps(source: AstNode): HeldProps {
+  const held: HeldProps = new Map();
+  const bindProps = (pattern: AstNode | undefined): void => {
+    if (pattern?.type === "AssignmentPattern") bindProps(pattern.left);
+    else if (pattern?.type === "Identifier") held.set(pattern.name, new Set(["*"]));
+    else if (pattern?.type === "ObjectPattern") {
+      for (const property of pattern.properties as AstNode[]) {
+        const prop = property.type === "RestElement" || property.computed ? "*" : property.key;
+        for (const name of boundNames([property])) {
+          held.set(name, new Set([typeof prop === "string" ? prop : nameOf(prop)]));
+        }
+      }
+    }
+  };
+  bindProps(source.params[0]);
+  if (held.size === 0) return held;
+  walk(source.body, (node) => {
+    if (node.type !== "VariableDeclarator" || !node.init) return;
+    const value = unwrap(node.init);
+    // `const { children } = props;`
+    if (node.id.type === "ObjectPattern" && held.get(value.name)?.has("*")) {
+      bindProps(node.id);
+      return;
+    }
+    const props = propsIn(value, held);
+    if (props.size > 0) for (const name of boundNames([node.id])) held.set(name, props);
+  });
+  return held;
+}
+
+/** The props that an expression reads. */
+function propsIn(node: AstNode | null, held: HeldProps): Set<string> {
+  const props = new Set<string>();
+  walk(node, (child, parent, key) => {
+    if (child.type !== "Identifier") return;
+    if (parent?.type === "MemberExpression" && key === "property" && !parent.computed) return;
+    if (parent?.type === "Property" && key === "key" && !parent.computed && !parent.shorthand) {
+      return;
+    }
+    const isPropsObject = parent?.type === "MemberExpression" && key === "object";
+    for (const prop of held.get(child.name) ?? []) {
+      // `props.children`
+      props.add(prop === "*" && isPropsObject && !parent.computed ? nameOf(parent.property) : prop);
+    }
+  });
+  return props;
 }
 
 /** Whether a statement has a `return` of the function it is in. */
