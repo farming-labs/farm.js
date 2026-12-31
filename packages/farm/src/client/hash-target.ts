@@ -29,3 +29,34 @@ export function scrollToFarmHash(hash: string, opened = false): void {
   if (target) target.scrollIntoView();
   else if (opened || !hash || hash.toLowerCase() === "#top") window.scrollTo(0, 0);
 }
+
+/**
+ * When a navigation scrolls: `shown` as its page shows, `again` once that page's code has run, or
+ * `loaded` for a page that shows only then.
+ */
+export type FarmNavigationScrollStage = "shown" | "again" | "loaded";
+
+export interface FarmNavigationScroll {
+  shown(): void;
+  loaded(): void;
+}
+
+/**
+ * @internal Scrolls a page as soon as it shows, not once its code has loaded. The code can add the
+ * section that the URL names, or height, so it scrolls again then, unless the reader has by then.
+ */
+export function createFarmNavigationScroll(
+  scroll: (stage: FarmNavigationScrollStage) => void,
+): FarmNavigationScroll {
+  let left: { x: number; y: number } | undefined;
+  return {
+    shown() {
+      scroll("shown");
+      left = { x: window.scrollX, y: window.scrollY };
+    },
+    loaded() {
+      if (!left) scroll("loaded");
+      else if (left.x === window.scrollX && left.y === window.scrollY) scroll("again");
+    },
+  };
+}

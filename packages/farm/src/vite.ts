@@ -10061,6 +10061,7 @@ async function renderPage(pageData, info) {
       activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n      activePagePathname = address.pathname;" : ""}
       window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
       window.__FARM_ERROR_PAGES__ = route.errorPages;
+      info?.onShown?.();
     };
 
     // A React-owned layout can update in place. Rendering the same layout

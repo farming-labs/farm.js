@@ -2351,7 +2351,7 @@ export function Chart() {}
     expect(source).toContain("navigation.clientNavigation = clientNavigation;");
     expect(source).toContain("farmClientRuntime.cancelNavigation(");
     expect(source).toContain(
-      "swapContent: async function(html, targetPath, navigation, clientNavigation)",
+      "swapContent: async function(html, targetPath, navigation, clientNavigation, scroll)",
     );
     expect(source).toContain("if (!isNavigationCurrent()) return false;");
     expect(source).toContain("reactRootContainer !== container");
