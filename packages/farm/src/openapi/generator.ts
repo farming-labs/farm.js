@@ -1,4 +1,10 @@
 import type { OpenAPIConfig } from "../config";
+import {
+  acceptsFile,
+  describeInputSchema,
+  resolveSchema,
+  type OpenAPISchemaObject,
+} from "./json-schema";
 import { resolveRouteOpenAPIConfig } from "./route-config";
 import { isMultipartSchema } from "../api/transport";
 import { toFileModuleUrl } from "../utils/file-module";
@@ -71,16 +77,7 @@ type AllowedType = "string" | "number" | "boolean" | "array" | "object";
 const allowedType = new Set(["string", "number", "boolean", "array", "object"]);
 /** Whether a schema takes a File or Blob: Zod 4's z.file(), or a z.instanceof(File) check. */
 function isZodFileSchema(schema: unknown, kind: string | undefined): boolean {
-  if (kind === "file") return true;
-  if (kind !== "custom" || typeof Blob === "undefined") return false;
-  const check = (schema as any)?._def?.fn;
-  if (typeof check !== "function") return false;
-  try {
-    const sample = typeof File === "undefined" ? new Blob([]) : new File([], "farm-openapi-probe");
-    return check(sample) === true && check("farm-openapi-probe") !== true;
-  } catch {
-    return false;
-  }
+  return kind === "file" || (kind === "custom" && acceptsFile((schema as any)?._def?.fn));
 }
 
 /**
@@ -162,7 +159,18 @@ export class OpenAPIGenerator {
    */
   private isRequiredField(value: unknown): boolean {
     const kind = getZodKind(unwrapZodTransforms(value));
-    return kind !== "optional" && kind !== "default";
+    return kind !== "optional" && kind !== "default" && kind !== "prefault";
+  }
+
+  /**
+   * The OpenAPI schema of what a client sends. The schema's own library describes it when it can;
+   * reading the Zod type covers Zod 3 and Zod 4 before 4.2.
+   */
+  private describeSchema(
+    schema: unknown,
+    components: Record<string, OpenAPISchemaObject>,
+  ): OpenAPISchemaObject {
+    return describeInputSchema(schema, components) ?? this.processZodType(schema);
   }
 
   /**
@@ -410,6 +418,7 @@ export class OpenAPIGenerator {
     routes: readonly OpenAPIRouteInput[],
     requestOrigin?: string,
   ): Promise<OpenAPISpec> {
+    const components: Record<string, OpenAPISchemaObject> = {};
     const spec: OpenAPISpec = {
       openapi: "3.0.3",
       info: {
@@ -422,7 +431,7 @@ export class OpenAPIGenerator {
       servers: this.resolveServers(requestOrigin),
       paths: {},
       components: {
-        schemas: {},
+        schemas: components,
         securitySchemes: {
           bearerAuth: {
             type: "http",
@@ -469,6 +478,7 @@ export class OpenAPIGenerator {
             const operation = await this.generateOperation(
               route,
               method,
+              components,
               variant.path,
               variant.operationIdSuffix,
             );
@@ -643,7 +653,11 @@ export class OpenAPIGenerator {
   /**
    * Extract request body schema from endpoint
    */
-  private async getRequestBody(route: OpenAPIRouteInput, method: string): Promise<any> {
+  private async getRequestBody(
+    route: OpenAPIRouteInput,
+    method: string,
+    components: Record<string, OpenAPISchemaObject>,
+  ): Promise<any> {
     if (!["QUERY", "POST", "PUT", "PATCH", "DELETE"].includes(method)) {
       return undefined;
     }
@@ -658,7 +672,7 @@ export class OpenAPIGenerator {
           content: {
             // A multipart() body is sent as form data, its files as binary parts.
             [isMultipartSchema(bodySchema) ? "multipart/form-data" : "application/json"]: {
-              schema: this.processZodType(bodySchema),
+              schema: this.describeSchema(bodySchema, components),
             },
           },
         };
@@ -685,13 +699,26 @@ export class OpenAPIGenerator {
   /**
    * Extract query parameters from endpoint
    */
-  private async getParameters(route: OpenAPIRouteInput, method: string): Promise<any[]> {
+  private async getParameters(
+    route: OpenAPIRouteInput,
+    method: string,
+    components: Record<string, OpenAPISchemaObject>,
+  ): Promise<any[]> {
     const parameters: any[] = [];
 
     try {
       const handler = await this.loadEndpoint(route, method);
 
       const querySchema = handler?.__types?.query ?? handler?._type?.query;
+      const described = describeInputSchema(querySchema, components);
+      if (described) {
+        const { properties = {}, required = [] } = resolveSchema(described, components);
+        for (const [name, schema] of Object.entries(properties)) {
+          parameters.push({ name, in: "query", required: required.includes(name), schema });
+        }
+        return parameters;
+      }
+
       const shape = getZodObjectShape(unwrapZodTransforms(querySchema));
       if (shape) {
         Object.entries(shape).forEach(([key, value]) => {
@@ -718,6 +745,7 @@ export class OpenAPIGenerator {
   private async generateOperation(
     route: OpenAPIRouteInput,
     method: string,
+    components: Record<string, OpenAPISchemaObject>,
     openAPIPath = this.convertToOpenAPIPath(route.path),
     operationIdSuffix?: string,
   ): Promise<any> {
@@ -737,7 +765,7 @@ export class OpenAPIGenerator {
     // Path parameters (from dynamic route segments) precede query parameters.
     const parameters = [
       ...this.getPathParameters(openAPIPath),
-      ...(await this.getParameters(route, method)),
+      ...(await this.getParameters(route, method, components)),
     ];
     if (parameters.length > 0) {
       operation.parameters = parameters;
@@ -745,7 +773,7 @@ export class OpenAPIGenerator {
 
     // QUERY and mutation methods can carry typed request content.
     if (["QUERY", "POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-      const requestBody = await this.getRequestBody(route, method);
+      const requestBody = await this.getRequestBody(route, method, components);
       if (requestBody) {
         operation.requestBody = requestBody;
       }
