@@ -2,7 +2,11 @@
  * @vitest-environment jsdom
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { keepFarmPageScroll, scrollToFarmHash } from "../client/hash-target";
+import {
+  createFarmNavigationScroll,
+  keepFarmPageScroll,
+  scrollToFarmHash,
+} from "../client/hash-target";
 import { getHashTargetElement } from "../client/spa-router";
 
 afterEach(() => {
@@ -68,6 +72,44 @@ describe("scrollToFarmHash", () => {
 });
 
 describe("keepFarmPageScroll", () => {
+  it("puts the page back once, unless another one shows first", () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    const spies = [
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+        frames.set(frames.size + 1, run);
+        return frames.size;
+      }),
+      vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => void frames.delete(id)),
+    ];
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const scrollY = vi.spyOn(window, "scrollY", "get");
+    const runFrames = () => {
+      const runs = [...frames.values()];
+      frames.clear();
+      for (const run of runs) run(0);
+    };
+    window.history.replaceState({ __farmHistoryKey: "entry" }, "", "/kept");
+    sessionStorage.setItem("farm-scroll-entry", JSON.stringify({ x: 0, y: 900 }));
+    try {
+      // Back twice in a frame: the browser has scrolled for the first entry by the second event.
+      scrollY.mockReturnValue(300);
+      keepFarmPageScroll(() => true);
+      scrollY.mockReturnValue(900);
+      keepFarmPageScroll(() => true);
+      runFrames();
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 300, behavior: "instant" });
+
+      scrollTo.mockClear();
+      keepFarmPageScroll(() => true);
+      createFarmNavigationScroll(() => {}).shown();
+      runFrames();
+      expect(scrollTo).not.toHaveBeenCalled();
+    } finally {
+      sessionStorage.removeItem("farm-scroll-entry");
+      for (const spy of [...spies, scrollTo, scrollY]) spy.mockRestore();
+    }
+  });
+
   it("leaves the page to the browser when no position is saved for the entry", () => {
     const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
       run(0);
