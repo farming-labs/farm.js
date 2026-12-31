@@ -572,7 +572,7 @@ ${withPlugins(`
         if (withinPage) return;
         // A synthetic event, such as a query state's, leaves the page where it is.
         const scroll = traversed && (() => {
-          if (saved) window.scrollTo(saved.x, saved.y);
+          if (saved) window.scrollTo({ left: saved.x, top: saved.y, behavior: 'instant' });
           scrollMemory.restoreElements();
         });
         if (traversed) farmRouter.begin(pathname + search, 'pop');

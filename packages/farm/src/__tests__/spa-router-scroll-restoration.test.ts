@@ -96,7 +96,7 @@ describe("SPA router scroll restoration across popstate", () => {
     // Absent anchor: the saved window position is restored too (pre-commit
     // behavior that the hash branch regressed).
     await flush();
-    expect(scrollTo).toHaveBeenCalledWith(12, 34);
+    expect(scrollTo).toHaveBeenCalledWith({ left: 12, top: 34, behavior: "instant" });
     unregister();
     sidebar.remove();
   });
@@ -165,7 +165,7 @@ describe("SPA router scroll restoration across popstate", () => {
     await settle(() => expect(sidebar.scrollTop).toBe(300));
     expect(window.location.hash).toBe("");
     await flush();
-    expect(scrollTo).toHaveBeenCalledWith(12, 34);
+    expect(scrollTo).toHaveBeenCalledWith({ left: 12, top: 34, behavior: "instant" });
     unregister();
     sidebar.remove();
   });

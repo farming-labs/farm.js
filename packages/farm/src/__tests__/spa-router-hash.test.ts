@@ -56,14 +56,13 @@ describe("scrollToFarmHash", () => {
     scrollToFarmHash("");
     scrollToFarmHash("#top");
     scrollToFarmHash("#TOP");
-    expect(scrollTo.mock.calls).toEqual([
-      [0, 0],
-      [0, 0],
-      [0, 0],
-    ]);
-    // A page just opened has no position to keep.
+    const top = { left: 0, top: 0, behavior: "auto" };
+    expect(scrollTo.mock.calls).toEqual([[top], [top], [top]]);
+    // A page just opened has no position to keep, or to scroll smoothly from.
     scrollToFarmHash("#missing", true);
-    expect(scrollTo).toHaveBeenCalledTimes(4);
+    expect(scrollTo).toHaveBeenLastCalledWith({ ...top, behavior: "instant" });
+    scrollToFarmHash("#install", true);
+    expect(install.scrollIntoView).toHaveBeenLastCalledWith({ behavior: "instant" });
     scrollTo.mockRestore();
   });
 });
