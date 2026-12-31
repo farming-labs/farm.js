@@ -122,9 +122,11 @@ any recommendation against the full suite before changing shared defaults.
 CI divides each Linux test run into four shards and Windows into five.
 Every leg runs the full set of compatible packages for that environment. The
 third shard on every leg installs the entire workspace, builds all packages and
-checks their published entries. The other shards install the workspace packages,
-the apps they test and the fixtures imported directly from other apps. They build
-the packages they test, including fixture and transitive dependencies. To prepare
+checks their published entries. The shard testing Convex also installs the full
+workspace so the SDK and provider use compatible React types. Other installs
+include the workspace packages, the apps under test and the fixtures imported
+directly from other apps. Outside shard three, each shard builds the packages
+it tests, including fixture and transitive dependencies. To prepare
 shard 1 of 5 on Windows from a clean checkout, run these commands.
 
 ```sh

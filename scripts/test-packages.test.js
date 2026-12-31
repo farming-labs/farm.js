@@ -112,6 +112,21 @@ test("the shards run every suite once and split only the longest by file", () =>
   }
 });
 
+test("Convex builds with the full workspace React types wherever its tests land", () => {
+  const { installArgs } = require("./install-test-packages");
+  const convex = { dir: path.join(root, "packages/farm-convex"), name: "@farm.js/convex" };
+  const projects = [convex, { dir: path.join(root, "docs"), name: "farmjs-docs" }];
+  for (const count of [4, 5]) {
+    for (let index = 1; index <= count; index++) {
+      const shard = { index, count };
+      const suites = selectShard(projects, shard);
+      if (suites.some((suite) => suite.dir === convex.dir)) {
+        assert.deepEqual(installArgs(projects, shard), ["install", "--frozen-lockfile"]);
+      }
+    }
+  }
+});
+
 test("scoped installs include outside fixtures and the apps assigned to each shard", () => {
   const { installArgs } = require("./install-test-packages");
   const projects = collectTestableProjects();
@@ -136,7 +151,8 @@ test("scoped installs include outside fixtures and the apps assigned to each sha
       (p) => p.nodeEngine || !options.includes("--only-with-node-engine"),
     );
     const args = installArgs(leg, shard);
-    if (shard.index === 3) {
+    const suites = selectShard(leg, shard);
+    if (shard.index === 3 || suites.some((suite) => suite.name === "@farm.js/convex")) {
       assert.deepEqual(args, ["install", "--frozen-lockfile"]);
       continue;
     }
@@ -145,7 +161,7 @@ test("scoped installs include outside fixtures and the apps assigned to each sha
     assert.ok(args.includes("--filter=."));
     assert.ok(args.includes("--filter=./packages/*"));
     for (const name of fixtures) assert.ok(args.includes(`--filter=${name}...`), name);
-    for (const { dir } of selectShard(leg, shard)) {
+    for (const { dir } of suites) {
       if (dir.startsWith(path.join(root, "packages") + path.sep)) continue;
       const { name } = projects.find((project) => project.dir === dir);
       assert.ok(args.includes(`--filter=${name}...`), name);

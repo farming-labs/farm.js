@@ -7,7 +7,9 @@ const packages = path.resolve(__dirname, "../packages") + path.sep;
 function installArgs(projects, shard) {
   const install = ["install", "--frozen-lockfile"];
   const selected = selectBuildProjects(projects, shard);
-  if (!selected) return install;
+  // With a filtered install the Convex SDK can resolve React 19 types while
+  // its provider is compiled against React 18. Preserve the workspace hoist.
+  if (!selected || selected.some((project) => project.name === "@farm.js/convex")) return install;
 
   // Core fixtures import other packages by path. Keep the whole packages
   // directory linked, plus the example apps tests load outside the manifests.
