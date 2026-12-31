@@ -191,7 +191,7 @@ export function createSafeFetch(options: SafeFetchOptions = {}): typeof globalTh
     if (!headers.has("accept-encoding")) headers.set("accept-encoding", "identity");
 
     for (let redirects = 0; ; redirects += 1) {
-      const response = await send(node, url, method, headers, body, request.signal, {
+      const response = await send(node, url, method, headers, body, request, {
         lookup,
         isBlocked,
       });
@@ -251,10 +251,10 @@ function send(
   method: string,
   headers: Headers,
   body: Uint8Array | undefined,
-  signal: AbortSignal,
+  request: Request,
   check: { lookup: SafeFetchLookup; isBlocked: (address: string) => boolean },
 ): Promise<Response> {
-  signal.throwIfAborted();
+  request.signal.throwIfAborted();
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   // Node connects to an IP address in the URL without calling `lookup`, so check it here.
   if (node.isIP(hostname) !== 0 && check.isBlocked(hostname)) {
@@ -267,7 +267,6 @@ function send(
       {
         method,
         headers: Object.fromEntries(headers),
-        signal,
         // A fresh connection every time. A pooled socket skips `lookup`, and Node's shared pool
         // holds sockets that other code opened to addresses nobody checked.
         agent: false,
@@ -315,54 +314,95 @@ function send(
         },
       },
       (nodeResponse) => {
-        const status = nodeResponse.statusCode ?? 0;
-        if (status < 200 || status > 599) {
-          nodeResponse.resume();
+        // Nothing may throw out of this callback: it runs outside the caller's promise, so an
+        // error here would end the process.
+        try {
+          const { response, stream } = toResponse(node, url, method, nodeResponse);
+          if (stream) {
+            active = stream;
+            stream.once("close", stopListening);
+          } else {
+            stopListening();
+          }
+          resolve(response);
+        } catch (error) {
+          nodeResponse.destroy();
           reject(
-            new SafeFetchError("INVALID_RESPONSE", `${url.href} answered with status ${status}`, {
-              url: url.href,
-            }),
-          );
-          return;
-        }
-        const responseHeaders = new Headers();
-        for (let index = 0; index < nodeResponse.rawHeaders.length; index += 2) {
-          responseHeaders.append(
-            nodeResponse.rawHeaders[index]!,
-            nodeResponse.rawHeaders[index + 1]!,
+            error instanceof SafeFetchError
+              ? error
+              : invalidResponse(url, "answered with a response that can't be read", error),
           );
         }
-        let stream: import("node:stream").Readable = nodeResponse;
-        const encoding = responseHeaders.get("content-encoding")?.trim().toLowerCase();
-        const decoder =
-          encoding === "gzip" || encoding === "x-gzip"
-            ? node.zlib.createGunzip()
-            : encoding === "deflate"
-              ? node.zlib.createInflate()
-              : encoding === "br"
-                ? node.zlib.createBrotliDecompress()
-                : undefined;
-        if (decoder) {
-          nodeResponse.once("error", (error) => decoder.destroy(error));
-          stream = nodeResponse.pipe(decoder);
-        }
-        const responseBody =
-          method === "HEAD" || NULL_BODY_STATUSES.has(status)
-            ? null
-            : (node.Readable.toWeb(pauseOnDestroy(stream)) as ReadableStream<Uint8Array>);
-        if (responseBody === null) nodeResponse.resume();
-        resolve(
-          new Response(responseBody, {
-            status,
-            statusText: nodeResponse.statusMessage,
-            headers: responseHeaders,
-          }),
-        );
       },
     );
+    // What an abort ends: the request, then the body of its response. Node's own `signal` option
+    // ends only the request, and a body that lasts until the connection closes would then look
+    // complete.
+    let active: { destroy(error?: Error): unknown } = nodeRequest;
+    const abort = () => active.destroy(request.signal.reason);
+    // Refers to `request` for as long as the body can be read. The caller's signal reaches
+    // `request.signal` only while the request itself is in memory.
+    const stopListening = () => request.signal.removeEventListener("abort", abort);
+    request.signal.addEventListener("abort", abort, { once: true });
+    // A 101 without this listener closes the connection and reports nothing.
+    nodeRequest.once("upgrade", (nodeResponse, socket) => {
+      socket.destroy();
+      reject(invalidResponse(url, `answered with status ${nodeResponse.statusCode}`));
+    });
     // Like fetch, an aborted request rejects with the signal's reason.
-    nodeRequest.once("error", (error) => reject(signal.aborted ? signal.reason : error));
+    nodeRequest.on("error", (error) =>
+      reject(request.signal.aborted ? request.signal.reason : error),
+    );
     nodeRequest.end(body);
+  });
+}
+
+/** The response as `fetch` returns it, and the stream its body is read from. */
+function toResponse(
+  node: NodeModules,
+  url: URL,
+  method: string,
+  nodeResponse: import("node:http").IncomingMessage,
+): { response: Response; stream?: import("node:stream").Readable } {
+  const status = nodeResponse.statusCode ?? 0;
+  if (status < 200 || status > 599) throw invalidResponse(url, `answered with status ${status}`);
+  const headers = new Headers();
+  for (let index = 0; index < nodeResponse.rawHeaders.length; index += 2) {
+    headers.append(nodeResponse.rawHeaders[index]!, nodeResponse.rawHeaders[index + 1]!);
+  }
+  const init = { status, statusText: nodeResponse.statusMessage, headers };
+  // Such a response can still name an encoding, so this comes before the decoder: with nothing
+  // to decode, the decoder would fail with an error that nobody handles.
+  if (method === "HEAD" || NULL_BODY_STATUSES.has(status)) {
+    const response = new Response(null, init);
+    nodeResponse.resume();
+    return { response };
+  }
+
+  let stream: import("node:stream").Readable = nodeResponse;
+  const encoding = headers.get("content-encoding")?.trim().toLowerCase();
+  const decoder =
+    encoding === "gzip" || encoding === "x-gzip"
+      ? node.zlib.createGunzip()
+      : encoding === "deflate"
+        ? node.zlib.createInflate()
+        : encoding === "br"
+          ? node.zlib.createBrotliDecompress()
+          : undefined;
+  if (decoder) {
+    nodeResponse.once("error", (error) => decoder.destroy(error));
+    // `pipe` leaves the connection open when the reader cancels the decoded body.
+    decoder.once("close", () => nodeResponse.destroy());
+    stream = nodeResponse.pipe(decoder);
+  }
+  const body = node.Readable.toWeb(pauseOnDestroy(stream)) as ReadableStream<Uint8Array>;
+  return { response: new Response(body, init), stream };
+}
+
+function invalidResponse(url: URL, problem: string, cause?: unknown): SafeFetchError {
+  return new SafeFetchError("INVALID_RESPONSE", `${url.href} ${problem}`, {
+    url: url.href,
+    cause,
   });
 }
 
