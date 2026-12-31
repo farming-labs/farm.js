@@ -3,6 +3,10 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
+      full-suite:
+        description: Run all checks even if this checkout already passed
+        type: boolean
+        default: false
       app-scale-benchmark:
         description: Time dev startup and builds of a generated 120-route app
         type: boolean
@@ -53,8 +57,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  inputs:
+    name: CI inputs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      verified: ${{ steps.previous.outputs.verified }}
+    steps:
+      # PR run metadata names the branch tip. Record the merge commit this run actually tests.
+      - name: Checkout ${{ github.sha }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check for a complete run of this Git tree
+        if: ${{ github.run_attempt == '1' && !inputs.full-suite && !inputs.app-scale-benchmark }}
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-reuse.js
+
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node-version }}, ${{ matrix.shard }})
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -186,6 +213,8 @@ jobs:
 
   type-check:
     name: Type Check
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     steps:
@@ -218,8 +247,8 @@ jobs:
 
   postgres-storage:
     name: Postgres and MySQL Storage
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     services:
@@ -278,8 +307,8 @@ jobs:
 
   deploy-runtimes:
     name: Deploy Runtimes (Node ${{ matrix.node-version }})
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -312,8 +341,8 @@ jobs:
   benchmark-harness:
     # The Lint job runs the same checks on Linux.
     name: Benchmark Harness (Windows)
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -406,8 +435,8 @@ jobs:
 
   react-compiler-browser:
     name: React Compiler Browser (${{ matrix.builder }})
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -485,8 +514,8 @@ jobs:
 
   react-compiler-compat:
     name: React Compiler (React 18.3, 19.2, 19.3)
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     steps:
@@ -530,6 +559,8 @@ jobs:
 
   build-examples:
     name: Build Examples and Packed Apps
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     steps:
@@ -591,6 +622,8 @@ jobs:
   # renderer-e2e, and scripts/browser-tests-in-ci.test.js checks that every one is in ci.yml.
   framework-e2e:
     name: Framework E2E
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -647,6 +680,8 @@ jobs:
 
   renderer-e2e:
     name: Renderer and DevTools E2E
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -733,6 +768,8 @@ jobs:
 
   core-browser-e2e:
     name: Core Browser and Packed Islands E2E
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -795,6 +832,8 @@ jobs:
 
   server-components-e2e:
     name: Server Components E2E (${{ matrix.name }})
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30

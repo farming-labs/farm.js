@@ -117,6 +117,21 @@ settings. Filters may scope a diagnosis, but a filtered result does not establis
 that disabling isolation or changing pools is safe for the whole package. Validate
 any recommendation against the full suite before changing shared defaults.
 
+### How CI reuses a result
+
+The **CI inputs** job looks at the ten most recent successful CI runs from the last
+24 hours. It can reuse a full run on `main` or a pull request from this repository
+only when the entire Git tree matches, including file modes, tests, dependencies
+and workflows. For a pull request it checks the merge commit GitHub tested.
+
+On a hit, the job summary links to the original run. GitHub marks the reused jobs
+as skipped. Lint, the Linux benchmark harness and pull request attribution still run.
+Reused results cannot extend the 24-hour window. A changed file, incomplete proof
+or unavailable GitHub API sends CI through the full suite.
+
+To force fresh checks, choose **Run workflow** in CI and select **Run all checks
+even if this checkout already passed**, or use **Re-run all jobs**.
+
 ### Documentation
 
 - Update relevant documentation in `/docs`

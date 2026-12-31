@@ -203,8 +203,14 @@ test("CI leaves enough runners for every test shard to start together", () => {
   const { jobs } = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   const legs = Map.groupBy(jobs.test.strategy.matrix.include, (job) => job.os);
   assert.equal(legs.get("windows-latest").length, 5);
+  // The input check releases the matrix while the initial lint job can still be running.
   const ready = Object.entries(jobs).filter(
-    ([id, job]) => !job.needs && id !== "app-scale-benchmark",
+    ([id, job]) =>
+      id !== "app-scale-benchmark" && id !== "inputs" && (!job.needs || job.needs === "inputs"),
+  );
+  assert.ok(
+    ready.some(([, job]) => job === jobs.test),
+    "the test matrix starts after the input check",
   );
   const count = ready.reduce((total, [, job]) => {
     const matrix = job.strategy?.matrix;
