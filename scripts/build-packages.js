@@ -37,7 +37,7 @@ function readPackages() {
  * `first` is core and what core needs, then `shared` (one compiler, in this order) runs next to
  * `alongside`, and `last` holds the packages that need a shared one but cannot join them.
  */
-function planBuild(packages) {
+function planBuild(packages, targets) {
   const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
   /** The package after everything it needs, directly or not. */
   const collect = (name, found = new Set(), visiting = new Set()) => {
@@ -50,6 +50,11 @@ function planBuild(packages) {
   const needs = (name) => [...collect(name)].filter((other) => other !== name);
 
   const first = byName.has(CORE) ? collect(CORE) : new Set();
+  if (targets) {
+    const selected = new Set(first);
+    for (const name of targets) collect(name, selected);
+    packages = packages.filter((pkg) => selected.has(pkg.name));
+  }
   const isShared = ({ name, scripts }) =>
     !first.has(name) && scripts.build === TSC_BUILD && !scripts.prebuild && !scripts.postbuild;
   const canShare = new Set(packages.filter(isShared).map((pkg) => pkg.name));
@@ -98,8 +103,45 @@ function buildWithSharedCompiler(packages) {
   return run(process.execPath, [tsc, "--build", "--force", ...directories]);
 }
 
+// Core fixtures link these packages into temporary apps, outside the dependency
+// graph in core's own manifest. Shard 3 runs the scripts that inspect every
+// public package, so it always builds the complete workspace.
+function testBuildTargets(projects, shard) {
+  if (!shard || shard.count < 3 || shard.index === 3) return;
+  const { selectShard } = require("./test-packages.js");
+  const selected = new Set(selectShard(projects, shard).map((suite) => suite.dir));
+  const targets = new Set([
+    "@farm.js/auth",
+    "@farm.js/cli",
+    "@farm.js/integrations",
+    "@farm.js/jobs",
+    "@farm.js/mcp",
+    "@farm.js/mobile",
+    "@farm.js/otel",
+    "@farm.js/plugin",
+    "@farm.js/ui",
+  ]);
+  for (const project of projects) {
+    if (!selected.has(project.dir)) continue;
+    targets.add(project.name);
+    // Docs and nested examples have tests but are not themselves package builds.
+    const pkg = JSON.parse(fs.readFileSync(path.join(project.dir, "package.json"), "utf8"));
+    for (const name of Object.keys({
+      ...pkg.dependencies,
+      ...pkg.devDependencies,
+      ...pkg.optionalDependencies,
+      ...pkg.peerDependencies,
+    }))
+      targets.add(name);
+  }
+  return targets;
+}
+
 async function main() {
-  const { first, shared, alongside, last } = planBuild(readPackages());
+  const { parseOptions, selectCompatible, collectTestableProjects } = require("./test-packages.js");
+  const { shard } = parseOptions(process.argv.slice(2));
+  const targets = shard && testBuildTargets(selectCompatible(collectTestableProjects()), shard);
+  const { first, shared, alongside, last } = planBuild(readPackages(), targets);
   const succeeded =
     (await buildWithPnpm(first)) &&
     (await Promise.all([buildWithSharedCompiler(shared), buildWithPnpm(alongside)])).every(
@@ -119,4 +161,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { TSC_BUILD, planBuild, readPackages, run };
+module.exports = { TSC_BUILD, planBuild, readPackages, run, testBuildTargets };

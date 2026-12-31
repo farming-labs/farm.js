@@ -196,7 +196,10 @@ test("CI runs every shard of each Test leg", () => {
   }
 
   const run = workflow.jobs.test.steps.find((step) => step.name === "Run tests");
-  assert.match(run.run, /--shard=\$\{\{ matrix\.shard \}\}/);
+  const build = workflow.jobs.test.steps.find((step) => step.name === "Build packages");
+  for (const step of [build, run]) {
+    assert.ok(step.run.includes("${{ matrix.test_args }} --shard=${{ matrix.shard }}"));
+  }
 });
 
 test("CI leaves enough runners for every test shard to start together", () => {

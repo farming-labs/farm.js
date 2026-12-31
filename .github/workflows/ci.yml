@@ -180,8 +180,10 @@ jobs:
           # installs use hard links.
           npm_config_package_import_method: ${{ runner.os == 'Windows' && 'hardlink' || 'auto' }}
 
+      # Shard 3 runs the full build and script tests in every leg. The other
+      # shards build their own test projects, fixtures and transitive dependencies.
       - name: Build packages
-        run: pnpm build
+        run: node scripts/build-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}
         env:
           # Reuse compiled JavaScript across processes in this job. Each test still
           # runs in its own environment, and the next checkout starts cold.
@@ -780,7 +782,7 @@ jobs:
       # so these tests skip their browser halves there. Run them here, where it is.
       - name: Verify core browser tests and islands from packed artifacts
         run: |
-          # Packed islands installs in runner.temp and has one Playwright worker.
+          # Packed islands installs in runner.temp and uses two Playwright workers.
           pnpm test:packed-islands &
           islands=$!
           status=0

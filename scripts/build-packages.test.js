@@ -120,3 +120,47 @@ test("example workers build every project once and serialize shared Prisma clien
     /second/,
   );
 });
+
+test("a test shard builds its dependencies once and leaves unrelated builds to the full shard", () => {
+  const packages = [
+    pkg("harness", TSC_BUILD),
+    pkg("@farm.js/core", "tsup", ["harness"]),
+    pkg("library", TSC_BUILD, ["@farm.js/core"]),
+    pkg("adapter", "tsup", ["library"]),
+    pkg("unrelated", "tsup"),
+  ];
+  const plan = planBuild(packages, new Set(["adapter"]));
+  assert.deepEqual(names(Object.values(plan).flat()).sort(), [
+    "@farm.js/core",
+    "adapter",
+    "harness",
+    "library",
+  ]);
+  assertOrder(plan);
+  assert.deepEqual(names(Object.values(planBuild(packages)).flat()).sort(), names(packages).sort());
+});
+
+test("each CI leg includes a full build and every shard builds its own suites and fixture dependencies", () => {
+  const { testBuildTargets } = require("./build-packages.js");
+  const { collectTestableProjects, selectShard } = require("./test-packages.js");
+  const projects = collectTestableProjects();
+  const packages = readPackages();
+  const namesWithBuild = new Set(names(packages));
+  for (const count of [3, 5]) {
+    for (let index = 1; index <= count; index++) {
+      const shard = { index, count };
+      const plan = planBuild(packages, testBuildTargets(projects, shard));
+      const built = new Set(names(Object.values(plan).flat()));
+      assertOrder(plan);
+      if (index === 3) assert.deepEqual(built, namesWithBuild);
+      else assert.ok(built.size < namesWithBuild.size);
+      const tested = new Set(selectShard(projects, shard).map((suite) => suite.dir));
+      for (const { dir, name } of projects) {
+        if (tested.has(dir) && namesWithBuild.has(name)) assert.ok(built.has(name), name);
+      }
+      for (const name of ["jobs", "renderer-tests", "native", "plugin", "mcp", "otel"]) {
+        assert.ok(built.has(`@farm.js/${name}`), name);
+      }
+    }
+  }
+});
