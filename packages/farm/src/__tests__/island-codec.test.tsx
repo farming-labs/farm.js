@@ -151,7 +151,6 @@ describe("typed props", () => {
         __farm_client_boundary_originals__: { Show: Recording },
       }),
       schedule: async ({ hydrate }) => hydrate(),
-      decode: decodeFarmTagged,
     });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(async () => runtime.hydrate(document));
@@ -182,7 +181,6 @@ describe("typed props", () => {
           __farm_client_boundary_originals__: { Show: Recording },
         }),
         ServerHtml: () => null,
-        decode: decodeFarmTagged,
         values: getFarmIslandValueStore(),
       },
     );

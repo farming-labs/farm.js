@@ -3,6 +3,7 @@ import type { FarmIslandStrategy } from "../island";
 import { restoreIslandPosition } from "../renderer/react/page-position";
 import { getFarmActionId } from "./action-reference";
 import { markFarmClientReference, updateFarmServerTreeModule } from "./client-reference";
+import { decodeFarmTagged, encodeFarmLeaf, NOT_A_FARM_MARKER } from "./island-codec";
 import { reportFarmIslandError } from "./island-errors";
 import { followFarmNavigationControl } from "./navigation-control";
 import { withFarmIslandRenderedUrl } from "./rendered-url";
@@ -37,18 +38,10 @@ function getBoundaryGraphContext(ReactRuntime: typeof React): React.Context<bool
 }
 
 function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unknown {
-  // Islands mode: the server's codec marks values JSON cannot hold (Date, Map, BigInt, …).
-  const codec = getFarmIslandValuesServer();
-  const leaf = codec?.encodeLeaf(value);
+  // Values that JSON cannot hold (undefined, Date, BigInt, …) travel tagged (island-codec.ts).
+  const leaf = encodeFarmLeaf(value);
   if (leaf) return leaf;
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("non-finite numbers are not serializable");
-    return value;
-  }
-  if (typeof value === "undefined") {
-    throw new TypeError("undefined values are not serializable");
-  }
+  if (value === null || ["string", "boolean", "number"].includes(typeof value)) return value;
   if (typeof value === "function") {
     // A server action passes as a reference the browser can call (islands mode).
     const actionId = getFarmActionId(value);
@@ -67,7 +60,7 @@ function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unkno
   seen.add(value);
   try {
     if (Array.isArray(value)) return value.map((entry) => serializeBoundaryProps(entry, seen));
-    if (codec && value instanceof Map) {
+    if (value instanceof Map) {
       return {
         [FARM_TAG]: "M",
         [FARM_TAG_VALUE]: Array.from(value, ([key, entry]) => [
@@ -76,7 +69,7 @@ function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unkno
         ]),
       };
     }
-    if (codec && value instanceof Set) {
+    if (value instanceof Set) {
       return {
         [FARM_TAG]: "S",
         [FARM_TAG_VALUE]: Array.from(value, (entry) => serializeBoundaryProps(entry, seen)),
@@ -89,10 +82,8 @@ function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unkno
     const serialized = Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [key, serializeBoundaryProps(entry, seen)]),
     );
-    // Islands mode: app data that has its own "$" key travels wrapped, never read as a tag.
-    return codec &&
-      !runtimeTagged.has(value) &&
-      Object.prototype.hasOwnProperty.call(value, FARM_TAG)
+    // App data that has its own "$" key travels wrapped, never read as a tag.
+    return !runtimeTagged.has(value) && Object.prototype.hasOwnProperty.call(value, FARM_TAG)
       ? { [FARM_TAG]: FARM_OBJECT_TAG, [FARM_TAG_VALUE]: serialized }
       : serialized;
   } finally {
@@ -171,33 +162,23 @@ function splitSlotProps(
  * Turns slot references back into elements that keep the server HTML already in `container`.
  * Values without a slot come back as they are, so islands sharing a value share one object.
  */
-// `NOT_A_FARM_MARKER` in island-codec.ts, without importing the codec into every bundle.
-const FARM_NOT_A_MARKER = Symbol.for("farm.codec.not-a-marker");
-
-type FarmMarkerDecoder = (
-  object: Record<string, unknown>,
-  decodeChild: (value: unknown) => unknown,
-) => unknown;
-
 function reviveSlotProps(
   ReactRuntime: typeof React,
   value: unknown,
   container: Element,
   actions?: (id: string) => unknown,
-  decode?: FarmMarkerDecoder,
 ): unknown {
   if (Array.isArray(value)) {
     let changed = false;
     const revived = value.map((entry) => {
-      const next = reviveSlotProps(ReactRuntime, entry, container, actions, decode);
+      const next = reviveSlotProps(ReactRuntime, entry, container, actions);
       if (next !== entry) changed = true;
       return next;
     });
     return changed ? revived : value;
   }
   if (!value || typeof value !== "object") return value;
-  // Tags are read only in islands mode, where the server writes them; elsewhere props are JSON.
-  const tag = decode || actions ? getFarmTag(value) : undefined;
+  const tag = getFarmTag(value);
   const data = tag === undefined ? undefined : (value as Record<string, unknown>)[FARM_TAG_VALUE];
   if (tag === FARM_ACTION_TAG && typeof data === "string") {
     if (!actions) throw new Error("server action props need islands mode");
@@ -222,16 +203,15 @@ function reviveSlotProps(
   if (tag === FARM_REFERENCE_TAG) throw new Error(`island value ${String(data)} was not resolved`);
   if (tag !== undefined) {
     // A value JSON cannot hold (Date, Map, BigInt, …), or app data wrapped as `o`.
-    if (!decode) throw new Error("typed props need islands mode");
-    const decoded = decode(value as Record<string, unknown>, (child) =>
-      reviveSlotProps(ReactRuntime, child, container, actions, decode),
+    const decoded = decodeFarmTagged(value as Record<string, unknown>, (child) =>
+      reviveSlotProps(ReactRuntime, child, container, actions),
     );
-    if (decoded !== FARM_NOT_A_MARKER) return decoded;
+    if (decoded !== NOT_A_FARM_MARKER) return decoded;
   }
   let changed = false;
   const revived: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    const next = reviveSlotProps(ReactRuntime, entry, container, actions, decode);
+    const next = reviveSlotProps(ReactRuntime, entry, container, actions);
     // defineProperty, not assignment: a "__proto__" key stays an ordinary property.
     Object.defineProperty(revived, key, {
       value: next,
@@ -420,8 +400,6 @@ export interface FarmIsolatedHydrationRuntimeOptions {
   values?: Pick<FarmIslandValueStore, "ingest" | "resolve">;
   /** Islands mode: the function a server action reference in props stands for. */
   actions?(id: string): (...args: unknown[]) => unknown;
-  /** Islands mode: decodes props JSON cannot hold (`decodeFarmTagged` in island-codec.ts). */
-  decode?: FarmMarkerDecoder;
 }
 
 function findBoundaryPayload(container: Element, boundaryId: string): HTMLScriptElement | null {
@@ -538,7 +516,6 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       resolvedProps,
       container,
       options.actions,
-      options.decode,
     ) as Record<string, unknown>;
   }
 

@@ -1410,7 +1410,8 @@ React root.
 - Client components imported by another client component stay in their parent's root, so Farm.js
   never creates overlapping roots for one client graph.
 - Props travel in an HTML-safe, non-executable JSON payload. Plain objects, arrays, strings,
-  booleans, finite numbers, and `null` are supported.
+  booleans, numbers, `null`, `undefined`, `BigInt`, `Date`, `Map`, `Set`, `URL`, `RegExp`,
+  `ArrayBuffer` and typed arrays arrive as the server passed them.
 
 ### When a route stays route-wide
 

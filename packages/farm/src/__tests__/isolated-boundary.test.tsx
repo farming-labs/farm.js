@@ -833,36 +833,63 @@ describe("isolated client boundary", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("rejects undefined values instead of changing their client semantics to null", () => {
-    function Value({ value }: { value?: string }) {
-      return <span>{String(value)}</span>;
-    }
-    const Boundary = createFarmIsolatedClientBoundary(
-      React,
-      Value,
-      "/src/value.tsx",
-      "default",
-      "load",
-    );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    vi.stubGlobal("window", undefined);
+  it.each([18, 19])(
+    "gives the browser the values the server passed with React %s",
+    async (version) => {
+      const ReactRuntime = version === 18 ? (requireReact18("react") as typeof React) : React;
+      const render =
+        version === 18 ? requireReact18("react-dom/server").renderToString : renderToString;
+      const values = {
+        missing: undefined,
+        numbers: [Number.NaN, Number.POSITIVE_INFINITY, -0, 12n],
+        user: { createdAt: new Date(0), image: undefined, roles: new Set(["admin"]) },
+        prices: new Map([["a", { until: new Date(1) }]]),
+        link: new URL("https://example.com/a?b=</script>"),
+        bytes: new Uint8Array([1, 2, 255]),
+        // Data of the app that looks like a tag.
+        data: { $: "D", v: "text" },
+      };
+      const seen: unknown[] = [];
+      function Values(props: typeof values) {
+        seen.push(props);
+        return ReactRuntime.createElement("p", null, props.user.createdAt.toISOString());
+      }
+      const Boundary = createFarmIsolatedClientBoundary(
+        ReactRuntime,
+        Values,
+        "/src/values.tsx",
+        "default",
+        "load",
+      );
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      document.body.innerHTML = render(ReactRuntime.createElement(Boundary, values));
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      seen.length = 0;
+      await ReactRuntime.act(async () =>
+        createFarmIsolatedHydrationRuntime({
+          ReactRuntime,
+          hydrateRoot:
+            version === 18 ? requireReact18("react-dom/client").hydrateRoot : hydrateRoot,
+          load: async () => ({ __farm_client_boundary_originals__: { default: Values } }),
+          schedule: async ({ hydrate }) => hydrate(),
+        }).hydrate(document),
+      );
 
-    const html = renderToString(<Boundary value={undefined} />);
-    expect(html).toBe("<span>undefined</span>");
-    expect(html).not.toContain("f-island");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("undefined values"));
-  });
+      expect(seen[0]).toStrictEqual(values);
+      expect(document.querySelector("p")!.textContent).toBe("1970-01-01T00:00:00.000Z");
+      expect(warn).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    },
+  );
 
   const circularValue: Record<string, unknown> = {};
   circularValue.self = circularValue;
 
   it.each([
     ["React elements", { children: <strong>child</strong> }],
-    ["class instances", { value: new Date(0) }],
+    ["class instances", { value: new (class Point {})() }],
     ["circular values", { value: circularValue }],
     ["symbol values", { value: Symbol("unsafe") }],
-    ["bigint values", { value: 1n }],
-    ["non-finite numbers", { value: Number.POSITIVE_INFINITY }],
   ])("preserves SSR without a marker for unsupported %s", (_label, props) => {
     function Value(input: Record<string, unknown>) {
       return <span>{String(input.value ?? "content")}</span>;

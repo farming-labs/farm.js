@@ -148,7 +148,7 @@ describe("server tree layouts", () => {
       <html lang="en">
         <body>
           <h1>app</h1>
-          <Provider name="Ada" since={new Date(0)}>
+          <Provider name="Ada" since={new (class Clock {})()}>
             {children}
           </Provider>
         </body>
