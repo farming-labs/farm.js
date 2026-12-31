@@ -5548,16 +5548,25 @@ ${layoutImports}
     defaultLocale: i18nConfig.defaultLocale,
     routing: i18nConfig.routing,
   };
-  // The root layout wraps every page. Only another layout can render an <html> of its own for some
-  // pages, or for some params.
-  const documentLayoutsClientRuntime = layoutRoutes.some((layout) => layout.pattern !== "/")
-    ? `
-// A document names the layouts that render it when they are not the root layout alone
-// (nameFarmDocumentLayouts). A swap keeps this page's <html> and <body>, so a page that other
-// layouts render loads as a document.
+  const otherDocumentChecks = [
+    // The root layout wraps every page. Only another layout can render an <html> of its own for some
+    // pages, or for some params. A document names the layouts that render it when they are not the
+    // root layout alone (nameFarmDocumentLayouts).
+    ...(layoutRoutes.some((layout) => layout.pattern !== "/")
+      ? [
+          `doc.documentElement.getAttribute("data-farm-document-layouts") !==
+    document.documentElement.getAttribute("data-farm-document-layouts")`,
+        ]
+      : []),
+    ...(i18nConfig.enabled ? ["isFarmLocaleDocumentChange(doc)"] : []),
+  ];
+  const sameDocumentClientRuntime =
+    otherDocumentChecks.length > 0
+      ? `
+// A swap keeps this page's <html> and <body>, and its messages. So a page that other layouts
+// render, or that is in another language, loads as a document.
 function requireFarmSameDocument(doc) {
-  const name = "data-farm-document-layouts";
-  if (doc.documentElement.getAttribute(name) === document.documentElement.getAttribute(name)) return;
+  if (!(${otherDocumentChecks.join(" ||\n    ")})) return;
   const error = new Error("Farm navigation requires a document load");
   error.name = "FarmNavigationRedirect";
   throw error;
@@ -5567,7 +5576,7 @@ function requireFarmSameDocumentHTML(html) {
   requireFarmSameDocument(new DOMParser().parseFromString(tag ? tag[0] : "", "text/html"));
 }
 `
-    : `
+      : `
 function requireFarmSameDocument() {}
 function requireFarmSameDocumentHTML() {}
 `;
@@ -5596,10 +5605,6 @@ function isFarmLocaleDocumentChange(doc) {
 `
     : `
 function isFarmLocaleChange() {
-  return false;
-}
-
-function isFarmLocaleDocumentChange() {
   return false;
 }
 `;
@@ -5662,7 +5667,7 @@ ${i18nClientRuntime}
 function getFarmRoutePathname(pathname) {
   return ${toRoutePathname("pathname")};
 }
-${documentLayoutsClientRuntime}
+${sameDocumentClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 ${docsSearchEnabled && docsSearchModuleId ? generateFarmDocsSearchRendererLoader(isReactRenderer(renderer) ? undefined : renderer.client) : ""}
@@ -5836,7 +5841,6 @@ ${generateUniversalRouterStateProperties()}
   swapContent: function(html) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
-    if (isFarmLocaleDocumentChange(doc)) return false;
     requireFarmSameDocument(doc);
     if (doc.getElementById("nd-docs-layout")) return false;
     const lateRedirect = takeFarmLateNavigation(doc);
@@ -6331,7 +6335,7 @@ function getFarmRoutePathname(pathname) {
   const path = farmRewrittenPage && farmRewrittenPage.pathname === pathname ? farmRewrittenPage.path : pathname;
   return ${toRoutePathname("path")};
 }
-${documentLayoutsClientRuntime}
+${sameDocumentClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 
@@ -7916,7 +7920,6 @@ ${
   swapContent: async function(html, targetPath, navigation, clientNavigation) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
-    if (isFarmLocaleDocumentChange(doc)) return false;
     requireFarmSameDocument(doc);
     if (doc.getElementById("nd-docs-layout")) return false;
     const lateNavigation = takeFarmLateNavigation(doc);

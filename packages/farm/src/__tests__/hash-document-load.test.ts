@@ -51,12 +51,14 @@ export default function Page() {
   "src/app/admin/page.tsx": `export default function Page() { return <main><h1>admin</h1>${section(2000)}</main>; }`,
 };
 
-it.each([
+const MODES = [
   ["development", "the default mode", undefined],
   ["development", "server components", true],
   ["production", "the default mode", undefined],
   ["production", "server components", true],
-] as const)(
+] as const;
+
+it.each(MODES)(
   "loads the document a navigation to a URL with a hash needs, in %s with %s",
   async (mode, _, serverComponents) => {
     const app = await startBrowserApp(FILES, mode, serverComponents);
@@ -94,6 +96,61 @@ it.each([
       .poll(async () => (await shown()).headings, { timeout: 15_000 })
       .toEqual(["Site", "login"]);
     expect(new URL(tab.url()).pathname).toBe("/site/login");
+  },
+  300_000,
+);
+
+const LOCALE_FILES = {
+  "src/messages/en.json": `{ "greeting": "Hello" }`,
+  "src/messages/de.json": `{ "greeting": "Hallo" }`,
+  "src/greeting.tsx": `"use client";
+import { useRouter } from "@farm.js/core/navigation";
+import { useTranslations } from "@farm.js/core/i18n/client";
+export function Greeting() {
+  const router = useRouter();
+  const t = useTranslations();
+  return <button onClick={() => router.refresh()}>{t("greeting")}</button>;
+}`,
+  "src/app/page.tsx": `import { getLocale } from "@farm.js/core/i18n/server";
+import { Greeting } from "../greeting";
+export const dynamic = "force-dynamic";
+export default function Page() {
+  return <main><h1>{getLocale()}</h1><Greeting /><h3 id="section">section</h3></main>;
+}`,
+};
+
+it.each(MODES)(
+  "refreshes a page whose language changed in another tab, in %s with %s",
+  async (mode, _, serverComponents) => {
+    const app = await startBrowserApp(LOCALE_FILES, mode, serverComponents, {
+      i18n: { locales: ["en", "de"], defaultLocale: "en", routing: "none" },
+    });
+    if (!app) return;
+    const { tab, origin } = app;
+    const errors: string[] = [];
+    tab.on("console", (message) => {
+      if (message.type() === "error" && message.text().includes("[Farm.js]"))
+        errors.push(message.text());
+    });
+    const shown = () =>
+      tab.evaluate(() => [
+        document.documentElement.lang,
+        document.querySelector("h1")!.textContent,
+        document.querySelector("button")!.textContent,
+        location.pathname + location.hash,
+      ]);
+    for (const url of ["/", "/#section"]) {
+      await tab.context().addCookies([{ name: "farm_locale", value: "en", url: origin }]);
+      await tab.goto("about:blank");
+      await tab.goto(origin + url, { waitUntil: "networkidle" });
+      expect(await shown()).toEqual(["en", "en", "Hello", url]);
+      await tab.context().addCookies([{ name: "farm_locale", value: "de", url: origin }]);
+      await tab.locator("button").click();
+      await expect
+        .poll(() => shown().catch(() => null), { timeout: 15_000 })
+        .toEqual(["de", "de", "Hallo", url]);
+    }
+    expect(errors).toEqual([]);
   },
   300_000,
 );

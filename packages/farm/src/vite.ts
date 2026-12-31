@@ -9417,6 +9417,14 @@ function readBoundaryLayoutKeys(root) {
 // Whether other layouts render the next page's <html>: a route group's, or [lang]/layout.tsx with
 // another language. A swap would keep this page's <html> and <body>, so such a page loads.
 function needsAnotherDocument(pageData) {
+  ${
+    islandValues
+      ? `// Its HTML can also be in another language: the visitor changed it in another tab, or an action
+  // did. A swap would keep the messages of this one.
+  const lang = pageData.farmDocument?.lang;
+  if (lang && window.__FARM_I18N__ && lang !== window.__FARM_I18N__.locale) return true;`
+      : ""
+  }
   const current = readDocumentLayoutKeys(document);
   const next = pageData.${islandValues ? "farmDocument?.layoutKeys || pageData." : ""}fragment?.layoutKeys;
   if (!next) return false;
@@ -9759,6 +9767,7 @@ async function fetchFarmNavigationDocument(path, context) {
     farmDocument: {
       stream: stream.next ? stream : null,
       layoutKeys: readDocumentLayoutKeys(doc),
+      lang: doc.documentElement.lang,
       root: context.refresh ? nextRoot : null,
     },
   };
