@@ -14,8 +14,17 @@ export interface FarmPreactRoot {
   unmount(): void;
 }
 
+/**
+ * The server waits for content outside every `<Suspense>`. Preact in the browser throws when such
+ * content waits, for a lazy component whose code has yet to load for example. With a boundary around
+ * the page, hydration keeps the server's markup there until the content is ready.
+ */
+function waitForContent(element: unknown): ComponentChild {
+  return createElement(Suspense, { fallback: null }, element as ComponentChild);
+}
+
 function renderInto(container: Element, element: unknown): void {
-  preactRender(element as ComponentChild, container);
+  preactRender(waitForContent(element), container);
 }
 
 function createManagedRoot(container: Element): FarmPreactRoot {
@@ -43,7 +52,7 @@ export function hydrateRoot(container: Element, element: unknown): FarmPreactRoo
   // Preact shows streamed content in the next animation frame. A page whose code is already there
   // hydrates before it, and the frame would then put the server's copy over what it rendered.
   moveStreamedContent(container.ownerDocument, container);
-  preactHydrate(element as ComponentChild, container);
+  preactHydrate(waitForContent(element), container);
   return createManagedRoot(container);
 }
 

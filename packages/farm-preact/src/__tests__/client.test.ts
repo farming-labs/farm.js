@@ -52,6 +52,59 @@ describe("preact roots", () => {
   });
 });
 
+describe("Preact content that waits outside every Suspense", () => {
+  const { createElement } = clientRuntime;
+
+  it("keeps the server's markup until it is ready, and then its state", async () => {
+    let load!: () => void;
+    let code: typeof Late | undefined;
+    const loading = new Promise<void>((resolve) => {
+      load = () => {
+        code = Late;
+        resolve();
+      };
+    });
+    function Counter({ name }: { name: string }) {
+      const [count, setCount] = useState(0);
+      return createElement(
+        "button",
+        { onClick: () => setCount((n: number) => n + 1) },
+        `${name} ${count}`,
+      );
+    }
+    function Late() {
+      return createElement(Counter, { name: "late" });
+    }
+    // A component whose code the browser has yet to load.
+    function Lazy() {
+      if (!code) throw loading;
+      return createElement(code, null);
+    }
+    const page = () =>
+      createElement("main", null, createElement(Counter, { name: "page" }), createElement(Lazy));
+    const container = document.createElement("div");
+    // As the server writes content it waited for.
+    container.innerHTML =
+      "<main><button>page 0</button><!--$s--><button>late 0</button><!--/$s--></main>";
+    const markup = container.textContent;
+
+    const root = clientRuntime.hydrateRoot(container, page());
+    await nextTask();
+    expect(container.textContent).toBe(markup);
+    load();
+    await nextTask();
+    await nextTask();
+    const [first, late] = container.querySelectorAll("button");
+    first!.click();
+    late!.click();
+    await nextTask();
+    expect(container.textContent).toBe("page 1late 1");
+    root.render(page());
+    expect(container.textContent).toBe("page 1late 1");
+    root.unmount();
+  });
+});
+
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 describe("Preact content that arrives late in the document", () => {
