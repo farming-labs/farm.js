@@ -46,16 +46,18 @@ pub fn reply(status: StatusCode, mime: &'static str, body: Bytes) -> Reply {
         .expect("only static headers and byte lengths are used")
 }
 
+pub type Incoming = Request<hyper::body::Incoming>;
+pub type Outcome = Result<Reply, Infallible>;
+
 pub trait Routes: Send + Sync + 'static {
-    fn lookup(
-        &self,
-        parts: hyper::http::request::Parts,
-    ) -> impl Future<Output = Option<Reply>> + Send;
+    fn serve(
+        self: &Arc<Self>,
+        request: Incoming,
+    ) -> impl Future<Output = Outcome> + Send + 'static + use<Self>;
 }
 
-async fn serve(routes: &impl Routes, req: Request<hyper::body::Incoming>) -> Reply {
-    let (parts, _) = req.into_parts();
-    let method = &parts.method;
+pub fn fixed(pages: &Pages, request: &Incoming) -> Option<Reply> {
+    let method = request.method();
     if method != Method::GET && method != Method::HEAD {
         let mut denied = reply(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -65,11 +67,14 @@ async fn serve(routes: &impl Routes, req: Request<hyper::body::Incoming>) -> Rep
         denied
             .headers_mut()
             .insert(header::ALLOW, header::HeaderValue::from_static("GET, HEAD"));
-        return denied;
+        return Some(denied);
     }
 
-    let head = method == Method::HEAD;
-    let mut response = routes.lookup(parts).await.unwrap_or_else(|| {
+    pages.get(request.uri().path()).cloned()
+}
+
+pub fn finish(head: bool, response: Option<Reply>) -> Outcome {
+    let mut response = response.unwrap_or_else(|| {
         reply(
             StatusCode::NOT_FOUND,
             "text/plain",
@@ -79,7 +84,7 @@ async fn serve(routes: &impl Routes, req: Request<hyper::body::Incoming>) -> Rep
     if head {
         *response.body_mut() = Full::default();
     }
-    response
+    Ok(response)
 }
 
 async fn worker(
@@ -94,10 +99,7 @@ async fn worker(
         let stream = TcpStream::from_std(socket)?;
 
         let routes = routes.clone();
-        let service = service_fn(move |req| {
-            let routes = routes.clone();
-            async move { Ok::<_, Infallible>(serve(routes.as_ref(), req).await) }
-        });
+        let service = service_fn(move |req| routes.serve(req));
         let connection = drain.watch(http.serve_connection(TokioIo::new(stream), service));
         tokio::spawn(async move {
             let _permit = permit;

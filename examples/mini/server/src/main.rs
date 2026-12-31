@@ -1,14 +1,20 @@
 mod http;
 use bytes::Bytes;
-use http::{Pages, Reply, Routes, public_path, reply};
-use hyper::{StatusCode, header};
+use http::{Incoming, Outcome, Pages, Routes, finish, fixed, public_path, reply};
+use hyper::{Method, StatusCode, header};
 use serde::Deserialize;
-use std::{env, fs, io};
+use std::{env, fs, future::ready, io, sync::Arc};
 use tokio::net::TcpListener;
 
 impl Routes for Pages {
-    async fn lookup(&self, parts: hyper::http::request::Parts) -> Option<Reply> {
-        self.get(parts.uri.path()).cloned()
+    fn serve(
+        self: &Arc<Self>,
+        request: Incoming,
+    ) -> impl Future<Output = Outcome> + Send + 'static + use<> {
+        ready(finish(
+            request.method() == Method::HEAD,
+            fixed(self, &request),
+        ))
     }
 }
 

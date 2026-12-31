@@ -3,7 +3,7 @@
 mod http;
 
 use bytes::Bytes;
-use http::{Pages, Reply, Routes, public_path, reply};
+use http::{Incoming, Outcome, Pages, Reply, Routes, finish, fixed, public_path, reply};
 use http_body_util::Full;
 use hyper::{Method, Response, StatusCode, header, http::request::Parts};
 use napi::{
@@ -45,11 +45,25 @@ fn error(status: StatusCode) -> Reply {
 }
 
 impl Routes for App {
-    async fn lookup(&self, parts: Parts) -> Option<Reply> {
-        let path = parts.uri.path();
-        if let Some(page) = self.files.get(path) {
-            return Some(page.clone());
+    fn serve(
+        self: &Arc<Self>,
+        request: Incoming,
+    ) -> impl Future<Output = Outcome> + Send + 'static + use<> {
+        let app = self.clone();
+        async move {
+            let head = request.method() == Method::HEAD;
+            if let Some(response) = fixed(&app.files, &request) {
+                return finish(head, Some(response));
+            }
+            let (parts, _) = request.into_parts();
+            finish(head, app.render(parts).await)
         }
+    }
+}
+
+impl App {
+    async fn render(&self, parts: Parts) -> Option<Reply> {
+        let path = parts.uri.path();
         if self
             .paths
             .as_ref()
