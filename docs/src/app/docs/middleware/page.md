@@ -597,8 +597,8 @@ import { defineConfig } from "@farm.js/core";
 export default defineConfig({
   observability: {
     onEvent(event) {
-      if (event.type.startsWith("middleware.")) {
-        console.log(event.type, event.pathname, event.name);
+      if (event.type === "middleware.complete") {
+        console.log(event.pathname, event.name, event.durationMs);
       }
     },
   },

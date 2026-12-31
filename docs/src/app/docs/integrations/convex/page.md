@@ -377,7 +377,7 @@ export default {
   providers: [
     {
       type: "customJwt",
-      issuer: process.env.SITE_URL,
+      issuer: process.env.SITE_URL!,
       applicationID: process.env.SITE_URL,
       jwks: `${process.env.SITE_URL}/api/auth/jwks`,
       algorithm: "RS256",
