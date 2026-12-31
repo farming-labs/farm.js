@@ -107,6 +107,37 @@ describe("Solid renderer", () => {
 
     await expect(new Response(stream).text()).resolves.toContain("Solid Web stream");
   });
+
+  it("writes a layout's document tags so that they end at their first angle bracket", async () => {
+    // What Solid compiles <html class="[&>body]:m-0"><body class="[&>main]:p-4">... to.
+    const Layout = () =>
+      ssr(
+        [
+          '<html lang="en" class="[&amp;>body]:m-0"><body class="[&amp;>main]:p-4"><main title="1 > 0">',
+          "</main></body></html>",
+        ],
+        escape("2 > 1"),
+      );
+    const expected =
+      '<html lang="en" class="[&amp;&gt;body]:m-0"><body class="[&amp;&gt;main]:p-4"><main title="1 > 0">2 > 1</main></body></html>';
+
+    await expect(renderToString(createElement(Layout, null))).resolves.toBe(expected);
+    await expect(
+      new Response(renderToReadableStream(createElement(Layout, null))).text(),
+    ).resolves.toBe(expected);
+    const chunks: string[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const stream = renderToPipeableStream(createElement(Layout, null), {
+        onShellReady() {
+          stream.pipe({ write: (chunk: string) => chunks.push(chunk), end: resolve } as never);
+        },
+        onShellError: reject,
+        onError: reject,
+      });
+    });
+    expect(chunks.join("")).toBe(expected);
+  });
+
   it("puts Farm's CSP nonce on the hydration data scripts it emits", async () => {
     function Data() {
       const [data] = createResource(async () => "value");
