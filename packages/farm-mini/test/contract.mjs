@@ -17,19 +17,25 @@ const title = "<title>" + escaped + "</title>";
 const metadata = { title: text };
 const page = (body) => ({ metadata, default: () => body });
 
-export function checkPages(createFarmApp) {
-  const plain = createFarmApp();
+export function checkPages(createApp) {
+  const plain = createApp();
 
   test("writing a document never constructs a Web response", async (t) => {
-    const response = t.mock.method(globalThis, "Response");
+    // Node 22 exposes Response through an accessor, so mock the constructor itself.
+    const original = Object.getOwnPropertyDescriptor(globalThis, "Response");
+    const response = t.mock.fn(globalThis.Response);
+    t.after(() => Object.defineProperty(globalThis, "Response", original));
+    Object.defineProperty(globalThis, "Response", { configurable: true, value: response });
     const result = await plain.renderDocument(page("a & b"));
     assert.equal(Buffer.from(result).toString(), before + title + "</head><body>a &amp; b" + after);
     assert.equal(response.mock.callCount(), 0);
+    await plain.renderPage(page("a & b"));
+    assert.equal(response.mock.callCount(), 1);
   });
 
   test("direct output has the same bytes as a response, including escaping and renderer markup", async () => {
     const input = { metadata: { title: text, description: text }, default: () => text };
-    const custom = createFarmApp({
+    const custom = createApp({
       renderer: {
         renderToString: escapeHtml,
         renderToStringWithHead: (value) => ({
@@ -68,13 +74,13 @@ export function checkPages(createFarmApp) {
     }
     for (const bad of ["x\0", "\ud800"]) {
       await assert.rejects(plain.renderDocument(page(bad)), { code: "INVALID_INPUT" });
-      const invalid = createFarmApp({ renderer: { renderToString: () => bad } });
+      const invalid = createApp({ renderer: { renderToString: () => bad } });
       await assert.rejects(invalid.renderDocument(page(text)), { code: "INVALID_OUTPUT" });
     }
   });
 
   test("plain text and metadata cannot add markup or attributes", async () => {
-    const app = createFarmApp(defineConfig({ lang: 'en" onload="bad' }));
+    const app = createApp(defineConfig({ lang: 'en" onload="bad' }));
     const response = await app.renderPage({
       metadata: { title: text, description: text },
       default: async () => text,
@@ -98,7 +104,7 @@ export function checkPages(createFarmApp) {
   test("a page and its generated metadata receive the same props once", async () => {
     const props = { params: { slug: text } };
     const calls = [];
-    const app = createFarmApp({
+    const app = createApp({
       renderer: {
         renderToString() {
           throw new Error("Rendered twice.");
@@ -149,9 +155,7 @@ export function checkPages(createFarmApp) {
         const [value] = useValue(heading);
         return element("article", null, element("h1", null, value));
       }
-      const app = createFarmApp(
-        defineConfig({ renderer: { createElement: element, renderToString } }),
-      );
+      const app = createApp(defineConfig({ renderer: { createElement: element, renderToString } }));
       const response = await app.renderPage({ metadata, default: Post }, { heading: "A & <B>" });
       assert.equal(
         await response.text(),
@@ -172,10 +176,10 @@ export function checkPages(createFarmApp) {
       { name: "custom", server: "" },
       { name: "custom", server: "invalid", appSetup: "setup" },
     ]) {
-      assert.throws(() => createFarmApp({ renderer }), /renderer/);
+      assert.throws(() => createApp({ renderer }), /renderer/);
     }
     assert.throws(
-      () => createFarmApp({ renderer: { name: "missing", server: "./no-server.cjs" } }),
+      () => createApp({ renderer: { name: "missing", server: "./no-server.cjs" } }),
       (error) => error.code === "INVALID_OPTIONS" && error.cause.code === "MODULE_NOT_FOUND",
     );
     for (const config of [
@@ -186,7 +190,7 @@ export function checkPages(createFarmApp) {
       { lang: null },
       { lang: "en\0" },
     ]) {
-      assert.throws(() => createFarmApp(config), { code: "INVALID_OPTIONS" });
+      assert.throws(() => createApp(config), { code: "INVALID_OPTIONS" });
     }
     const fail = () => assert.fail("Invalid input reached the page.");
     for (const input of [
@@ -217,7 +221,7 @@ export function checkPages(createFarmApp) {
       { renderToString: () => "", renderToStringWithHead: () => null },
       { renderToString: () => "", renderToStringWithHead: () => ({ html: "body", head: 3 }) },
     ]) {
-      await assert.rejects(createFarmApp({ renderer }).renderPage(page(1)), {
+      await assert.rejects(createApp({ renderer }).renderPage(page(1)), {
         code: "INVALID_OUTPUT",
         message: /renderer/,
       });
@@ -229,7 +233,7 @@ export function checkPages(createFarmApp) {
     const fail = () => {
       throw cause;
     };
-    const app = createFarmApp({
+    const app = createApp({
       renderer: {
         async renderToString(value) {
           if (value === 0) throw cause;

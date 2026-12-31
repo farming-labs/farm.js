@@ -1,9 +1,11 @@
 import { createRequire } from "node:module";
 import { MiniError, type WriteDocument } from "./app.js";
 
-export function loadWriter(name: "rust" | "blood"): WriteDocument {
+type NativeWriter = WriteDocument<Uint8Array<ArrayBuffer>>;
+
+export function loadWriter(name: "rust" | "blood"): NativeWriter {
   const host = process.platform + "-" + process.arch;
-  let render: WriteDocument;
+  let render: NativeWriter;
   try {
     const addon = createRequire(import.meta.url)(`./${name}-${host}.node`);
     if (typeof addon.render !== "function") throw new TypeError("Missing native render function.");

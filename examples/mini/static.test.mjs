@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createFarmApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 
 const target = process.env.CARGO_TARGET_DIR
   ? resolve(process.env.CARGO_TARGET_DIR)
@@ -58,10 +58,12 @@ async function start(path) {
 }
 
 test("serve only the selected public export until restart", async (t) => {
-  const html = await createFarmApp().renderDocument({
+  const bytes = await createApp().renderDocument({
     metadata: { title: "A & B" },
     default: () => "☀ <north>",
   });
+  assert.ok(bytes instanceof Uint8Array);
+  const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const path = await fixture(t, [
     { path: "/docs/start", kind: "html", body: html },
     { path: "/guide.css", kind: "css", body: "body{}" },

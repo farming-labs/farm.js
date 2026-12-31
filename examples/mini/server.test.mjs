@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
-import { createFarmApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 import { serve } from "./server.mjs";
 
 test("only declared public pages are reused, with fresh live requests and explicit errors", async () => {
-  const app = createFarmApp();
+  const app = createApp();
   const page = {
     metadata: { title: "A & B" },
     default: ({ value }) => value,
   };
   const html = await app.renderDocument(page, { value: "<static>" });
+  expect(html).toBeInstanceOf(Uint8Array);
+  const expected = new TextDecoder("utf-8", { fatal: true }).decode(html);
   const errors = [];
   let visits = 0;
   const server = serve({
@@ -31,8 +33,8 @@ test("only declared public pages are reused, with fresh live requests and explic
   const get = (path, method = "GET") => fetch(new URL(path, server.url), { method });
   try {
     expect(server.hostname).toBe("127.0.0.1");
-    expect(await (await get("/guide")).text()).toBe(html);
-    expect(await (await get("/guide?ref=1")).text()).toBe(html);
+    expect(await (await get("/guide")).text()).toBe(expected);
+    expect(await (await get("/guide?ref=1")).text()).toBe(expected);
     const head = await get("/guide", "HEAD");
     expect(head.status).toBe(200);
     expect(head.headers.get("content-length")).toBe(String(Buffer.byteLength(html)));

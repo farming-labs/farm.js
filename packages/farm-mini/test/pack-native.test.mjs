@@ -12,8 +12,8 @@ test("packed native entries load the selected host addon and propagate errors", 
     `
     import assert from "node:assert/strict";
     for (const name of ["@farm.js/mini", "@farm.js/mini/blood", "@farm.js/mini/rust"]) {
-      const { createFarmApp } = await import(name);
-      assert.throws(() => createFarmApp(), error =>
+      const { createApp } = await import(name);
+      assert.throws(() => createApp(), error =>
         error.code === "WRITER_UNAVAILABLE" && error.cause.code === "ERR_DLOPEN_DISABLED"
       );
     }

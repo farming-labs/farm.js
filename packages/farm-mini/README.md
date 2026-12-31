@@ -8,8 +8,9 @@ router, Markdown parser, client script, hydration or streaming. It does not chan
 
 ## Run a page
 
-Use Node 22.13 or newer. For the default Rust writer, install Rust 1.88 or newer and
-the host linker. From the repository root after `pnpm install --frozen-lockfile`, run
+Use Node 22.13 or newer. `createApp()` from `@farm.js/mini` uses Rust to write the HTML.
+Install Rust 1.88 or newer and the host linker. From the repository root after
+`pnpm install --frozen-lockfile`, run
 
 ```sh
 pnpm --filter @farm.js/mini build:rust
@@ -31,10 +32,10 @@ Your host imports the page and decides when to serve it. Mini does no file disco
 
 ```ts
 // server.ts
-import { createFarmApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini";
 import * as guide from "./src/app/guide/page";
 
-const app = createFarmApp();
+const app = createApp();
 
 export function GET() {
   return app.renderPage(guide);
@@ -62,10 +63,10 @@ Mini document makes the build assemble the page twice.
 
 ```ts
 import { writeFile } from "node:fs/promises";
-import { createFarmApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 import * as guide from "./src/app/guide/page";
 
-const app = createFarmApp();
+const app = createApp();
 await writeFile("guide.html", await app.renderDocument(guide));
 ```
 
@@ -75,7 +76,7 @@ Finish rendering before sending headers so your host can handle errors.
 
 ### Try the local server
 
-With Bun installed, build the portable entry with `pnpm --filter @farm.js/mini build`.
+With Bun installed, build the default writer with `pnpm --filter @farm.js/mini build:rust`.
 Run `pnpm --filter farm-mini-example serve` and open the printed loopback URL.
 The [example](../../examples/mini/server.mjs) registers one public document at
 `/docs/start` with Bun's native HTTP router and renders `/live` on every request.
@@ -115,13 +116,13 @@ a JS process. This optional example uses Rust 1.88 or newer. Run from the reposi
 root with the workspace dependencies installed.
 
 ```sh
-pnpm --filter @farm.js/mini build
+pnpm --filter @farm.js/mini build:rust
 pnpm --filter farm-mini-example export:static
 pnpm --filter farm-mini-example serve:static
 ```
 
 Open `/docs/start` at the printed loopback address. The [exporter](../../examples/mini/export-static.mjs)
-uses the JS writer. The [server](../../examples/mini/static-server/src/main.rs) accepts the
+uses the default Rust writer. The [server](../../examples/mini/static-server/src/main.rs) accepts the
 same UTF-8 output from any renderer. Decode native writer bytes with
 `new TextDecoder("utf-8", { fatal: true }).decode(bytes)` before writing the JSON.
 
@@ -160,7 +161,7 @@ import { preact } from "@farm.js/preact";
 export default defineConfig({ renderer: preact() });
 ```
 
-Pass that default export to `createFarmApp(config)`. For React, use `react()` from
+Pass that default export to `createApp(config)`. For React, use `react()` from
 `@farm.js/react`. Mini resolves the descriptor's `server` entry from `root` (default
 `process.cwd()`) with Node's `createRequire`. Only synchronous module loading is supported.
 For a renderer that needs `appSetup`, pass an initialized server module directly.
@@ -190,9 +191,9 @@ awaits the page and passes the result to the renderer. The [example](../../examp
 uses a plain object. TypeScript infers the page result from the renderer.
 
 ```ts
-import { createFarmApp, escapeHtml } from "@farm.js/mini";
+import { createApp, escapeHtml } from "@farm.js/mini";
 
-const app = createFarmApp({
+const app = createApp({
   renderer: {
     renderToString(post: { heading: string }) {
       return `<article><h1>${escapeHtml(post.heading)}</h1></article>`;
@@ -240,6 +241,9 @@ architecture. For a JS-only pack, start with a fresh output directory. This expe
 has no binary distribution or cross-platform installation mechanism.
 
 ## Check the boundary
+
+For the optional benchmark, use Node with `process.threadCpuUsage()` (tested on
+Node 24.21). The package itself supports Node 22.13 and newer.
 
 ```sh
 pnpm --filter @farm.js/mini type-check

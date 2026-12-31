@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { cpus, release } from "node:os";
-import { createFarmApp as js } from "@farm.js/mini/js";
-import { createFarmApp as rust } from "@farm.js/mini/rust";
-import { createFarmApp as blood } from "@farm.js/mini/blood";
+import { createApp as js } from "@farm.js/mini/js";
+import { createApp as rust } from "@farm.js/mini/rust";
+import { createApp as blood } from "@farm.js/mini/blood";
 
 const warmups = 12;
 const rounds = 48;

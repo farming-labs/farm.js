@@ -44,7 +44,7 @@ export function serve({ files = new Map(), render, port = 0, onError = console.e
 }
 
 if (import.meta.main) {
-  const { createFarmApp } = await import("@farm.js/mini/js");
+  const { createApp } = await import("@farm.js/mini");
   const { default: config } = await import("./farm.config.mjs");
   const start = await import("./src/app/docs/start/page.mjs");
   const files = new Map();
@@ -61,7 +61,7 @@ if (import.meta.main) {
       );
     },
   };
-  const app = createFarmApp(links ? { ...config, renderer } : config);
+  const app = createApp(links ? { ...config, renderer } : config);
   const live = links
     ? {
         metadata: { title: "Run locally", description: "Start the development server." },

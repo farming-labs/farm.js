@@ -16,30 +16,27 @@ export type RouteModule<T = string, Props extends object = Record<string, never>
 
 type DocumentBody = string | Uint8Array<ArrayBuffer>;
 
-export interface FarmApp<T = string> {
+export interface FarmApp<T = string, Body extends DocumentBody = DocumentBody> {
   /** Write the validated HTML directly to a file or HTTP body. The host supplies headers. */
-  renderDocument(page: RouteModule<T>): Promise<DocumentBody>;
-  renderDocument<Props extends object>(
-    page: RouteModule<T, Props>,
-    props: Props,
-  ): Promise<DocumentBody>;
+  renderDocument(page: RouteModule<T>): Promise<Body>;
+  renderDocument<Props extends object>(page: RouteModule<T, Props>, props: Props): Promise<Body>;
   renderPage(page: RouteModule<T>): Promise<Response>;
   renderPage<Props extends object>(page: RouteModule<T, Props>, props: Props): Promise<Response>;
 }
 
-export interface CreateFarmApp {
-  (config?: FarmConfig & { renderer?: never }): FarmApp;
-  <T>(config: FarmConfig<T>): FarmApp<T>;
+export interface CreateApp<Body extends DocumentBody> {
+  (config?: FarmConfig & { renderer?: never }): FarmApp<string, Body>;
+  <T>(config: FarmConfig<T>): FarmApp<T, Body>;
 }
 
-export type WriteDocument = (
+export type WriteDocument<Body extends DocumentBody> = (
   lang: string,
   title: string,
   description: string | null,
   head: string,
   body: string,
   trusted: boolean,
-) => DocumentBody;
+) => Body;
 
 /** A rejected configuration, page or writer. Renderer exceptions pass through. */
 export class MiniError extends TypeError {
@@ -110,8 +107,10 @@ function resolveRenderer<T>(input: MiniRenderer<T> | FarmRenderer, root: string)
   }
 }
 
-export function appFactory(load: () => WriteDocument): CreateFarmApp {
-  return function createFarmApp<T>(config: FarmConfig<T> = {}): FarmApp<T> {
+export function appFactory<Body extends DocumentBody>(
+  load: () => WriteDocument<Body>,
+): CreateApp<Body> {
+  return function createApp<T>(config: FarmConfig<T> = {}): FarmApp<T, Body> {
     if (
       !record(config) ||
       Object.keys(config).some((key) => !["lang", "renderer", "root"].includes(key))

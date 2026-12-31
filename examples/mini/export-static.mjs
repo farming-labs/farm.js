@@ -1,10 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { createFarmApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 import config from "./farm.config.mjs";
 import * as start from "./src/app/docs/start/page.mjs";
 
-const app = createFarmApp(config);
-const body = await app.renderDocument(start);
+const app = createApp(config);
+const bytes = await app.renderDocument(start);
+const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 const pages = [{ path: "/docs/start", kind: "html", body }];
 
 const output = new URL("./.farm/", import.meta.url);

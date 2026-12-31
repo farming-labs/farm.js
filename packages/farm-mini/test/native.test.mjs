@@ -1,10 +1,38 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { describe, test } from "node:test";
-import { createFarmApp as js } from "@farm.js/mini/js";
-import { createFarmApp as rust } from "@farm.js/mini/rust";
-import { createFarmApp as blood } from "@farm.js/mini/blood";
+import { createApp } from "@farm.js/mini";
+import { createApp as js } from "@farm.js/mini/js";
+import { createApp as rust } from "@farm.js/mini/rust";
+import { createApp as blood } from "@farm.js/mini/blood";
 import { checkPages } from "./contract.mjs";
+
+test("the default writer preserves the entire UTF-8 body with or without escaping", async () => {
+  assert.equal(createApp, rust);
+  for (const options of [{}, { renderer: { renderToString: (html) => html } }]) {
+    const native = createApp(options);
+    const portable = js(options);
+    for (const body of [
+      "",
+      "plain",
+      "雪".repeat(8192),
+      "🌱".repeat(4096),
+      "雪".repeat(8191) + "<&'\"",
+      '"'.repeat(8192),
+    ]) {
+      const input = {
+        metadata: { title: "A & B", description: "☀".repeat(1000) },
+        default: () => body,
+      };
+      const bytes = await native.renderDocument(input);
+      assert.ok(bytes instanceof Uint8Array);
+      assert.equal(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        await portable.renderDocument(input),
+      );
+    }
+  }
+});
 
 describe("Rust", () => checkPages(rust));
 describe("Blood", () => checkPages(blood));

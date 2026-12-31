@@ -1,8 +1,8 @@
-import { createFarmApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini";
 import config from "./farm.config.mjs";
 import * as start from "./src/app/docs/start/page.mjs";
 
-const app = createFarmApp(config);
+const app = createApp(config);
 
 export function GET(request) {
   if (new URL(request.url).pathname === "/docs/start") {

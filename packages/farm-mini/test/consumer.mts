@@ -1,5 +1,5 @@
 import { defineConfig } from "@farm.js/mini/config";
-import { createFarmApp, escapeHtml, type MiniRenderer } from "@farm.js/mini/js";
+import { createApp, escapeHtml, type MiniRenderer } from "@farm.js/mini/js";
 import type { FarmApp, FarmConfig } from "@farm.js/mini";
 
 const config = defineConfig({
@@ -7,7 +7,7 @@ const config = defineConfig({
     renderToString: async (post: { name: string }) => "<h1>" + escapeHtml(post.name) + "</h1>",
   },
 });
-const app = createFarmApp(config);
+const app = createApp(config);
 const page = {
   generateMetadata: ({ name }: { name: string }) => ({ title: name }),
   default: ({ name }: { name: string }) => ({ name }),
@@ -15,13 +15,13 @@ const page = {
 const result: Response = await app.renderPage(page, { name: "A & B" });
 if (!(await result.text()).includes("<h1>A &amp; B</h1>")) throw new Error("Missing post.");
 
-const html: string | Uint8Array = await app.renderDocument(page, { name: "A & B" });
+const html: string = await app.renderDocument(page, { name: "A & B" });
 if (html !== (await (await app.renderPage(page, { name: "A & B" })).text())) {
   throw new Error("Unexpected direct JS output.");
 }
 
 const english: FarmConfig = { lang: "en" };
-const plain: FarmApp = createFarmApp(english);
+const plain: FarmApp = createApp(english);
 const metadata = { title: "Index" };
 const response = await plain.renderPage({ metadata, default: () => "<b>" });
 if (!(await response.text()).includes("&lt;b&gt;")) throw new Error("Expected escaped text.");
@@ -30,7 +30,7 @@ if (!import.meta.resolve("@farm.js/mini/writer.blood").endsWith("/native/writer.
 }
 
 export function checkTypes(renderer: MiniRenderer<number>) {
-  createFarmApp({ renderer }).renderPage({ metadata, default: () => 0 });
+  createApp({ renderer }).renderPage({ metadata, default: () => 0 });
   // @ts-expect-error A page with required props needs a matching argument.
   app.renderPage(page);
   // @ts-expect-error Direct output needs the same page props.
@@ -46,5 +46,5 @@ export function checkTypes(renderer: MiniRenderer<number>) {
   // @ts-expect-error The page needs one source of metadata.
   plain.renderPage({ default: () => "" });
   // @ts-expect-error Import the writer entry directly.
-  createFarmApp({ experimental: { blood: true } });
+  createApp({ experimental: { blood: true } });
 }

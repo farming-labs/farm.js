@@ -12,7 +12,9 @@ the default? Which writer pays for its cost once a renderer has produced HTML?
 
 ## Design
 
-Keep `@farm.js/mini` separate from core. Use core's `defineConfig` and `createFarmApp` names.
+Keep `@farm.js/mini` separate from core. Keep `defineConfig` and use the shorter `createApp` factory for Mini.
+The package root and all runnable examples use the Rust writer. The host may
+choose a different writer through an explicit import.
 An app exposes `renderPage(page, props?)`, returning a Web `Response`. Pass a page module
 with a default function and `metadata` or `generateMetadata`. The host supplies any props.
 Accept an installed renderer descriptor such as `preact()` on Node, or pass the buffered
@@ -104,6 +106,13 @@ Keep Rust as the private default. It builds from the Cargo lockfile. Blood needs
 separate binding tool. Keep both available for comparisons, with an explicit
 [JavaScript entry](../packages/farm-mini/README.md#choose-a-document-writer) for
 hosts without addons.
+
+For the Rust writer, encode the body directly in the document buffer. Node-API
+can report the UTF-16 length without first encoding the entire string as UTF-8.
+Reserve at most three output bytes per code unit plus a terminator for that copy.
+For plain text, preserve the safe prefix and escape from the first special byte.
+Renderer output still owns its markup. Release spare capacity before returning.
+Check large ASCII, multibyte and heavily escaped input against the portable writer.
 
 Before proposing a core change, measure complete requests with actual public pages and
 renderers on an idle host. Verify binary delivery and failure behavior on each target.

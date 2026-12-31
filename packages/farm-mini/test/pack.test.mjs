@@ -16,8 +16,8 @@ test("packed JS and declarations work without native addons or a renderer", (t) 
     `
     import assert from "node:assert/strict";
     for (const path of ["@farm.js/mini", "@farm.js/mini/rust", "@farm.js/mini/blood"]) {
-      const { createFarmApp } = await import(path);
-      assert.throws(() => createFarmApp(), error =>
+      const { createApp } = await import(path);
+      assert.throws(() => createApp(), error =>
         error.code === "WRITER_UNAVAILABLE" && error.cause.code === "MODULE_NOT_FOUND" && /build:/.test(error.message)
       );
     }

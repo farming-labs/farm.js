@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@farm.js/mini/config";
-import { createFarmApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini";
 import { react } from "../../farm-react/dist/index.mjs";
 import { preact } from "../../farm-preact/dist/index.mjs";
 import { createElement } from "react";
@@ -17,7 +17,7 @@ for (const [descriptor, element] of [
       root: fileURLToPath(new URL("../../farm-" + descriptor.name, import.meta.url)),
       renderer: descriptor,
     });
-    const app = createFarmApp(config);
+    const app = createApp(config);
     const page = {
       metadata: { title: "Index" },
       default: ({ name }) => element("h1", null, name),

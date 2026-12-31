@@ -1013,10 +1013,10 @@ export default function Page() {
 
 ```ts
 // server.ts
-import { createFarmApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini";
 import * as start from "./src/app/docs/start/page";
 
-const app = createFarmApp();
+const app = createApp();
 export function GET() {
   return app.renderPage(start);
 }
@@ -1038,7 +1038,7 @@ It runs the same validation and escaping as `renderPage`, then returns a string
 with the JavaScript writer or UTF-8 bytes with a native writer. Your HTTP host sets
 the status and `Content-Type: text/html; charset=utf-8`.
 
-With Bun installed, run `pnpm --filter @farm.js/mini build` and
+With the same Rust build and Bun installed, run
 `pnpm --filter farm-mini-example serve`. The example serves a fixed public page
 at `/docs/start` and renders `/live` on each request. Restart to refresh the fixed
 page. Keep request-specific content out of the public route table.
@@ -1049,7 +1049,7 @@ pages and lets the host update the visible content. Browsers without the Navigat
 API or JavaScript follow ordinary links. Mini itself ships no browser runtime.
 
 For a static-only site, the optional Rust example serves an explicit JSON export
-from memory. Build Mini as above, then run `pnpm --filter farm-mini-example export:static`
+from memory. Build the Rust writer as above, then run `pnpm --filter farm-mini-example export:static`
 and `pnpm --filter farm-mini-example serve:static` with Rust installed. Open
 `/docs/start` at the printed address. The listener has no live routes. Only export
 trusted public content. Rebuild the export and restart the listener after changes.
