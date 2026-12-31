@@ -83,6 +83,8 @@ interface PageData {
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];
+  /** The patterns of the layouts that the browser rebuilds from their server trees. */
+  treeLayouts?: string[];
   routeSlots?: RouteSlotPageData[];
   interception?: {
     from?: string;

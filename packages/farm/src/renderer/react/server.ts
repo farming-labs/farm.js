@@ -11,7 +11,7 @@ import {
   isolateFarmServerPageGraph,
   wrapFarmIsolatedClientGraph,
 } from "../../client/isolated-boundary";
-import { renderFarmServerTreePage } from "../../client/server-tree";
+import { renderFarmServerTreeLayout, renderFarmServerTreePage } from "../../client/server-tree";
 
 export class ErrorBoundary extends React.Component<
   {
@@ -63,6 +63,15 @@ export const renderServerTreePage = (
   element: React.ReactNode,
   options: { values?: boolean } = {},
 ) => renderFarmServerTreePage(React, element, { isolate: isolateServerPageGraph, ...options });
+export const renderServerTreeLayout = (
+  Layout: React.ComponentType<any>,
+  props: Record<string, unknown>,
+  outlets: Record<string, React.ReactNode>,
+  pattern: string,
+) =>
+  renderFarmServerTreeLayout(React, Layout, props, outlets, pattern, {
+    isolate: isolateServerPageGraph,
+  });
 export const renderToString = reactRenderToString;
 export const renderToPipeableStream = reactRenderToPipeableStream;
 

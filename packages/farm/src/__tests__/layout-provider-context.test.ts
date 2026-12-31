@@ -41,16 +41,33 @@ export default async function ShopLayout({ children }) { return <section>shop {c
   "src/app/shop/nested/page.tsx": page("nested", `export const dynamic = "force-dynamic";`),
 });
 
-describe.each([
-  ["an async layout in farm dev", "development", true],
-  ["an async layout in a production build", "production", true],
-  ["a synchronous layout in farm dev", "development", false],
-  ["a synchronous layout in a production build", "production", false],
-] as const)("islands mode: the provider in %s", (_, mode, asyncLayout) => {
+const engines = [
+  ["the default engine", undefined],
+  ["islands mode", true],
+] as const;
+const modes = [
+  ["farm dev", "development"],
+  ["a production build", "production"],
+] as const;
+const layouts = [
+  ["an async layout", true],
+  ["a synchronous layout", false],
+] as const;
+
+describe.each(
+  engines.flatMap(([engine, serverComponents]) =>
+    modes.flatMap(([server, mode]) =>
+      layouts.map(
+        ([layout, asyncLayout]) =>
+          [`${layout} (${engine}, ${server})`, mode, asyncLayout, serverComponents] as const,
+      ),
+    ),
+  ),
+)("the provider in %s", (_, mode, asyncLayout, serverComponents) => {
   keepBrowserApps();
   let app: Awaited<ReturnType<typeof startBrowserApp>>;
   beforeAll(async () => {
-    app = await startBrowserApp(files(asyncLayout), mode, true);
+    app = await startBrowserApp(files(asyncLayout), mode, serverComponents);
   }, 120_000);
 
   const paths = ["server", "waits", "client", "shop/nested"];
@@ -80,6 +97,118 @@ describe.each([
         .toBe(path.split("/").at(-1));
     }
   });
+});
+
+// React cannot run these layouts in the browser, and another layout on their pages hydrates.
+describe.each(modes)("an async layout beside one that hydrates (%s)", (_, mode) => {
+  keepBrowserApps();
+  let app: Awaited<ReturnType<typeof startBrowserApp>>;
+  beforeAll(async () => {
+    const counters = 'import { Counter } from "#/components/counter";';
+    const nested = (name: string, body: string) => ({
+      [`src/app/${name}/layout.tsx`]: `${counters}
+import { Header } from "#/components/header";
+export default ${body}`,
+      [`src/app/${name}/[item]/page.tsx`]: `${counters}
+export const dynamic = "force-dynamic";
+export default async function Page({ params }) {
+  return <main><h1>{(await params).item}</h1><Counter id="page" /></main>;
+}`,
+    });
+    app = await startBrowserApp(
+      {
+        "package.json": '{ "type": "module", "imports": { "#/*": "./src/*" } }',
+        "tsconfig.json": '{ "compilerOptions": { "paths": { "#/*": ["./src/*"] } } }',
+        "src/app/layout.tsx": `export default async function RootLayout({ children }) {
+  const name = await Promise.resolve("root");
+  return <html lang="en"><body>
+    <nav>{["plain/one", "plain/two", "waits/one", "waits/two"].map((to) => <a key={to} href={"/" + to}>{to}</a>)}</nav>
+    <b>{name}</b>{children}
+  </body></html>;
+}`,
+        "src/components/counter.tsx": `"use client";
+import { useState } from "react";
+export function Counter({ id }) {
+  const [count, setCount] = useState(0);
+  return <button id={id} onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+        "src/components/header.tsx": `export async function Header() {
+  return <header>{await Promise.resolve("header")}</header>;
+}`,
+        ...nested(
+          "plain",
+          `function Plain({ children }) { return <section><Counter id="layout" />{children}</section>; }`,
+        ),
+        ...nested(
+          "waits",
+          `function Waits({ children }) { return <section><Header /><Counter id="layout" />{children}</section>; }`,
+        ),
+      },
+      mode,
+    );
+  }, 120_000);
+
+  /** Clicks a counter that hydration may not have reached, and returns what it counts then. */
+  async function count(id: string) {
+    const button = app!.tab.locator(`#${id}`);
+    const before = Number(await button.textContent());
+    await expect
+      .poll(
+        async () => {
+          await button.click({ timeout: 1_000 });
+          return Number(await button.textContent());
+        },
+        { message: id, timeout: 10_000 },
+      )
+      .toBeGreaterThan(before);
+    return before;
+  }
+
+  it.each(["plain", "waits"])("keeps /%s interactive", async (area) => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/${area}/one`, { waitUntil: "networkidle" });
+    await count("layout");
+    await count("page");
+    await tab.locator(`a[href="/${area}/two"]`).click();
+    await expect.poll(() => tab.locator("h1").textContent(), { timeout: 10_000 }).toBe("two");
+    // The layout keeps its state.
+    expect(await count("layout")).toBeGreaterThan(0);
+    await count("page");
+    expect(await tab.locator("b").textContent()).toBe("root");
+  });
+});
+
+// A tree cannot describe a client component that gets a function, nor the pages inside it.
+describe.each(modes)("a layout that the browser cannot rebuild (%s)", (_, mode) => {
+  keepBrowserApps();
+
+  it("still shows each page", async () => {
+    const page = (name: string) =>
+      `export default function Page() { return <main><h1>${name}</h1></main>; }`;
+    const app = await startBrowserApp(
+      {
+        "src/app/layout.tsx": `import { Theme } from "../components/theme";
+export default async function RootLayout({ children }) {
+  return <html lang="en"><body>
+    <a href="/second">second</a><Theme format={() => "x"}>{children}</Theme>
+  </body></html>;
+}`,
+        "src/components/theme.tsx": `"use client";
+export function Theme({ children }) { return <div>{children}</div>; }`,
+        "src/app/first/page.tsx": page("first"),
+        "src/app/second/page.tsx": page("second"),
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/first`, { waitUntil: "networkidle" });
+    expect(await tab.locator("h1").textContent()).toBe("first");
+    await tab.locator("a").click();
+    await expect.poll(() => tab.locator("h1").textContent(), { timeout: 10_000 }).toBe("second");
+    expect(await tab.locator("main").count()).toBe(1);
+  }, 120_000);
 });
 
 // A server tree cannot describe a server component that calls a hook, nor the pages inside it.

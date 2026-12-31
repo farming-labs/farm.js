@@ -5749,6 +5749,10 @@ export function farmPlugin(
                   // tags a full-page load renders, so it needs the same input.
                   metadata: mergedMetadata,
                   layoutModules: layouts.map((l) => toUrlPath(l.modulePath)),
+                  // The browser may not have loaded the whole manifest yet (ensureFarmManifest).
+                  treeLayouts: layouts
+                    .filter((_layout, index) => layoutHydrationMetadata[index]?.serverTree)
+                    .map((layout) => layout.pattern),
                   // The page's modules are loaded by now, and with them the stylesheets they import.
                   stylesheets: renderer.getDevStylesheets(),
                   routeSlots: routeSlots.map(({ renderModule: _renderModule, ...slot }) => ({
@@ -6259,10 +6263,12 @@ export function farmPlugin(
           renderer,
           isolatedHydrationMode === "enabled" ||
             (isReactRenderer(renderer) &&
-              (
+              ((
                 options.isolatedClientBoundaryModules ??
                 farmApp?.getRouteManager().getIsolatedClientBoundaryModules(root)
-              )?.size > 0),
+              )?.size > 0 ||
+                // A layout tree needs the runtime too, in an app without islands.
+                farmApp?.getRouteManager().hasServerTreeLayouts(root) === true)),
           resolvedConfig?.trailingSlash ?? false,
           resolvedConfig?.basePath ?? "/",
           generateClientCachePersistenceCode(
@@ -8053,7 +8059,7 @@ function generateClientCode(
   const isolatedHydrationImport = rendererIslands
     ? "import { createFarmRendererIslandRuntime } from '@farm.js/core/internal/renderer-islands'"
     : isolatedHydrationEnabled
-      ? `${islandValues ? "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement, createFarmServerTreeLayout } from '@farm.js/core/internal/islands-runtime'" : "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from '@farm.js/core/internal/isolated-boundary'\nimport { createFarmServerTreeElement } from '@farm.js/core/internal/server-tree'"}`
+      ? `${islandValues ? "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement, createFarmServerTreeLayout } from '@farm.js/core/internal/islands-runtime'" : "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from '@farm.js/core/internal/isolated-boundary'\nimport { createFarmServerTreeElement, createFarmServerTreeLayout } from '@farm.js/core/internal/server-tree'"}`
       : "";
   const docsAdapterImportBlock = generateFarmDocsAdapterClientRuntime(
     docsAdapterUI,
@@ -8133,9 +8139,7 @@ async function createFarmServerTreePageElement(source, pathname) {
     return null;
   }
 }
-${
-  islandValues
-    ? `${FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE}
+${FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE}
 let farmLastRouteState = null;
 
 // A hot update to a layout tree's client module renders the route again.
@@ -8146,8 +8150,6 @@ function rerenderFarmTreeLayouts() {
   root.render(
     route.wrap(wrapWithLoadedLayouts(route.page, route.layouts, route.params, route.errorPages, route.layoutSlots)),
   );
-}`
-    : "async function buildFarmTreeLayouts() { return true; }\nfunction getFarmTreeLayoutComponent() { return null; }\nlet farmLastRouteState = null;\nfunction rerenderFarmTreeLayouts() {}"
 }`
       : `async function createFarmServerTreePageElement() { return null; }
 async function buildFarmTreeLayouts() { return true; }
@@ -8980,7 +8982,7 @@ async function buildClientHydrationElement(
 }
 
 async function loadLayoutComponents(layouts = [], params = {}, source) {
-  // Islands mode: a layout rendered as a server tree rebuilds from source (the document, or a
+  // A layout rendered as a server tree rebuilds from source (the document, or a
   // navigation's HTML) instead of importing its module. Null when one cannot.
   const loadedLayouts = [];
   // A navigation's layout list names modules only; the manifest knows which render as trees.
@@ -9910,6 +9912,7 @@ async function renderPage(pageData, info) {
   const layouts = (pageData.layoutModules || []).map((modulePath, index) => ({
     modulePath,
     pattern: nextLayoutPatterns[index] || (index === 0 ? '/' : modulePath),
+    serverTree: pageData.treeLayouts?.includes(nextLayoutPatterns[index]) === true,
   }));
   const path = destination;
 
@@ -9937,6 +9940,10 @@ async function renderPage(pageData, info) {
     ) {
       fragmentHtml = undefined;
     }
+
+    // Around a component that its tree cannot describe, a layout has the page in its own HTML, and
+    // only that layout's new HTML has the next page.
+    if (updatesInPlace && container.querySelector('f-html #__farm_page__')) fragmentHtml = undefined;
 
     // The same for a layout on screen that gets or loses a slot.
     const nextRouteSlots = (pageData.routeSlots || []).filter((slot) => !slot.interception);
