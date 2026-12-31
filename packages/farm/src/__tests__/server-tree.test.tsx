@@ -340,6 +340,39 @@ describe("server tree pages", () => {
     expect(container.querySelector("#page")!.textContent).toBe("slow:open");
   });
 
+  it("reads late content that React has not moved into the page yet", async () => {
+    async function Slow() {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const Icon = () => <svg data-icon={useId()} />;
+      return (
+        <>
+          <PageButton label="slow" />
+          <Icon />
+        </>
+      );
+    }
+    async function Page() {
+      return (
+        <React.Suspense fallback={<p id="fallback">loading</p>}>
+          <Slow />
+        </React.Suspense>
+      );
+    }
+    const page = await renderFarmServerTreePage(React, <Page />, {
+      isolate: (node) => isolateFarmServerPageGraph(React, node),
+    });
+    const container = document.createElement("div");
+    // Its inline scripts do not run, so the content stays where the server sent it.
+    container.innerHTML = await new Response(await renderToReadableStream(routeTree(page))).text();
+    const source = container.querySelector("#__farm_page__")!;
+    expect(source.querySelector("#fallback")).not.toBeNull();
+    expect(source.querySelector("#page")).toBeNull();
+    expect(container.querySelector("[hidden] #page")).not.toBeNull();
+
+    const { ServerHtml } = createClientRuntime();
+    expect(await createFarmServerTreeElement(React, source, { load, ServerHtml })).not.toBeNull();
+  });
+
   it("keeps a server component that calls hooks as server HTML whose client components are islands", async () => {
     function UsesHooks() {
       const id = useId();
