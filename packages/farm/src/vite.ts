@@ -1,3 +1,4 @@
+import { farmLinkedCoreImportsPlugin } from "./package-imports";
 import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
@@ -10850,6 +10851,7 @@ export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<
       farmClientRootPlugin(),
       farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
       farmRendererNeutralEntriesPlugin(config.renderer),
+      farmLinkedCoreImportsPlugin(config.experimental?.optimizePackageImports),
       farmIslandContainersPlugin(config),
       farmPlugin(config),
       farmEnvironmentFunctionsPlugin(config),

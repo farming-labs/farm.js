@@ -431,6 +431,52 @@ function getBuildCache(
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * A linked core runs through Vite's SSR module runner. Loading the entry for one route helper
+ * otherwise transforms the entire framework. Leave packages that Node loads to Node.
+ */
+export function farmLinkedCoreImportsPlugin(option: string[] | false | undefined): Plugin | false {
+  if (option === false) return false;
+  const core = "@farm.js/core";
+  const packages = new Set([core]);
+  const barrels = new Map<string, FarmPackageBarrel>();
+  return {
+    name: "farm:linked-core-imports",
+    apply: "serve",
+    applyToEnvironment: (env) => env.name === "ssr",
+    perEnvironmentWatchChangeDuringDev: true,
+    watchChange(file) {
+      barrels.delete(toImportPath(file));
+    },
+    transform: {
+      filter: { code: /["']@farm\.js\/core["']/ },
+      async handler(code, id) {
+        const file = id.split("?")[0];
+        if (!SOURCE_RE.test(file) || file.includes("/node_modules/")) return;
+        // The dev runner can externalize even a linked package after resolving its path.
+        const { external } = this.environment.config.resolve;
+        if (external === true || external?.includes(core)) return;
+        const resolved = await this.resolve(core, id);
+        if (!resolved || resolved.external || resolved.id.includes("/node_modules/")) return;
+        const dir = findPackageDir(path.dirname(file), core);
+        if (!dir || resolved.id !== toImportPath(path.join(dir, "dist/index.mjs"))) return;
+        let barrel = barrels.get(resolved.id);
+        if (!barrel) {
+          const at = readFarmPackageBarrelAt(dir);
+          if (!at || toImportPath(at.entry) !== resolved.id) return;
+          barrel = at.map;
+          barrels.set(resolved.id, barrel);
+        }
+        const rewritten = rewriteFarmPackageImports(code, packages, () => barrel);
+        if (rewritten === null) return;
+        // A linked package rebuild can move a binding to another chunk.
+        this.addWatchFile(resolved.id);
+        return { code: rewritten, map: null };
+      },
+    },
+  };
+}
+
 /** The Vite plugin: modules import the deep modules of optimized packages. */
 export function farmPackageImportsPlugin(options: {
   root: string;

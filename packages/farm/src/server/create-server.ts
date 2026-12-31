@@ -1,3 +1,4 @@
+import { farmLinkedCoreImportsPlugin } from "../package-imports";
 import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
@@ -582,6 +583,7 @@ export async function createServer(
                   : read(file),
             }),
             farmRendererNeutralEntriesPlugin(finalConfig.renderer),
+            farmLinkedCoreImportsPlugin(finalConfig.experimental?.optimizePackageImports),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,

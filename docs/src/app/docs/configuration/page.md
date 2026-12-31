@@ -1489,9 +1489,9 @@ module instead of the barrel:
   server environments. That pipeline runs every package that depends on React through Vite, where
   the barrel otherwise costs seconds on the first request.
 
-`farm dev` keeps imports as written otherwise. Islands and classic apps load these packages with
-Node on the server, where a deep import would load a second copy of the package, and Vite
-pre-bundles them for the browser.
+Islands and classic apps keep these imports as written in development. Node loads these packages
+on the server, where a deep import would load a second copy, and Vite pre-bundles them for the
+browser.
 
 Farm.js optimizes the packages Next.js optimizes by default (`lucide-react`, `date-fns`,
 `lodash-es`, `ramda`, `@mui/material`, `@mui/icons-material`, `@headlessui/react`,
@@ -1499,9 +1499,10 @@ Farm.js optimizes the packages Next.js optimizes by default (`lucide-react`, `da
 It also optimizes the docs engine, `@farming-labs/docs`, whose `defineDocs` every `docs.config.ts`
 imports from an entry of more than 300 exports.
 
-In the production server bundle, Farm.js also follows named imports from `@farm.js/core` to
-their defining modules. A route can import `createRoute` without pulling the database and docs
-modules into the build. This optimization leaves development and browser imports unchanged.
+Farm.js also follows named imports from `@farm.js/core` in the production server bundle and
+when Vite loads a linked workspace copy of the framework as source in `farm dev`. A route can
+import `createRoute` without loading the database and docs modules. Browser imports, aliases and
+packages loaded directly by Node keep their original imports.
 
 Add your own with `experimental.optimizePackageImports`, or set it to `false` to keep every import
 as written:

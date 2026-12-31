@@ -103,6 +103,15 @@ describe("development default sitemap", () => {
       "https://acme.test/team",
     ]);
     expect(xml.match(/<lastmod>/g)?.length).toBeGreaterThanOrEqual(2);
+
+    // Vite runs the linked package as workspace source. Only the route helpers need to load.
+    const [server] = servers;
+    const modules = server!.environments.ssr.moduleGraph.idToModuleMap;
+    const loaded = [...modules.values()].filter((mod) => mod.transformResult).map((mod) => mod.id);
+    expect(loaded.some((id) => id?.endsWith("/src/farm.routes.tsx"))).toBe(true);
+    expect(loaded).not.toContain(
+      path.join(packageRoot, "dist/index.mjs").split(path.sep).join("/"),
+    );
   }, 120_000);
 
   it("leaves out pages a layout marks noindex unless the page sets its own robots", async () => {

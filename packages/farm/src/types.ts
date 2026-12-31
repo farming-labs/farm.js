@@ -324,7 +324,8 @@ export interface FarmConfig {
      * Farm's default list (lucide-react, date-fns, lodash-es, the icon sets, ...), so a page loads
      * the icons it renders instead of the package's whole barrel. `false` turns the rewrite off.
      * Applies to production builds, and to `farm dev` on the RSC pipeline
-     * (`serverComponents: { mode: "rsc" }`).
+     * (`serverComponents: { mode: "rsc" }`). In development, `false` also disables the server
+     * rewrite of named imports from a workspace-linked `@farm.js/core`.
      *
      * @default []
      */
