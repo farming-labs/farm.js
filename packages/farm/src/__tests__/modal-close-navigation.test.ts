@@ -25,6 +25,12 @@ const FILES = {
   "src/app/feed/page.tsx": page("feed"),
   "src/app/other/page.tsx": page("other"),
   "src/app/photo/page.tsx": page("photo"),
+  "src/app/next/page.tsx": page("next"),
+  "src/app/@modal/(.)next/page.tsx": `"use client";
+import { Link } from "@farm.js/core/client";
+export default function Next() {
+  return <section style={{ position: "fixed", top: 40 }}><Link id="other" href="/other">Other</Link></section>;
+}`,
   "src/app/@modal/default.tsx": "export default function None() { return null; }",
   "src/app/@modal/(.)photo/page.tsx": `"use client";
 import { Link, useRouter } from "@farm.js/core/client";
@@ -36,6 +42,7 @@ export default function Photo() {
       <button id="back" onClick={() => router.back()}>Back</button>
       <button id="replace" onClick={() => router.replace("/feed")}>Close</button>
       <Link id="link" href="/feed">Feed</Link>
+      <Link id="next" href="/next">Next</Link>
       <Link id="other" href="/other">Other</Link>
     </section>
   );
@@ -145,9 +152,32 @@ describe.each([
 
   it("with a link to another page", async () => {
     if (!app) return;
-    const { tab, shows, scroll } = await openPhoto();
+    const { tab, shows, feed, photo, scroll } = await openPhoto();
     await tab.locator("#other").click();
     await shows({ path: "/other", page: "other", modal: false, head: "other" });
     await expect.poll(scroll).toBe(0);
+
+    // Back opens it again over the page it was opened from.
+    await tab.goBack();
+    await shows(photo);
+    await expect.poll(scroll).toBe(500);
+    await tab.goBack();
+    await shows(feed);
+  });
+
+  it("that another modal opened from", async () => {
+    if (!app) return;
+    const { tab, shows, feed, photo } = await openPhoto();
+    const next = { ...photo, path: "/next", head: "next" };
+    await tab.locator("#next").click();
+    await shows(next);
+    await tab.locator("#other").click();
+    await shows({ path: "/other", page: "other", modal: false, head: "other" });
+    await tab.goBack();
+    await shows(next);
+    await tab.goBack();
+    await shows(photo);
+    await tab.goBack();
+    await shows(feed);
   });
 });

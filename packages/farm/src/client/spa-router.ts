@@ -242,6 +242,8 @@ let routerInstance: SPARouter | null = null;
 export interface FarmNavigationRenderInfo {
   /** A refresh of the page on screen (`router.refresh()`, or after a server action). */
   refresh?: boolean;
+  /** The page's URL, when the address names another one: the page below a modal, as Back restores it. */
+  path?: string;
 }
 
 /** Renders a page. Resolves to true when the page on screen stays, below a modal or as one closes. */
@@ -276,6 +278,8 @@ export class SPARouter {
   private shownNavigation?: { id: number; controller: AbortController };
   /** Back or Forward moved the address, and the page on screen is still the one before it. */
   private awaitsTraversedPage = false;
+  /** The page on screen, which a modal over it leaves there. */
+  private shownPath = "";
   /**
    * The plugin session of the navigation `activeNavigation` is running, if
    * one was started. `cancelActiveNavigation` aborts it alongside the
@@ -333,6 +337,7 @@ export class SPARouter {
       // Track the rendered location and its position in the history stack so
       // popstate can report a real `from` and revert blocked traversals.
       this.currentHistoryPath = window.location.pathname + window.location.search;
+      this.shownPath = this.currentHistoryPath;
       this.currentHistoryHash = window.location.hash;
       const existingIndex = readHistoryIndex(window.history.state);
       const existingKey = readHistoryKey(window.history.state);
@@ -498,7 +503,7 @@ export class SPARouter {
           ? typeof this.currentInterceptFrom === "string"
             ? this.currentInterceptFrom
             : undefined
-          : from;
+          : this.pageOnScreen();
       const pageData = await this.fetchPageData(
         fullPath,
         true,
@@ -624,8 +629,8 @@ export class SPARouter {
     if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     if (this.options.shouldUseDocumentNavigation(url.pathname)) return;
     const fullPath = url.pathname + url.search;
-    const interceptFrom = window.location.pathname + window.location.search;
-    if (waited && fullPath === interceptFrom) return;
+    if (waited && fullPath === window.location.pathname + window.location.search) return;
+    const interceptFrom = this.pageOnScreen();
 
     // Skip if already prefetching or cached
     if (this.prefetchingUrls.has(fullPath)) return;
@@ -722,6 +727,13 @@ export class SPARouter {
     this.shownNavigation = navigation;
   }
 
+  /** Where a modal opens: a link in one opens the next one over the same page. */
+  private pageOnScreen(): string {
+    return typeof this.currentInterceptFrom === "string" || this.awaitsTraversedPage
+      ? this.shownPath
+      : window.location.pathname + window.location.search;
+  }
+
   private abortActiveNavigation(): void {
     if (this.activeNavigation === this.shownNavigation) return;
     this.activeNavigation?.controller.abort("superseded");
@@ -775,6 +787,7 @@ export class SPARouter {
     this.currentHistoryPath = resolvedHistoryUrl.pathname + resolvedHistoryUrl.search;
     this.currentHistoryHash = resolvedHistoryUrl.hash;
     this.currentInterceptFrom = historyState[FARM_INTERCEPT_FROM_KEY];
+    this.shownPath = options.pageData.interception?.from ?? this.currentHistoryPath;
     notifyRouterHistoryChange();
 
     this.updateDocumentMetadata(options.pageData);
@@ -1120,20 +1133,28 @@ export class SPARouter {
         typeof event.state?.[FARM_INTERCEPT_FROM_KEY] === "string"
           ? event.state[FARM_INTERCEPT_FROM_KEY]
           : undefined;
-      const pageData = await this.fetchPageData(
-        path,
-        true,
-        interceptFrom,
-        false,
-        navigation.controller.signal,
-      );
+      const { signal } = navigation.controller;
+      // From another page: the one the modal was opened from comes with it.
+      const [pageData, below] = await Promise.all([
+        this.fetchPageData(path, true, interceptFrom, false, signal),
+        interceptFrom !== undefined && interceptFrom !== this.shownPath
+          ? this.fetchPageData(interceptFrom, true, undefined, false, signal)
+          : undefined,
+      ]);
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       if (clientNavigation) {
         await this.clientPlugins?.markNavigationLoaded(clientNavigation, pageData);
       }
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
+      if (below && pageData.interception) {
+        this.showNavigation(navigation, below);
+        this.shownPath = interceptFrom!;
+        await this.onNavigate?.(below, { path: interceptFrom });
+        if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+      }
       this.showNavigation(navigation, pageData);
+      if (!pageData.interception) this.shownPath = path;
       this.updateDocumentMetadata(pageData);
 
       _hydrateFarmI18n(pageData.i18n);
@@ -1363,6 +1384,9 @@ export class SPARouter {
     this.currentHistoryPath = nextPath;
     this.currentHistoryHash = parsedUrl.hash;
     this.currentInterceptFrom = nextState[FARM_INTERCEPT_FROM_KEY];
+    if (!this.awaitsTraversedPage && this.currentInterceptFrom === undefined) {
+      this.shownPath = nextPath;
+    }
 
     if (notify) notifyHistoryChange("page-state");
   }
