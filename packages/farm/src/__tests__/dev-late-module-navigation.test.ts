@@ -64,10 +64,15 @@ const FILES = {
   "src/app/shop/@panel/z/page.tsx": `"use client";\n${slot("panel z")}`,
   // A layout that hydrates.
   "src/app/desk/layout.tsx": `"use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 export default function DeskLayout({ children }) {
   const [open, setOpen] = useState(0);
-  return <section><button id="layout" onClick={() => setOpen(open + 1)}>desk {open}</button>{children}</section>;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <section>
+    <button id="layout" data-hydrated={hydrated} onClick={() => setOpen(open + 1)}>desk {open}</button>
+    {children}
+  </section>;
 }`,
   "src/app/desk/one/page.tsx": page("one"),
   "src/app/desk/two/page.tsx": clientPage("two"),
@@ -221,13 +226,11 @@ it.each(ENGINES)(
     const app = await openApp("/desk/one", serverComponents);
     if (!app) return;
     const { documents, errors, hold, open, shows, tab } = app;
-    await expect
-      .poll(async () => {
-        await tab.locator("#layout").click();
-        return tab.locator("#layout").innerText();
-      })
-      .not.toBe("desk 0");
-    const layout = await tab.locator("#layout").innerText();
+    const button = tab.locator('#layout[data-hydrated="true"]');
+    expect(await button.innerText()).toBe("desk 0");
+    await button.click();
+    const layout = "desk 1";
+    await expect.poll(() => button.innerText()).toBe(layout);
 
     const module = await hold("/src/app/desk/two/page.tsx");
     await tab.locator('a[href="/desk/two"]').click();
