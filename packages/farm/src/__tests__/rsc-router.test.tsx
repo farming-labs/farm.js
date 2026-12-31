@@ -94,6 +94,18 @@ describe("the router hooks where the RSC client is the router", () => {
     expect(seen).toEqual(["idle", "loading push /here?tab=1 /there?tab=2", "idle"]);
   });
 
+  it("tells the scroll memory while another page is on screen, not for a refresh", () => {
+    const scrollMemory = createFarmScrollMemory();
+    router = installFarmRscRouter(host, scrollMemory);
+    router.begin("/here?tab=1", "replace");
+    expect(scrollMemory.waiting).toBe(false);
+    router.finish();
+    router.begin("/there", "pop");
+    expect(scrollMemory.waiting).toBe(true);
+    router.finish();
+    expect(scrollMemory.waiting).toBe(false);
+  });
+
   it("hydrates the server's idle indicator when a link is already loading", async () => {
     function Indicator() {
       const { pending, action, to } = useNavigation();

@@ -75,6 +75,25 @@ describe("the RSC router's scroll memory", () => {
     expect(memory.isShown()).toBe(true);
   });
 
+  it("saves nothing for an entry whose page is still loading", () => {
+    const memory = createFarmScrollMemory();
+    const first = history.state;
+    scrollAt(900);
+    history.pushState(null, "", "/second");
+    memory.move();
+    // Back to the first entry: the second one's page is on screen until the first one's shows.
+    scrollAt(1500);
+    history.replaceState(first, "", "/first");
+    memory.move();
+    memory.waiting = true;
+    scrollAt(1600);
+    history.pushState(null, "", "/third");
+    memory.move();
+    memory.waiting = false;
+    history.replaceState(first, "", "/first");
+    expect(memory.move()).toEqual({ x: 0, y: 900 });
+  });
+
   it("starts a page at the element its hash names, or at the top", () => {
     const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     const target = document.createElement("h2");

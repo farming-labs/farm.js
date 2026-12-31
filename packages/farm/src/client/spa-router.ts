@@ -12,6 +12,7 @@ import {
   createFarmNavigationScroll,
   type FarmNavigationScrollStage,
   getHashTargetElement,
+  keepFarmPageScroll,
   scrollToFarmHash,
 } from "./hash-target";
 import { createFarmViewportPrefetch } from "./viewport-prefetch";
@@ -1076,6 +1077,7 @@ export class SPARouter {
       return;
     }
 
+    keepFarmPageScroll(() => window.location.pathname + window.location.search !== this.shownPath);
     const path = window.location.pathname + window.location.search;
     // The browser has already moved to the destination entry, so its state
     // describes `to`; the page still rendered is the tracked current path.
