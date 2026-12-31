@@ -1257,6 +1257,20 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       }
     });
 
+    it("hydrates them when a component of the module passes JSX to one", () => {
+      const { root, componentsFile } = markdownProject(
+        'import { CopyButton } from "./components/copy-button";\nexport const components = { Note: ({ children }) => <CopyButton icon={<b>!</b>}>{children}</CopyButton> };\n',
+      );
+      for (const packageReferences of [false, true]) {
+        const plan = getMarkdownPageHydrationPlan(componentsFile, root, "off", {
+          asyncOwnerIslands: true,
+          packageReferences,
+        });
+        expect(plan.fallbackReason).toBeUndefined();
+        expect(plan.hasIsolatedClientBoundaries).toBe(true);
+      }
+    });
+
     it("inspects the MDX components module once and gives every page its own plan", () => {
       const { root, componentsFile } = markdownProject(
         'import { CopyButton } from "./components/copy-button";\nexport const components = { CopyButton };\n',

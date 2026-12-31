@@ -1470,6 +1470,7 @@ export function getMarkdownPageHydrationPlan(
   }
   const inspection = collectIsolatedClientBoundaries(resolvedPath, root, {
     allowDynamicCardinality: true,
+    allowElementProps: true,
     islandContainers: true,
     staticPackageBoundaries: true,
     packageReferences: options.packageReferences === true,
