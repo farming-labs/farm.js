@@ -47,6 +47,14 @@ export interface FarmNavigationScroll {
   loaded(): void;
 }
 
+/** Where `keepFarmPageScroll` puts the page that is still on screen back, in the next frame. */
+let keptPage: { left: number; top: number; frame: number } | undefined;
+
+function releaseKeptPage(): void {
+  if (keptPage) cancelAnimationFrame(keptPage.frame);
+  keptPage = undefined;
+}
+
 /**
  * @internal Scrolls a page as soon as it shows, not once its code has loaded. The code can add the
  * section that the URL names, or height, so it scrolls again then, unless the reader has by then.
@@ -55,13 +63,18 @@ export function createFarmNavigationScroll(
   scroll: (stage: FarmNavigationScrollStage) => void,
 ): FarmNavigationScroll {
   let left: { x: number; y: number } | undefined;
+  const open = (stage: FarmNavigationScrollStage) => {
+    // The page that was to stay in its place until now is gone.
+    releaseKeptPage();
+    scroll(stage);
+  };
   return {
     shown() {
-      scroll("shown");
+      open("shown");
       left = { x: window.scrollX, y: window.scrollY };
     },
     loaded() {
-      if (!left) scroll("loaded");
+      if (!left) open("loaded");
       else if (left.x === window.scrollX && left.y === window.scrollY) scroll("again");
     },
   };
@@ -81,8 +94,12 @@ export function keepFarmPageScroll(isWaiting: () => boolean): void {
   } catch {
     return;
   }
-  const { scrollX: left, scrollY: top } = window;
-  requestAnimationFrame(() => {
+  // After another `popstate` in this frame, the browser has scrolled the page for that one.
+  const { left, top } = keptPage ?? { left: window.scrollX, top: window.scrollY };
+  releaseKeptPage();
+  const frame = requestAnimationFrame(() => {
+    keptPage = undefined;
     if (isWaiting()) window.scrollTo({ left, top, behavior: "instant" });
   });
+  keptPage = { left, top, frame };
 }
