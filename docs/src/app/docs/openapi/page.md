@@ -62,7 +62,22 @@ export const GET = createEndpoint(
 );
 ```
 
-The route appears in the generated reference with a typed `limit` query parameter.
+The route appears in the generated reference with an integer `limit` query parameter, its limit, and
+its default.
+
+The schema library describes its own schemas, so the document has their formats, limits, and
+defaults. This works with Zod 4.2 or later, and with any library that implements
+[Standard JSON Schema](https://standardschema.dev), such as ArkType. Older Zod versions
+get a simpler description. A default that the server computes, such as a new ID or the present time,
+is left out.
+
+Give a schema an ID to list it under the document's components and refer to it by name:
+
+```ts
+const User = z.object({ id: z.string(), name: z.string() }).meta({ id: "User" });
+```
+
+A schema that refers to itself always becomes a component. Without an ID, it is named `Schema`.
 
 Dynamic API segments use OpenAPI path parameters. Optional catch-all routes such as
 `/api/files/[[...slug]]` produce both `/files` and `/files/{slug}` operations because OpenAPI path
