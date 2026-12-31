@@ -832,6 +832,48 @@ describe("development middleware errors", () => {
     }
   }, 120_000);
 
+  it("answers the error page for a thrown value that is not an Error", async () => {
+    const thrown = {
+      text: '"a string"',
+      null: "null",
+      undefined: "undefined",
+      object: "{ code: 1 }",
+    };
+    const app = await startDevelopmentApp(
+      "farm-middleware-thrown-values-",
+      {
+        ...APP_FILES,
+        "src/app/middleware.ts": `const thrown = { ${Object.entries(thrown)
+          .map(([name, value]) => `"/${name}": ${value}`)
+          .join(", ")} };
+export function middleware(request: Request) {
+  const { pathname } = new URL(request.url);
+  if (pathname in thrown) throw thrown[pathname as keyof typeof thrown];
+}`,
+      },
+      { linkReact: true },
+    );
+    try {
+      for (const [name, message] of Object.entries({
+        text: "a string",
+        null: "Thrown value: null",
+        undefined: "Thrown value: undefined",
+        object: "Thrown value: { code: 1 }",
+      })) {
+        const response = await readResponse(await fetch(`${app.origin}/${name}`));
+        expect(response, name).toMatchObject({
+          status: 500,
+          contentType: "text/html; charset=utf-8",
+          cacheControl: "private, no-store",
+        });
+        // Vite's error page, whose script holds the error as JSON.
+        expect(response.body, name).toContain(`"message":${JSON.stringify(message)}`);
+      }
+    } finally {
+      await app.stop();
+    }
+  });
+
   it("answers JSON whatever the path with renderer: false", async () => {
     const app = await startDevelopmentApp("farm-dev-mw-errors-backend-", BACKEND_FILES, {
       linkReact: false,

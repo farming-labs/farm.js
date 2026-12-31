@@ -238,6 +238,7 @@ import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 import type { FarmUserConfig } from "./config";
 import {
   getFarmAppDirectories,
@@ -1036,6 +1037,17 @@ export function withFarmRequestTracing(
       res.end(FARM_INTERNAL_SERVER_ERROR_BODY);
     });
   };
+}
+
+/**
+ * What was thrown, as an error Vite's error page can show: it reads the message, and Connect takes
+ * `throw null` for a middleware that passed the request on.
+ */
+function toFarmDevPageError(thrown: unknown): unknown {
+  if (typeof (thrown as { message?: unknown } | null | undefined)?.message === "string") {
+    return thrown;
+  }
+  return new Error(typeof thrown === "string" ? thrown : `Thrown value: ${inspect(thrown)}`);
 }
 
 /**
@@ -3981,7 +3993,7 @@ export function farmPlugin(
               res.setHeader("Content-Type", "text/html; charset=utf-8");
               res.setHeader("Cache-Control", "private, no-store");
             }
-            next(error);
+            next(toFarmDevPageError(error));
           };
 
           // The JSON 500 production answers when app middleware throws on an API path or with
