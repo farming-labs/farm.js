@@ -276,6 +276,7 @@ describe("the client of an app whose pages are server HTML", () => {
       renderer: REACT_RENDERER,
       rendererImports: 'import React from "react";',
       islandsMode: false,
+      islandTrees: true,
     });
     expect(module).toContain('"error:/": () => import("/app/src/app/error.tsx")');
     expect(module).not.toContain("internal/isolated-boundary");

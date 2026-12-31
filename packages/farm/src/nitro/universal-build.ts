@@ -269,6 +269,7 @@ import {
 } from "./prerender-optimization";
 import { createFarmRouter, matchFarmRoute } from "../router";
 import {
+  FARM_LAZY_SERVER_TREE_ISLAND,
   FARM_CLIENT_STATUS_MODULE,
   generateFarmClientStatusModule,
   generateFarmStatusPageLoaders,
@@ -3140,6 +3141,13 @@ async function buildClient(
     }),
   );
 
+  // Only an async page or layout, or a Markdown page, gives its islands JSX or promises. With
+  // `isolatedClientHydration: "enabled"`, an app without one has islands too.
+  const islandTrees =
+    isolatedMode !== "enabled" ||
+    resolveFarmMdxComponentsModulePath(resolveMdxConfig(config.mdx), root) !== undefined ||
+    [...hydrationPlanCache.values()].some((metadata) => metadata.asyncOwnerIslands);
+
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
   // the web client. Shared chunks get the same content-hashed name and are written once.
@@ -3235,6 +3243,7 @@ async function buildClient(
       config.theme.enabled,
       clientStatusPages,
       routeSlots.length > 0,
+      islandTrees,
     );
     if (clientHydrationCode.includes(`import("./${FARM_CLIENT_STATUS_MODULE}")`)) {
       await fs.writeFile(
@@ -3245,6 +3254,7 @@ async function buildClient(
           renderer: config.renderer,
           rendererImports: generateFarmRendererClientImports(config.renderer, root),
           islandsMode,
+          islandTrees,
         }),
       );
     }
@@ -3415,7 +3425,13 @@ async function buildClient(
                       serverTreeImports: ["@farm.js/core/internal/islands-server-tree"],
                       rendererImporter: clientEntryPath,
                     }
-                  : {}),
+                  : isReactRenderer(config.renderer)
+                    ? {
+                        // What an island that got JSX rebuilds it with, imported with the first.
+                        serverTreeImports: ["@farm.js/core/internal/server-tree"],
+                        rendererImporter: clientEntryPath,
+                      }
+                    : {}),
               }),
           ...(platform === "web" && resolveFarmIslxActionsMode(config) !== null
             ? [
@@ -5450,6 +5466,8 @@ export function generateClientHydrationEntry(
   statusPages: readonly FarmClientStatusPage[] = [],
   /** Whether a layout has an `@name` folder, with server or client pages. */
   hasRouteSlots = clientRouteSlots.length > 0,
+  /** Whether an island can get JSX or a promise, which cross as a server tree. */
+  islandTrees = true,
 ): string {
   const toImportPath = (targetPath: string) => targetPath.replace(/\\/g, "/");
   const clientPluginEntry: FarmClientPluginEntryCode = generateFarmClientPluginEntryCode(
@@ -6128,6 +6146,8 @@ installFarmLinkPrefetch();
         ...(serverTreeEnabled ? ["createFarmServerTreeElement"] : []),
         ...(hasServerTreeLayouts ? ["createFarmServerTreeLayout"] : []),
       ];
+  // Where the entry holds that code anyway, islands that got JSX use it from there.
+  if (serverTreeImports.length > 0) serverTreeImports.push("createFarmServerTreeIsland");
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   // The lazy renderer's loader (RFC 0010). It comes before the islands runtime, which waits on it.
   const islandsRuntimeExports = [
@@ -6278,7 +6298,11 @@ const FarmServerPage = "div";`
   hydrateRoot,
   load: loadFarmIsolatedBoundary,
   schedule: scheduleFarmIslandHydration,
-  wrap: wrapWithIntegrationProviders,
+  wrap: wrapWithIntegrationProviders,${
+    islandValues || !islandTrees
+      ? ""
+      : `\n  loadTree: ${serverTreeImports.length > 0 ? "async () => createFarmServerTreeIsland" : FARM_LAZY_SERVER_TREE_ISLAND},`
+  }
 });
 
 // A hydrating layout keeps a non-hydrating page as server HTML; this wrapper runs its islands.
@@ -10100,7 +10124,7 @@ function generateVirtualEntryCode(
         hasIsolatedClientGraphRuntime
           ? farmIslandsMode
             ? '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout, withFarmIslandsRender } from "@farm.js/core/internal/islands-runtime";'
-            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage, renderFarmServerTreeLayout as renderFarmServerTreeLayoutIn } from "@farm.js/core/internal/server-tree";'
+            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout as renderFarmServerTreeLayoutIn } from "@farm.js/core/internal/isolated-boundary";'
           : ""
       }`
     : // The renderer contract is the server module's named exports, which the development
@@ -12863,8 +12887,9 @@ const FARM_CLIENT_MODULE_REFERENCE_PATTERN = /<f-island src="([^"]+)"([^>]*)>|"r
 // A server action reference in a document's markup: an action in an island's or a client
 // component's props (islx's \`{"$":"a",...}\`), or a server form posting one (its \`$F_REF_\` field).
 const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
-// A server tree in a document's markup: the payload a page or layout root rebuilds from.
-const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
+// A server tree in a document's markup: the payload a page or layout root rebuilds from, or the
+// props of an island that got JSX.
+const FARM_SERVER_TREE_PATTERN = /<script type="f\\/(?:tree"|props" for="[^"]*" tree)/;
 // Keep the renderer for deferred or noncanonical boundaries, forms, unfinished Suspense
 // content and docs widgets, even when none of them contribute a module to the manifest.
 const FARM_POSSIBLE_HYDRATION = /<f-island\\b|<form\\b|<!--\\$[!?]-->|data-farm-docs-search-root|__FARM_DOCS_ADAPTER__/i;

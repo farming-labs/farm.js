@@ -11,7 +11,10 @@ import {
   isolateFarmServerPageGraph,
   wrapFarmIsolatedClientGraph,
 } from "../../client/isolated-boundary";
-import { renderFarmServerTreeLayout, renderFarmServerTreePage } from "../../client/server-tree";
+import {
+  renderFarmServerTreeLayout,
+  renderFarmServerTreePage,
+} from "../../client/server-tree-render";
 
 export class ErrorBoundary extends React.Component<
   {

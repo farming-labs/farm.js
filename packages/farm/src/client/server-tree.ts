@@ -1,20 +1,16 @@
 import type React from "react";
-import { getHostElement } from "@farm.js/islx/react";
-import { getFarmActionId } from "./action-reference";
-import { decodeFarmTagged, encodeFarmLeaf, NOT_A_FARM_MARKER } from "./island-codec";
+import {
+  subscribeFarmServerTreeUpdates,
+  type FarmServerTreeUpdateListener as TreeUpdateListener,
+} from "./client-reference";
+import { decodeFarmTagged, NOT_A_FARM_MARKER } from "./island-codec";
 import {
   FARM_REFERENCE_TAG,
   FARM_SERVER_TREE_SCRIPT_TYPE,
   FARM_TAG,
   FARM_VALUE_SCRIPT_TYPE,
-  getFarmIslandValuesServer,
   type FarmIslandValueStore,
 } from "./island-value-protocol";
-import {
-  getFarmClientReference as getClientReference,
-  subscribeFarmServerTreeUpdates,
-  type FarmServerTreeUpdateListener as TreeUpdateListener,
-} from "./client-reference";
 
 /**
  * A server page as a serialized React tree, the role React Server Components' Flight payload has.
@@ -32,79 +28,40 @@ import {
  * renders instead, so a parent's child selectors (`divide-x`, `first:`) still reach it.
  */
 
-const MEMO_TYPE = Symbol.for("react.memo");
-const FORWARD_REF_TYPE = Symbol.for("react.forward_ref");
 /** The element around server HTML a tree cannot represent; its `name` is the HTML's id. */
-const SERVER_HTML_TAG = "f-html";
+export const SERVER_HTML_TAG = "f-html";
+
 /**
  * After a client component: `<template name>` holding the `<f-html>` parts its props carry that it
  * did not render, named after the first one.
  */
-const SERVER_HTML_TEMPLATE_TAG = "template";
-export { FARM_SERVER_TREE_SCRIPT_TYPE };
+export const SERVER_HTML_TEMPLATE_TAG = "template";
+
 /** The script type of a chunk a Suspense boundary streamed later; its `name` is the chunk id. */
-const SERVER_TREE_CHUNK_SCRIPT_TYPE = "f/chunk";
+export const SERVER_TREE_CHUNK_SCRIPT_TYPE = "f/chunk";
 /** Marks the script of a chunk that no component had rendered when it was sent. */
-const LATE_CHUNK_ATTRIBUTE = "late";
-/**
- * Marks a navigation response that carries only the page's payload. The browser rebuilds such a
- * page in its layout's React root and never shows its HTML, so the server leaves the HTML out.
- */
-export const FARM_SERVER_TREE_PAYLOAD_ONLY_ATTRIBUTE = "partial";
-const SERVER_HTML_ATTRIBUTE = "name";
+export const LATE_CHUNK_ATTRIBUTE = "late";
 
-// The HTML parser moves or drops a custom element placed inside these, so a subtree that needs a
-// `<farm-server-html>` wrapper there is wrapped at the nearest ancestor outside them instead.
-const PARSER_SENSITIVE_TAGS = /* @__PURE__ */ new Set([
-  "caption",
-  "colgroup",
-  "datalist",
-  "head",
-  "html",
-  "iframe",
-  "math",
-  "noscript",
-  "optgroup",
-  "option",
-  "script",
-  "select",
-  "style",
-  "svg",
-  "table",
-  "tbody",
-  "td",
-  "template",
-  "textarea",
-  "tfoot",
-  "th",
-  "thead",
-  "title",
-  "tr",
-]);
+export const SERVER_HTML_ATTRIBUTE = "name";
 
-type TreeValue = null | boolean | number | string | TreeValue[] | { [key: string]: TreeValue };
-
-/** Thrown where the resolver cannot represent a node; the node then renders as server HTML. */
-class UnsupportedNode extends Error {}
-/** An unsupported node inside a parser-sensitive element; its outermost such ancestor wraps. */
-class UnsupportedInParserSensitiveElement extends Error {}
-
-/** A promise that carries how it settled, the way React's `use` marks one. */
-type SettledPromise<T> = Promise<T> & { status?: string; value?: T; reason?: unknown };
-
-/**
- * Marks the component that stands for a layout's content, the page or a route slot. The tree
- * records it, and the server and the browser render what they are given there.
- */
-const OUTLET = /* @__PURE__ */ Symbol.for("farm.server-tree.outlet");
+export type TreeValue =
+  | null
+  | boolean
+  | number
+  | string
+  | TreeValue[]
+  | { [key: string]: TreeValue };
 
 /** What a value needs from the page around its tree: server HTML and Suspense chunks, by id. */
-interface TreeParts {
+export interface TreeParts {
   html: number[];
   chunks: number[];
 }
 
-interface TreeResolver {
+/** A promise that carries how it settled, the way React's `use` marks one. */
+export type SettledPromise<T> = Promise<T> & { status?: string; value?: T; reason?: unknown };
+
+export interface TreeResolver {
   component(reference: string, exportName: string): React.ComponentType<any>;
   chunk(id: number): SettledPromise<React.ReactNode>;
   serverHtml(id: number, key: React.Key | null): React.ReactElement;
@@ -123,111 +80,20 @@ interface TreeResolver {
   action(id: string): unknown;
 }
 
-type ReactInternals = { H?: unknown; ReactCurrentDispatcher?: { current: unknown } };
-
-function getHooksDispatcherSlot(ReactRuntime: typeof React) {
-  const runtime = ReactRuntime as unknown as Record<string, ReactInternals | undefined>;
-  const react19 = runtime.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-  if (react19 && "H" in react19) {
-    return {
-      get: () => react19.H,
-      set: (value: unknown) => {
-        react19.H = value;
-      },
-    };
-  }
-  const react18 =
-    runtime.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentDispatcher;
-  if (react18) {
-    return {
-      get: () => react18.current,
-      set: (value: unknown) => {
-        react18.current = value;
-      },
-    };
-  }
-  return null;
+/** The value of a promise. The component that calls this suspends until it is there. */
+export function readPromise<T>(ReactRuntime: typeof React, promise: SettledPromise<T>): T {
+  const { use } = ReactRuntime as { use?: (promise: Promise<T>) => T };
+  // Also once the value is there. After an attempt that suspended, React takes the first promise it
+  // meets for the one of that attempt: without this call, a promise in the content itself.
+  if (use) return use(promise);
+  if (promise.status === "fulfilled") return promise.value as T;
+  if (promise.status === "rejected") throw promise.reason;
+  // React 18 suspends on a thrown promise.
+  throw promise;
 }
 
-// Server components run outside React here. Any hook call reports the component as unsupported
-// instead of failing with React's "invalid hook call", and the component renders as server HTML,
-// where React runs it with its real dispatcher.
-const unsupportedHooksDispatcher = /* @__PURE__ */ new Proxy(
-  {},
-  {
-    get(_target, name) {
-      return () => {
-        throw new UnsupportedNode(`calls ${String(name)}()`);
-      };
-    },
-  },
-);
-
-function callServerComponent(
-  ReactRuntime: typeof React,
-  render: (props: unknown, ref?: unknown) => unknown,
-  props: unknown,
-  forwardRef: boolean,
-): unknown {
-  const slot = getHooksDispatcherSlot(ReactRuntime);
-  const previous = slot?.get();
-  slot?.set(unsupportedHooksDispatcher);
-  try {
-    return forwardRef ? render(props, null) : render(props);
-  } finally {
-    slot?.set(previous);
-  }
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    value !== null &&
-    (typeof value === "object" || typeof value === "function") &&
-    typeof (value as { then?: unknown }).then === "function"
-  );
-}
-
-interface ResolveContext {
-  parserSensitive: boolean;
-}
-
-interface ResolveState {
-  ReactRuntime: typeof React;
-  nextId: number;
-  components: Map<string, React.ComponentType<any>>;
-  serverHtml: Map<number, React.ReactNode>;
-  chunks: Map<
-    number,
-    { encoded: MaybePromise<TreeValue>; chunk?: SettledPromise<React.ReactNode> }
-  >;
-  actions: Map<string, unknown>;
-  /** A layout's tree cannot describe `element`, which holds its pages, for `reason`. */
-  onLostContent?(element: React.ReactElement, reason: string): void;
-}
-
-/** Whether an outlet is in a node, as far as its elements were created. */
-function holdsOutlet(state: ResolveState, node: unknown): boolean {
-  if (Array.isArray(node)) return node.some((entry) => holdsOutlet(state, entry));
-  if (!state.ReactRuntime.isValidElement(node)) return false;
-  if (typeof node.type === "function" && OUTLET in node.type) return true;
-  return Object.values(node.props ?? {}).some((value) => holdsOutlet(state, value));
-}
-
-function serverHtmlNode(
-  state: ResolveState,
-  node: React.ReactNode,
-  key: React.Key | null,
-  context: ResolveContext,
-): TreeValue {
-  if (context.parserSensitive) throw new UnsupportedInParserSensitiveElement();
-  const id = state.nextId++;
-  state.serverHtml.set(id, node);
-  return key === null ? { $: "x", i: id } : { $: "x", i: id, k: String(key) };
-}
-
-/** Most values are there at once. Only what waits for something is a promise. */
-/** Notes on a promise how it settled, so React reads it at once from then on. */
-function followPromise<T>(promise: SettledPromise<T>): SettledPromise<T> {
+/** Notes on a promise how it settled, for `readPromise`. */
+export function followPromise<T>(promise: SettledPromise<T>): SettledPromise<T> {
   promise.then(
     (value) => void Object.assign(promise, { status: "fulfilled", value }),
     (reason) => void Object.assign(promise, { status: "rejected", reason }),
@@ -235,301 +101,9 @@ function followPromise<T>(promise: SettledPromise<T>): SettledPromise<T> {
   return promise;
 }
 
-type MaybePromise<T> = T | Promise<T>;
-
-function then<T, R>(value: MaybePromise<T>, next: (value: T) => MaybePromise<R>): MaybePromise<R> {
-  return value instanceof Promise ? value.then(next) : next(value);
-}
-
-/** `recover` gets what `run` throws, and what the promise that it returns rejects with. */
-function attempt<T>(
-  run: () => MaybePromise<T>,
-  recover: (error: unknown) => MaybePromise<T>,
-): MaybePromise<T> {
-  try {
-    const value = run();
-    return value instanceof Promise ? value.catch(recover) : value;
-  } catch (error) {
-    return recover(error);
-  }
-}
-
-function resolveAll<T>(
-  values: readonly T[],
-  resolve: (value: T) => MaybePromise<TreeValue>,
-): MaybePromise<TreeValue[]> {
-  const resolved: MaybePromise<TreeValue>[] = [];
-  let waits = false;
-  try {
-    for (const value of values) {
-      const result = resolve(value);
-      waits ||= result instanceof Promise;
-      resolved.push(result);
-    }
-  } catch (error) {
-    // Nothing reads the others then, so a rejection of one is not reported.
-    for (const result of resolved) if (result instanceof Promise) result.catch(() => {});
-    throw error;
-  }
-  return waits ? Promise.all(resolved) : (resolved as TreeValue[]);
-}
-
-function resolveEntries(
-  entries: ReadonlyArray<readonly [string, unknown]>,
-  resolve: (value: unknown) => MaybePromise<TreeValue>,
-): MaybePromise<{ [key: string]: TreeValue }> {
-  return then(
-    resolveAll(entries, ([, value]) => resolve(value)),
-    (values) => Object.fromEntries(entries.map(([name], index) => [name, values[index]!])),
-  );
-}
-
-function resolveProps(
-  state: ResolveState,
-  props: Record<string, unknown>,
-  context: ResolveContext,
-  host: boolean,
-): MaybePromise<{ [key: string]: TreeValue }> {
-  const entries = Object.entries(props).filter(([name, value]) => {
-    // A client component's undefined prop keeps its key, as in RSC.
-    if (value === undefined && host) return false;
-    if (name === "ref") {
-      if (value === null) return false;
-      throw new UnsupportedNode("receives a ref");
-    }
-    if (host && typeof value === "function") {
-      throw new UnsupportedNode(`passes a function to <${String(name)}>`);
-    }
-    return true;
-  });
-  return resolveEntries(entries, (value) => resolveValue(state, value, context));
-}
-
-/** The objects around a value, from the inside out. */
-interface Ancestors {
-  value: object;
-  parent?: Ancestors;
-}
-
-function resolveValue(
-  state: ResolveState,
-  value: unknown,
-  context: ResolveContext,
-  ancestors?: Ancestors,
-): MaybePromise<TreeValue> {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  // Values that JSON cannot hold (undefined, Date, BigInt, …) travel tagged (island-codec.ts).
-  const leaf = encodeFarmLeaf(value);
-  if (leaf) return leaf as TreeValue;
-  if (typeof value === "number") return value;
-  if (typeof value === "function") {
-    // A server action passes as a reference the browser can call (islands mode).
-    const actionId = getFarmActionId(value);
-    if (actionId) {
-      state.actions.set(actionId, value);
-      return { $: "a", v: actionId };
-    }
-  }
-  if (typeof value !== "object") throw new UnsupportedNode(`passes a ${typeof value} value`);
-  if (state.ReactRuntime.isValidElement(value)) {
-    return resolveElement(state, value as React.ReactElement<Record<string, unknown>>, context);
-  }
-  if (isThenable(value)) {
-    return Promise.resolve(value)
-      .then((settled) => resolveValue(state, settled, context, ancestors))
-      .then(
-        (settled) => ({ $: "P", v: settled }),
-        (error) => {
-          if (error instanceof UnsupportedInParserSensitiveElement) throw error;
-          throw new UnsupportedNode(
-            "passes a promise that does not resolve to a serializable value",
-          );
-        },
-      );
-  }
-  for (let ancestor = ancestors; ancestor; ancestor = ancestor.parent) {
-    if (ancestor.value === value) throw new UnsupportedNode("passes a circular value");
-  }
-  const own: Ancestors = { value, parent: ancestors };
-  const resolve = (entry: unknown) => resolveValue(state, entry, context, own);
-  if (Array.isArray(value)) return resolveAll(value, resolve);
-  if (value instanceof Map) {
-    return then(resolve(Array.from(value)), (entries) => ({ $: "M", v: entries }));
-  }
-  if (value instanceof Set) {
-    return then(resolve(Array.from(value)), (entries) => ({ $: "S", v: entries }));
-  }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    throw new UnsupportedNode("passes a class instance");
-  }
-  return then(resolveEntries(Object.entries(value), resolve), (object) =>
-    Object.prototype.hasOwnProperty.call(object, "$") ? { $: "o", v: object } : object,
-  );
-}
-
-function resolveElement(
-  state: ResolveState,
-  element: React.ReactElement<Record<string, unknown>>,
-  context: ResolveContext,
-): MaybePromise<TreeValue> {
-  const key = element.key === null || element.key === undefined ? null : String(element.key);
-  return attempt(
-    () => describeElement(state, element, key, context),
-    (error) => {
-      if (!(error instanceof UnsupportedNode)) throw error;
-      const part = serverHtmlNode(state, element, key, context);
-      if (state.onLostContent && holdsOutlet(state, element)) {
-        state.onLostContent(element, error.message);
-      }
-      return part;
-    },
-  );
-}
-
-function describeElement(
-  state: ResolveState,
-  element: React.ReactElement<Record<string, unknown>>,
-  key: string | null,
-  context: ResolveContext,
-): MaybePromise<TreeValue> {
-  const { ReactRuntime } = state;
-  const withKey = (node: { [key: string]: TreeValue }): TreeValue =>
-    key === null ? node : { ...node, k: key };
-  let type: unknown = element.type;
-  let props = element.props ?? {};
-  // A component that renders one host element resolves as that element; if the element cannot be
-  // represented, the component itself still renders as server HTML.
-  const hostElement = getHostElement(type);
-  if (hostElement) ({ type, props } = hostElement(props) as React.ReactElement<typeof props>);
-
-  if (typeof type === "string") {
-    const tag = type;
-    // In a layout that renders the document, anything can be in its body.
-    const parserSensitive =
-      tag !== "body" && (context.parserSensitive || PARSER_SENSITIVE_TAGS.has(tag));
-    return attempt(
-      () => {
-        const { children, ...rest } = props;
-        return then(resolveProps(state, rest, context, true), (resolved) =>
-          children === undefined
-            ? withKey({ $: "h", t: tag, p: resolved })
-            : then(resolveValue(state, children, { parserSensitive }), (content) =>
-                withKey({ $: "h", t: tag, p: { ...resolved, children: content } }),
-              ),
-        );
-      },
-      (error) => {
-        if (error instanceof UnsupportedInParserSensitiveElement && !context.parserSensitive) {
-          return serverHtmlNode(state, element, key, context);
-        }
-        throw error;
-      },
-    );
-  }
-
-  if (type === ReactRuntime.Fragment || type === ReactRuntime.StrictMode) {
-    return then(resolveValue(state, props.children, context), (content) =>
-      withKey({ $: "f", c: content }),
-    );
-  }
-
-  if (type === ReactRuntime.Suspense) {
-    const id = state.nextId++;
-    return then(resolveValue(state, props.fallback, context), (fallback) => {
-      const resolve = () =>
-        attempt(
-          () => resolveValue(state, props.children, context),
-          (error) => {
-            if (!(error instanceof UnsupportedNode)) throw error;
-            const content = ReactRuntime.createElement(
-              ReactRuntime.Fragment,
-              null,
-              props.children as React.ReactNode,
-            );
-            return serverHtmlNode(state, content, null, { parserSensitive: false });
-          },
-        );
-      let encoded: MaybePromise<TreeValue>;
-      try {
-        encoded = resolve();
-      } catch (error) {
-        // An element around the boundary has to render as HTML. Any other error fails the boundary.
-        if (error instanceof UnsupportedInParserSensitiveElement) throw error;
-        encoded = Promise.reject(error);
-      }
-      // Rendering reads the result; a rejection must not be reported before React sees it.
-      if (encoded instanceof Promise) encoded.catch(() => {});
-      state.chunks.set(id, { encoded });
-      return withKey({ $: "p", f: fallback, i: id });
-    });
-  }
-
-  const outlet = typeof type === "function" && (type as { [OUTLET]?: string })[OUTLET];
-  if (outlet) return withKey({ $: "L", n: outlet });
-
-  const clientReference = getClientReference(type);
-  if (clientReference) {
-    const { reference, exportName, Component } = clientReference;
-    return then(resolveProps(state, props, context, false), (resolved) => {
-      state.components.set(`${reference}#${exportName}`, Component);
-      return withKey({ $: "c", r: reference, e: exportName, p: resolved });
-    });
-  }
-
-  let forwardRef = false;
-  while (type && typeof type === "object") {
-    const typeOf = (type as { $$typeof?: symbol }).$$typeof;
-    if (typeOf === MEMO_TYPE) {
-      type = (type as { type: unknown }).type;
-      if (getClientReference(type)) {
-        return resolveElement(
-          state,
-          ReactRuntime.createElement(type as React.ComponentType<any>, {
-            ...props,
-            key: element.key,
-          }) as React.ReactElement<Record<string, unknown>>,
-          context,
-        );
-      }
-      continue;
-    }
-    if (typeOf === FORWARD_REF_TYPE) {
-      type = (type as { render: unknown }).render;
-      forwardRef = true;
-      break;
-    }
-    throw new UnsupportedNode("is not a function component");
-  }
-
-  if (typeof type !== "function") throw new UnsupportedNode("is not a function component");
-  if ((type as { prototype?: { isReactComponent?: unknown } }).prototype?.isReactComponent) {
-    throw new UnsupportedNode("is a class component");
-  }
-  const rendered = callServerComponent(
-    ReactRuntime,
-    type as (props: unknown, ref?: unknown) => unknown,
-    props,
-    forwardRef,
-  );
-  return then(isThenable(rendered) ? Promise.resolve(rendered) : rendered, (output) =>
-    then(resolveValue(state, output, context), (content) =>
-      key === null ? content : { $: "f", k: key, c: content },
-    ),
-  );
-}
-
-function serializeTreePayload(value: unknown): string {
-  return escapeTreeJson(JSON.stringify(value));
-}
-
-function escapeTreeJson(json: string): string {
-  return json
-    .replace(/&/g, "\\u0026")
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029");
+/** A promise that React reads at once, so rendering `value` does not suspend. */
+export function fulfilledPromise<T>(value: T): SettledPromise<T> {
+  return Object.assign(Promise.resolve(value) as SettledPromise<T>, { status: "fulfilled", value });
 }
 
 const chunkComponents = /* @__PURE__ */ new WeakMap<
@@ -537,32 +111,13 @@ const chunkComponents = /* @__PURE__ */ new WeakMap<
   React.ComponentType<{ chunk: SettledPromise<React.ReactNode> }>
 >();
 
-function getChunkComponent(ReactRuntime: typeof React) {
+export function getChunkComponent(ReactRuntime: typeof React) {
   const existing = chunkComponents.get(ReactRuntime.createElement);
   if (existing) return existing;
-  function FarmServerTreeChunk({
-    chunk,
-  }: {
-    chunk: SettledPromise<React.ReactNode>;
-  }): React.ReactNode {
-    const { use } = ReactRuntime as {
-      use?: (promise: Promise<React.ReactNode>) => React.ReactNode;
-    };
-    // Also once the chunk is there. After an attempt that suspended, React takes the first promise
-    // it meets for the one of that attempt: without this call, a promise in the chunk's own content.
-    if (use) return use(chunk);
-    if (chunk.status === "fulfilled") return chunk.value;
-    if (chunk.status === "rejected") throw chunk.reason;
-    // React 18 suspends on a thrown promise.
-    throw chunk;
-  }
+  const FarmServerTreeChunk = ({ chunk }: { chunk: SettledPromise<React.ReactNode> }) =>
+    readPromise(ReactRuntime, chunk);
   chunkComponents.set(ReactRuntime.createElement, FarmServerTreeChunk);
   return FarmServerTreeChunk;
-}
-
-/** A promise that React reads at once, so rendering `value` does not suspend. */
-function fulfilledPromise<T>(value: T): SettledPromise<T> {
-  return Object.assign(Promise.resolve(value) as SettledPromise<T>, { status: "fulfilled", value });
 }
 
 function createTreeChildren(
@@ -597,7 +152,10 @@ function createTreeProps(
 }
 
 /** Adds the parts that `value` needs to `parts`. */
-function collectParts(value: TreeValue, parts: TreeParts = { html: [], chunks: [] }): TreeParts {
+export function collectParts(
+  value: TreeValue,
+  parts: TreeParts = { html: [], chunks: [] },
+): TreeParts {
   if (value === null || typeof value !== "object") return parts;
   if (Array.isArray(value)) {
     for (const entry of value) collectParts(entry, parts);
@@ -630,7 +188,7 @@ function skipKeyCheck(ReactRuntime: typeof React, items: unknown[]): unknown[] {
  * `inClient`: inside a client component's props, whose server HTML parts the outermost client
  * component's template keeps when they do not render.
  */
-function createTreeValue(
+export function createTreeValue(
   ReactRuntime: typeof React,
   value: TreeValue,
   resolver: TreeResolver,
@@ -738,9 +296,9 @@ function createTreeValue(
 }
 
 /** A payload's JSON and the island values it sends with it (islands mode), as [key, json]. */
-type TreeValueScripts = ReadonlyArray<readonly [key: string, json: string]>;
+export type TreeValueScripts = ReadonlyArray<readonly [key: string, json: string]>;
 
-function createTreeScript(
+export function createTreeScript(
   ReactRuntime: typeof React,
   type: string,
   name: string,
@@ -772,7 +330,7 @@ function createTreeScript(
   );
 }
 
-function createTreePage(
+export function createTreePage(
   ReactRuntime: typeof React,
   tree: TreeValue,
   json: string,
@@ -789,7 +347,7 @@ function createTreePage(
 }
 
 /** The name of a tree's chunk or HTML part: its number, after the pattern of a layout's tree. */
-function partName(scope: string, id: number): string {
+export function partName(scope: string, id: number): string {
   return scope ? `${scope}:${id}` : String(id);
 }
 
@@ -827,7 +385,7 @@ function addToBody(value: TreeValue, node: TreeValue): TreeValue | null {
  * tree (a streamed chunk has it, or a part that the tree cannot describe), the payload comes last.
  * A layout can render the whole document, so the payload has to be in its body.
  */
-function createTreeLayout(
+export function createTreeLayout(
   ReactRuntime: typeof React,
   tree: TreeValue,
   script: React.ReactElement,
@@ -859,358 +417,6 @@ function readTreeValueScripts(script: Element): TreeValueScripts {
     values.unshift([node.getAttribute("name") ?? "", node.textContent ?? ""]);
   }
   return values;
-}
-
-/**
- * The page as a navigation the browser renders itself receives it: its payload, every chunk's
- * payload, and the server HTML parts, with none of the HTML the payload rebuilds. Waits for every
- * chunk, since a navigation reads the whole response anyway. Returns null when a chunk failed,
- * so the page renders as usual and its error boundaries apply.
- */
-async function createPayloadOnlyPage(
-  state: ResolveState,
-  payload: { json: string; values: TreeValueScripts },
-  encode: (payload: Record<string, unknown>) => { json: string; values: TreeValueScripts },
-  resolver: TreeResolver,
-): Promise<React.ReactElement | null> {
-  const { ReactRuntime } = state;
-  const chunks = new Map<number, TreeValue>();
-  // A chunk can contain further chunks; settle until none are pending.
-  for (let pending = [...state.chunks.keys()]; pending.length > 0; ) {
-    const settled = await Promise.allSettled(
-      pending.map(async (id) => [id, await state.chunks.get(id)!.encoded] as const),
-    );
-    for (const result of settled) {
-      if (result.status === "rejected") return null;
-      chunks.set(result.value[0], result.value[1]);
-    }
-    pending = [...state.chunks.keys()].filter((id) => !chunks.has(id));
-  }
-  return ReactRuntime.createElement(
-    ReactRuntime.Fragment,
-    null,
-    ...Array.from(state.serverHtml.keys(), (id) => resolver.serverHtml(id, `h${id}`)),
-    ReactRuntime.createElement(
-      ReactRuntime.Fragment,
-      { key: "payload" },
-      createTreeScript(
-        ReactRuntime,
-        FARM_SERVER_TREE_SCRIPT_TYPE,
-        "",
-        payload.json,
-        payload.values,
-        {
-          [FARM_SERVER_TREE_PAYLOAD_ONLY_ATTRIBUTE]: "",
-        },
-      ),
-    ),
-    ...Array.from(chunks, ([id, encoded]) => {
-      const chunk = encode({ t: encoded });
-      return ReactRuntime.createElement(
-        ReactRuntime.Fragment,
-        { key: `c${id}` },
-        createTreeScript(
-          ReactRuntime,
-          SERVER_TREE_CHUNK_SCRIPT_TYPE,
-          String(id),
-          chunk.json,
-          chunk.values,
-        ),
-      );
-    }),
-  );
-}
-
-export interface FarmServerTreeRenderOptions {
-  /** Renders a subtree the resolver could not represent with its client components as islands. */
-  isolate(element: React.ReactNode): React.ReactNode;
-  /**
-   * Islands mode: large values in the payload travel once, keyed by content, and a navigation
-   * leaves out the ones the browser holds.
-   */
-  values?: boolean;
-  /**
-   * A navigation the browser renders in its layout's React root: send the payload, the chunks it
-   * streams and the server HTML parts it cannot represent, without the page's rendered HTML.
-   */
-  payloadOnly?: boolean;
-}
-
-/** Notes that the server renders a part. */
-function RenderedPart({
-  id,
-  rendered,
-  children,
-}: {
-  id: number;
-  rendered: Set<number>;
-  children?: React.ReactNode;
-}): React.ReactNode {
-  rendered.add(id);
-  return children;
-}
-
-/**
- * The server's HTML parts and Suspense boundaries, and what client components skip of them: HTML
- * parts in a `<template>`, and each Suspense chunk in a boundary of its own, so it can stream later.
- */
-function createServerParts(
-  state: ResolveState,
-  scope: string,
-  isolate: (element: React.ReactNode) => React.ReactNode,
-  encode: EncodeTreePayload,
-): Pick<TreeResolver, "serverHtml" | "boundary" | "unrendered"> {
-  const { ReactRuntime } = state;
-  const rendered = { html: new Set<number>(), chunks: new Set<number>() };
-  const htmlPart = (id: number, key: string | null): React.ReactElement =>
-    ReactRuntime.createElement(
-      SERVER_HTML_TAG,
-      {
-        ...(key === null ? {} : { key }),
-        [SERVER_HTML_ATTRIBUTE]: partName(scope, id),
-        style: { display: "contents" },
-      },
-      isolate(state.serverHtml.get(id) as React.ReactNode),
-    );
-  const lateScript = (id: number, payload: Record<string, unknown>) => {
-    const { json, values } = encode(payload);
-    return createTreeScript(
-      ReactRuntime,
-      SERVER_TREE_CHUNK_SCRIPT_TYPE,
-      partName(scope, id),
-      json,
-      values,
-      { [LATE_CHUNK_ATTRIBUTE]: "" },
-    );
-  };
-  const lateChunks = new Map<number, SettledPromise<React.ReactNode>>();
-  const lateChunk = (id: number): SettledPromise<React.ReactNode> => {
-    let chunk = lateChunks.get(id);
-    if (!chunk) {
-      const { encoded } = state.chunks.get(id)!;
-      const render = (tree: TreeValue): React.ReactNode =>
-        ReactRuntime.createElement(
-          ReactRuntime.Fragment,
-          null,
-          lateScript(id, { t: tree }),
-          unrendered(collectParts(tree)),
-        );
-      chunk =
-        encoded instanceof Promise
-          ? followPromise(
-              encoded.then(render, (error) => {
-                // The page works without it. The component that shows it later gets the error.
-                console.error(error);
-                return lateScript(id, { e: 1 });
-              }),
-            )
-          : fulfilledPromise(render(encoded));
-      lateChunks.set(id, chunk);
-    }
-    return chunk;
-  };
-  const FarmServerTreeChunk = getChunkComponent(ReactRuntime);
-  // Renders after its client component, so the parts that component rendered are known by then; a
-  // part rendered later, by a part of it that suspended first, renders in both places.
-  function UnrenderedParts({ parts }: { parts: TreeParts }): React.ReactNode {
-    const html = parts.html.filter((id) => !rendered.html.has(id));
-    const chunks = parts.chunks.filter((id) => !rendered.chunks.has(id));
-    return ReactRuntime.createElement(
-      ReactRuntime.Fragment,
-      null,
-      html.length === 0
-        ? null
-        : ReactRuntime.createElement(
-            SERVER_HTML_TEMPLATE_TAG,
-            { [SERVER_HTML_ATTRIBUTE]: partName(scope, html[0]!) },
-            html.map((id) => htmlPart(id, `h${id}`)),
-          ),
-      chunks.map((id) =>
-        ReactRuntime.createElement(
-          ReactRuntime.Suspense,
-          { key: id, fallback: null },
-          ReactRuntime.createElement(FarmServerTreeChunk, { chunk: lateChunk(id) }),
-        ),
-      ),
-    );
-  }
-  const unrendered = (parts: TreeParts): React.ReactNode =>
-    ReactRuntime.createElement(UnrenderedParts, { parts });
-  return {
-    serverHtml: (id, key) =>
-      ReactRuntime.createElement(
-        RenderedPart,
-        { ...(key === null ? {} : { key }), id, rendered: rendered.html },
-        htmlPart(id, null),
-      ),
-    boundary: (id, key, element) =>
-      ReactRuntime.createElement(
-        RenderedPart,
-        { ...(key === null ? {} : { key }), id, rendered: rendered.chunks },
-        element,
-      ),
-    unrendered,
-  };
-}
-
-/**
- * @internal Resolves a server page and returns the page boundary's children: the resolved tree
- * and its payload. Errors from the page's own code, including redirect and notFound controls,
- * propagate unchanged. Suspense children resolve concurrently and stream as React renders them.
- */
-export async function renderFarmServerTreePage(
-  ReactRuntime: typeof React,
-  element: React.ReactNode,
-  options: FarmServerTreeRenderOptions,
-): Promise<React.ReactElement> {
-  const { state, tree, payload, encode, resolver } = await resolveServerTree(
-    ReactRuntime,
-    element,
-    options,
-  );
-  const page =
-    (options.payloadOnly && (await createPayloadOnlyPage(state, payload, encode, resolver))) ||
-    createTreePage(ReactRuntime, tree, payload.json, resolver, undefined, payload.values);
-  // The browser renders the page through FarmServerTreePage; the server renders the same layer.
-  return ReactRuntime.createElement(function FarmServerTreePage() {
-    return page;
-  });
-}
-
-/**
- * @internal Renders a layout that the browser cannot run, such as an async one, for a page that
- * hydrates with its layouts. The browser rebuilds it from its tree, with the page at its outlet,
- * so the page's client components stay below the layout's. `outlets` are the elements the layout
- * gets: `children`, and its route slots by name. `scope` tells the layout's payload and parts from
- * those of the trees inside it.
- */
-export async function renderFarmServerTreeLayout(
-  ReactRuntime: typeof React,
-  Layout: React.ComponentType<any>,
-  props: Record<string, unknown>,
-  outlets: Record<string, React.ReactNode>,
-  scope: string,
-  options: Pick<FarmServerTreeRenderOptions, "isolate">,
-): Promise<React.ReactElement> {
-  const outletProps = Object.fromEntries(
-    Object.keys(outlets).map((name) => {
-      // The tree records an outlet. In a part that it cannot describe (a server component that calls
-      // a hook), React renders it instead, and the page still shows there as server HTML.
-      const LayoutOutlet = Object.assign(() => outlets[name], { [OUTLET]: name });
-      return [name, ReactRuntime.createElement(LayoutOutlet)];
-    }),
-  );
-  const { tree, payload, resolver } = await resolveServerTree(
-    ReactRuntime,
-    ReactRuntime.createElement(Layout, { ...props, ...outletProps }),
-    options,
-    {
-      scope,
-      outlet: (name) => outlets[name],
-      onLostContent: (element, reason) => warnLostContent(scope, element.type, reason),
-    },
-  );
-  const script = createTreeScript(
-    ReactRuntime,
-    FARM_SERVER_TREE_SCRIPT_TYPE,
-    scope,
-    payload.json,
-    payload.values,
-  );
-  const layout = createTreeLayout(ReactRuntime, tree, script, resolver, outlets);
-  // A component of its own, as FarmTreeLayout is in the browser.
-  return ReactRuntime.createElement(function FarmServerTreeLayout() {
-    return layout;
-  });
-}
-
-const warnedLostContent = /* @__PURE__ */ new Set<string>();
-
-function warnLostContent(pattern: string, type: unknown, reason: string): void {
-  const { displayName, name } = (type ?? {}) as { displayName?: string; name?: string };
-  const component = getClientReference(type)?.exportName ?? displayName ?? name ?? "a component";
-  const message =
-    `[Farm.js] The browser cannot rebuild the layout ${pattern} around its pages: ${component} ${reason.replace(/^passes/, "gets")}. ` +
-    "They stay in its server HTML and cannot read its context.";
-  // Once per cause: a layout renders on every request.
-  if (warnedLostContent.has(message)) return;
-  warnedLostContent.add(message);
-  console.warn(message);
-}
-
-type EncodeTreePayload = (payload: Record<string, unknown>) => {
-  json: string;
-  values: TreeValueScripts;
-};
-
-async function resolveServerTree(
-  ReactRuntime: typeof React,
-  element: React.ReactNode,
-  options: FarmServerTreeRenderOptions,
-  layout?: { scope: string } & Pick<TreeResolver, "outlet"> & Pick<ResolveState, "onLostContent">,
-) {
-  const scope = layout?.scope ?? "";
-  const state: ResolveState = {
-    onLostContent: layout?.onLostContent,
-    ReactRuntime,
-    nextId: 0,
-    components: new Map(),
-    serverHtml: new Map(),
-    chunks: new Map(),
-    actions: new Map(),
-  };
-  const tree = await resolveValue(state, element, { parserSensitive: false });
-  const values = options.values ? getFarmIslandValuesServer() : undefined;
-  const held = values ? values.held() : null;
-  const encode: EncodeTreePayload = (payload) => {
-    if (!values) return { json: serializeTreePayload(payload), values: [] };
-    const addressed = values.address(payload);
-    return {
-      json: escapeTreeJson(addressed.json),
-      values: values
-        .select(addressed, held)
-        .map((value) => [value.key, escapeTreeJson(value.json)] as const),
-    };
-  };
-  const resolver: TreeResolver = {
-    component(reference, exportName) {
-      const Component = state.components.get(`${reference}#${exportName}`);
-      if (!Component)
-        throw new Error(`client reference ${reference}#${exportName} was not resolved`);
-      return Component;
-    },
-    chunk(id) {
-      const entry = state.chunks.get(id)!;
-      if (entry.chunk) return entry.chunk;
-      const { encoded } = entry;
-      const render = (tree: TreeValue) => {
-        const script = encode({ t: tree });
-        return ReactRuntime.createElement(
-          ReactRuntime.Fragment,
-          null,
-          createTreeValue(ReactRuntime, tree, resolver) as React.ReactNode,
-          createTreeScript(
-            ReactRuntime,
-            SERVER_TREE_CHUNK_SCRIPT_TYPE,
-            partName(scope, id),
-            script.json,
-            script.values,
-          ),
-        );
-      };
-      if (!(encoded instanceof Promise)) {
-        // Nothing waits, so React renders the boundary without its fallback.
-        return (entry.chunk = fulfilledPromise(render(encoded)));
-      }
-      return (entry.chunk = followPromise(encoded.then(render)));
-    },
-    ...createServerParts(state, scope, options.isolate, encode),
-    outlet: layout?.outlet ?? (() => null),
-    action(id) {
-      return state.actions.get(id);
-    },
-  };
-  return { state, tree, payload: encode({ v: 1, t: tree }), encode, resolver };
 }
 
 function collectReferences(value: TreeValue, references: Set<string>): void {
@@ -1251,13 +457,16 @@ function originalExport(module: Record<string, unknown>, exportName: string) {
   return Component as React.ComponentType<any>;
 }
 
-interface PreparedServerTree {
-  tree: TreeValue;
-  json: string;
-  values: TreeValueScripts;
+interface LoadedServerTree {
   resolver: TreeResolver;
   /** Runs `onChange` after a hot update to one of the tree's client modules. */
   follow(onChange: () => void): () => void;
+}
+
+interface PreparedServerTree extends LoadedServerTree {
+  tree: TreeValue;
+  json: string;
+  values: TreeValueScripts;
 }
 
 /** Reads a tree and what it needs from `source`: its chunks, client modules and HTML parts. */
@@ -1268,13 +477,6 @@ async function prepareServerTree(
   scope = "",
   outlet: TreeResolver["outlet"] = () => null,
 ): Promise<PreparedServerTree | null> {
-  // The number in the name of a chunk or HTML part, or null for one of another tree.
-  const readId = (element: Element): number | null => {
-    const name = element.getAttribute("name") ?? "";
-    const prefix = partName(scope, 0).slice(0, -1);
-    const id = name.startsWith(prefix) ? name.slice(prefix.length) : "";
-    return /^\d+$/.test(id) ? Number(id) : null;
-  };
   const page = typeof source === "string" ? parseHtml(source) : source;
   const script = Array.from(
     page.querySelectorAll<HTMLScriptElement>(`script[type="${FARM_SERVER_TREE_SCRIPT_TYPE}"]`),
@@ -1299,7 +501,31 @@ async function prepareServerTree(
   };
   const payload = parsePayload(json) as { v?: number; t: TreeValue };
   if (payload.v !== 1) throw new Error("unsupported server tree payload version");
+  return {
+    tree: payload.t,
+    json,
+    values: readTreeValueScripts(script),
+    ...(await loadServerTree(ReactRuntime, root, payload.t, options, scope, outlet, parsePayload)),
+  };
+}
 
+/** Reads what `tree` needs from the page in `root`, then loads its client modules. */
+async function loadServerTree(
+  ReactRuntime: typeof React,
+  root: ParentNode,
+  tree: TreeValue,
+  options: FarmServerTreeElementOptions,
+  scope: string,
+  outlet: TreeResolver["outlet"],
+  parsePayload: (text: string) => unknown,
+): Promise<LoadedServerTree> {
+  // The number in the name of a chunk or HTML part, or null for one of another tree.
+  const readId = (element: Element): number | null => {
+    const name = element.getAttribute("name") ?? "";
+    const prefix = partName(scope, 0).slice(0, -1);
+    const id = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+    return /^\d+$/.test(id) ? Number(id) : null;
+  };
   interface ReadChunk {
     tree: TreeValue;
     /** Whether it failed on the server. */
@@ -1325,18 +551,6 @@ async function prepareServerTree(
     });
   }
 
-  const references = new Set<string>();
-  collectReferences(payload.t, references);
-  for (const chunk of chunks.values()) collectReferences(chunk.tree, references);
-  const components = new Map<string, React.ComponentType<any>>();
-  await Promise.all(
-    Array.from(references, async (key) => {
-      const separator = key.lastIndexOf("#");
-      const reference = key.slice(0, separator);
-      components.set(key, originalExport(await options.load(reference), key.slice(separator + 1)));
-    }),
-  );
-
   const serverHtml = new Map<number, string>();
   const readParts = (parts: Iterable<Element>) => {
     for (const container of parts) {
@@ -1355,6 +569,18 @@ async function prepareServerTree(
     templates.set(id, template.innerHTML);
     readParts(template.content.children);
   }
+
+  const references = new Set<string>();
+  collectReferences(tree, references);
+  for (const chunk of chunks.values()) collectReferences(chunk.tree, references);
+  const components = new Map<string, React.ComponentType<any>>();
+  await Promise.all(
+    Array.from(references, async (key) => {
+      const separator = key.lastIndexOf("#");
+      const reference = key.slice(0, separator);
+      components.set(key, originalExport(await options.load(reference), key.slice(separator + 1)));
+    }),
+  );
 
   const chunkScript = (id: number, attributes?: Record<string, string>) => {
     const { json, values } = chunks.get(id)!;
@@ -1443,9 +669,6 @@ async function prepareServerTree(
   resolver.fallback = fallback;
 
   return {
-    tree: payload.t,
-    json,
-    values: readTreeValueScripts(script),
     resolver,
     follow(onChange) {
       const listener: TreeUpdateListener = (reference, module) => {
@@ -1490,6 +713,49 @@ export async function createFarmServerTreeElement(
     FarmServerTreePage,
     options.key === undefined ? null : { key: options.key },
   );
+}
+
+/** The content of an island, which a hot update to one of its client modules renders again. */
+function FarmServerTreeIsland({
+  ReactRuntime,
+  tree,
+  resolver,
+  follow,
+}: { ReactRuntime: typeof React; tree: TreeValue } & LoadedServerTree): React.ReactNode {
+  const [, setVersion] = ReactRuntime.useState(0);
+  ReactRuntime.useEffect(() => follow(() => setVersion((version) => version + 1)), [follow]);
+  return createTreeValue(ReactRuntime, tree, resolver) as React.ReactNode;
+}
+
+/**
+ * @internal Rebuilds an island that `renderFarmServerTreeIsland` rendered, from the script with its
+ * props. Reads its HTML parts and streamed content before it returns, from the page around `script`.
+ */
+export async function createFarmServerTreeIsland(
+  ReactRuntime: typeof React,
+  script: Element,
+  { reference, exportName, scope }: { reference: string; exportName: string; scope: string },
+  options: Pick<FarmServerTreeElementOptions, "load" | "ServerHtml">,
+): Promise<React.ReactElement> {
+  const tree: TreeValue = {
+    $: "c",
+    r: reference,
+    e: exportName,
+    p: JSON.parse(script.textContent ?? ""),
+  };
+  const root = script.getRootNode() as ParentNode & Node;
+  const loaded = await loadServerTree(
+    ReactRuntime,
+    root,
+    tree,
+    options,
+    scope,
+    () => null,
+    JSON.parse,
+  );
+  // A missing part throws here, before hydration starts.
+  createTreeValue(ReactRuntime, tree, loaded.resolver);
+  return ReactRuntime.createElement(FarmServerTreeIsland, { ReactRuntime, tree, ...loaded });
 }
 
 /** @internal A layout rebuilt from its server tree. */

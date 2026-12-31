@@ -2159,12 +2159,9 @@ function getClientRenderingHelpers(
  * True when a boundary is handed a React element, as JSX children or as an
  * element-valued prop.
  *
- * Boundary props cross to the browser as JSON, and an element cannot be
- * serialized. Without this check the SSR wrapper drops the marker for that
- * boundary and the component renders as ordinary server markup that nothing
- * ever hydrates, leaving an interactive-looking widget permanently dead with
- * no browser-visible diagnostic. String and number children serialize fine and
- * are deliberately not flagged.
+ * An element crosses as a server tree, which costs the page extra code. A synchronous owner has a
+ * cheaper way: it hydrates as a whole. String and number children cross as they are and are
+ * deliberately not flagged.
  */
 function passesElementValuedProps(
   content: string | null,
@@ -2311,9 +2308,8 @@ function collectIsolatedClientBoundaries(
     /** Accept boundaries rendered a data-dependent number of times. */
     allowDynamicCardinality?: boolean;
     /**
-     * Accept boundaries that receive React elements (`children` or element props). Only for async
-     * owners: below a hydrating layout the server tree carries the elements, and elsewhere a
-     * boundary whose props do not serialize keeps its server HTML at runtime.
+     * Accept boundaries that receive React elements (`children` or element props), which cross as a
+     * server tree. Only for async owners: any other hydrates as a whole instead.
      */
     allowElementProps?: boolean;
     /**
