@@ -205,6 +205,10 @@ jobs:
         run: node scripts/test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }} --jobs=2
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+          # Several Vitest workers run independent builds. Keep their nested
+          # compiler pools from each consuming all four CPUs.
+          RAYON_NUM_THREADS: "1"
+          GOMAXPROCS: "2"
           # The Windows runner points TEMP at the short name C:\Users\RUNNER~1, and
           # Vite cannot resolve a dynamic import whose path it percent-encodes.
           TEMP: ${{ runner.temp }}
@@ -213,9 +217,10 @@ jobs:
           # worker and exhaust the default heap, as release:check already accounts for.
           NODE_OPTIONS: --max-old-space-size=12288
 
+  # Give the long test shards a head start when other workflows occupy runners.
   type-check:
     name: Type Check
-    needs: inputs
+    needs: [lint, inputs]
     if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
@@ -561,7 +566,7 @@ jobs:
 
   build-examples:
     name: Build Examples and Packed Apps
-    needs: inputs
+    needs: [lint, inputs]
     if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
@@ -588,21 +593,22 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      - name: Smoke-test packed integration artifacts
-        run: pnpm test:packed-integrations
-
-      - name: Smoke-test the default app from packed artifacts
-        run: pnpm test:packed-app
-
-      - name: Smoke-test the renderer starters from packed artifacts
+      # The packed checks install in private temporary directories. Wait for both
+      # groups before cleaning examples or switching Node versions.
+      - name: Build examples and verify packed integrations, default app and renderers
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
+          pnpm build:examples -- --skip-incompatible --jobs=2 &
+          examples=$!
+          status=0
+          pnpm test:packed-integrations || status=$?
+          pnpm test:packed-app || status=$?
           for renderer in preact solid vue svelte; do
-            pnpm test:packed-app --renderer "$renderer"
+            pnpm test:packed-app --renderer "$renderer" || status=$?
           done
-
-      - name: Build examples
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: pnpm build:examples -- --skip-incompatible
+          wait "$examples" || status=$?
+          exit "$status"
 
       # The examples that declare a Node engine also build on Node 24, with the packages built
       # above.
@@ -618,13 +624,13 @@ jobs:
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
           git clean -ffdxq -e '/examples/*/node_modules' -e '/examples/*/*/node_modules' examples
-          pnpm build:examples -- --only-with-node-engine
+          pnpm build:examples -- --only-with-node-engine --jobs=2
 
   # `pnpm test:e2e:apps` runs these suites one after another. CI splits them between this job and
   # renderer-e2e, and scripts/browser-tests-in-ci.test.js checks that every one is in ci.yml.
   framework-e2e:
     name: Framework E2E
-    needs: inputs
+    needs: [lint, inputs]
     if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
@@ -654,18 +660,12 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      - name: Verify the basic app in development
-        run: pnpm test:e2e
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify the basic app in production
-        run: pnpm test:e2e:production:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify the docs and SSR/SSG production sites
-        run: pnpm test:e2e:production:sites:run
+      # The dev suite edits the basic app, so its production build must wait for it.
+      - name: Verify the basic app, docs and SSR/SSG sites
+        run: >-
+          node scripts/run-browser-suites.js
+          test:e2e test:e2e:production:run
+          --parallel test:e2e:production:sites:run
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
@@ -682,7 +682,7 @@ jobs:
 
   renderer-e2e:
     name: Renderer and DevTools E2E
-    needs: inputs
+    needs: [lint, inputs]
     if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
@@ -715,45 +715,21 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # First, because it builds the renderer packages that the DevTools suite also uses.
-      - name: Verify renderer plugins
-        run: pnpm test:e2e:renderer-plugins:run
+      - name: Verify renderer plugins, internationalization, RSC, isolated hydration and WebAssembly
+        run: >-
+          node scripts/run-browser-suites.js
+          test:e2e:renderer-plugins:run
+          --parallel test:e2e:i18n:run test:e2e:rsc:run
+          test:e2e:isolated-hydration:run test:e2e:wasm:run
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # DevTools and WebAssembly also run after another suite fails, as they did in jobs of their own.
-      # Their own output directories keep that suite's traces: Playwright empties its directory first.
-      - name: Verify DevTools
+      # Plugins build the packages DevTools uses and copy the custom renderer fixture.
+      - name: Verify DevTools and the custom renderer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm test:e2e:devtools:run --output test-results/devtools
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: rolldown
-
-      - name: Verify WebAssembly
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm test:e2e:wasm:run --output test-results/wasm
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: rolldown
-
-      - name: Verify internationalization
-        run: pnpm test:e2e:i18n:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify React Server Components
-        run: pnpm test:e2e:rsc:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify isolated hydration
-        run: pnpm test:e2e:isolated-hydration:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify the custom renderer
-        run: pnpm test:e2e:custom-renderer:run
+        run: >-
+          node scripts/run-browser-suites.js
+          test:e2e:devtools:run --parallel test:e2e:custom-renderer:run
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
@@ -802,22 +778,42 @@ jobs:
 
       # The Test job has no Chromium (it does not install on ubuntu-latest yet),
       # so these tests skip their browser halves there. Run them here, where it is.
-      - name: Verify prebuilt SSR output and route IDs in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/production-prebuilt-ssr-browser.test.ts src/__tests__/production-prebuilt-ssr-docs-browser.test.ts src/__tests__/production-prebuilt-ssr-islands-browser.test.ts src/__tests__/route-use-id.test.ts src/__tests__/late-not-found-hydration.test.ts src/__tests__/root-document-navigation.test.ts src/__tests__/dev-root-document-navigation.test.ts src/__tests__/server-page-beside-dynamic-page.test.ts
+      - name: Verify core browser tests and islands from packed artifacts
+        run: |
+          # Packed islands installs in runner.temp and has one Playwright worker.
+          pnpm test:packed-islands &
+          islands=$!
+          status=0
+          pnpm --dir packages/farm exec vitest run --maxWorkers=3 \
+            src/__tests__/production-prebuilt-ssr-browser.test.ts \
+            src/__tests__/production-prebuilt-ssr-docs-browser.test.ts \
+            src/__tests__/production-prebuilt-ssr-islands-browser.test.ts \
+            src/__tests__/route-use-id.test.ts \
+            src/__tests__/late-not-found-hydration.test.ts \
+            src/__tests__/root-document-navigation.test.ts \
+            src/__tests__/dev-root-document-navigation.test.ts \
+            src/__tests__/server-page-beside-dynamic-page.test.ts \
+            src/__tests__/dev-docs-layout-hydration.test.ts \
+            src/__tests__/dev-status-page-hydration.test.ts \
+            src/__tests__/dev-document-layout-navigation.test.ts \
+            src/__tests__/link-search-preserve.test.ts \
+            src/__tests__/production-navigation-canonical-search.test.ts \
+            src/__tests__/dev-server-page-css-modules.test.ts \
+            src/__tests__/dev-server-tailwind-edits.test.ts \
+            src/__tests__/dev-server-shared-edits.test.ts \
+            src/__tests__/dev-server-refresh-layouts.test.ts \
+            src/__tests__/route-slot-navigation.test.ts \
+            src/__tests__/dev-late-module-navigation.test.ts \
+            src/__tests__/late-navigation-links.test.ts \
+            src/__tests__/hoisted-tags-links.test.ts \
+            src/__tests__/hash-document-load.test.ts \
+            src/__tests__/client-head-tags-links.test.ts \
+            src/__tests__/document-layout-refresh.test.ts || status=$?
+          wait "$islands" || status=$?
+          exit "$status"
         env:
           NODE_OPTIONS: --max-old-space-size=12288
           FARM_REQUIRE_TEST_BROWSER: "1"
-
-      - name: Verify core layout and navigation tests in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/dev-docs-layout-hydration.test.ts src/__tests__/dev-status-page-hydration.test.ts src/__tests__/dev-document-layout-navigation.test.ts src/__tests__/link-search-preserve.test.ts src/__tests__/production-navigation-canonical-search.test.ts src/__tests__/dev-server-page-css-modules.test.ts src/__tests__/dev-server-tailwind-edits.test.ts src/__tests__/dev-server-shared-edits.test.ts src/__tests__/dev-server-refresh-layouts.test.ts src/__tests__/route-slot-navigation.test.ts src/__tests__/dev-late-module-navigation.test.ts src/__tests__/late-navigation-links.test.ts src/__tests__/hoisted-tags-links.test.ts src/__tests__/hash-document-load.test.ts src/__tests__/client-head-tags-links.test.ts src/__tests__/document-layout-refresh.test.ts
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_REQUIRE_TEST_BROWSER: "1"
-
-      - name: Verify islands from packed artifacts
-        run: pnpm test:packed-islands
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload Playwright failure artifacts

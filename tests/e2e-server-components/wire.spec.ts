@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { hydrated } from "./fixtures";
 
 const mode = process.env.FARM_SERVER_COMPONENTS_MODE === "islands" ? "islands" : "rsc";
 
@@ -56,7 +57,7 @@ test("a stream passed as a prop reaches the client component chunk by chunk", as
 test("an action returns a stream and a promise that settle after it returned", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/stream-result");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "Launch" }).click();
   await expect(page.getByTestId("countdown")).toHaveText("3 2 1 (done)");
   await expect(page.getByTestId("launch-status")).toHaveText("launched");
@@ -68,7 +69,7 @@ test("a value that refers to itself reaches a client component and a server acti
 }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/circular");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   const node = page.getByRole("button", { name: /^root / });
   await node.click();
   await expect(node).toHaveText("root true 1");
@@ -82,7 +83,7 @@ test("elements a promise resolves to render with live client components, as a pr
 }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/promise-element");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   const promised = page.getByRole("button", { name: /^Promised:/ });
   await expect(promised).toHaveText("Promised: 2");
   await promised.click();
@@ -100,7 +101,7 @@ test("a promise that settles to the object holding it gives back that object, as
 }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/promise-cycle");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   const view = page.getByRole("button", { name: /^holder / });
   await expect(view).toHaveText("holder true 0");
   await view.click();
@@ -115,7 +116,7 @@ test("maps with elements, global symbols, errors, iterators, blobs and form data
 }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/kinds");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.getByTestId("props")).toHaveText("true true ab 4 text/plain page");
   const panel = page.getByRole("button", { name: /^Panel:/ });
   await expect(panel).toHaveText("Panel: 1");
@@ -135,7 +136,7 @@ test("values the browser sends to an action come back as the same values, as Rea
 }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/round-trip");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "Echo", exact: true }).click();
   await expect(page.getByTestId("echo")).toHaveText("true true true");
   await expect(page.getByTestId("badge")).toHaveText("sent from the browser");
@@ -151,7 +152,7 @@ test("an action bound in the browser can be sent to another action, which runs i
   );
   const errors = collectErrors(page);
   await page.goto("/wire/round-trip");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByTestId("run")).toHaveText("bound call");
   await page.getByRole("button", { name: "Greet", exact: true }).click();

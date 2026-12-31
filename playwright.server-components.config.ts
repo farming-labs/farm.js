@@ -40,7 +40,7 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000 },
   fullyParallel: false,
-  workers: process.env.CI ? 3 : 1,
+  workers: process.env.CI ? 4 : 1,
   retries: 0,
   use: {
     baseURL,

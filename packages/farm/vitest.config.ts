@@ -1,26 +1,19 @@
-import { statSync } from "node:fs";
 import path from "path";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { farmTestDefaults } from "../../vitest.shared";
+import { selectShard, weight } from "./vitest.shard";
 
-/**
- * Splits the test files of `--shard` by size. Vitest gives each shard the same number of files,
- * which would make one of three shards a third longer than the others. Size follows duration
- * closely enough here, and every shard reads the same sizes from the same checkout.
- */
-class SizeBalancedSequencer extends BaseSequencer {
-  override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
+class DurationBalancedSequencer extends BaseSequencer {
+  override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard!;
-    const shards = Array.from({ length: count }, () => ({ size: 0, files: [] as typeof files }));
-    const sized = files.map((file) => ({ file, size: statSync(file.moduleId).size }));
-    sized.sort((a, b) => b.size - a.size || (a.file.moduleId < b.file.moduleId ? -1 : 1));
-    for (const { file, size } of sized) {
-      const smallest = shards.reduce((least, shard) => (shard.size < least.size ? shard : least));
-      smallest.size += size;
-      smallest.files.push(file);
-    }
-    return shards[index - 1].files;
+    return selectShard(files, index, count);
+  }
+
+  override async sort(files: TestSpecification[]) {
+    const sorted = await super.sort(files);
+    // Start long builds first so one does not keep a whole shard waiting at the end.
+    return this.ctx.config.shard ? sorted.sort((a, b) => weight(b) - weight(a)) : sorted;
   }
 }
 
@@ -35,7 +28,8 @@ export default defineConfig({
     ...farmTestDefaults,
     environment: "jsdom",
     globals: true,
-    sequence: { sequencer: SizeBalancedSequencer },
+    ...(process.env.GITHUB_ACTIONS === "true" ? { maxWorkers: "100%" } : {}),
+    sequence: { sequencer: DurationBalancedSequencer },
     include: ["src/**/*.test.{ts,tsx}", "src/**/*.spec.{ts,tsx}"],
     coverage: {
       include: ["src/**/*.{ts,tsx}"],

@@ -8,6 +8,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests/e2e-custom-renderer",
+  ...(process.env.CI ? { outputDir: `test-results/custom-renderer-${server}` } : {}),
   timeout: 30_000,
   expect: {
     timeout: 5_000,

@@ -93,3 +93,30 @@ test("CI type checks each workspace project once and preserves custom scripts", 
   assert.ok(custom.includes("@farm.js/svelte"));
   assert.ok(custom.includes("farm-example-stripe-prisma-integration"));
 });
+
+test("example workers build every project once and serialize shared Prisma clients", async () => {
+  const { buildExamples } = require("./build-examples.js");
+  const projects = ["first", "second", "third", "fourth", "fifth"].map((dir, index) => ({
+    dir,
+    prisma: index < 2,
+  }));
+  let active = 0;
+  let peak = 0;
+  let generators = 0;
+  const built = [];
+  await buildExamples(projects, 2, async (example) => {
+    built.push(example.dir);
+    peak = Math.max(peak, ++active);
+    if (example.prisma) assert.equal(++generators, 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (example.prisma) generators--;
+    active--;
+    return true;
+  });
+  assert.equal(peak, 2);
+  assert.deepEqual(built.sort(), projects.map((example) => example.dir).sort());
+  await assert.rejects(
+    buildExamples(projects, 2, async ({ dir }) => dir !== "second"),
+    /second/,
+  );
+});

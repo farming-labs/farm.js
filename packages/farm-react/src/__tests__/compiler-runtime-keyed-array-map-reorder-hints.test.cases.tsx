@@ -566,16 +566,22 @@ function createHarness(initialItems: Item[]) {
   };
 }
 
-describe.each(["complete", "plain"])("map/reorder: %s", (runtime) => {
-  beforeEach(() => {
-    createCompiledComponent =
-      runtime === "complete"
-        ? createCompleteCompiledComponent
-        : (definition) =>
-            createCompiledComponentWithFeatures(definition, [
-              keyedRowsPlainMapReorderHintedRuntimeFeature,
-            ]);
+export function describeMapReorder(runtime: "complete" | "plain") {
+  describe(`map/reorder: ${runtime}`, () => {
+    beforeEach(() => {
+      createCompiledComponent =
+        runtime === "complete"
+          ? createCompleteCompiledComponent
+          : (definition) =>
+              createCompiledComponentWithFeatures(definition, [
+                keyedRowsPlainMapReorderHintedRuntimeFeature,
+              ]);
+    });
+    registerCases();
   });
+}
+
+function registerCases() {
   it("patches one changed row and reorders the existing DOM in one transaction", async () => {
     const harness = createHarness([
       { id: "a", label: "Alpha", rank: 1 },
@@ -2092,4 +2098,4 @@ describe.each(["complete", "plain"])("map/reorder: %s", (runtime) => {
     await flushCompilerUpdates();
     expect(unmountContainer.innerHTML).toBe("");
   });
-});
+}

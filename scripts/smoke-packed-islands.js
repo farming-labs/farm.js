@@ -85,7 +85,15 @@ try {
   console.log("Installing the islands fixture from packed artifacts...");
   run(["install", "--no-frozen-lockfile"]);
   run(["run", "type-check"], appDirectory);
-  run(["exec", "playwright", "test", "--config", "playwright.server-components.config.ts"]);
+  // The packed contract shares its CI runner with three core browser workers.
+  run([
+    "exec",
+    "playwright",
+    "test",
+    "--config",
+    "playwright.server-components.config.ts",
+    "--workers=1",
+  ]);
   console.log(`Packed islands contract passed (${archives.size} Farm packages).`);
   fs.rmSync(temporaryRoot, { recursive: true, force: true });
 } catch (error) {

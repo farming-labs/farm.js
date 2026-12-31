@@ -117,6 +117,18 @@ settings. Filters may scope a diagnosis, but a filtered result does not establis
 that disabling isolation or changing pools is safe for the whole package. Validate
 any recommendation against the full suite before changing shared defaults.
 
+### Running fresh CI checks
+
+CI runs the full set of compatible packages across each test matrix leg. The
+core suite divides files by measured build time. To refresh the weights in
+`packages/farm/vitest.shard.ts`, take each file’s median duration across the
+three platforms and Node combinations in a full run. Files without a timing
+still run. Use the same weights on every shard so they agree on the split.
+
+`pnpm build:examples -- --skip-incompatible --jobs=2` runs two example builds
+at a time. The two Prisma examples share a generated client and always build
+one at a time. Omitting `--jobs` keeps local builds serial.
+
 ### How CI reuses a result
 
 The **CI inputs** job looks at the ten most recent successful CI runs from the last

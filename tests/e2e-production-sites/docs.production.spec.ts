@@ -597,7 +597,7 @@ test("blog summarizes MCP composition and links setup and policy details to the 
   expect(markdown).not.toContain('"GET /api/projects"');
 });
 
-test("blog enhancements survive client navigation, re-entry, and back/forward without reloads", async ({
+test("blog enhancements survive client navigation, re-entry, and back/forward without reloads @clipboard", async ({
   page,
   context,
 }) => {
@@ -781,7 +781,7 @@ test("shared artwork rolls down, waves, pauses offscreen, and respects reduced m
   }
 });
 
-test("every code block copies exact source and exposes recoverable clipboard failure", async ({
+test("every code block copies exact source and exposes recoverable clipboard failure @clipboard", async ({
   page,
   context,
 }) => {
@@ -1160,7 +1160,7 @@ test("blog without illustrations remains readable on mobile and without JavaScri
   }
 });
 
-test("agents page stays readable on mobile and without JavaScript", async ({
+test("agents page stays readable on mobile and without JavaScript @clipboard", async ({
   browser,
   baseURL,
 }) => {

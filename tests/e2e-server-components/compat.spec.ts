@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures";
+import { expect, hydrated, test, type Page } from "./fixtures";
 
 // Libraries written for React Server Components, used the way their docs show for RSC: package
 // client components (providers, Radix parts, a toaster) straight from server components,
@@ -16,7 +16,7 @@ function collectErrors(page: Page): string[] {
 async function open(page: Page, path: string) {
   const errors = collectErrors(page);
   await page.goto(path);
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   return errors;
 }
 
@@ -27,7 +27,9 @@ test("server-only imports work in server components, and their code stays on the
   page.on("response", async (response) => {
     if (response.request().resourceType() === "script") scripts.push(await response.text());
   });
-  const errors = await open(page, "/compat/server-only");
+  const errors = collectErrors(page);
+  await page.goto("/compat/server-only");
+  await page.waitForLoadState("networkidle");
   await expect(page.getByTestId("secret-length")).toHaveText("secret length 18");
   for (const source of scripts) expect(source).not.toContain("compat-secret-9c1d");
   expect(errors).toEqual([]);

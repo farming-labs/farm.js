@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Locator, Request } from "@playwright/test";
-import { expect, test, type Page } from "./fixtures";
+import { expect, hydrated, test, type Page } from "./fixtures";
 
 if (process.env.CI) test.describe.configure({ mode: "parallel" });
 
@@ -27,11 +27,6 @@ function collectErrors(page: Page): string[] {
     if (message.type() === "error") errors.push(message.text());
   });
   return errors;
-}
-
-/** Waits until React has attached handlers: a click on `locator` changes the page. */
-async function hydrated(page: Page) {
-  await page.waitForLoadState("networkidle");
 }
 
 test("links inherit the document target and can override it on the anchor", async ({ page }) => {
@@ -89,7 +84,7 @@ test("server components render on the server and their code stays there", async 
   });
   const errors = collectErrors(page);
   await page.goto("/");
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   expect(scripts.length).toBeGreaterThan(0);
   for (const source of scripts) expect(source).not.toContain("contract-server-only-7f3a9c");
   expect(errors).toEqual([]);
@@ -190,17 +185,17 @@ test("a server layout around a client provider keeps its code on the server", as
   const errors = collectErrors(page);
   // Into the provider's layout from a page whose layouts render on the server only, and back.
   await page.goto("/");
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   await page.evaluate(() => ((window as { __contract?: number }).__contract = 1));
   await page.getByRole("link", { name: "Context" }).click();
   await expect(page.getByRole("heading", { name: "Context" })).toBeVisible();
   await expect(page.getByText("Layout note: contract-layout-server-only-2b7e1d")).toBeVisible();
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
   await page.getByRole("link", { name: "Home" }).click();
   await page.getByRole("link", { name: "Context" }).click();
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(page.getByTestId("theme-label")).not.toHaveText("Theme: none");
   expect(await page.evaluate(() => (window as { __contract?: number }).__contract)).toBe(1);

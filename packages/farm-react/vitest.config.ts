@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { KeyedArraySequencer } from "./vitest.sequencer";
 
 export default defineConfig({
   root: path.resolve(__dirname),
@@ -16,6 +17,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    sequence: { sequencer: KeyedArraySequencer },
     include: ["src/**/*.test.{ts,tsx}"],
   },
 });

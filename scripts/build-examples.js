@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-const { spawnSync } = require("node:child_process");
+const { run } = require("./build-packages.js");
+const { parseOptions } = require("./test-packages.js");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -85,6 +86,7 @@ function findExamplePackages(dir, packages = []) {
       packages.push({
         dir: path.dirname(entryPath),
         nodeEngine: pkg.engines?.node,
+        prisma: Boolean(pkg.dependencies?.["@prisma/client"]),
       });
     }
   }
@@ -92,52 +94,72 @@ function findExamplePackages(dir, packages = []) {
   return packages;
 }
 
-const examples = findExamplePackages(examplesRoot).sort((left, right) =>
-  left.dir.localeCompare(right.dir),
-);
-
-let built = 0;
-let skipped = 0;
-
-for (const example of examples) {
-  const relative = path.relative(root, example.dir);
-  const isCompatible = supportsCurrentNode(example.nodeEngine);
-
-  if (onlyWithNodeEngine && !example.nodeEngine) {
-    skipped += 1;
-    continue;
-  }
-
-  if (!isCompatible) {
-    if (!skipIncompatible) {
-      console.error(
-        `\nExample ${relative} requires Node ${example.nodeEngine}, current Node is ${currentNodeVersion}.`,
-      );
-      process.exit(1);
-    }
-
-    skipped += 1;
-    console.log(
-      `\n> Skipping ${relative} (requires Node ${example.nodeEngine}, current Node is ${currentNodeVersion})`,
-    );
-    continue;
-  }
-
-  console.log(`\n> Building ${relative}`);
-
-  const result = spawnSync("pnpm", ["--dir", example.dir, "build"], {
-    cwd: root,
-    env: buildEnv,
-    shell: true,
-    stdio: "inherit",
-  });
-
-  if (result.status !== 0) {
-    console.error(`\nExample build failed: ${relative}`);
-    process.exit(result.status || 1);
-  }
-
-  built += 1;
+function buildExample({ dir }) {
+  console.log(`\n> Building ${path.relative(root, dir)}`);
+  return run("pnpm", ["build"], { cwd: dir, env: buildEnv, shell: true });
 }
 
-console.log(`\nBuilt ${built} examples. Skipped ${skipped} examples.`);
+async function buildExamples(examples, jobs, build = buildExample) {
+  // The Prisma examples write the same generated client. Keep them on one
+  // worker through the entire build, including the code that reads the client.
+  const prisma = examples.filter((example) => example.prisma);
+  const rest = examples.filter((example) => !example.prisma).values();
+  const failures = [];
+  async function buildOne(example) {
+    if (!(await build(example))) failures.push(path.relative(root, example.dir));
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(jobs, examples.length) }, async (_, worker) => {
+      if (worker === 0) for (const example of prisma) await buildOne(example);
+      for (const example of rest) await buildOne(example);
+    }),
+  );
+  if (failures.length) throw new Error(`Example builds failed: ${failures.join(", ")}`);
+}
+
+async function main() {
+  const { jobs } = parseOptions([...args]);
+  const examples = findExamplePackages(examplesRoot).sort((left, right) =>
+    left.dir.localeCompare(right.dir),
+  );
+
+  const selected = [];
+
+  for (const example of examples) {
+    const relative = path.relative(root, example.dir);
+    const isCompatible = supportsCurrentNode(example.nodeEngine);
+
+    if (onlyWithNodeEngine && !example.nodeEngine) {
+      continue;
+    }
+
+    if (!isCompatible) {
+      if (!skipIncompatible) {
+        console.error(
+          `\nExample ${relative} requires Node ${example.nodeEngine}, current Node is ${currentNodeVersion}.`,
+        );
+        process.exit(1);
+      }
+
+      console.log(
+        `\n> Skipping ${relative} (requires Node ${example.nodeEngine}, current Node is ${currentNodeVersion})`,
+      );
+      continue;
+    }
+
+    selected.push(example);
+  }
+  await buildExamples(selected, jobs);
+  console.log(
+    `\nBuilt ${selected.length} examples. Skipped ${examples.length - selected.length} examples.`,
+  );
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { buildExamples };
