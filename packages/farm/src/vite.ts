@@ -15,6 +15,7 @@ import {
   FARM_DEV_SERVER_EDIT_EVENT,
   findFarmDevDependents,
   invalidateFarmDevDependents,
+  invalidateFarmDevImporters,
   loadFarmDevModule,
   silenceFarmSsrPreTransformErrors,
 } from "./dev-module";
@@ -3174,8 +3175,21 @@ export function farmPlugin(
         reportOpenAPIDevGenerationResult(spec);
       }
 
+      const readClientBoundaries = () => {
+        try {
+          return new Set(routeManager.getIsolatedClientBoundaryModules(farmConfig.root));
+        } catch {
+          // A file that does not parse: the page that renders it reports the error.
+          return undefined;
+        }
+      };
       refreshRouteDiscovery = async (reason: string) => {
+        const previousBoundaries = readClientBoundaries();
         await routeManager.discoverRoutes();
+        const nextBoundaries = readClientBoundaries();
+        if (previousBoundaries && nextBoundaries) {
+          recompileFarmClientBoundaries(server, previousBoundaries, nextBoundaries);
+        }
         await discoverAPIRoutes();
         invalidateProgrammaticClientRouteModules(server);
         const manifestModule = server.moduleGraph.getModuleById("/@farm/manifest");
@@ -7162,20 +7176,7 @@ if (import.meta.hot) {
             if (manifestModule) server.moduleGraph.invalidateModule(manifestModule);
             if (planChanged) {
               for (const mod of modules) server.moduleGraph.invalidateModule(mod);
-              // A component that gained or lost island ownership needs a fresh transform.
-              for (const boundary of new Set([...previousBoundaries, ...nextBoundaries])) {
-                if (previousBoundaries.has(boundary) === nextBoundaries.has(boundary)) continue;
-                // The plan resolves platform paths; Vite keys files by POSIX paths.
-                for (const mod of server.moduleGraph.getModulesByFile(toPosixPath(boundary)) ??
-                  []) {
-                  server.moduleGraph.invalidateModule(mod);
-                }
-              }
-              // The client entry includes the island runtime only when a plan needs it.
-              for (const clientId of ["/@farm/client", "/@farm/client.js"]) {
-                const clientModule = server.moduleGraph.getModuleById(clientId);
-                if (clientModule) server.moduleGraph.invalidateModule(clientModule);
-              }
+              recompileFarmClientBoundaries(server, previousBoundaries, nextBoundaries);
               reloadAfterEdit();
               return [];
             }
@@ -7583,6 +7584,31 @@ function isClientEnvironment(
   if (environment?.config?.consumer) return environment.config.consumer === "client";
   if (environment?.name) return environment.name === "client";
   return loadOptions?.ssr !== true;
+}
+
+/**
+ * After the routes or their hydration plan changed: a client component that gained or lost island
+ * ownership needs a fresh transform. The server modules that import it have to run again with it. A
+ * provider in one copy of a module gives its context to no component in another.
+ */
+function recompileFarmClientBoundaries(
+  server: ViteDevServer,
+  previous: ReadonlySet<string>,
+  next: ReadonlySet<string>,
+): void {
+  for (const boundary of new Set([...previous, ...next])) {
+    if (previous.has(boundary) === next.has(boundary)) continue;
+    // The plan resolves platform paths; Vite keys files by POSIX paths.
+    for (const mod of server.moduleGraph.getModulesByFile(toPosixPath(boundary)) ?? []) {
+      server.moduleGraph.invalidateModule(mod);
+    }
+    invalidateFarmDevImporters(server, boundary);
+  }
+  // The client entry includes the island runtime only when a plan needs it.
+  for (const clientId of ["/@farm/client", "/@farm/client.js"]) {
+    const clientModule = server.moduleGraph.getModuleById(clientId);
+    if (clientModule) server.moduleGraph.invalidateModule(clientModule);
+  }
 }
 
 /**
