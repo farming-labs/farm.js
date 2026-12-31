@@ -168,6 +168,7 @@ describe("nodes a navigation moves in from a parsed page", () => {
     root.innerHTML =
       "<script>analytics()</script><header>Shop <script>menu()</script></header> text " +
       '<iframe src="/chat"></iframe><script src="/widget.js"></script>' +
+      '<!--$?--><template id="B:0"></template><i>loading</i><!--/$-->' +
       `<script type="module">widget()</script>${streamed}<!-- end -->`;
     dropFarmKeptLayouts(root);
     expect(root.innerHTML).toBe(streamed);

@@ -64,12 +64,14 @@ function isFarmRendererScript(script) {
 // taken out. A layout that renders <html> has no element of its own, so its markup is there beside
 // the content the renderer streams after the page. That layout stays on screen as it is: another
 // copy would run its scripts and load its frames again. Of the scripts, only data and the
-// renderer's own stay. Late content arrives in a hidden div or a template.
+// renderer's own stay. Late content arrives in a hidden div or a template. A template named "B:"
+// marks the place of late content in the layout instead: without it, the renderer's script drops
+// that content.
 function dropFarmKeptLayouts(rest) {
   for (const node of Array.from(rest.childNodes)) {
     const keeps = node.localName === "script"
       ? (node.type && !/^module$|javascript/i.test(node.type)) || isFarmRendererScript(node)
-      : node.nodeType === 1 && node.matches("link, style, template, div[hidden]");
+      : node.nodeType === 1 && node.matches('link, style, template:not([id^="B:"]), div[hidden]');
     if (!keeps) node.remove();
   }
 }
