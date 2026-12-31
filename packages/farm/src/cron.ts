@@ -1,4 +1,4 @@
-import type { TypedEndpoint } from "./api/endpoint";
+import type { EndpointInWrapper, TypedEndpoint } from "./api/endpoint";
 import { FARM_PREVIEW_REQUEST_HEADER } from "./preview-request";
 import { farmSecretsMatch } from "./secret-compare";
 import { toPosixPath } from "./utils";
@@ -643,10 +643,43 @@ export async function authorizeCronRequest(
   return farmSecretsMatch(parsed[2]!, expected);
 }
 
-export function cronRoute<TEndpoint extends FarmCronEndpoint>(
-  endpoint: TEndpoint,
+// Written out by part, because a type parameter for the whole endpoint would tell the handler of a
+// `createEndpoint()` call inside this one nothing about `context.cron`.
+export function cronRoute<
+  TBody,
+  TQuery,
+  TResponse,
+  THeaders,
+  TErrors,
+  TBodyInput,
+  TQueryInput,
+  THeadersInput,
+>(
+  endpoint: TypedEndpoint<
+    TBody,
+    TQuery,
+    TResponse,
+    THeaders,
+    TErrors,
+    TBodyInput,
+    TQueryInput,
+    THeadersInput
+  > &
+    EndpointInWrapper<{ cron: FarmCronContext }>,
   options?: FarmCronRouteOptions,
-): TEndpoint;
+): TypedEndpoint<
+  TBody,
+  TQuery,
+  TResponse,
+  THeaders,
+  TErrors,
+  TBodyInput,
+  TQueryInput,
+  THeadersInput
+>;
+export function cronRoute<
+  TEndpoint extends FarmCronEndpoint & EndpointInWrapper<{ cron: FarmCronContext }>,
+>(endpoint: TEndpoint, options?: FarmCronRouteOptions): TEndpoint;
 export function cronRoute<TArgs extends unknown[], TResult>(
   handler: (request: Request, ...args: TArgs) => TResult,
   options?: FarmCronRouteOptions,
