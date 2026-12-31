@@ -1,7 +1,9 @@
 // @vitest-environment node
 
 import { describe, expect, it, vi } from "vitest";
+import { after } from "../after";
 import { definePlugin, type FarmPlugin } from "../plugin";
+import { cookies } from "../headers";
 import { createPluginTestHarness } from "../testing";
 
 describe("createPluginTestHarness", () => {
@@ -96,6 +98,38 @@ describe("createPluginTestHarness", () => {
       'Farm plugin context key "user" from "b" conflicts with "a"',
     );
     expect(errors).toHaveLength(1);
+    await harness.close();
+  });
+
+  it("makes the request available to cookies() and after() in hooks and the handler", async () => {
+    const calls: string[] = [];
+    const harness = createPluginTestHarness({
+      plugins: [
+        definePlugin({
+          name: "viewer",
+          runtime: {
+            before: ({ request }) => {
+              after(() => {
+                calls.push("before");
+              });
+              return new Request(request, { headers: { cookie: "session=from-plugin" } });
+            },
+            context: () => ({ viewer: cookies().get("session")?.value }),
+          },
+        }),
+      ],
+    });
+
+    const response = await harness.fetch("/", undefined, {
+      handler: () => {
+        after(() => {
+          calls.push("handler");
+        });
+        return new Response(cookies().get("session")?.value);
+      },
+    });
+    expect(await response.text()).toBe("from-plugin");
+    await vi.waitFor(() => expect(calls).toEqual(["before", "handler"]));
     await harness.close();
   });
 

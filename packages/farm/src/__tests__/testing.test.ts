@@ -2,9 +2,11 @@
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
+import { after } from "../after";
 import { createEndpoint } from "../api/endpoint";
 import { redirect } from "../navigation";
 import { api, createRoute } from "../routes";
+import { cookies, headers } from "../headers";
 import { createServerFn } from "../server-fn";
 import { createFarmTestHarness, createTestRequest } from "../testing";
 
@@ -432,5 +434,70 @@ describe("Farm test server function harness", () => {
     await expect(
       farm.serverFn(submit, { title: "cancelled" }, { signal: controller.signal }),
     ).rejects.toThrow("request cancelled");
+  });
+
+  it("makes the request available to cookies(), headers(), and after()", async () => {
+    const calls: string[] = [];
+    const read = (from: string) => {
+      after(() => {
+        calls.push(from);
+      });
+      return `${from} ${cookies().get("session")?.value} ${headers().get("x-tenant")}`;
+    };
+    const farm = createFarmTestHarness({
+      headers: { "x-tenant": "acme" },
+      cookies: { session: "ada" },
+      context: () => ({ viewer: read("context") }),
+    });
+
+    const save = createServerFn({ handler: () => read("serverFn") });
+    await expect(farm.serverFn(save)).resolves.toBe("serverFn ada acme");
+    await vi.waitFor(() => expect(calls).toEqual(["serverFn"]));
+
+    calls.length = 0;
+    const DashboardRoute = createRoute("/dashboard", {
+      guard: () => {
+        calls.push(read("guard"));
+      },
+      data: { main: ({ context }) => [(context as any).viewer, read("main")] },
+      component: () => null,
+    });
+    const { props } = await farm.route(DashboardRoute);
+    expect(props.data).toEqual(["context ada acme", "main ada acme"]);
+    await vi.waitFor(() => expect(calls).toEqual(["guard ada acme", "context", "guard", "main"]));
+
+    calls.length = 0;
+    const response = await farm.endpoint(createEndpoint(() => ({ read: read("api") })));
+    await expect(response.json()).resolves.toEqual({ read: "api ada acme" });
+    await vi.waitFor(() => expect(calls).toEqual(["api"]));
+  });
+
+  it("runs after() when a server function fails", async () => {
+    const recorded = vi.fn();
+    const fail = createServerFn({
+      handler: () => {
+        after(recorded);
+        throw new Error("no stock");
+      },
+    });
+
+    await expect(createFarmTestHarness().serverFn(fail)).rejects.toThrow("no stock");
+    await vi.waitFor(() => expect(recorded).toHaveBeenCalledOnce());
+  });
+
+  it("answers other methods like the API route manager", async () => {
+    const farm = createFarmTestHarness();
+    const StatusApi = api("/api/status", {
+      GET: createEndpoint(() => ({ ok: true })),
+      POST: createEndpoint({ method: "POST" }, () => ({ ok: true })),
+    });
+
+    const head = await farm.api(StatusApi, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    await expect(head.text()).resolves.toBe("");
+
+    const refused = await farm.api(StatusApi, { method: "DELETE" });
+    expect(refused.status).toBe(405);
+    expect(refused.headers.get("allow")).toBe("GET, HEAD, POST");
   });
 });

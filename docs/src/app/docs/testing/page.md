@@ -151,6 +151,28 @@ await expect(farm.serverFn(signup, input, { signal: controller.signal })).reject
 );
 ```
 
+## Test request reads and `after()`
+
+Routes, API routes, endpoints, server functions, and plugin hooks run inside their test request. `cookies()`, `headers()`, and `after()` work in them as they do in the app.
+
+`after()` callbacks start once the response has finished: soon after a route or server function settles, or when an endpoint's response body has been read. Wait for their effect:
+
+```ts
+import { expect, test, vi } from "vitest";
+import { GET } from "../src/app/api/report/route";
+import { recordDownload } from "../src/analytics";
+import { farm } from "./farm";
+
+vi.mock("../src/analytics");
+
+test("records a download after the response", async () => {
+  const response = await farm.endpoint(GET);
+  await response.text();
+
+  await vi.waitFor(() => expect(recordDownload).toHaveBeenCalledOnce());
+});
+```
+
 ## Build requests
 
 Use `createTestRequest` without a harness, or `farm.request` when you want harness defaults.
