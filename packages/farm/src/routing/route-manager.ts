@@ -2065,6 +2065,8 @@ export class RouteManager {
           notFoundComponent: notFoundComponent
             ? path.resolve(this.config.root, notFoundComponent)
             : undefined,
+          root: source.root,
+          middleware: this.config.middleware,
         });
       const scanned = this.sourceSnapshot
         ? withFarmSourceSnapshot(scan, this.sourceSnapshot)
