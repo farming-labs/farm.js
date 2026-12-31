@@ -385,7 +385,9 @@ jobs:
           corepack enable pnpm
           corepack install --global "$(node -p 'require("./package.json").packageManager')"
       - name: Install harness-only dependencies
-        run: pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+        run: >-
+          pnpm --dir benchmarks/frameworks --config.dedupe-peer-dependents=false
+          --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
         env:
           # Hard links for the reason given in the test job.
           npm_config_package_import_method: hardlink
@@ -413,7 +415,7 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm --config.dedupe-peer-dependents=false --filter . install --frozen-lockfile
 
       - name: Check docs navigation coverage
         run: pnpm docs:check-navigation
@@ -431,7 +433,8 @@ jobs:
       - name: Verify benchmark correctness and reporting guards
         if: ${{ !cancelled() }}
         run: |
-          pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+          pnpm --dir benchmarks/frameworks --config.dedupe-peer-dependents=false \
+            --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
           pnpm test:benchmark-harness
 
   commit-attribution:
@@ -682,7 +685,10 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter farm-example-basic... --filter farmjs-docs... --filter farm-ssr-ssg-demo...
+          install --frozen-lockfile
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium
@@ -736,7 +742,14 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter 'farm-*-renderer-example...' --filter farm-hints-demo... --filter farm-wasm-demo...
+          --filter farm-i18n-example... --filter farm-rsc-demo... --filter farm-isolated-hydration-example...
+          --filter @farm.js/preview-gateway... --filter @farm.js/preview-tunnel...
+          --filter @farm.js/react... --filter @farm.js/prefetch...
+          --filter @farm.js/scroll-restoration... --filter @farm.js/view-transitions...
+          install --frozen-lockfile
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium
