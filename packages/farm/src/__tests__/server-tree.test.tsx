@@ -469,6 +469,40 @@ describe("server tree pages", () => {
     expect(container.querySelector("#page")!.textContent).toBe("tree:open");
   });
 
+  it("gives client components the values the server passed", async () => {
+    const values = {
+      createdAt: new Date(0),
+      image: undefined,
+      roles: new Set(["admin"]),
+      prices: new Map([["a", 12n]]),
+      // Data of the app that looks like a part of the tree.
+      data: { $: "h", t: "script" },
+    };
+    const seen: unknown[] = [];
+    function SessionSource(props: typeof values) {
+      seen.push(props);
+      return <p>{props.createdAt.toISOString()}</p>;
+    }
+    const reference = "/src/session.tsx";
+    modules[reference] = { __farm_client_boundary_originals__: { Session: SessionSource } };
+    const Session = createFarmIsolatedClientBoundary(
+      React,
+      SessionSource,
+      reference,
+      "Session",
+      "load",
+    );
+    async function Page() {
+      return <Session {...values} />;
+    }
+    const html = await renderPage(<Page />);
+    seen.length = 0;
+    const { errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    expect(html).not.toContain("<f-html");
+    expect(seen[0]).toStrictEqual(values);
+  });
+
   it("holds a Link as its anchor, with no server HTML wrapper between it and its parent", async () => {
     async function Page() {
       return (

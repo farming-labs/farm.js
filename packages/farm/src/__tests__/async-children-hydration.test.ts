@@ -96,6 +96,25 @@ export default function Page() { return <main><h1>${name}</h1><ThemeName /><Coun
   ),
 });
 
+/** An `async` page that passes values JSON cannot hold, alone and below a layout that hydrates. */
+Object.assign(FILES, {
+  "src/components/values.tsx": `"use client";
+import { Counter } from "./client";
+export function Values({ at, missing, tags }) {
+  return <p>{[at.toISOString(), String(missing), ...tags].join(" ")}<Counter name="values" /></p>;
+}`,
+  ...Object.fromEntries(
+    ["values", "menu/values"].map((path) => [
+      `src/app/${path}/page.tsx`,
+      `import { Values } from "${path === "values" ? "../.." : "../../.."}/components/values";
+export const dynamic = "force-dynamic";
+export default async function Page() {
+  return <main><Values at={new Date(0)} missing={undefined} tags={new Set(["a", "b"])} /></main>;
+}`,
+    ]),
+  ),
+});
+
 describe.each([
   ["farm dev", "development"],
   ["a production build", "production"],
@@ -153,6 +172,16 @@ describe.each([
       expect(await tab.locator("u").textContent()).toBe("dark");
       await expectCounters("header", "layout", "own");
     }
+  });
+
+  it.each(["values", "menu/values"])("passes a date, undefined and a set (/%s)", async (path) => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/${path}`, { waitUntil: "networkidle" });
+    await expectCounters("values");
+    expect(await tab.locator("p").textContent()).toMatch(
+      /^1970-01-01T00:00:00\.000Z undefined a b\d+$/,
+    );
   });
 
   it("hydrates when a link opens it", async () => {

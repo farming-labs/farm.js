@@ -7,7 +7,6 @@ import { createFarmIsolatedClientBoundary } from "../client/isolated-boundary";
 // Islands mode hydrates through islx: the runtime its generated code imports.
 import { createFarmIsolatedHydrationRuntime } from "../client/islands-runtime";
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
-import { decodeFarmTagged } from "../client/island-codec";
 import { getFarmIslandValueStore } from "../client/island-value-store";
 import {
   addressFarmValues,
@@ -196,7 +195,6 @@ describe("content-addressed island values", () => {
       }),
       schedule: async ({ hydrate }) => hydrate(),
       values: getFarmIslandValueStore(),
-      decode: decodeFarmTagged,
     });
     await act(async () => runtime.hydrate(document));
     expect(runtime.rootCount()).toBe(1);
