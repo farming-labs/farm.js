@@ -3,7 +3,10 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { keepBrowserApps, startBrowserApp } from "./browser-app";
 
-/** `island-jsx-props.test.tsx` in a browser: JSX that an async page passes to a client component. */
+/**
+ * `island-jsx-props.test.tsx` in a browser: JSX that an async page, or a component of an MDX page,
+ * passes to a client component.
+ */
 const FILES: Record<string, string> = {
   "src/app/layout.tsx": `import { Link } from "@farm.js/core/client";
 export default function RootLayout({ children }) {
@@ -29,6 +32,11 @@ export function Counter() {
   "src/app/page.tsx": `import { Counter } from "../components/client";
 export const dynamic = "force-dynamic";
 export default async function Page() { return <main><h1>start</h1><Counter /></main>; }`,
+  "src/mdx.tsx": `import { Counter, Tabs } from "./components/client";
+export const components = {
+  Guide: ({ children }) => <Tabs icon={<i>icon</i>}>{children}<Counter /></Tabs>,
+};`,
+  "src/app/guide/page.mdx": "# Guide\n\n<Guide>server*late*</Guide>\n",
   ...Object.fromEntries(
     ["tabs/page", "not-found"].map((file) => [
       `src/app/${file}.tsx`,
@@ -59,7 +67,7 @@ describe.each([
   keepBrowserApps();
   let app: Awaited<ReturnType<typeof startBrowserApp>>;
   beforeAll(async () => {
-    app = await startBrowserApp(FILES, mode);
+    app = await startBrowserApp(FILES, mode, undefined, { mdx: { components: "./src/mdx.tsx" } });
   }, 120_000);
 
   async function expectTabs() {
@@ -79,7 +87,7 @@ describe.each([
     expect(await tab.textContent("#counter")).toBe("tabs 1");
   }
 
-  it.each(["tabs", "missing"])("hydrates the component (/%s)", async (path) => {
+  it.each(["tabs", "missing", "guide"])("hydrates the component (/%s)", async (path) => {
     if (!app) return;
     const { tab, origin } = app;
     const errors: string[] = [];
