@@ -8718,6 +8718,12 @@ async function buildSSRInMemory(
       ];
 
   const ssrSideEffects = createFarmServerModuleSideEffects(root);
+  const serverPackages = resolveFarmOptimizedPackageImports(
+    config.experimental?.optimizePackageImports,
+  );
+  // A route importing only createRoute otherwise loads the schema, database and docs
+  // modules before tree shaking. The browser has its own entry for core imports.
+  if (config.experimental?.optimizePackageImports !== false) serverPackages.add("@farm.js/core");
 
   try {
     const serverViteConfig: ViteUserConfig = {
@@ -8882,7 +8888,7 @@ async function buildSSRInMemory(
         ...(preset.startsWith("cloudflare") ? [farmCloudflareModulesPlugin("worker")] : []),
         farmPackageImportsPlugin({
           root,
-          packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
+          packages: serverPackages,
           bundle: true,
           sourceSnapshot,
         }),

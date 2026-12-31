@@ -1498,6 +1498,10 @@ Farm.js optimizes the packages Next.js optimizes by default (`lucide-react`, `da
 It also optimizes the docs engine, `@farming-labs/docs`, whose `defineDocs` every `docs.config.ts`
 imports from an entry of more than 300 exports.
 
+In the production server bundle, Farm.js also follows named imports from `@farm.js/core` to
+their defining modules. A route can import `createRoute` without pulling the database and docs
+modules into the build. This optimization leaves development and browser imports unchanged.
+
 Add your own with `experimental.optimizePackageImports`, or set it to `false` to keep every import
 as written:
 
