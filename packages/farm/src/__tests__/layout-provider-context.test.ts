@@ -14,13 +14,16 @@ export default ${how}function Page() { return <main><h1>${name}</h1><Visits /></
 const files = (asyncLayout: boolean) => ({
   "src/app/layout.tsx": `import { Session } from "../components/session";
 async function getUser() { return { name: "Ada" }; }
-export default ${asyncLayout ? "async " : ""}function RootLayout({ children }) {
+export default ${asyncLayout ? "async " : ""}function RootLayout({ children, panel }) {
   const user = ${asyncLayout ? "await getUser()" : '{ name: "Ada" }'};
   return <html lang="en"><body>
     <nav>{["server", "waits", "client", "shop/nested"].map((to) => <a key={to} href={"/" + to}>{to}</a>)}</nav>
-    <Session user={user}>{children}</Session>
+    <Session user={user}>{children}<aside>{panel}</aside></Session>
   </body></html>;
 }`,
+  "src/app/not-found.tsx": "export default function NotFound() { return <h1>not found</h1>; }",
+  "src/app/@panel/default.tsx": "export default function Default() { return null; }",
+  "src/app/@panel/server/page.tsx": "export default function Panel() { return <p>panel</p>; }",
   "src/components/session.tsx": `"use client";
 import { createContext, useContext, useState } from "react";
 const Context = createContext(null);
@@ -96,6 +99,16 @@ describe.each(
         .poll(() => tab.locator("h1").textContent(), { timeout: 10_000 })
         .toBe(path.split("/").at(-1));
     }
+  });
+
+  it("has the layout's slots after a not-found page, which has none", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/missing`, { waitUntil: "networkidle" });
+    expect(await tab.locator("h1").textContent()).toBe("not found");
+    await tab.locator('a[href="/server"]').click();
+    await expect.poll(() => tab.locator("h1").textContent(), { timeout: 10_000 }).toBe("server");
+    await expect.poll(() => tab.locator("aside").textContent(), { timeout: 10_000 }).toBe("panel");
   });
 });
 

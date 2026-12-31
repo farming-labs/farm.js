@@ -9945,8 +9945,20 @@ async function renderPage(pageData, info) {
     // only that layout's new HTML has the next page.
     if (updatesInPlace && container.querySelector('f-html #__farm_page__')) fragmentHtml = undefined;
 
-    // The same for a layout on screen that gets or loses a slot.
     const nextRouteSlots = (pageData.routeSlots || []).filter((slot) => !slot.interception);
+    // The tree of a layout has a place only for the slots that the layout got when it rendered. On
+    // an error or not-found page it gets none.
+    const shownSlots = farmLastRouteState?.layoutSlots;
+    if (
+      updatesInPlace &&
+      pageData.treeLayouts?.length > 0 &&
+      (nextRouteSlots.length !== (shownSlots?.size ?? 0) ||
+        nextRouteSlots.some((slot) => !shownSlots.has(slot.containerId)))
+    ) {
+      fragmentHtml = undefined;
+    }
+
+    // The same for a layout on screen that gets or loses a slot.
     if (
       typeof fragmentHtml === 'string' &&${islandValues ? " !pageData.farmDocument &&" : ""}
       !activeLayoutShouldHydrate && !route.layoutShouldHydrate &&
