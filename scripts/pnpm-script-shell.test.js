@@ -4,8 +4,33 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
+const { parse } = require("yaml");
 
 const repoRoot = path.resolve(__dirname, "..");
+
+test("filtered CI installs include the apps and the fixtures loaded outside their manifests", () => {
+  const { jobs } = parse(fs.readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
+  const fixtures = {
+    "postgres-storage": ["@farm.js/core"],
+    "deploy-runtimes": ["@farm.js/mcp"],
+    "react-compiler-browser": [
+      "farm-react-compiler-example",
+      "@farm.js/create-app",
+      "@farm.js/devtools",
+    ],
+    "react-compiler-compat": ["@farm.js/react"],
+    "server-components-e2e": ["farm-server-components-example"],
+    "core-browser-e2e": ["farm-server-components-example", "farm-simple-demo"],
+  };
+  for (const [job, required] of Object.entries(fixtures)) {
+    const install = jobs[job].steps.find((step) => step.name === "Install dependencies").run;
+    assert.match(install, /\binstall --frozen-lockfile\b/, job);
+    assert.ok(install.includes("--config.dedupe-peer-dependents=false"), job);
+    const filters = Array.from(install.matchAll(/--filter (\S+)/g), (match) => match[1]);
+    assert.ok(filters.includes("."), job);
+    for (const name of required) assert.ok(filters.includes(`${name}...`), `${job} needs ${name}`);
+  }
+});
 
 test("workspace scripts use the pnpm binary installed by the caller", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));

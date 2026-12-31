@@ -125,6 +125,13 @@ Other shards build the packages they test, including fixture and transitive
 dependencies. For example, before running shard 1 of 5 on Windows, use
 `node scripts/build-packages.js --skip-incompatible --shard=1/5`.
 
+Some browser, storage and deployment jobs install only the workspace root
+and the packages needed by their fixtures. To reproduce one locally, copy
+its install command from `.github/workflows/ci.yml` into a clean checkout.
+Keep `--config.dedupe-peer-dependents=false` so pnpm 8 honors the filters.
+When a test loads another app by path, include that app and its dependencies
+with `--filter <app-name>...`.
+
 The core suite divides files by measured build time. To refresh the weights in
 `packages/farm/vitest.shard.ts`, take each file’s median duration across the
 three platforms and Node combinations in a full run. Files without a timing
