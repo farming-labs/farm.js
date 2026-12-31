@@ -763,6 +763,76 @@ describe("isolated client boundary", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("function values"));
   });
 
+  it.each([18, 19])("keeps the ids of the server HTML with React %s", async (version) => {
+    const ReactRuntime = version === 18 ? (requireReact18("react") as typeof React) : React;
+    const render =
+      version === 18 ? requireReact18("react-dom/server").renderToString : renderToString;
+    const h = ReactRuntime.createElement;
+    const used: string[] = [];
+    function Label() {
+      const id = ReactRuntime.useId();
+      used.push(id);
+      return h("label", { htmlFor: id }, id);
+    }
+    const reference = "/src/field.tsx";
+    const LabelBoundary = createFarmIsolatedClientBoundary(
+      ReactRuntime,
+      Label,
+      reference,
+      "Label",
+      "load",
+    );
+    function Field() {
+      const id = ReactRuntime.useId();
+      const [open, setOpen] = ReactRuntime.useState(false);
+      used.push(id);
+      return h(
+        "p",
+        null,
+        h("button", { "aria-controls": id, onClick: () => setOpen(true) }, String(open)),
+        // A client component that another one renders is not an island.
+        h(LabelBoundary),
+      );
+    }
+    const Boundary = createFarmIsolatedClientBoundary(
+      ReactRuntime,
+      Field,
+      reference,
+      "Field",
+      "load",
+    );
+    // React moves the ids of a deep page into a string of their own.
+    let page = h("div", null, h(Boundary), null, h(Boundary));
+    for (let depth = 0; depth < 20; depth++) page = h("div", null, null, page, null, null);
+    document.body.innerHTML = render(page);
+    const runtime = createFarmIsolatedHydrationRuntime({
+      ReactRuntime,
+      hydrateRoot: version === 18 ? requireReact18("react-dom/client").hydrateRoot : hydrateRoot,
+      load: async () => ({ __farm_client_boundary_originals__: { Field, Label } }),
+      schedule: async ({ hydrate }) => hydrate(),
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const inHtml = () => [
+      ...Array.from(document.querySelectorAll("button"), (e) => e.getAttribute("aria-controls")),
+      ...Array.from(document.querySelectorAll("label"), (e) => e.getAttribute("for")),
+    ];
+    const ids = inHtml();
+    expect(new Set(ids).size).toBe(4);
+
+    used.length = 0;
+    await ReactRuntime.act(async () => runtime.hydrate(document));
+    expect(new Set(used)).toEqual(new Set(ids));
+
+    // An edit renders the island again, at the same place.
+    await ReactRuntime.act(async () => document.querySelector("button")!.click());
+    await ReactRuntime.act(async () => {
+      runtime.updateModule(reference, { __farm_client_boundary_originals__: { Field, Label } });
+    });
+    expect(document.querySelector("button")!.textContent).toBe("true");
+    expect(inHtml()).toEqual(ids);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it("rejects undefined values instead of changing their client semantics to null", () => {
     function Value({ value }: { value?: string }) {
       return <span>{String(value)}</span>;
