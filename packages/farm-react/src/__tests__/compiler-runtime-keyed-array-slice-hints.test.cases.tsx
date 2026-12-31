@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createCompiledComponent as createCompleteCompiledComponent,
   createCompiledComponentWithFeatures,
-  keyedRowsFilterHintedRuntimeFeature,
-  keyedRowsFilterOnlyRuntimeFeature,
+  type CompilerRuntimeFeature,
   createCompilerKeyedArrayFilter,
   createCompilerKeyedArraySlice,
   type CompilerKeyedRowElement,
@@ -168,17 +167,22 @@ function createSliceHarness(initialItems: Item[], readsCollection = false) {
   };
 }
 
-describe.each(
-  [undefined, keyedRowsFilterHintedRuntimeFeature, keyedRowsFilterOnlyRuntimeFeature].flatMap(
-    (feature) => (["static", "hybrid"] as const).map((reactivity) => ({ feature, reactivity })),
-  ),
-)("$reactivity slice hints (feature: $feature.name)", ({ feature, reactivity }) => {
-  beforeEach(() => {
-    createCompiledComponent = feature
-      ? (definition) =>
-          createCompiledComponentWithFeatures({ ...definition, reactivity }, [feature])
-      : (definition) => createCompleteCompiledComponent({ ...definition, reactivity });
-  });
+export function describeSliceHints(feature?: CompilerRuntimeFeature) {
+  describe.each((["static", "hybrid"] as const).map((reactivity) => ({ feature, reactivity })))(
+    "$reactivity slice hints (feature: $feature.name)",
+    ({ reactivity }) => {
+      beforeEach(() => {
+        createCompiledComponent = feature
+          ? (definition) =>
+              createCompiledComponentWithFeatures({ ...definition, reactivity }, [feature])
+          : (definition) => createCompleteCompiledComponent({ ...definition, reactivity });
+      });
+      registerCases();
+    },
+  );
+}
+
+function registerCases() {
   it("preserves native runtime-bound coercion exactly once and in order", () => {
     const source = [
       { id: "a", label: "Alpha" },
@@ -584,10 +588,9 @@ describe.each(
         }
         await flushCompilerUpdates();
       });
-      expect(
-        [...container.querySelectorAll('[data-owner="compiled"] li')].map((row) => row.outerHTML),
-      ).toEqual(
-        [...container.querySelectorAll('[data-owner="react"] li')].map((row) => row.outerHTML),
+      const expected = container.querySelector('[data-owner="react"]')!.innerHTML;
+      expect(container.querySelector('[data-owner="compiled"]')!.innerHTML).toBe(
+        `<section><ul>${expected}</ul></section>`,
       );
     }
     expect(harness.counters.executions).toBe(1);
@@ -697,4 +700,4 @@ describe.each(
     await flushCompilerUpdates();
     expect(container.innerHTML).toBe("");
   });
-});
+}
