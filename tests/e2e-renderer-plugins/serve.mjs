@@ -689,6 +689,12 @@ export default {
     ...config.vite,
     server: {
       ...config.vite?.server,
+      // A style can reach the browser before the watcher's 50 ms throttle ends.
+      // Report each completed save so the next edit and the restore both reach Vite.
+      watch: {
+        ...config.vite?.server?.watch,
+        awaitWriteFinish: { stabilityThreshold: 10, pollInterval: 10 },
+      },
       fs: { ...config.vite?.server?.fs, allow: [${JSON.stringify(root)}, ${JSON.stringify(workspace)}] },
     },
   },
