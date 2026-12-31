@@ -158,7 +158,17 @@ test("each CI leg includes a full build and every shard builds its own suites an
       for (const { dir, name } of projects) {
         if (tested.has(dir) && namesWithBuild.has(name)) assert.ok(built.has(name), name);
       }
-      for (const name of ["jobs", "renderer-tests", "native", "plugin", "mcp", "otel"]) {
+      for (const name of [
+        "jobs",
+        "renderer-tests",
+        "native",
+        "plugin",
+        "mcp",
+        "otel",
+        "preact",
+        "svelte",
+        "vue",
+      ]) {
         assert.ok(built.has(`@farm.js/${name}`), name);
       }
     }

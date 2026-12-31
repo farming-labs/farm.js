@@ -119,6 +119,10 @@ function testBuildTargets(projects, shard) {
     "@farm.js/mobile",
     "@farm.js/otel",
     "@farm.js/plugin",
+    // The default not-found fixture links each renderer by name at runtime.
+    "@farm.js/preact",
+    "@farm.js/svelte",
+    "@farm.js/vue",
     "@farm.js/ui",
   ]);
   for (const project of projects) {
