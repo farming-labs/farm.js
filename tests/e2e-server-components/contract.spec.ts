@@ -1224,10 +1224,15 @@ test("after() runs once the response has finished", async ({ page, request }) =>
         written: { token: string; scheduledAt: number; completedAt: number } | null;
       }
     ).written;
-  const response = await page.goto(`/after?token=${token}`);
-  expect(response?.status()).toBe(200);
-  await expect(page.getByTestId("after-status")).toHaveText("scheduled");
+  // Compile the status endpoint before scheduling the callback. Sample it when
+  // the document finishes, before waiting for the page's scripts and styles.
   expect(await written()).toBeNull();
+  const response = await page.goto(`/after?token=${token}`, { waitUntil: "commit" });
+  expect(response?.status()).toBe(200);
+  expect(await response?.finished()).toBeNull();
+  expect(await written()).toBeNull();
+  await page.waitForLoadState("load");
+  await expect(page.getByTestId("after-status")).toHaveText("scheduled");
   await expect.poll(async () => (await written())?.token).toBe(token);
   const record = (await written())!;
   expect(record.completedAt - record.scheduledAt).toBeGreaterThanOrEqual(500);
