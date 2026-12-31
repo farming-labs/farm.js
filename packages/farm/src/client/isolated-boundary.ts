@@ -1,5 +1,6 @@
 import type React from "react";
 import type { FarmIslandStrategy } from "../island";
+import { restoreIslandPosition } from "../renderer/react/page-position";
 import { getFarmActionId } from "./action-reference";
 import { markFarmClientReference, updateFarmServerTreeModule } from "./client-reference";
 import { reportFarmIslandError } from "./island-errors";
@@ -279,11 +280,17 @@ export function createFarmIsolatedClientBoundary(
   function FarmIsolatedClientBoundary(props: Record<string, unknown>) {
     const Context = getBoundaryGraphContext(ReactRuntime);
     const belongsToParentClientGraph = ReactRuntime.useContext(Context);
-    const boundaryId = ReactRuntime.useId();
 
     if (belongsToParentClientGraph) {
       return ReactRuntime.createElement(Component, props);
     }
+    // In an array, the id tells the island's whole position (see `restoreIslandPosition`).
+    return [ReactRuntime.createElement(FarmIsland, { key: "island", props })];
+  }
+
+  function FarmIsland({ props }: { props: Record<string, unknown> }) {
+    const Context = getBoundaryGraphContext(ReactRuntime);
+    const boundaryId = ReactRuntime.useId();
 
     let serializedProps: string;
     let renderProps = props;
@@ -496,7 +503,11 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
     props: Record<string, unknown>,
     restore: (error: unknown) => void,
   ) => {
-    const componentElement = options.ReactRuntime.createElement(Component, props);
+    const componentElement = restoreIslandPosition(
+      options.ReactRuntime,
+      container.getAttribute("props") ?? "",
+      options.ReactRuntime.createElement(Component, props),
+    );
     const wrappedElement = options.wrap ? options.wrap(componentElement) : componentElement;
     return wrapFarmIsolatedClientGraph(
       options.ReactRuntime,

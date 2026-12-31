@@ -528,7 +528,7 @@ ${layout}({ children }) {
               '<div id="root"><div data-farm-layout-boundary="true" data-farm-layout-pattern="/" style="display:contents"><div data-layout="root">',
             );
             expect(html).toContain(
-              '<f-island src="/src/app/counter.tsx" export="Counter" props="_R_2_" strategy="load" style="display:contents"><button data-counter="true" data-hydrated="false">',
+              '<f-island src="/src/app/counter.tsx" export="Counter" props="_R_6_" strategy="load" style="display:contents"><button data-counter="true" data-hydrated="false">',
             );
             expect(html).toContain(
               '<div id="__farm_page__" data-farm-segment="page" data-farm-client="false" data-farm-island="page" data-farm-island-strategy="load" style="display:contents">',
