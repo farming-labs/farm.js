@@ -42,9 +42,12 @@ const ISLAND_CONTAINER_TAGS = new Set([
   "ol",
 ]);
 
-/** Matches source that opens one of `ISLAND_CONTAINER_TAGS`. Source without one has nothing to wrap. */
+/**
+ * Matches source that opens one of `ISLAND_CONTAINER_TAGS`, or closes a component, which can be one
+ * (`</TableBody>`). Any other source has nothing to wrap.
+ */
 export const FARM_ISLAND_CONTAINER_TAG =
-  /<(?:table|thead|tbody|tfoot|tr|select|optgroup|datalist|svg|ul|ol)[\s>/]/;
+  /<(?:table|thead|tbody|tfoot|tr|select|optgroup|datalist|svg|ul|ol)[\s>/]|<\/(?:[A-Z]|[\w$]+\.)/;
 
 /**
  * Elements that take any content: an island inside one does not depend on the elements around it.
@@ -135,6 +138,15 @@ export interface FarmIslandContainer {
   key?: { start: number; end: number };
 }
 
+/** An element around a component's use: a container, one that takes any content, or a component. */
+interface OpenElement {
+  node: AstNode;
+  tag: string;
+  /** For a component, the member of `tag`: `Body` for `<Table.Body>`. */
+  member?: string;
+  component: boolean;
+}
+
 /** A place where a module uses a component, or a declaration of its own that may hold one. */
 interface ComponentUse {
   name: string;
@@ -142,14 +154,23 @@ interface ComponentUse {
   element: boolean;
   /** The declaration it is in: a component, or a variable such as `rows`. */
   owner: string;
-  /** Inside an element that takes any content, so nothing around the owner matters to it. */
-  enclosed: boolean;
-  /** The outermost container element around it, up to the element that encloses it. */
-  container?: AstNode;
+  /** The elements around it in its declaration, outermost first. */
+  open: readonly OpenElement[];
 }
+
+/**
+ * What a component puts around its children: a container (`<tbody {...props} />`), or an element
+ * that takes any content (`<td>{children}</td>`). Undefined for neither, or when it is not known.
+ */
+export type FarmChildrenPlace = "container" | "flow" | undefined;
+
+/** What an imported component puts around its children. */
+export type ResolveFarmChildrenPlace = (specifier: string, exported: string) => FarmChildrenPlace;
 
 interface ModuleUses {
   uses: ComponentUse[];
+  /** Where each declaration puts the children it gets. */
+  children: Map<string, Array<readonly OpenElement[]>>;
   /** What the module imports: the local name and the export, or `*` for all of them. */
   imports: Array<{ specifier: string; local: string; imported: string }>;
   /** Its exports by name, with the local name behind each. */
@@ -165,13 +186,16 @@ const ADDING_METHODS = new Set(["push", "unshift", "splice", "set"]);
 
 function collectModuleUses(program: AstNode): ModuleUses {
   const uses: ComponentUse[] = [];
+  const children: ModuleUses["children"] = new Map();
+  // `<tbody {...props} />` counts for a component that does not name its children.
+  const spread: ModuleUses["children"] = new Map();
   const imports: ModuleUses["imports"] = [];
   const exported: ModuleUses["exported"] = new Map();
   const reexported: ModuleUses["reexported"] = [];
   const known = new Set<string>();
   let owner = MODULE_OWNER;
-  // Host elements from the owner's root to the current node, outermost first.
-  let open: AstNode[] = [];
+  // From the owner's root to the current node, outermost first.
+  let open: readonly OpenElement[] = [];
 
   const visitAs = (name: string | undefined, node: unknown): void => {
     if (!name) return visit(node);
@@ -183,15 +207,12 @@ function collectModuleUses(program: AstNode): ModuleUses {
     ({ owner, open } = outer);
   };
   const use = (name: string, element: boolean): void => {
-    // The outermost container since the innermost element that takes any content.
-    let container: AstNode | undefined;
-    let enclosed = false;
-    for (let depth = open.length - 1; depth >= 0 && !enclosed; depth--) {
-      const tag = jsxName(open[depth]!.openingElement.name)!;
-      if (FLOW_CONTENT_TAGS.has(tag)) enclosed = true;
-      else container = open[depth];
-    }
-    uses.push({ name, element, owner, enclosed, ...(container ? { container } : {}) });
+    uses.push({ name, element, owner, open });
+  };
+  const placeChildren = (places: ModuleUses["children"], at: readonly OpenElement[]): void => {
+    const found = places.get(owner);
+    if (found) found.push(at);
+    else places.set(owner, [at]);
   };
   const visit = (node: unknown): void => {
     if (!node || typeof node !== "object") return;
@@ -203,16 +224,35 @@ function collectModuleUses(program: AstNode): ModuleUses {
     if (typeof current.type !== "string") return;
     switch (current.type) {
       case "Identifier":
+        if (current.name === "children") placeChildren(children, open);
         return use(current.name, false);
       case "JSXElement": {
-        const name = jsxName(current.openingElement.name);
-        const member = current.openingElement.name.type === "JSXMemberExpression";
-        if (name && (member || /^[^a-z]/.test(name))) use(name, true);
-        const holds = !member && (ISLAND_CONTAINER_TAGS.has(name!) || FLOW_CONTENT_TAGS.has(name!));
-        if (holds) open.push(current);
-        visit(current.openingElement.attributes);
+        const { name: node, attributes } = current.openingElement;
+        const tag = jsxName(node);
+        const member = node.type === "JSXMemberExpression";
+        const component = member || /^[^a-z]/.test(tag ?? "a");
+        if (component) use(tag!, true);
+        visit(attributes);
+        const outer = open;
+        if (component || ISLAND_CONTAINER_TAGS.has(tag!) || FLOW_CONTENT_TAGS.has(tag!)) {
+          open = [
+            ...outer,
+            {
+              node: current,
+              tag: tag!,
+              component,
+              ...(member ? { member: node.property.name } : {}),
+            },
+          ];
+        }
+        if (
+          current.children.length === 0 &&
+          (attributes as AstNode[]).some(({ type }) => type === "JSXSpreadAttribute")
+        ) {
+          placeChildren(spread, open);
+        }
         visit(current.children);
-        if (holds) open.pop();
+        open = outer;
         return;
       }
       case "ImportDeclaration":
@@ -272,9 +312,9 @@ function collectModuleUses(program: AstNode): ModuleUses {
         }
         break;
       case "MemberExpression":
-        visit(current.object);
         if (current.computed) visit(current.property);
-        return;
+        else if (current.property.name === "children") placeChildren(children, open);
+        return visit(current.object);
       case "Property":
       case "MethodDefinition":
       case "PropertyDefinition":
@@ -290,8 +330,10 @@ function collectModuleUses(program: AstNode): ModuleUses {
     }
   };
   visit(program);
+  for (const [name, places] of spread) if (!children.has(name)) children.set(name, places);
   return {
     uses: uses.filter(({ name, element }) => element || known.has(name)),
+    children,
     imports,
     exported,
     reexported,
@@ -316,22 +358,90 @@ function readModuleUses(code: string, file: string): ModuleUses | null {
   return memoizeInFarmSourceSnapshot("island-uses", code, () => collectModuleUses(program));
 }
 
+/** What the module's elements put around their children. */
+function createChildrenPlaces(module: ModuleUses, resolve?: ResolveFarmChildrenPlace) {
+  const own = new Map<string, FarmChildrenPlace>();
+  const placeOfComponent = (name: string, member?: string): FarmChildrenPlace => {
+    if (module.children.has(name)) {
+      if (!own.has(name)) {
+        // For one that renders itself, until its places below are known.
+        own.set(name, undefined);
+        const places = module.children.get(name)!.map((open) => around(open).place);
+        own.set(
+          name,
+          places.includes("container")
+            ? "container"
+            : places.every((place) => place === "flow")
+              ? "flow"
+              : undefined,
+        );
+      }
+      return own.get(name);
+    }
+    const entry = module.imports.find(({ local }) => local === name);
+    if (!entry || !resolve) return undefined;
+    if (entry.imported === "*") return member ? resolve(entry.specifier, member) : undefined;
+    return member ? undefined : resolve(entry.specifier, entry.imported);
+  };
+  const placeOf = ({ tag, member, component }: OpenElement): FarmChildrenPlace => {
+    if (component) return placeOfComponent(tag, member);
+    return FLOW_CONTENT_TAGS.has(tag) ? "flow" : "container";
+  };
+  /** The innermost place in `open`, and the outermost container up to one that takes any content. */
+  const around = (
+    open: readonly OpenElement[],
+  ): { place: FarmChildrenPlace; enclosed: boolean; container?: AstNode } => {
+    let innermost: FarmChildrenPlace;
+    let container: AstNode | undefined;
+    for (let depth = open.length - 1; depth >= 0; depth--) {
+      const place = placeOf(open[depth]!);
+      innermost ??= place;
+      if (place === "container") container = open[depth]!.node;
+      if (place === "flow") return { place: innermost, enclosed: true, container };
+    }
+    return { place: innermost, enclosed: false, container };
+  };
+  return { around, placeOfComponent };
+}
+
+/** What the export `name` of `code` puts around its children. */
+export function getFarmChildrenPlace(
+  code: string,
+  file: string,
+  name: string,
+  resolve: ResolveFarmChildrenPlace,
+): FarmChildrenPlace {
+  const module = readModuleUses(code, file);
+  if (!module) return undefined;
+  const local = module.exported.get(name);
+  if (local !== undefined) return createChildrenPlaces(module, resolve).placeOfComponent(local);
+  for (const { specifier, exported, imported } of module.reexported) {
+    if (exported !== name && exported !== "*") continue;
+    const place = resolve(specifier, imported === "*" ? name : imported);
+    if (place) return place;
+  }
+  return undefined;
+}
+
 /**
  * Where a module puts the islands of `bindings`, followed through its own components and variables:
  * `const rows = orders.map(() => <OrderRow />)` puts them where the module uses `rows`.
  */
 function placeIslands(
-  { uses }: ModuleUses,
+  module: ModuleUses,
   bindings: readonly string[],
+  resolve: ResolveFarmChildrenPlace | undefined,
 ): { containers: Set<AstNode>; owners: Set<string> } {
   const names = new Set(bindings);
   const owners = new Set<string>();
   const containers = new Set<AstNode>();
+  const { around } = createChildrenPlaces(module, resolve);
   for (let found = true; found; ) {
     found = false;
-    for (const { name, element, owner, enclosed, container } of uses) {
+    for (const { name, element, owner, open } of module.uses) {
       // A client module can export more than components: `buttonVariants()` renders nothing.
       if (!owners.has(name) && !(names.has(name) && (element || /^[A-Z]/.test(name)))) continue;
+      const { container, enclosed } = around(open);
       if (container) containers.add(container);
       if (enclosed || owners.has(owner)) continue;
       owners.add(owner);
@@ -383,6 +493,7 @@ export function getFarmExposedIslands(
   file: string,
   specifier: string,
   exposed: FarmExposedIslands,
+  resolve?: ResolveFarmChildrenPlace,
 ): FarmExposedIslands {
   if (exposed !== true && exposed.size === 0) return NO_EXPOSED_ISLANDS;
   const module = readModuleUses(code, file);
@@ -395,7 +506,7 @@ export function getFarmExposedIslands(
     else for (const name of exposed) names.add(name);
   }
   const bindings = getFarmExposedIslandBindings(code, file, specifier, exposed)!;
-  const { owners } = placeIslands(module, bindings);
+  const { owners } = placeIslands(module, bindings, resolve);
   if (owners.has(MODULE_OWNER)) return true;
   for (const [name, local] of module.exported) {
     if (owners.has(local) || bindings.includes(local)) names.add(name);
@@ -403,22 +514,39 @@ export function getFarmExposedIslands(
   return names;
 }
 
-/** What a hydration plan reads of where `code` puts the islands of each export it imports. */
+/**
+ * What a hydration plan reads of where `code` puts islands, whatever the modules it imports are:
+ * its exports, and what is around the components it uses and the children it gets, as far as the
+ * first element that takes any content.
+ */
 export function describeFarmIslandPlacement(code: string, file: string): unknown {
   const module = readModuleUses(code, file);
   if (!module) return null;
-  const imports = module.imports.map(({ specifier, local, imported }) => {
-    const { containers, owners } = placeIslands(module, [local]);
-    const exported = [...module.exported].filter(([, own]) => owners.has(own) || own === local);
-    return [
-      specifier,
-      imported,
-      containers.size > 0,
-      owners.has(MODULE_OWNER),
-      exported.map(([name]) => name),
-    ];
-  });
-  return [imports, module.reexported];
+  const places = new Set<string>();
+  const describe = (what: string, open: readonly OpenElement[]): void => {
+    const around: string[] = [];
+    for (let depth = open.length - 1; depth >= 0; depth--) {
+      const { tag, member, component } = open[depth]!;
+      const flow = !component && FLOW_CONTENT_TAGS.has(tag);
+      // An element that takes any content, with nothing in between: no place that matters.
+      if (flow && around.length === 0) return;
+      around.push(component ? `${tag}.${member ?? ""}` : flow ? "flow" : "container");
+      if (flow) break;
+    }
+    places.add(`${what} ${around.join(" ")}`);
+  };
+  for (const { name, element, owner, open } of module.uses) {
+    describe(`${owner} ${name} ${element}`, open);
+  }
+  for (const [owner, opens] of module.children) {
+    // Here the first element says it all.
+    for (const open of opens) {
+      const inner = open[open.length - 1];
+      if (inner && !inner.component && FLOW_CONTENT_TAGS.has(inner.tag)) places.add(`${owner} in`);
+      else describe(`${owner} children`, open);
+    }
+  }
+  return [module.imports, [...module.exported], module.reexported, [...places]];
 }
 
 /**
@@ -430,6 +558,7 @@ export function findFarmIslandContainers(
   code: string,
   file: string,
   bindings: readonly string[],
+  resolve?: ResolveFarmChildrenPlace,
 ): FarmIslandContainer[] | null {
   if (bindings.length === 0) return [];
   // Cheap check first: no container tag, nothing to wrap.
@@ -437,7 +566,8 @@ export function findFarmIslandContainers(
   const module = readModuleUses(code, file);
   if (!module) return null;
   // Only the outermost: a container inside another one grows with it.
-  const sorted = [...placeIslands(module, bindings).containers].sort((a, b) => a.start - b.start);
+  const { containers } = placeIslands(module, bindings, resolve);
+  const sorted = [...containers].sort((a, b) => a.start - b.start);
   const outermost: FarmIslandContainer[] = [];
   for (const { start, end, openingElement } of sorted) {
     const last = outermost[outermost.length - 1];
@@ -464,8 +594,14 @@ export function wrapFarmIslandContainers(options: {
   file: string;
   bindings: readonly string[];
   reference: string;
+  resolve?: ResolveFarmChildrenPlace;
 }): string | null {
-  const containers = findFarmIslandContainers(options.code, options.file, options.bindings);
+  const containers = findFarmIslandContainers(
+    options.code,
+    options.file,
+    options.bindings,
+    options.resolve,
+  );
   if (!containers || containers.length === 0) return null;
   let code = options.code;
   for (const { start, end, key } of [...containers].reverse()) {

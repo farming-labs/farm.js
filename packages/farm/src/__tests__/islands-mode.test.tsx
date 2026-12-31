@@ -10,6 +10,7 @@ import {
   enforceFarmIsolatedHydrationRouteBudget,
   getClientModuleHydrationPlan,
   usesFarmServerTree,
+  createFarmChildrenPlaceResolver,
 } from "../utils/client-component";
 import { getFarmServerTreeLayoutPatterns } from "../routing/layout-selector";
 import { farmIslandContainersPlugin, transformIsolatedClientBoundaryModule } from "../vite";
@@ -200,6 +201,75 @@ describe("islands mode", () => {
             page.isolatedBoundaries.map(({ modulePath }) => path.basename(modulePath)).sort(),
             item,
           ).toEqual([...(grows ? ["__island-container.tsx"] : []), "button.tsx"]);
+        }
+      }
+    });
+
+    it("sees the elements that a server component puts around its children", () => {
+      const files = {
+        "client.tsx":
+          '"use client";\nexport const Row = () => <tr />;\nexport const Shell = ({ children }) => <table>{children}</table>;\n',
+        "table.tsx": `import { forwardRef } from "react";
+import { cn } from "./cn";
+import * as Base from "./base";
+export function Table({ className, ...props }) {
+  return <div className="scroll"><table className={cn(className)} {...props} /></div>;
+}
+const TableBody = forwardRef(({ className, ...props }, ref) => <tbody ref={ref} {...props} />);
+export { TableBody };
+export const Lines = (props) => <Base.Body title="lines">{props.children}</Base.Body>;
+export const Line = ({ children }) => <><Base.Line>{children}</Base.Line></>;
+export const Cell = ({ children, ...props }) => <td {...props}>{children}</td>;
+export const Plain = ({ children }) => <>{children}</>;
+export const Box = (props) => <section {...props} />;
+`,
+        "base.tsx":
+          "export const Body = ({ children }) => <tbody>{children}</tbody>;\nexport function Line({ children }) { return <tr>{children}</tr>; }\n",
+        "cn.ts": "export const cn = (value) => value;\n",
+        "ui.ts": 'export * from "./table";\nexport { Cell as TableCell } from "./table";\n',
+      };
+      const names = "Table, TableBody, Lines, Line, TableCell, Plain, Box";
+      for (const [body, island] of [
+        ["<Table><TableBody>{rows.map(() => <Row />)}</TableBody></Table>", "Table"],
+        ["<Table><Lines><Row /></Lines></Table>", "Table"],
+        ["<Lines><Row /></Lines>", "Lines"],
+        ["<Plain><Line><Row /></Line></Plain>", "Line"],
+        ["<Lines><Plain><Row /></Plain></Lines>", "Lines"],
+        ["<Table><tbody><tr><TableCell><Row /></TableCell></tr></tbody></Table>", null],
+        ["<Table><TableBody><tr /></TableBody></Table><Row />", null],
+        ["<Plain><Row /></Plain>", null],
+        ["<Box><Row /></Box>", null],
+        // The children of a client component belong to its island.
+        ["<Lines><Shell><Row /></Shell></Lines>", "Lines"],
+        ["<Shell><Lines><Row /></Lines></Shell>", "Lines"],
+      ] as const) {
+        for (const options of [{ serverOwners: true }, {}]) {
+          const source = `import { ${names} } from "../ui";\nimport { Row, Shell } from "../client";\nexport default async function Page() { return <main>${body}</main>; }\n`;
+          const page = plan(source, files, options);
+          expect(page.fallbackReason, body).toBeUndefined();
+          expect(
+            page.isolatedBoundaries.map(({ modulePath }) => path.basename(modulePath)),
+            body,
+          ).toEqual(
+            island
+              ? expect.arrayContaining(["__island-container.tsx", "client.tsx"])
+              : ["client.tsx"],
+          );
+          const client = page.isolatedBoundaries.find(({ modulePath }) =>
+            modulePath.endsWith("client.tsx"),
+          )!;
+          const file = path.join(path.dirname(client.modulePath), "app/page.tsx");
+          const root = path.dirname(path.dirname(client.modulePath));
+          const code = wrapFarmIslandContainers({
+            code: source,
+            file,
+            bindings: ["Row", "Shell"],
+            reference: "/c.tsx",
+            resolve: createFarmChildrenPlaceResolver(file, root),
+          });
+          expect(/<__FarmIslandContainer__><(\w+)/.exec(code ?? "")?.[1], body).toBe(
+            island ?? undefined,
+          );
         }
       }
     });
@@ -816,7 +886,12 @@ describe("islands containers (RFC 0006)", () => {
       transform("Row", { experimental: { serverComponents: { mode: "rsc" } } }),
     ).toBeUndefined();
     // A build whose plans grow no island keeps every module as it is.
-    expect(transform("Row", { isolatedClientBoundaryModules: new Set() })).toBeUndefined();
+    const islands = { experimental: { serverComponents: true } } as const;
+    expect(transform("Row", islands)).toContain("<__FarmIslandContainer__><table>");
+    for (const config of [{}, islands]) {
+      const isolatedClientBoundaryModules = new Set<string>();
+      expect(transform("Row", { ...config, isolatedClientBoundaryModules })).toBeUndefined();
+    }
     expect(
       transform("Row", {
         isolatedClientBoundaryModules: new Set([farmIslandContainerReferencePath(root)]),

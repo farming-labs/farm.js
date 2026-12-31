@@ -202,6 +202,7 @@ import {
   collectFarmServerBundledPackageInfo,
   getFarmClientReachableModules,
   getFarmClientRenderingBindings,
+  createFarmChildrenPlaceResolver,
   getFarmIslandRenderingBindings,
   getStaticImportBindings,
   hasUseClientDirective,
@@ -711,7 +712,7 @@ export function farmIslandContainersPlugin(config: {
   root?: string;
   renderer?: FarmVitePluginOptions["renderer"];
   experimental?: FarmVitePluginOptions["experimental"];
-  /** @internal A build's island modules. The default engine's pages need no container without one. */
+  /** @internal A build's island modules. Without the container among them, no page needs one. */
   isolatedClientBoundaryModules?: ReadonlySet<string>;
 }): Plugin {
   let root = config.root ?? process.cwd();
@@ -719,12 +720,7 @@ export function farmIslandContainersPlugin(config: {
   const mode = () => resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config));
   /** Whether the default engine can render an island in a server module of this graph. */
   const rendersAsyncPages = (isClient: boolean) =>
-    !isClient &&
-    mode() === undefined &&
-    isReactRenderer(resolveFarmRenderer(config.renderer)) &&
-    config.isolatedClientBoundaryModules?.has(
-      path.resolve(farmIslandContainerReferencePath(root)),
-    ) !== false;
+    !isClient && mode() === undefined && isReactRenderer(resolveFarmRenderer(config.renderer));
   return {
     name: "farm:island-containers",
     enforce: "pre",
@@ -742,6 +738,8 @@ export function farmIslandContainersPlugin(config: {
         code: FARM_ISLAND_CONTAINER_TAG,
       },
       handler(code, id, options) {
+        const reference = path.resolve(farmIslandContainerReferencePath(root));
+        if (config.isolatedClientBoundaryModules?.has(reference) === false) return null;
         const islandsMode = mode() === "islands";
         // The browser hydrates the default engine's synchronous pages from their own code.
         if (!islandsMode && !rendersAsyncPages(isClientEnvironment(this, options))) return null;
@@ -752,22 +750,24 @@ export function farmIslandContainersPlugin(config: {
         // Before the import analysis below, which reads every module and package this one imports.
         if (!FARM_ISLAND_CONTAINER_TAG.test(code)) return null;
         const file = id.split("?", 1)[0]!;
-        const imported = [...getStaticImportBindings(code).values()].flat();
-        if (!findFarmIslandContainers(code, file, imported)?.length) return null;
-        // With the dev plan's package inspections, as Farm's other transforms: each server module
-        // that imports an icon barrel would otherwise read every one of its icon modules again.
-        const inspect = () =>
-          islandsMode
+        const grow = () => {
+          const resolve = createFarmChildrenPlaceResolver(file, root);
+          const imported = [...getStaticImportBindings(code).values()].flat();
+          if (!findFarmIslandContainers(code, file, imported, resolve)?.length) return null;
+          const bindings = islandsMode
             ? getFarmClientRenderingBindings(code, file, root)
             : getFarmIslandRenderingBindings(code, file, root);
-        const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
-        if (bindings.length === 0) return null;
-        const grown = wrapFarmIslandContainers({
-          code,
-          file,
-          bindings,
-          reference: farmIslandContainerReferencePath(root),
-        });
+          return wrapFarmIslandContainers({
+            code,
+            file,
+            bindings,
+            reference,
+            resolve,
+          });
+        };
+        // With the dev plan's package inspections, as Farm's other transforms: each server module
+        // that imports an icon barrel would otherwise read every one of its icon modules again.
+        const grown = farmApi ? farmApi.inspectPackages(grow) : grow();
         if (grown === null) return null;
         ensureFarmIslandContainerReference(root);
         return { code: grown, map: null };

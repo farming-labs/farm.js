@@ -588,6 +588,10 @@ element is still the cheaper choice for a large table.
 Inside a `<td>`, `<th>`, `<caption>`, `<li>` or `<foreignObject>`, a client component is an island
 of its own.
 
+Farm.js looks through your server components for these elements, such as a `Table` and a `TableBody`
+that render a `<table>` and a `<tbody>` around their children. It does not look into installed
+packages. Render a table from one, with its rows, in a local `"use client"` component.
+
 #### Whole-page hydration in islands mode
 
 In [islands mode](#react-server-components) every page is a server component, so hydrating a page
