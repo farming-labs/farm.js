@@ -65,10 +65,34 @@ for (const [name, create] of [
       await assert.rejects(create().renderPage(page), { code: "INVALID_OUTPUT" });
     }
   });
+  test(name + " requires and calls its shell writer without a fallback", async (t) => {
+    const addon = createRequire(import.meta.url)(
+      `../dist/${name}-${process.platform}-${process.arch}.node`,
+    );
+    const original = addon.renderShell;
+    t.after(() => {
+      addon.renderShell = original;
+    });
+    const config = { shell: "<main>{{farm:bodyHtml}}</main>" };
+    const page = { metadata: { title: "" }, default: () => "" };
+    addon.renderShell = undefined;
+    assert.throws(() => create(config), { code: "WRITER_UNAVAILABLE" });
+    const cause = new Error("Shell failure.");
+    addon.renderShell = () => {
+      throw cause;
+    };
+    await assert.rejects(create(config).renderDocument(page), (error) => error === cause);
+    for (const value of [null, "bad", new Uint8Array()]) {
+      addon.renderShell = () => value;
+      await assert.rejects(create(config).renderPage(page), { code: "INVALID_OUTPUT" });
+    }
+  });
 }
 
 test("all writers return identical, independent UTF-8 documents", async () => {
-  for (const config of [{}, { renderer: { renderToString: (html) => html } }]) {
+  const renderer = { renderToString: (html) => html };
+  const shell = "雪{{farm:title}}{{farm:bodyHtml}}{{farm:description}}{{farm:title}}!";
+  for (const config of [{}, { renderer }, { shell }, { shell, renderer }]) {
     const apps = [js, rust, blood].map((create) => create(config));
     const inputs = [
       "",

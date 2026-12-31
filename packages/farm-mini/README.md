@@ -1,21 +1,108 @@
 # @farm.js/mini
 
-**Render one Farm.js page module to HTML or a Web response.**
+**Serve public docs and blog posts on Node.js with one page module per URL.**
 
-This private experiment is for public docs and blog posts. It has no runtime dependencies,
-router, Markdown parser, client script, hydration or streaming. It does not change
-`@farm.js/core`. There is no npm release.
+This private Farm.js experiment has no runtime dependencies, Markdown parser, client
+script, hydration or streaming. It leaves `@farm.js/core` unchanged. There is no npm release.
+
+## Serve public docs on Node.js
+
+Use Node 22.13 or newer. From the repository root after installing the workspace, run
+
+```sh
+pnpm --filter @farm.js/mini build
+pnpm --filter farm-mini-example serve
+```
+
+Open the printed URL. The [Node example](../../examples/mini/node.mjs) renders
+`/docs/start` once and serves `/live` separately with React on each request.
+Neither path loads a native addon. Stop with Ctrl+C.
+
+```ts
+import { createServer } from "node:http";
+import { createHandler } from "@farm.js/mini/node";
+import * as start from "./src/app/docs/start/page";
+
+const docs = await createHandler({
+  metadataBase: "https://example.org",
+  pages: { "/docs/start": start },
+});
+
+createServer(docs).listen(3000, "127.0.0.1");
+```
+
+```ts
+// src/app/docs/start/page.ts
+export const metadata = { title: "Start a blog", description: "Run the dev server." };
+export const markdown = "# Start a blog\n\nRun `pnpm dev`.";
+export default function Page() {
+  return "Run pnpm dev.";
+}
+```
+
+One public page gives readers several ways to find the same content.
+
+- HTML includes the title, description, absolute canonical URL and WebPage JSON-LD.
+  The origin comes from `metadataBase`. Set it to the public HTTP(S) origin without a path.
+- With authored `markdown`, the HTML head and HTTP `Link` advertise the alternate.
+  Request `/docs/start.md` or send `Accept: text/markdown` to `/docs/start`.
+  The alternate for `/` is `/index.md`. For an existing URL, export
+  `markdown = { path: "/files/start.md", content }`. Mini serves the text verbatim.
+  Omit it for HTML only. Wildcards alone prefer HTML. An explicit Markdown preference
+  wins a tie with HTML. The negotiated response sets `Vary: Accept`.
+- `/sitemap.xml` lists canonical HTML URLs. `/llms.txt` links to Markdown when available
+  and HTML otherwise. Pass `llmsTxt` with the text of a curated index to keep it intact.
+  Only include content you want to publish, including any Markdown front matter.
+- Set `metadata.robots` to `{ index: false }` for a public page that should stay out of
+  generated lists. It gets a noindex tag and no alternate. The HTML remains public.
+  You own any links in a curated index, crawler rules in `robots.txt` and access control.
+
+Use explicit paths such as `/docs/getting-started` with ASCII letters, digits, dots,
+underscores, hyphens or tildes in each segment. Only the root ends in a slash.
+The handler reserves `.md`, `/sitemap.xml`, `/llms.txt` and `/robots.txt`. It handles
+GET and HEAD, ignores queries, returns 404 for unknown paths and 405 for other methods.
+Each representation has an ETag for conditional requests.
+
+Pass your usual `renderer`, `root`, `lang` or [shell](#use-your-own-html-shell) in the same
+options object. Include `{{farm:headHtml}}` once inside the head. Keep your title,
+description, scripts and styles. Leave the canonical, Markdown alternate and WebPage
+schema to Mini. It does no HTML parsing or duplicate removal.
+
+The handler prepares all pages before listening. It keeps the finished bodies in
+memory and accepts no request data in a page.
+Handle authentication, live rendering and any other paths in your host before
+passing a request to the handler. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
+for route discovery or generated Markdown from HTML.
+
+### Refresh one guide
+
+After saving a content change, call the handler from trusted server code. If the
+page reads current data when it renders, call `await docs.revalidatePath("/docs/start")`.
+For a page with new static exports, pass the updated module as well.
+
+```ts
+await docs.revalidatePath("/docs/start", {
+  metadata: { title: "Start a blog", description: "Preview the production build." },
+  markdown: "# Start a blog\n\nRun `pnpm build`.",
+  default: () => "Run pnpm build.",
+});
+```
+
+Mini renders that page once. The HTML, Markdown and generated discovery files
+change together. Removing or moving the alternate retires its old URL. A failed
+refresh rejects and leaves the previous responses and page module in place.
+Edits to the same path run in order. A successful replacement becomes the source
+for the next refresh.
+
+Use a registered HTML path. The call affects one handler in one Node process.
+The host owns refresh triggers and any other caches. Refresh dependent pages such
+as a guide listing separately. Recreate the handler when routes, shared HTML,
+asset URLs, configuration or a curated `llmsTxt` change.
 
 ## Run a page
 
-Use Node 22.13 or newer. `createApp()` from `@farm.js/mini` uses Rust to write the HTML.
-Install Rust 1.88 or newer and the host linker. From the repository root after
-`pnpm install --frozen-lockfile`, run
-
-```sh
-pnpm --filter @farm.js/mini build:rust
-pnpm --filter farm-mini-example start
-```
+To render a single page on demand, use `createApp()` from `@farm.js/mini/js`.
+Run `pnpm --filter farm-mini-example start` to print one document.
 
 Write a page as you would in a Farm.js app. With no renderer, its return value is text.
 
@@ -32,7 +119,7 @@ Your host imports the page and decides when to serve it. Mini does no file disco
 
 ```ts
 // server.ts
-import { createApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini/js";
 import * as guide from "./src/app/guide/page";
 
 const app = createApp();
@@ -53,34 +140,76 @@ The host owns route params, data loading, cache policy and status changes.
 ## Write a file or send HTML directly
 
 Use `renderDocument` when your host accepts a string or UTF-8 bytes. It runs the same
-page, metadata, validation and escaping as `renderPage`. The JavaScript writer returns
-a string. The Rust and Blood writers return a `Uint8Array`. Each call renders the page
+page, metadata, validation and escaping as `renderPage`. Each call renders the page
 again. Use `renderPage` when the host expects a Web `Response`.
 
-Both methods produce a complete document. If your site already owns the HTML shell
-and needs only an article, use your renderer directly. Extracting the body from a
-Mini document makes the build assemble the page twice.
+On Node.js, import `createApp` from `@farm.js/mini/node`. It returns a UTF-8
+`Buffer` from `renderDocument` without a native addon. Pass it straight to
+`res.end` or `writeFile`. Its `length` is the HTTP content length in bytes.
+With a custom shell, Mini encodes the fixed HTML once when you create the app.
+It writes the article directly into a fresh document buffer. When the article
+needs more space, it keeps the encoded prefix and finishes the remaining text
+in a larger buffer. Every call still runs the page and renderer with fresh props.
+Mini rejects NUL and unpaired surrogates before returning HTML. A literal
+replacement character (`U+FFFD`) is valid. The public `createHandler` uses the
+same writer at startup and on `revalidatePath`.
 
 ```ts
 import { writeFile } from "node:fs/promises";
-import { createApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini/node";
 import * as guide from "./src/app/guide/page";
 
 const app = createApp();
 await writeFile("guide.html", await app.renderDocument(guide));
 ```
 
-For a Node HTTP response, set `Content-Type` to `text/html; charset=utf-8` and pass
-the result to `res.end(html)`. If you set `Content-Length`, use `Buffer.byteLength(html)`.
-Finish rendering before sending headers so your host can handle errors.
+For HTTP, finish rendering before sending headers so the host can handle errors.
+Set `Content-Type` to `text/html; charset=utf-8`. See the [live React route](../../examples/mini/node.mjs).
+Use `@farm.js/mini/js` if the host needs an HTML string.
 
-### Try the local server
+### Use your own HTML shell
 
-Build the two native modules with Rust and run the example with Node.
+If your build already generates the document around an article, pass that HTML as
+`shell`. Mini prepares it once when you create the app. Reuse the app across pages.
+Write each result directly to its file. Recreate the app when the shell changes.
+
+```ts
+const app = createApp({
+  shell: `<!doctype html><html lang="{{farm:lang}}">
+    <head>
+      <meta charset="utf-8">
+      <title>{{farm:title}} · Guides</title>
+      <meta property="og:title" content="{{farm:title}}">
+      <meta name="description" content="{{farm:description}}">
+      {{farm:headHtml}}
+    </head>
+    <body><main>{{farm:bodyHtml}}</main></body>
+  </html>`,
+});
+await writeFile("guide.html", await app.renderDocument(guide));
+```
+
+Both output methods use the shell exactly as supplied. Mini adds no surrounding tags.
+
+- Include `{{farm:bodyHtml}}` once. It receives escaped page text or trusted renderer HTML.
+- Place `{{farm:headHtml}}` at most once, before the body. Renderers with
+  `renderToStringWithHead` require this slot. Otherwise it expands to an empty string.
+- Repeat `{{farm:lang}}`, `{{farm:title}}` and `{{farm:description}}` as needed.
+  Provide a description when the shell uses it. These fields use decimal HTML
+  references for `&`, `<`, `>` and both quotes.
+
+Use only app-owned HTML for `shell`. Put metadata in text or quoted, non-executable
+attributes. Keep it out of scripts, styles, URLs and event handlers. Mini checks slot
+names and counts, but does no HTML parsing or sanitization. The prefix `{{farm:`
+is reserved. Slot-like text in page content stays literal.
+
+### Optional Rust listener
+
+For the earlier listener experiment, build the two native modules with Rust 1.88 or newer.
 
 ```sh
 pnpm --filter farm-mini-example build:server
-pnpm --filter farm-mini-example serve
+pnpm --filter farm-mini-example serve:native
 ```
 
 Open `/live` at the printed loopback address. Each request gets a fresh
@@ -165,7 +294,7 @@ listener sends the full file on each GET. It has no validators, filesystem looku
 live route or renderer on a request. Stop with Ctrl+C, export again and restart
 to update content. The release build uses link-time optimization, which adds
 compilation work the first time you build the optional server.
-Use `pnpm --filter farm-mini-example test:static` to test the release binary.
+Use `pnpm --filter farm-mini-example test:static` to test both standalone release binaries.
 
 ## Use a renderer
 
@@ -209,7 +338,7 @@ awaits the page and passes the result to the renderer. The [example](../../examp
 uses a plain object. TypeScript infers the page result from the renderer.
 
 ```ts
-import { createApp, escapeHtml } from "@farm.js/mini";
+import { createApp, escapeHtml } from "@farm.js/mini/js";
 
 const app = createApp({
   renderer: {
@@ -228,15 +357,17 @@ NUL and unpaired surrogates are rejected. Page and renderer exceptions propagate
 
 ## Choose a document writer
 
-The entry point selects the writer. Pages and renderer config stay the same. JavaScript
-runs the page, validates the fields and creates the Web `Response` for `renderPage`. Each native writer
-escapes text and assembles the complete UTF-8 document in one synchronous Node addon call.
+The Node handler always uses JavaScript. For individual pages the entry point selects the writer. Pages and renderer config stay the same. JavaScript
+runs the page, validates the fields and creates the Web `Response` for `renderPage`.
+For a custom shell, JavaScript escapes each metadata value once. Each native writer
+escapes plain body text and assembles the UTF-8 output in one synchronous addon call.
 
-| Import                                  | Local workspace build                     | Writer     |
-| --------------------------------------- | ----------------------------------------- | ---------- |
-| `@farm.js/mini` or `@farm.js/mini/rust` | `pnpm --filter @farm.js/mini build:rust`  | Rust       |
-| `@farm.js/mini/blood`                   | `pnpm --filter @farm.js/mini build:blood` | Blood      |
-| `@farm.js/mini/js`                      | `pnpm --filter @farm.js/mini build`       | JavaScript |
+| Import                                  | Local workspace build                     | `renderDocument` output |
+| --------------------------------------- | ----------------------------------------- | ----------------------- |
+| `@farm.js/mini/node`                    | `pnpm --filter @farm.js/mini build`       | `Buffer`                |
+| `@farm.js/mini/js`                      | `pnpm --filter @farm.js/mini build`       | `string`                |
+| `@farm.js/mini` or `@farm.js/mini/rust` | `pnpm --filter @farm.js/mini build:rust`  | `Uint8Array`            |
+| `@farm.js/mini/blood`                   | `pnpm --filter @farm.js/mini build:blood` | `Uint8Array`            |
 
 The ordinary workspace build compiles only TypeScript. Native builds also compile the
 TypeScript entry points. No install or request compiles or downloads an addon. A missing
@@ -263,9 +394,32 @@ has no binary distribution or cross-platform installation mechanism.
 For the optional benchmark, use Node with `process.threadCpuUsage()` (tested on
 Node 24.21). The package itself supports Node 22.13 and newer.
 
+After `pnpm --filter @farm.js/mini build`, run the two JavaScript writers without
+native dependencies. This checks byte parity first, then compares Web responses
+and direct UTF-8 output. The shared shell case uses a fixed list of navigation
+links and a prepared article. It measures the writer only, excluding React and HTTP.
+
+```sh
+NODE_ENV=production node --no-addons packages/farm-mini/bench.mjs --node --compare
+```
+
+For live React rendering, build Core once and run `--react`. This uses the
+same React DOM component on every call. A handwritten shell, the Core template
+helper and Mini must produce identical UTF-8 documents. The benchmark checks
+the render count and reports median and p95 batch averages with a second run
+of each case interleaved to show noise. It excludes routing and HTTP.
+
+```sh
+pnpm --filter @farm.js/core build
+NODE_ENV=production node --no-addons packages/farm-mini/bench.mjs --react
+```
+
+For the complete package and optional native checks, run
+
 ```sh
 pnpm --filter @farm.js/mini type-check
 pnpm --filter @farm.js/mini test
+pnpm --filter farm-mini-example test:node
 (cd packages/farm-mini/native/rust && cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test --locked)
 pnpm --filter @farm.js/mini test:native
 # With the workspace core, React and Preact adapters built

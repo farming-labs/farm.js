@@ -3,9 +3,18 @@ export const metadata = {
   description: "Start a blog locally.",
 };
 
+const steps = ["pnpm create @farm.js/app my-blog", "cd my-blog", "pnpm dev"];
+export const markdown = [
+  "# " + metadata.title,
+  "",
+  metadata.description,
+  "",
+  "```sh",
+  ...steps,
+  "```",
+  "",
+].join("\n");
+
 export default function Page() {
-  return {
-    title: metadata.title,
-    steps: ["pnpm create @farm.js/app my-blog", "cd my-blog", "pnpm dev"],
-  };
+  return { title: metadata.title, steps };
 }

@@ -21,6 +21,8 @@ export type FarmConfig<T = unknown> = {
   /** Directory from which Node resolves a renderer descriptor. */
   root?: string;
   lang?: string;
+  /** Trusted HTML with one {{farm:bodyHtml}} slot. Only use app-owned markup. */
+  shell?: string;
 } & ({ renderer?: never } | { renderer: MiniRenderer<T> | FarmRenderer });
 
 /** Declare the server renderer once, keeping its input type for every page. */

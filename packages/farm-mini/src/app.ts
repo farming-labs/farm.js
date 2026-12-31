@@ -7,11 +7,15 @@ export interface Metadata {
   description?: string;
 }
 
-export type RouteModule<T = string, Props extends object = Record<string, never>> = {
+export type RouteModule<
+  T = string,
+  Props extends object = Record<string, never>,
+  Meta extends Metadata = Metadata,
+> = {
   default: (props: Props) => T | Promise<T>;
 } & (
-  | { metadata: Metadata; generateMetadata?: never }
-  | { generateMetadata: (props: Props) => Metadata | Promise<Metadata>; metadata?: never }
+  | { metadata: Meta; generateMetadata?: never }
+  | { generateMetadata: (props: Props) => Meta | Promise<Meta>; metadata?: never }
 );
 
 type DocumentBody = string | Uint8Array<ArrayBuffer>;
@@ -38,6 +42,13 @@ export type WriteDocument<Body extends DocumentBody> = (
   trusted: boolean,
 ) => Body;
 
+/** A UTF-8 writer can use its own bytes to validate renderer HTML before returning it. */
+type LoadWriter<Body extends DocumentBody> = (
+  shell?: Shell,
+) =>
+  | WriteDocument<Body>
+  | { write: WriteDocument<Body>; validateHtml: (html: string, document: Body) => void };
+
 /** A rejected configuration, page or writer. Renderer exceptions pass through. */
 export class MiniError extends TypeError {
   constructor(
@@ -50,7 +61,7 @@ export class MiniError extends TypeError {
   }
 }
 
-function text(
+export function text(
   value: unknown,
   key: string,
   code: "INVALID_INPUT" | "INVALID_OUTPUT" | "INVALID_OPTIONS" = "INVALID_INPUT",
@@ -67,6 +78,7 @@ export function escapeHtml(value: string): string {
 }
 
 export function escapeText(value: string): string {
+  if (!/[&<>"']/.test(value)) return value;
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -75,7 +87,60 @@ export function escapeText(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function record(value: unknown): value is object {
+export interface Shell {
+  literals: string[];
+  slots: ("title" | "description" | "headHtml" | "bodyHtml")[];
+  needsDescription: boolean;
+}
+
+function escapeField(value: string) {
+  if (!/[&<>"']/.test(value)) return value;
+  return value.replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+}
+
+function prepareShell(source: string, lang: string, needsHead: boolean): Shell {
+  const [first = "", ...parts] = text(source, "shell", "INVALID_OPTIONS").split("{{farm:");
+  const literals = [first];
+  const slots: Shell["slots"] = [];
+  for (const part of parts) {
+    const end = part.indexOf("}}");
+    const slot = part.slice(0, end);
+    if (
+      end === -1 ||
+      (slot !== "lang" &&
+        slot !== "title" &&
+        slot !== "description" &&
+        slot !== "headHtml" &&
+        slot !== "bodyHtml")
+    ) {
+      throw new MiniError(
+        "INVALID_OPTIONS",
+        "Use only `{{farm:lang}}`, `{{farm:title}}`, `{{farm:description}}`, `{{farm:headHtml}}` and `{{farm:bodyHtml}}` in `shell`.",
+      );
+    }
+    const literal = part.slice(end + 2);
+    if (slot === "lang") {
+      literals[literals.length - 1] += escapeField(lang) + literal;
+    } else {
+      slots.push(slot);
+      literals.push(literal);
+    }
+  }
+  const body = slots.indexOf("bodyHtml");
+  const head = slots.indexOf("headHtml");
+  if (body === -1 || slots.lastIndexOf("bodyHtml") !== body) {
+    throw new MiniError("INVALID_OPTIONS", "Include exactly one `{{farm:bodyHtml}}` in `shell`.");
+  }
+  if (head > body || slots.lastIndexOf("headHtml") !== head || (needsHead && head === -1)) {
+    throw new MiniError(
+      "INVALID_OPTIONS",
+      "Place one `{{farm:headHtml}}` before `{{farm:bodyHtml}}` in `shell`.",
+    );
+  }
+  return { literals, slots, needsDescription: slots.includes("description") };
+}
+
+export function record(value: unknown): value is object {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -107,81 +172,111 @@ function resolveRenderer<T>(input: MiniRenderer<T> | FarmRenderer, root: string)
   }
 }
 
-export function appFactory<Body extends DocumentBody>(
-  load: () => WriteDocument<Body>,
-): CreateApp<Body> {
+export function createDocumentRenderer<T, Body extends DocumentBody>(
+  config: FarmConfig<T>,
+  load: LoadWriter<Body>,
+  needsHead = false,
+) {
+  if (
+    !record(config) ||
+    Object.keys(config).some((key) => !["lang", "renderer", "root", "shell"].includes(key))
+  ) {
+    throw new MiniError(
+      "INVALID_OPTIONS",
+      "Pass a config with only `lang`, `root`, `renderer` or `shell`.",
+    );
+  }
+  const { lang = "en", root = "." } = config;
+  text(lang, "lang", "INVALID_OPTIONS");
+  text(root, "root", "INVALID_OPTIONS");
+  const renderer = config.renderer && resolveRenderer(config.renderer, root);
+  if (
+    "renderer" in config &&
+    (typeof renderer?.renderToString !== "function" ||
+      (renderer.createElement !== undefined && typeof renderer.createElement !== "function") ||
+      (renderer.renderToStringWithHead !== undefined &&
+        typeof renderer.renderToStringWithHead !== "function"))
+  ) {
+    throw new MiniError(
+      "INVALID_OPTIONS",
+      "Pass the server module as `renderer` with `renderToString` and optional `createElement` and `renderToStringWithHead` functions.",
+    );
+  }
+  const { shell: template } = config;
+  const shell =
+    template === undefined
+      ? undefined
+      : prepareShell(template, lang, needsHead || !!renderer?.renderToStringWithHead);
+  const writer = load(shell);
+  const write = typeof writer === "function" ? writer : writer.write;
+  const validateHtml = typeof writer === "function" ? undefined : writer.validateHtml;
+
+  return async function renderDocument<Props extends object>(
+    page: RouteModule<T, Props>,
+    props: Props = {} as Props,
+    renderHead?: (title: string, description: string | undefined, metadata: Metadata) => string,
+  ) {
+    if (!record(page) || typeof page.default !== "function" || !record(props)) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        "Pass a page with a default function and an optional props object.",
+      );
+    }
+    const { metadata, generateMetadata } = page;
+    if (
+      generateMetadata !== undefined &&
+      (metadata !== undefined || typeof generateMetadata !== "function")
+    ) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        "Export either `metadata` or a `generateMetadata` function.",
+      );
+    }
+    const meta = generateMetadata ? await generateMetadata(props) : metadata;
+    const title = text(meta?.title, "metadata.title");
+    const description = meta?.description;
+    if (description !== undefined || shell?.needsDescription)
+      text(description, "metadata.description");
+
+    const extraHead = renderHead?.(title, description, meta);
+    const body = renderer?.createElement
+      ? renderer.createElement(page.default, props)
+      : await page.default(props);
+    let head = "";
+    let html: string;
+    if (renderer?.renderToStringWithHead) {
+      const markup = await renderer.renderToStringWithHead(body);
+      head = text(markup?.head, "renderer.head", "INVALID_OUTPUT");
+      html = markup.html;
+    } else if (renderer) {
+      html = await renderer.renderToString(body);
+    } else {
+      html = text(body, "body");
+    }
+    if (renderer && (!validateHtml || typeof html !== "string")) {
+      text(html, "renderer.html", "INVALID_OUTPUT");
+    }
+    if (extraHead) head = extraHead + head;
+    const document = write(
+      lang,
+      shell ? escapeField(title) : title,
+      shell ? escapeField(description ?? "") : (description ?? null),
+      head,
+      html,
+      !!renderer,
+    );
+    if (renderer) validateHtml?.(html, document);
+    return document;
+  };
+}
+
+export function appFactory<Body extends DocumentBody>(load: LoadWriter<Body>): CreateApp<Body> {
   return function createApp<T>(config: FarmConfig<T> = {}): FarmApp<T, Body> {
-    if (
-      !record(config) ||
-      Object.keys(config).some((key) => !["lang", "renderer", "root"].includes(key))
-    ) {
-      throw new MiniError(
-        "INVALID_OPTIONS",
-        "Pass a config with only `lang`, `root` or `renderer`.",
-      );
-    }
-    const { lang = "en", root = "." } = config;
-    text(lang, "lang", "INVALID_OPTIONS");
-    text(root, "root", "INVALID_OPTIONS");
-    const renderer = config.renderer && resolveRenderer(config.renderer, root);
-    if (
-      "renderer" in config &&
-      (typeof renderer?.renderToString !== "function" ||
-        (renderer.createElement !== undefined && typeof renderer.createElement !== "function") ||
-        (renderer.renderToStringWithHead !== undefined &&
-          typeof renderer.renderToStringWithHead !== "function"))
-    ) {
-      throw new MiniError(
-        "INVALID_OPTIONS",
-        "Pass the server module as `renderer` with `renderToString` and optional `createElement` and `renderToStringWithHead` functions.",
-      );
-    }
-    const write = load();
-
-    async function renderDocument<Props extends object>(
-      page: RouteModule<T, Props>,
-      props: Props = {} as Props,
-    ) {
-      if (!record(page) || typeof page.default !== "function" || !record(props)) {
-        throw new MiniError(
-          "INVALID_INPUT",
-          "Pass a page with a default function and an optional props object.",
-        );
-      }
-      const { metadata, generateMetadata } = page;
-      if (
-        generateMetadata !== undefined &&
-        (metadata !== undefined || typeof generateMetadata !== "function")
-      ) {
-        throw new MiniError(
-          "INVALID_INPUT",
-          "Export either `metadata` or a `generateMetadata` function.",
-        );
-      }
-      const meta = generateMetadata ? await generateMetadata(props) : metadata;
-      const title = text(meta?.title, "metadata.title");
-      const description = meta?.description;
-      if (description !== undefined) text(description, "metadata.description");
-
-      const body = renderer?.createElement
-        ? renderer.createElement(page.default, props)
-        : await page.default(props);
-      let head = "";
-      let html: string;
-      if (renderer?.renderToStringWithHead) {
-        const markup = await renderer.renderToStringWithHead(body);
-        head = text(markup?.head, "renderer.head", "INVALID_OUTPUT");
-        html = text(markup?.html, "renderer.html", "INVALID_OUTPUT");
-      } else if (renderer) {
-        html = text(await renderer.renderToString(body), "renderer.html", "INVALID_OUTPUT");
-      } else {
-        html = text(body, "body");
-      }
-      return write(lang, title, description ?? null, head, html, !!renderer);
-    }
-
+    const renderDocument = createDocumentRenderer(config, load);
     return {
-      renderDocument,
+      renderDocument<Props extends object>(page: RouteModule<T, Props>, props?: Props) {
+        return renderDocument(page, props);
+      },
       async renderPage<Props extends object>(page: RouteModule<T, Props>, props?: Props) {
         return new Response(await renderDocument(page, props), {
           headers: { "Content-Type": "text/html; charset=utf-8" },

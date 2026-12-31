@@ -13,7 +13,7 @@ the default? Which writer pays for its cost once a renderer has produced HTML?
 ## Design
 
 Keep `@farm.js/mini` separate from core. Keep `defineConfig` and use the shorter `createApp` factory for Mini.
-The package root and all runnable examples use the Rust writer. The host may
+The package root uses the Rust writer. The host may
 choose a different writer through an explicit import.
 An app exposes `renderPage(page, props?)`, returning a Web `Response`. Pass a page module
 with a default function and `metadata` or `generateMetadata`. The host supplies any props.
@@ -104,10 +104,119 @@ revalidation on each visit. Keep the default private no-store response. Never op
 pages into shared caching automatically. Verify headers and body bytes before
 comparing worker and write strategies for different resource sizes.
 
+### Write into a host shell
+
+A host with its own HTML document used to decode Mini's output, extract the article
+and assemble the page again. Let the host configure a trusted `shell` on `createApp`.
+Prepare it once and reuse it across pages. Both output methods fill that shell.
+Omit the option to keep the default document and its exact escaping.
+
+Use the same slots as `createPrerenderTemplate` from `@farm.js/core/prerender`.
+Require exactly one `{{farm:bodyHtml}}`. Escape plain body text. Insert only trusted
+renderer markup verbatim. Allow repeated `{{farm:title}}` and `{{farm:description}}`
+slots, require the referenced metadata and escape it once with decimal references.
+Mini also accepts `{{farm:lang}}` and one `{{farm:headHtml}}` before the body.
+Require the head slot for a head-aware renderer. Reject malformed and unknown
+slots at startup. Never rescan substituted values. The app owns the HTML and slot
+placement. Recreate the app when the shell changes.
+
+Keep the package independent of core and reuse the default Rust writer's Node-API
+body encoding. Compare with the matching standalone `createApp` build, the original
+React prerenderer and the core template on the same 88 public pages. Include setup
+and file writes. Interleave identical controls. Compare all bytes in the packed,
+renderer and production paths. Test simultaneous pages, invalid input, missing
+writers and escapes. Measure HTTP delivery separately from the rendering work.
+Keep the host adapter and its pages outside this repository.
+
+### Public docs on Node.js
+
+Rendering a guide and publishing its machine-readable versions independently can
+leave stale links or inconsistent metadata. Make the Node example the primary host.
+Keep the Rust listeners as separate experiments. The Node path uses no addons.
+
+Add `createHandler({ metadataBase, pages, ...config })` under `@farm.js/mini/node`.
+The host supplies a trusted origin and an explicit map of public page modules.
+Render them once before listening. Derive a canonical URL, WebPage JSON-LD,
+sitemap and Markdown index from the same validated metadata. Require a head slot
+in custom shells. Keep authored Markdown optional and preserve existing Markdown
+paths and curated indexes. Do not synthesize content by stripping HTML. Omit
+noindex pages from generated discovery. Keep personalized data out of the map.
+The host owns the socket, access policy, robots.txt and shutdown. Rebuild the
+handler to replace the snapshot. Keep ordinary document rendering unchanged.
+
+Verify the packed types and ESM with addons disabled, actual Node GET and HEAD,
+Accept preferences, shared cache separation, invalid inputs, escaping, duplicate
+paths, renderer output and rebuilding. Compare plain and enhanced responses on
+the same public docs, including an identical control, request timing, body sizes,
+discovery coverage and startup work. Assert all original page bytes outside the
+added head markup and all supplied Markdown match. This measures delivery and
+discoverability. It cannot predict rankings or citations.
+
+### Regenerate one public page on Node.js
+
+Editing one guide currently means rendering every guide again. Let a trusted
+host call `await docs.revalidatePath("/docs/start")` after its data changes, or
+pass a replacement page as the second argument. Keep the handler callable by
+`node:http`. Only registered HTML paths can be refreshed. Adding or removing a
+route, changing the shell or replacing a curated index requires a new handler.
+Keep this explicit and local to one process. Do not add an HTTP mutation route,
+timer or filesystem watcher.
+
+Prepare the new page before replacing anything. Publish HTML, Markdown, links,
+validators and generated discovery together. Reuse unchanged lists on body edits.
+Readers keep the previous snapshot on failure. Order edits to a page by arrival
+and check Markdown ownership after rendering so independent edits cannot collide.
+
+Exercise the packed API, noindex transitions, moved alternates, stale validators,
+concurrent edits and failed updates followed by retries. Compare the same public
+React pages on Node with the original shell writer, Mini and the core prerender
+template. Measure all pages and a single changed guide separately, including a
+one-page control for each writer. Check the output against a clean rebuild.
+
+### Write UTF-8 documents on Node.js
+
+On a live request the host currently encodes the entire string after rendering,
+including the same HTML shell on every page. The previous public handler benchmark
+also included discovery and snapshot work. It could not isolate the cost of SSR.
+
+Expose the existing `createApp` contract on `@farm.js/mini/node` with a JavaScript
+writer that returns a Node Buffer. Encode shell literals at app creation. Encode
+the changing fields once where possible, then copy the pieces into an independent
+document. Use the same writer for `createHandler` and edits. Keep `/js` string
+output, renderer ownership, Unicode checks, escaping and discovery unchanged.
+Do not memoize a page, a renderer result or request data.
+
+Compare fresh renders of all 88 public pages through the packed Node entry, the
+previous string path, the original writer and the core template. Start with the
+same page function and end with the same UTF-8 bytes. Count renderer calls, compare
+every result to the production build and exercise long multilingual inputs. Time
+whole-site preparation separately, including the public metadata. Interleave
+duplicate controls and record wall and CPU time, median and p95.
+
+### Write a live page into one buffer
+
+The Node shell writer allocates a buffer for each field and copies the article
+into a second allocation. Encode the article directly into a fresh output
+buffer. Reserve space for every literal and metadata slot, including fields
+after the article. Bound spare space and preserve the complete UTF-8 prefix
+when the body needs more room.
+
+Keep the input type check before encoding. A Node writer can detect NUL in
+the finished bytes and check the original string for unpaired surrogates if
+the encoder emitted a replacement character. Reject invalid output before
+returning or publishing anything. Keep plain text, metadata, renderer head,
+portable and native validation intact. Never cache a rendered article.
+
+Check allocation count, replacement characters, overflow, failure recovery
+and byte parity. Compare packed Mini before and after with the standalone
+core helper on the same public React pages. Measure both the small live shell
+and the site's own shell. Separate document rendering from HTTP and record
+duplicate controls, tail latency and regressions.
+
 ## Alternatives and limits
 
 A core switch would keep the app build dependency. A new JSX runtime would bind the API to a
-particular tree. Leave routing, module discovery, content loading, sanitizing renderer output,
+particular tree. Leave dynamic routing, module discovery, content loading, sanitizing renderer output,
 caching, streaming and hydration to the host. Existing apps and renderer packages stay unchanged.
 
 ## Acceptance and verification
@@ -135,6 +244,12 @@ Reserve at most three output bytes per code unit plus a terminator for that copy
 For plain text, preserve the safe prefix and escape from the first special byte.
 Renderer output still owns its markup. Release spare capacity before returning.
 Check large ASCII, multibyte and heavily escaped input against the portable writer.
+
+Keep the reusable shell optional. Across 88 public pages, writing the final HTML
+directly reduced rendering work compared with extracting the article from a
+second document. All 299 production files matched. Use the core template helper
+if the host already has rendered HTML. Use Mini when the host also wants the page,
+metadata and renderer contracts. Measure whole builds separately from rendering.
 
 Before proposing a core change, measure complete requests with actual public pages and
 renderers on an idle host. Verify binary delivery and failure behavior on each target.

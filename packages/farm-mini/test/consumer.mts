@@ -21,6 +21,11 @@ if (html !== (await (await app.renderPage(page, { name: "A & B" })).text())) {
 }
 
 const english: FarmConfig = { lang: "en" };
+const wrapped = createApp({ ...config, shell: "<main>{{farm:bodyHtml}}</main>" });
+const wrappedHtml: string = await wrapped.renderDocument(page, { name: "A & B" });
+if (wrappedHtml !== "<main><h1>A &amp; B</h1></main>") {
+  throw new Error("Unexpected shell markup.");
+}
 const plain: FarmApp = createApp(english);
 const metadata = { title: "Index" };
 const response = await plain.renderPage({ metadata, default: () => "<b>" });
@@ -30,6 +35,8 @@ if (!import.meta.resolve("@farm.js/mini/writer.blood").endsWith("/native/writer.
 }
 
 export function checkTypes(renderer: MiniRenderer<number>) {
+  // @ts-expect-error The host must supply HTML as a string.
+  createApp({ shell: () => "html" });
   createApp({ renderer }).renderPage({ metadata, default: () => 0 });
   // @ts-expect-error A page with required props needs a matching argument.
   app.renderPage(page);

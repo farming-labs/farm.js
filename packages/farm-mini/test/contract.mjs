@@ -20,6 +20,102 @@ const page = (body) => ({ metadata, default: () => body });
 export function checkPages(createApp) {
   const plain = createApp();
 
+  test("host shell preserves literals and escapes repeated metadata and plain text", async () => {
+    const shell =
+      '<!doctype html><html lang="{{farm:lang}}"><head><title>{{farm:title}}</title>' +
+      '<meta content="{{farm:description}}">{{farm:headHtml}}</head><body>雪' +
+      "<main>{{farm:bodyHtml}}</main>{{farm:title}}{{farm:description}}</body></html>";
+    const app = createApp({ lang: text, shell });
+    const encoded = "雪 &#60;&#38;&#62;&#34;&#39; 🌱";
+    const input = { metadata: { title: text, description: text }, default: () => text };
+    const expected =
+      `<!doctype html><html lang="${encoded}"><head><title>${encoded}</title>` +
+      `<meta content="${encoded}"></head><body>雪<main>${escaped}</main>${encoded}${encoded}</body></html>`;
+    assert.equal(Buffer.from(await app.renderDocument(input)).toString(), expected);
+    const response = await app.renderPage(input);
+    assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8");
+    assert.equal(await response.text(), expected);
+  });
+
+  test("host shell inserts each renderer result once without reparsing slot text", async () => {
+    const token = "{{farm:bodyHtml}}$&{{farm:title}}";
+    let calls = 0;
+    const app = createApp({
+      shell: "{{farm:headHtml}}<main>{{farm:bodyHtml}}</main>{{farm:description}}{{farm:title}}",
+      renderer: {
+        renderToString: () => assert.fail("Use the head-aware renderer."),
+        async renderToStringWithHead(body) {
+          calls++;
+          return { head: "<!--" + token + "-->", html: "<b>" + body + "</b>" };
+        },
+      },
+    });
+    const inputs = ["", token, "雪".repeat(64000)];
+    const outputs = await Promise.all(
+      inputs.map((value) =>
+        app.renderDocument({
+          generateMetadata: async () => ({ title: "{{farm:headHtml}}", description: "" }),
+          default: () => value,
+        }),
+      ),
+    );
+    assert.equal(calls, inputs.length);
+    for (const [i, value] of inputs.entries()) {
+      assert.equal(
+        Buffer.from(outputs[i]).toString(),
+        "<!--" + token + "--><main><b>" + value + "</b></main>{{farm:headHtml}}",
+      );
+    }
+  });
+
+  test("host shell rejects invalid slots at startup and keeps values private to each app", async () => {
+    const body = "{{farm:bodyHtml}}";
+    const head = "{{farm:headHtml}}";
+    for (const shell of [
+      null,
+      1,
+      {},
+      "",
+      head,
+      body + body,
+      head + head + body,
+      body + head,
+      "{{farm:missing}}" + body,
+      body + "{{farm:title",
+      body + "\0",
+      body + "\ud800",
+    ]) {
+      assert.throws(() => createApp({ shell }), { code: "INVALID_OPTIONS", message: /shell/ });
+    }
+    const renderer = {
+      renderToString: String,
+      renderToStringWithHead: () => ({ head: "", html: "" }),
+    };
+    assert.throws(() => createApp({ shell: body, renderer }), { code: "INVALID_OPTIONS" });
+    const config = { shell: "a" + body };
+    const a = createApp(config);
+    config.shell = body + "b";
+    const b = createApp(config);
+    assert.equal(Buffer.from(await a.renderDocument(page(""))).toString(), "a");
+    assert.equal(Buffer.from(await b.renderDocument(page("x"))).toString(), "xb");
+    const required = createApp({ shell: "{{farm:description}}" + body });
+    await assert.rejects(required.renderDocument(page("x")), {
+      code: "INVALID_INPUT",
+      message: /description/,
+    });
+    const empty = createApp({ shell: body });
+    assert.equal((await empty.renderDocument(page(""))).length, 0);
+    const tags = createApp({
+      shell: "{{farm:lang}}{{farm:title}}" + body,
+      lang: "{{farm:bodyHtml}}",
+    });
+    assert.equal(
+      Buffer.from(await tags.renderDocument(page("x"))).toString(),
+      "{{farm:bodyHtml}}雪 &#60;&#38;&#62;&#34;&#39; 🌱x",
+    );
+    await assert.rejects(a.renderDocument(page("\ud800")), { code: "INVALID_INPUT" });
+  });
+
   test("writing a document never constructs a Web response", async (t) => {
     // Node 22 exposes Response through an accessor, so mock the constructor itself.
     const original = Object.getOwnPropertyDescriptor(globalThis, "Response");

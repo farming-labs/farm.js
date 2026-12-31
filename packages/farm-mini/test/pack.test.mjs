@@ -1,6 +1,7 @@
 import { readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { pack } from "./pack.mjs";
 
 test("packed JS and declarations work without native addons or a renderer", (t) => {
@@ -10,6 +11,14 @@ test("packed JS and declarations work without native addons or a renderer", (t) 
   }
   compile("consumer.mts");
   node("--no-addons", "consumer.mjs");
+  compile(
+    "node-consumer.mts",
+    "--typeRoots",
+    fileURLToPath(new URL("../node_modules/@types", import.meta.url)),
+    "--types",
+    "node",
+  );
+  node("--no-addons", "node-consumer.mjs");
   node(
     "--input-type=module",
     "-e",

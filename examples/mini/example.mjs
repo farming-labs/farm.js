@@ -1,4 +1,4 @@
-import { createApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini/js";
 import config from "./farm.config.mjs";
 import * as start from "./src/app/docs/start/page.mjs";
 

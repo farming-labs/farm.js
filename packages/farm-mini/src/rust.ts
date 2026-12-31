@@ -10,4 +10,4 @@ export type {
   RouteModule,
 } from "./app.js";
 
-export const createApp = appFactory(() => loadWriter("rust"));
+export const createApp = appFactory((shell) => loadWriter("rust", shell));

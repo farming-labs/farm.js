@@ -35,7 +35,7 @@ export function pack(t) {
   }
   t.diagnostic("Packed " + statSync(join(cwd, tarball)).size + " bytes.");
   const node = (...args) => execFileSync(process.execPath, args, { cwd, stdio: "inherit" });
-  function compile(file) {
+  function compile(file, ...options) {
     copyFileSync(new URL(file, import.meta.url), join(cwd, file));
     node(
       fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
@@ -45,6 +45,7 @@ export function pack(t) {
       "NodeNext",
       "--target",
       "ES2024",
+      ...options,
       file,
     );
   }

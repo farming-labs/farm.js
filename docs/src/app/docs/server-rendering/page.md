@@ -1043,15 +1043,52 @@ and config conventions. It adds no client script or build step to existing apps.
 ```ts
 // src/app/docs/start/page.ts
 export const metadata = { title: "Pages & layouts" };
+export const markdown = "# Pages & layouts\n\nCreate a `page.tsx` file.";
 
 export default function Page() {
   return "Create a page.tsx file.";
 }
 ```
 
+For a fixed set of public docs, let Node.js serve the pages. Mini renders each one
+at startup and uses the same metadata for the canonical URL, WebPage JSON-LD,
+`/sitemap.xml` and `/llms.txt`. Use your public origin for `metadataBase`.
+
 ```ts
 // server.ts
-import { createApp } from "@farm.js/mini";
+import { createServer } from "node:http";
+import { createHandler } from "@farm.js/mini/node";
+import * as start from "./src/app/docs/start/page";
+
+const docs = await createHandler({
+  metadataBase: "https://example.org",
+  pages: { "/docs/start": start },
+});
+
+createServer(docs).listen(3000, "127.0.0.1");
+```
+
+An exported `markdown` string adds a discoverable `/docs/start.md` alternate. A reader
+can request the same text from `/docs/start` with `Accept: text/markdown`. Mini sets
+`Vary: Accept` and separate ETags. Omit `markdown` to serve HTML alone. To preserve
+existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the text
+of an existing index in `llmsTxt` to keep it.
+
+Keep private pages out of `pages`. Setting `metadata.robots` to `{ index: false }`
+keeps a public page out of the generated lists and suppresses its Markdown alternate.
+The page stays accessible. The host owns `robots.txt`, any other routes and shutdown.
+
+After saving a guide, call `await docs.revalidatePath("/docs/start")` in trusted
+server code to render that page again. Pass a new page module as the second
+argument when replacing its exports. The previous HTML and Markdown stay available
+until the update succeeds. Mini also refreshes the generated lists if their entries
+change. This affects only the current handler. Refresh dependent pages separately
+and recreate the handler for a new shell, asset URLs or route list.
+
+For live requests, use `createApp` and render the page on demand.
+
+```ts
+import { createApp } from "@farm.js/mini/js";
 import * as start from "./src/app/docs/start/page";
 
 const app = createApp();
@@ -1065,23 +1102,50 @@ such as `defineConfig({ renderer: preact() })` using `@farm.js/mini/config` and
 `@farm.js/preact`. Mini trusts the renderer's HTML, including head markup. Sanitize
 untrusted content before returning markup.
 
-Run `pnpm --filter @farm.js/mini build:rust` followed by
-`pnpm --filter farm-mini-example start` to try the default Rust writer locally.
-Use `@farm.js/mini/blood` with a Blood build or `@farm.js/mini/js` for JavaScript alone.
-Missing native bindings fail at app creation. See `packages/farm-mini/README.md` for
-build instructions, renderer examples and a repeatable benchmark.
+Run `pnpm --filter @farm.js/mini build` followed by
+`pnpm --filter farm-mini-example serve` to try both paths without native dependencies.
+Open the printed URL and request `/live` for the React example. To use a native writer
+for individual pages, build Rust for `@farm.js/mini` or Blood for `@farm.js/mini/blood`.
+Missing bindings fail at app creation. See `packages/farm-mini/README.md` for commands.
 
-To write a file or send a buffered body, use `await app.renderDocument(start)`.
-It runs the same validation and escaping as `renderPage`, then returns a string
-with the JavaScript writer or UTF-8 bytes with a native writer. Your HTTP host sets
-the status and `Content-Type: text/html; charset=utf-8`.
+For a Node.js HTTP server, import `createApp` from `@farm.js/mini/node`.
+`await app.renderDocument(start)` returns a UTF-8 `Buffer` ready for `res.end`.
+Use its `length` for `Content-Length`. Your host sets the status and
+`Content-Type: text/html; charset=utf-8`. The `/js` entry returns an HTML string.
+Both run the same page, renderer, validation and escaping on each call.
 
-To try the Rust HTTP listener, run `pnpm --filter farm-mini-example build:server`
-and `pnpm --filter farm-mini-example serve`. Open `/live` at the printed address.
+If your build already owns the HTML around each page, pass a trusted `shell`.
+Create the app once and reuse it across pages. The Node writer encodes the fixed
+parts of the shell once and writes each new article directly into its own UTF-8
+buffer. Each call still runs the page and renderer with the props you supply.
+
+```ts
+import { createApp } from "@farm.js/mini/node";
+import * as start from "./src/app/docs/start/page";
+
+const app = createApp({
+  shell: `<!doctype html><html lang="{{farm:lang}}">
+    <head><meta charset="utf-8"><title>{{farm:title}}</title>{{farm:headHtml}}</head>
+    <body><main>{{farm:bodyHtml}}</main></body>
+  </html>`,
+});
+const html = await app.renderDocument(start);
+```
+
+Use `{{farm:bodyHtml}}` once. Put `{{farm:headHtml}}` before it if the renderer emits head
+markup. You can repeat the language, title and `{{farm:description}}` slots in text
+or quoted attributes. Provide a description if the shell uses it. Keep these values
+out of scripts, styles, event handlers and URLs. Mini trusts the shell itself.
+
+When using a shell with `createHandler`, put `{{farm:headHtml}}` in the head even
+with a plain renderer. Mini inserts the public metadata there. Keep any existing
+styles, scripts, title and description. Remove duplicate canonical and alternate links.
+
+To try the separate Rust listener, run `pnpm --filter farm-mini-example build:server`
+and `pnpm --filter farm-mini-example serve:native`. Open `/live` at the printed address.
 Rust handles HTTP, routing and document output. Node runs React DOM in the same
 process on each request. The example also serves a fixed public page at
-`/docs/start` directly from Rust memory. Restart to refresh that page. Keep
-request-specific content out of the public route table.
+`/docs/start` directly from Rust memory. Restart to refresh that page.
 
 To try in-page navigation, use `pnpm --filter farm-mini-example serve:links`.
 Follow **Run locally**, then go back. The example fetches fresh HTML for those two

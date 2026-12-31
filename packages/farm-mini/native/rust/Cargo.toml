@@ -6,14 +6,18 @@ edition = "2024"
 rust-version = "1.88"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["node"]
+node = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
 
 [dependencies]
-napi = { version = "3", default-features = false, features = ["napi8", "dyn-symbols"] }
-napi-derive = "3"
+napi = { version = "3", optional = true, default-features = false, features = ["napi8", "dyn-symbols"] }
+napi-derive = { version = "3", optional = true }
 
 [build-dependencies]
-napi-build = "2"
+napi-build = { version = "2", optional = true }
 
 [profile.release]
 strip = "symbols"

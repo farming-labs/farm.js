@@ -1,5 +1,36 @@
-use napi::{Env, JsString, JsValue, Result, bindgen_prelude::Buffer, check_status, sys};
-use napi_derive::napi;
+#[cfg(feature = "node")]
+pub mod node;
+
+use std::io;
+
+/// A buffered HTML document. Only pass application-owned markup to `trusted`.
+#[derive(Default, Debug)]
+pub struct Html(Vec<u8>);
+
+impl Html {
+    pub fn with_capacity(bytes: usize) -> Self {
+        Self(Vec::with_capacity(bytes))
+    }
+
+    /// Escape text or a quoted attribute value. This does not validate URLs.
+    pub fn text(&mut self, value: &str) {
+        escape(&mut self.0, value.as_bytes());
+    }
+
+    pub fn trusted(&mut self, markup: &str) {
+        self.0.extend_from_slice(markup.as_bytes());
+    }
+
+    pub fn into_bytes(self) -> io::Result<Vec<u8>> {
+        if self.0.contains(&0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid HTML document; remove NUL from the renderer output",
+            ));
+        }
+        Ok(self.0)
+    }
+}
 
 fn entity(byte: u8) -> Option<&'static [u8]> {
     Some(match byte {
@@ -25,92 +56,31 @@ fn escape(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&bytes[start..]);
 }
 
-const END: &[u8] = b"</body></html>";
-
-fn too_large() -> napi::Error {
-    napi::Error::from_reason("document too large; reduce the page size")
-}
-
-fn append_body(env: Env, body: JsString<'_>, out: &mut Vec<u8>, trusted: bool) -> Result<()> {
-    // One UTF-16 code unit needs at most three UTF-8 bytes. A surrogate
-    // pair needs four bytes in total. Node-API also writes a trailing NUL.
-    let units = body.utf16_len()?;
-    let space = units
-        .checked_mul(3)
-        .and_then(|n| n.checked_add(1))
-        .ok_or_else(too_large)?;
-    let start = out.len();
-    out.try_reserve_exact(space.checked_add(END.len()).ok_or_else(too_large)?)
-        .map_err(|_| too_large())?;
-    out.resize(start + space, 0);
-    let output = &mut out[start..];
-    let mut written = 0;
-    // SAFETY: the string and environment belong to this call. Node-API
-    // writes synchronously within the supplied slice and retains no pointer.
-    check_status!(unsafe {
-        sys::napi_get_value_string_utf8(
-            env.raw(),
-            body.raw(),
-            output.as_mut_ptr().cast(),
-            output.len(),
-            &mut written,
-        )
-    })?;
-    if written < units || written >= space {
-        return Err(napi::Error::from_reason(
-            "invalid UTF-8 byte count; check the Node-API runtime",
-        ));
-    }
-    out.truncate(start + written);
-    if !trusted && let Some(index) = out[start..].iter().position(|&b| entity(b).is_some()) {
-        let tail = out.split_off(start + index);
-        escape(out, &tail);
-    }
-    Ok(())
-}
-
-#[napi]
-pub fn render(
-    env: Env,
-    lang: String,
-    title: String,
-    description: Option<String>,
-    head: String,
-    body: JsString<'_>,
-    trusted: bool,
-) -> Result<Buffer> {
-    let header = 192
-        + lang.len()
-        + title.len()
-        + description.as_ref().map_or(0, |s| s.len() + 36)
-        + head.len();
-    let mut out = Vec::with_capacity(header);
-    out.extend_from_slice(b"<!doctype html><html lang=\"");
-    escape(&mut out, lang.as_bytes());
-    out.extend_from_slice(b"\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
-    escape(&mut out, title.as_bytes());
-    out.extend_from_slice(b"</title>");
-    if let Some(description) = description {
-        out.extend_from_slice(b"<meta name=\"description\" content=\"");
-        escape(&mut out, description.as_bytes());
-        out.extend_from_slice(b"\">");
-    }
-    out.extend_from_slice(head.as_bytes());
-    out.extend_from_slice(b"</head><body>");
-    append_body(env, body, &mut out, trusted)?;
-    out.extend_from_slice(END);
-    out.shrink_to_fit();
-    Ok(out.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn escapes_adjacent_entities_and_preserves_utf8() {
-        let mut out = Vec::new();
-        escape(&mut out, "雪 <&>\"' 🌱".as_bytes());
-        assert_eq!(out, "雪 &lt;&amp;&gt;&quot;&#39; 🌱".as_bytes());
+    fn text_is_escaped_once_and_trusted_markup_is_preserved() {
+        let mut html = Html::default();
+        html.trusted("<p>");
+        html.text("雪 &<>\"' &lt; 🌱");
+        html.trusted("</p>");
+        assert_eq!(
+            html.into_bytes().unwrap(),
+            "<p>雪 &amp;&lt;&gt;&quot;&#39; &amp;lt; 🌱</p>".as_bytes()
+        );
+    }
+
+    #[test]
+    fn reject_nul_in_text_or_markup() {
+        for append in [Html::text, Html::trusted] {
+            let mut html = Html::default();
+            append(&mut html, "before\0after");
+            assert_eq!(
+                html.into_bytes().unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
     }
 }

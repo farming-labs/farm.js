@@ -4,6 +4,17 @@ import { createApp as blood } from "@farm.js/mini/blood";
 
 if (createApp !== rust) throw new Error("Expected the Rust default.");
 for (const create of [createApp, rust, blood]) {
+  const shell = create({ shell: "<main>{{farm:title}}{{farm:bodyHtml}}</main>" });
+  const hosted: Uint8Array = await shell.renderDocument({
+    metadata: { title: "A&B" },
+    default: () => "<b>",
+  });
+  if (
+    !(hosted instanceof Uint8Array) ||
+    new TextDecoder().decode(hosted) !== "<main>A&#38;B&lt;b&gt;</main>"
+  ) {
+    throw new Error("Expected a native shell document.");
+  }
   const app = create() satisfies FarmApp;
   const bytes: Uint8Array = await app.renderDocument({
     metadata: { title: "A & B" },
