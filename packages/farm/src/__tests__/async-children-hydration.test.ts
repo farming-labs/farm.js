@@ -19,12 +19,17 @@ async function Late({ children }) {
 const page = (jsx: string) => `${imports}
 export default function Page() { return <main>${jsx}</main>; }`;
 
-const FILES = {
+const FILES: Record<string, string> = {
   "src/app/layout.tsx": `export default function RootLayout({ children }) {
   return <html lang="en"><body><a href="/outside">outside</a>{children}</body></html>;
 }`,
   "src/components/client.tsx": `"use client";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
+const ThemeContext = createContext(null);
+export function Theme({ name, children }) {
+  return <ThemeContext.Provider value={name}>{children}</ThemeContext.Provider>;
+}
+export function ThemeName() { return <u>{useContext(ThemeContext)}</u>; }
 export function Counter({ name }) {
   const [count, setCount] = useState(0);
   return <button id={name} onClick={() => setCount(count + 1)}>{count}</button>;
@@ -61,6 +66,35 @@ export default function Layout({ children }) { return <><Counter name="layout" /
     `<Counter name="own" /><Suspense fallback={<i>waits</i>}><Late><Counter name="late" /></Late></Suspense>`,
   ),
 };
+
+/** A layout around several pages, with the usual parts of one and its header behind `<Suspense>`. */
+Object.assign(FILES, {
+  "src/app/menu/layout.tsx": `import { Suspense } from "react";
+import { Link } from "@farm.js/core/client";
+import { Counter, Theme } from "../../components/client";
+import { Header } from "../../components/header";
+import "./menu.css";
+const links = [{ to: "one" }, { to: "two" }];
+export default function Layout({ children }) {
+  return (
+    <Theme name="dark">
+      <nav>{links.map((link) => <Link key={link.to} href={"/menu/" + link.to}>{link.to}</Link>)}</nav>
+      <Suspense fallback={<i>waits</i>}><Header /></Suspense>
+      {children}
+      <Counter name="layout" />
+    </Theme>
+  );
+}`,
+  "src/app/menu/menu.css": "header { color: rgb(1, 2, 3); }",
+  ...Object.fromEntries(
+    ["one", "two"].map((name) => [
+      `src/app/menu/${name}/page.tsx`,
+      `import { Counter, ThemeName } from "../../../components/client";
+export const dynamic = "force-dynamic";
+export default function Page() { return <main><h1>${name}</h1><ThemeName /><Counter name="own" /></main>; }`,
+    ]),
+  ),
+});
 
 describe.each([
   ["farm dev", "development"],
@@ -99,6 +133,26 @@ describe.each([
     const { tab, origin } = app;
     await tab.goto(`${origin}/${path}`, { waitUntil: "networkidle" });
     await expectCounters(...names);
+  });
+
+  it("keeps one that a layout renders inside <Suspense> for the next pages", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/menu/one`, { waitUntil: "networkidle" });
+    await expectCounters("header", "layout", "own");
+    for (const name of ["two", "one"]) {
+      const count = Number(await tab.locator("#header").textContent());
+      await tab.locator(`nav a[href="/menu/${name}"]`).click();
+      await expect.poll(() => tab.locator("h1").textContent(), { timeout: 10_000 }).toBe(name);
+      expect(await tab.locator("header").evaluate((e) => getComputedStyle(e).color)).toBe(
+        "rgb(1, 2, 3)",
+      );
+      expect(await tab.locator("header, i").count()).toBe(1);
+      // The layout keeps its state, and the page reads its context.
+      expect(Number(await tab.locator("#header").textContent())).toBe(count);
+      expect(await tab.locator("u").textContent()).toBe("dark");
+      await expectCounters("header", "layout", "own");
+    }
   });
 
   it("hydrates when a link opens it", async () => {

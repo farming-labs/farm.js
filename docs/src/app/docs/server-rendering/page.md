@@ -531,6 +531,14 @@ layouts, so the client components read their context and share their state. In t
 - Suspense content streams in.
 - The tree is rebuilt after client navigation between pages of that layout.
 
+A synchronous layout can hydrate as a whole and still render an `async` component inside
+`<Suspense>`, such as a user menu in the header. React cannot run that component in the browser when
+the layout renders for the next page, so the browser rebuilds this layout from its tree, too. That
+needs a layout without its own code in the browser: no event handler or hook, no component from a
+package, and only strings, numbers, arrays, plain objects and JSX as the props of client components,
+written out in the source. In any other layout, the `async` component shows its fallback after a
+client navigation. Move such code into a local `"use client"` component, or make the layout `async`.
+
 A part the server cannot describe this way, such as a server component that calls hooks or a client
 component whose props do not serialize, stays server HTML whose own client components hydrate as
 islands. So does a component from a package that calls hooks: render a provider from a package in a
