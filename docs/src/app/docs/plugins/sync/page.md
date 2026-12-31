@@ -355,15 +355,18 @@ receive `{ request, context }` and return the fields to add. They run in order
 before every operation:
 
 ```ts
-import type { SyncMiddleware } from "@farm.js/sync";
+import type { SyncMiddlewareContext } from "@farm.js/sync";
 
-const withOrg: SyncMiddleware = async ({ request }) => {
+const withOrg = async ({ request }: SyncMiddlewareContext) => {
   const session = await getSession(request);
   // A throw answers 500 before any query runs.
   if (!session.user) throw new Error("Not signed in");
   return { org: await loadOrg(session.user.orgId) };
 };
 ```
+
+`where` knows the fields by their types: a wrong name, such as `context.orgs`, is a compile error.
+Leave the function without a `SyncMiddleware` annotation, which would make its fields `unknown`.
 
 `createServerMiddleware()` objects belong to server functions; `sync()` rejects
 them at startup.

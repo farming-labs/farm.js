@@ -3,30 +3,76 @@ import type { FarmSchema, FarmSchemaField, FarmSchemaModel } from "@farm.js/core
 /** Operations a browser may perform on a model. */
 export type SyncAccess = "read" | "write";
 
-export type SyncModelConfig = {
+/** What `where` reads when nothing says what the middleware returns. */
+type UnknownContext = Record<string, unknown>;
+
+export type SyncModelConfig<TContext extends object = UnknownContext> = {
   access?: SyncAccess;
   /**
    * Overrides the global row filter for this model. Every exposed model needs
    * a filter, here or the global one; `false` disables scoping and exposes
    * every row to every caller.
    */
-  where?: SyncWhere | false;
+  where?: SyncWhere<TContext> | false;
   /** Persist this model's rows through the configured client cache adapter. */
   persist?: boolean;
 };
 
-export type SyncModelSetting = SyncAccess | false | SyncModelConfig;
+export type SyncModelSetting<TContext extends object = UnknownContext> =
+  | SyncAccess
+  | false
+  | SyncModelConfig<TContext>;
 
-export type SyncWhereContext = {
-  context: Record<string, unknown>;
+export type SyncWhereContext<TContext extends object = UnknownContext> = {
+  /** The fields that the middleware returned, merged in order. */
+  context: TContext;
   request: Request;
   model: string;
   operation: SyncOperation;
 };
 
-export type SyncWhere = (
-  context: SyncWhereContext,
+export type SyncWhere<TContext extends object = UnknownContext> = (
+  context: SyncWhereContext<TContext>,
 ) => Record<string, unknown> | Promise<Record<string, unknown>>;
+
+export type SyncMiddlewareContext = {
+  request: Request;
+  context: Record<string, unknown>;
+};
+
+export type SyncMiddleware = (
+  ctx: SyncMiddlewareContext,
+) => Record<string, unknown> | void | Promise<Record<string, unknown> | void>;
+
+type Simplify<T> = { [TKey in keyof T]: T[TKey] };
+
+/** The fields one middleware adds. They are optional when it can return nothing. */
+type MiddlewareFields<TResult> = 0 extends 1 & TResult
+  ? Record<string, any>
+  : [Exclude<TResult, void | undefined>] extends [never]
+    ? {}
+    : [Extract<TResult, void | undefined>] extends [never]
+      ? TResult
+      : Partial<Exclude<TResult, void | undefined>>;
+
+/** `{ ...context, ...fields }`, for each member of a union. */
+type AddFields<TContext, TFields> = TFields extends unknown
+  ? Simplify<Omit<TContext, keyof TFields> & TFields>
+  : never;
+
+/** The context that a list of middleware builds for `where`. */
+export type InferSyncContext<
+  TMiddleware extends readonly SyncMiddleware[],
+  TContext extends object = {},
+> = TMiddleware extends readonly [infer TFirst, ...infer TRest]
+  ? TFirst extends SyncMiddleware
+    ? TRest extends readonly SyncMiddleware[]
+      ? InferSyncContext<TRest, AddFields<TContext, MiddlewareFields<Awaited<ReturnType<TFirst>>>>>
+      : UnknownContext
+    : UnknownContext
+  : number extends TMiddleware["length"]
+    ? UnknownContext
+    : TContext;
 
 export type SyncOperation = "list" | "insert" | "update" | "delete";
 
