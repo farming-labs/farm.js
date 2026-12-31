@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { selectShard } from "../../vitest.shard";
 
-it.each([3, 5])("distributes slow builds across %i shards without losing new tests", (count) => {
+it.each([3, 4, 5])("distributes slow builds across %i shards without losing new tests", (count) => {
   const slow = [
     "production-default-mcp",
     "desktop-runtime",
@@ -23,3 +23,13 @@ it.each([3, 5])("distributes slow builds across %i shards without losing new tes
   expect(shards.flat()).toHaveLength(files.length);
   expect(new Set(shards.flat())).toEqual(new Set(files));
 });
+
+it.each([3, 4, 5])(
+  "runs the cross-renderer fixture once on the full build of %i shards",
+  (count) => {
+    const renderer = { moduleId: join(__dirname, "production-renderer-default-not-found.test.ts") };
+    const shards = Array.from({ length: count }, (_, i) => selectShard([renderer], i + 1, count));
+    expect(shards[2]).toEqual([renderer]);
+    expect(shards.flat()).toEqual([renderer]);
+  },
+);

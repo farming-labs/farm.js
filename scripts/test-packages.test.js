@@ -114,7 +114,7 @@ test("the shards run every suite once and split only the longest by file", () =>
 
 test("the shard with a full build and script tests takes fewer equal-sized suites", () => {
   const projects = Array.from({ length: 60 }, (_, i) => ({ name: `package-${i}` }));
-  for (const count of [3, 5]) {
+  for (const count of [3, 4, 5]) {
     const sizes = Array.from(
       { length: count },
       (_, i) => selectShard(projects, { index: i + 1, count }).length,
@@ -208,6 +208,16 @@ test("CI runs every shard of each Test leg", () => {
       `${leg} must list shards 1/N to N/N`,
     );
     assert.equal(new Set(jobs.map((job) => job.test_args)).size, 1, `${leg} must share test_args`);
+  }
+
+  const generated = workflow.jobs.test.steps.find(
+    (step) => step.name === "Check committed generated types",
+  );
+  assert.equal(generated.if, "matrix.node-version == '22.13' && startsWith(matrix.shard, '3/')");
+  const scriptTests = workflow.jobs.test.steps.find((step) => step.name === "Run script tests");
+  assert.equal(scriptTests.if, "startsWith(matrix.shard, '3/')");
+  for (const jobs of legs.values()) {
+    assert.equal(jobs.filter((job) => job.shard.startsWith("3/")).length, 1);
   }
 
   const run = workflow.jobs.test.steps.find((step) => step.name === "Run tests");

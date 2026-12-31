@@ -105,7 +105,8 @@ function buildWithSharedCompiler(packages) {
 
 // Core fixtures link these packages into temporary apps, outside the dependency
 // graph in core's own manifest. Shard 3 runs the scripts that inspect every
-// public package, so it always builds the complete workspace.
+// public package, so it always builds the complete workspace. vitest.shard.ts
+// places the cross-renderer fixture on that shard.
 function testBuildTargets(projects, shard) {
   if (!shard || shard.count < 3 || shard.index === 3) return;
   const { selectShard } = require("./test-packages.js");
@@ -127,10 +128,6 @@ function testBuildTargets(projects, shard) {
     "@farm.js/mobile",
     "@farm.js/otel",
     "@farm.js/plugin",
-    // The default not-found fixture links each renderer by name at runtime.
-    "@farm.js/preact",
-    "@farm.js/svelte",
-    "@farm.js/vue",
     "@farm.js/ui",
   ]);
   for (const project of projects) {

@@ -55,9 +55,13 @@ export function selectShard<T extends File>(files: T[], index: number, count: nu
     (a, b) => weight(b) - weight(a) || (a.moduleId < b.moduleId ? -1 : 1),
   );
   for (const file of sorted) {
-    const smallest = shards.reduce((least, shard) => (shard.load < least.load ? shard : least));
-    smallest.load += weight(file);
-    smallest.files.push(file);
+    // This fixture loads three renderers by path. Shard 3 already builds all of them.
+    const target =
+      count >= 3 && basename(file.moduleId) === "production-renderer-default-not-found.test.ts"
+        ? shards[2]
+        : shards.reduce((least, shard) => (shard.load < least.load ? shard : least));
+    target.load += weight(file);
+    target.files.push(file);
   }
   return shards[index - 1].files;
 }

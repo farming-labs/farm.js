@@ -80,7 +80,10 @@ test("keeps a package out of the shared compiler when it needs another build", (
 
 test("CI type checks each workspace project once and preserves custom scripts", () => {
   const dirs = listWorkspaceProjectDirs();
-  const { shared, custom } = planTypeChecks(dirs);
+  const { packages, apps, custom } = planTypeChecks(dirs);
+  assert.ok(packages.includes(path.join(root, "packages/farm-react")));
+  assert.ok(apps.includes(path.join(root, "examples/server-components")));
+  const shared = [...packages, ...apps];
   const manifests = dirs.map((dir) => require(path.join(dir, "package.json")));
   const expected = manifests
     .filter((project) => project.scripts?.["type-check"])
@@ -148,6 +151,8 @@ test("core fixtures build the providers behind source re-exports without the ent
     assert.ok(built.has(`@farm.js/${name}`), name);
   }
   assert.ok(!built.has("@farm.js/integrations"));
+  // The production not-found fixture runs on the full build.
+  for (const name of ["preact", "svelte", "vue"]) assert.ok(!built.has(`@farm.js/${name}`));
 });
 
 test("each CI leg includes a full build and every shard builds its own suites and fixture dependencies", () => {
@@ -156,7 +161,7 @@ test("each CI leg includes a full build and every shard builds its own suites an
   const projects = collectTestableProjects();
   const packages = readPackages();
   const namesWithBuild = new Set(names(packages));
-  for (const count of [3, 5]) {
+  for (const count of [3, 4, 5]) {
     for (let index = 1; index <= count; index++) {
       const shard = { index, count };
       const plan = planBuild(packages, testBuildTargets(projects, shard));
@@ -175,9 +180,7 @@ test("each CI leg includes a full build and every shard builds its own suites an
         "plugin",
         "mcp",
         "otel",
-        "preact",
-        "svelte",
-        "vue",
+        ...(index === 3 ? ["preact", "svelte", "vue"] : []),
       ]) {
         assert.ok(built.has(`@farm.js/${name}`), name);
       }

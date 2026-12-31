@@ -119,14 +119,16 @@ any recommendation against the full suite before changing shared defaults.
 
 ### Running fresh CI checks
 
-CI runs the full set of compatible packages across each test matrix leg. The
+CI divides each Linux test run into four shards and Windows into five.
+Every leg runs the full set of compatible packages for that environment. The
 third shard on every leg builds all packages and checks their published entries.
 Other shards build the packages they test, including fixture and transitive
 dependencies. For example, before running shard 1 of 5 on Windows, use
 `node scripts/build-packages.js --skip-incompatible --shard=1/5`.
 
-Some browser, storage and deployment jobs install only the workspace root
-and the packages needed by their fixtures. To reproduce one locally, copy
+Lint uses the root tools. The benchmark harness installs its own dependencies
+without the apps it measures. Browser, storage and deployment jobs install
+the root and the packages needed by their fixtures. To reproduce a job, copy
 its install command from `.github/workflows/ci.yml` into a clean checkout.
 Keep `--config.dedupe-peer-dependents=false` so pnpm 8 honors the filters.
 When a test loads another app by path, include that app and its dependencies
@@ -136,6 +138,8 @@ The core suite divides files by measured build time. To refresh the weights in
 `packages/farm/vitest.shard.ts`, take each file’s median duration across the
 three platforms and Node combinations in a full run. Files without a timing
 still run. Use the same weights on every shard so they agree on the split.
+The default not-found fixture runs on the full build because it links the
+Preact, Svelte and Vue renderers from their package directories.
 
 `pnpm build:examples -- --skip-incompatible --jobs=2` runs two example builds
 at a time. The two Prisma examples share a generated client and always build

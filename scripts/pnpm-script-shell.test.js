@@ -11,6 +11,22 @@ const repoRoot = path.resolve(__dirname, "..");
 test("filtered CI installs include the apps and the fixtures loaded outside their manifests", () => {
   const { jobs } = parse(fs.readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
   const fixtures = {
+    lint: [],
+    "framework-e2e": ["farm-example-basic", "farmjs-docs", "farm-ssr-ssg-demo"],
+    "renderer-e2e": [
+      "farm-*-renderer-example",
+      "farm-hints-demo",
+      "farm-wasm-demo",
+      "farm-i18n-example",
+      "farm-rsc-demo",
+      "farm-isolated-hydration-example",
+      "@farm.js/preview-gateway",
+      "@farm.js/preview-tunnel",
+      "@farm.js/react",
+      "@farm.js/prefetch",
+      "@farm.js/scroll-restoration",
+      "@farm.js/view-transitions",
+    ],
     "postgres-storage": ["@farm.js/core"],
     "deploy-runtimes": ["@farm.js/mcp"],
     "react-compiler-browser": [
@@ -22,11 +38,21 @@ test("filtered CI installs include the apps and the fixtures loaded outside thei
     "server-components-e2e": ["farm-server-components-example"],
     "core-browser-e2e": ["farm-server-components-example", "farm-simple-demo"],
   };
+  for (const job of ["benchmark-harness", "lint"]) {
+    const install = jobs[job].steps.find((step) =>
+      step.run?.includes("--dir benchmarks/frameworks"),
+    ).run;
+    assert.ok(install.includes("--config.dedupe-peer-dependents=false"), job);
+    assert.ok(
+      install.includes("--filter farmjs-framework-benchmarks install --frozen-lockfile"),
+      job,
+    );
+  }
   for (const [job, required] of Object.entries(fixtures)) {
     const install = jobs[job].steps.find((step) => step.name === "Install dependencies").run;
     assert.match(install, /\binstall --frozen-lockfile\b/, job);
     assert.ok(install.includes("--config.dedupe-peer-dependents=false"), job);
-    const filters = Array.from(install.matchAll(/--filter (\S+)/g), (match) => match[1]);
+    const filters = Array.from(install.matchAll(/--filter '?([^'\s]+)'?/g), (match) => match[1]);
     assert.ok(filters.includes("."), job);
     for (const name of required) assert.ok(filters.includes(`${name}...`), `${job} needs ${name}`);
   }

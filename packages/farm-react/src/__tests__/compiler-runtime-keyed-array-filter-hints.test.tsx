@@ -895,10 +895,9 @@ describe.each(
         }
         await flushCompilerUpdates();
       });
-      expect(
-        [...container.querySelectorAll('[data-owner="compiled"] li')].map((row) => row.outerHTML),
-      ).toEqual(
-        [...container.querySelectorAll('[data-owner="react"] li')].map((row) => row.outerHTML),
+      const expected = container.querySelector('[data-owner="react"]')!.innerHTML;
+      expect(container.querySelector('[data-owner="compiled"]')!.innerHTML).toBe(
+        `<section><ul>${expected}</ul></section>`,
       );
     }
     expect(harness.counters.executions).toBe(1);
