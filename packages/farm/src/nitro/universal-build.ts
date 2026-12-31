@@ -2789,6 +2789,7 @@ async function buildClient(
           suppressedAsyncHydration: metadata.suppressedAsyncHydration,
           fallbackReason: metadata.fallbackReason,
           serverTreeLayout: metadata.serverTreeLayout,
+          runsOnServer: metadata.runsOnServer,
         };
       } catch (error) {
         logger.warn(`⚠️  Could not inspect layout file ${layout.modulePath}: ${error}`);
@@ -2808,6 +2809,7 @@ async function buildClient(
           suppressedAsyncHydration: undefined,
           fallbackReason: undefined,
           serverTreeLayout: undefined,
+          runsOnServer: undefined,
         };
       }
     });
@@ -3172,10 +3174,8 @@ async function buildClient(
         : [],
     ),
   ];
-  // Islands mode rebuilds the server layouts it hydrates from their trees, without their modules.
-  const treeLayouts = islandsMode
-    ? getFarmServerTreeLayoutPatterns(clientLayouts)
-    : new Set<string>();
+  // These server layouts rebuild from their trees, without their modules.
+  const treeLayouts = getFarmServerTreeLayoutPatterns(clientLayouts, islandsMode);
   const styledLayouts = clientLayouts.map((layout) => ({
     modulePath: layout.modulePath,
     directory: layout.pattern,
@@ -5404,6 +5404,7 @@ export function generateClientHydrationEntry(
     hasIsolatedClientBoundaries: boolean;
     isolatedBoundaries: IsolatedClientBoundaryReference[];
     serverTreeLayout?: true;
+    runsOnServer?: true;
   }>,
   clientRouteSlots: UniversalRouteSlot[],
   root: string,
@@ -5531,10 +5532,8 @@ export function generateClientHydrationEntry(
   const hydratingLayoutPatterns = layoutRoutes
     .filter((layout) => layout.shouldHydrate)
     .map((layout) => layout.pattern);
-  // Islands mode: the server layouts this client renders rebuild from their trees.
-  const treeLayoutPatterns = islandValues
-    ? getFarmServerTreeLayoutPatterns(layoutRoutes)
-    : new Set<string>();
+  // The server layouts that rebuild from their trees where this client renders them.
+  const treeLayoutPatterns = getFarmServerTreeLayoutPatterns(layoutRoutes, islandValues);
   layoutRoutes.forEach((layout, index) => {
     const relativePath = toImportPath(layout.modulePath);
     const treeLayout = treeLayoutPatterns.has(layout.pattern);
@@ -5550,7 +5549,7 @@ export function generateClientHydrationEntry(
     const scope = getFarmClientLayoutScope(layout.pattern);
     const lazyLayout =
       rendersOnClient && !treeLayout && (scope.urlPattern ?? layout.pattern) !== "/";
-    // Islands mode: a server-tree layout renders from its tree; its module stays on the server.
+    // A server-tree layout renders from its tree; its module stays on the server.
     if (rendersOnClient && !treeLayout) {
       (lazyLayout ? lazyLayoutImportStatements : layoutImportStatements).push(
         `import Layout${index} from "${relativePath}";`,
@@ -6123,6 +6122,12 @@ installFarmLinkPrefetch();
   const serverTreeEnabled =
     isolatedHydrationEnabled &&
     (clientPages.some((page) => page.serverTree) || statusPages.some((page) => page.serverTree));
+  const serverTreeImports = islandValues
+    ? []
+    : [
+        ...(serverTreeEnabled ? ["createFarmServerTreeElement"] : []),
+        ...(hasServerTreeLayouts ? ["createFarmServerTreeLayout"] : []),
+      ];
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   // The lazy renderer's loader (RFC 0010). It comes before the islands runtime, which waits on it.
   const islandsRuntimeExports = [
@@ -6183,7 +6188,7 @@ function loadFarmRenderer() {
     : rendererIslands
       ? 'import { createFarmRendererIslandRuntime } from "@farm.js/core/internal/renderer-islands";'
       : isolatedHydrationEnabled
-        ? `${islandValues ? `import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement${hasServerTreeLayouts ? ", createFarmServerTreeLayout" : ""} } from "@farm.js/core/internal/islands-runtime";` : 'import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";'}${serverTreeEnabled && !islandValues ? '\nimport { createFarmServerTreeElement } from "@farm.js/core/internal/server-tree";' : ""}`
+        ? `${islandValues ? `import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement${hasServerTreeLayouts ? ", createFarmServerTreeLayout" : ""} } from "@farm.js/core/internal/islands-runtime";` : 'import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";'}${serverTreeImports.length > 0 ? `\nimport { ${serverTreeImports.join(", ")} } from "@farm.js/core/internal/server-tree";` : ""}`
         : "";
   const isolatedHydrationRuntime = isolatedHydrationEnabled
     ? `const farmIsolatedBoundaryLoaders = {
@@ -6526,7 +6531,7 @@ function createLayoutPageBoundary(route, pageElement, serverHtml) {
 }
 let farmLastRouteState = null;
 ${
-  hasServerTreeLayouts && islandValues && isolatedHydrationEnabled
+  hasServerTreeLayouts && isolatedHydrationEnabled
     ? `${FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE}
 function farmTreeLayoutsOf(pathname) {
   return getApplicableLayouts(pathname).filter(function(layout) {
@@ -10068,15 +10073,15 @@ function generateVirtualEntryCode(
   const layoutImports: string[] = [];
   const layoutRegistrations: string[] = [];
 
-  const treeLayoutPatterns = farmIslandsMode
-    ? getFarmServerTreeLayoutPatterns(
-        layoutHydrationPlans.map((layout) => ({
-          pattern: layout.pattern,
-          shouldHydrate: layout.hydration.shouldHydrate,
-          serverTreeLayout: layout.hydration.serverTreeLayout,
-        })),
-      )
-    : new Set<string>();
+  const treeLayoutPatterns = getFarmServerTreeLayoutPatterns(
+    layoutHydrationPlans.map((layout) => ({
+      pattern: layout.pattern,
+      shouldHydrate: layout.hydration.shouldHydrate,
+      serverTreeLayout: layout.hydration.serverTreeLayout,
+      runsOnServer: layout.hydration.runsOnServer,
+    })),
+    farmIslandsMode,
+  );
   // A layout tree also needs the runtime that writes it in an app without islands.
   const hasIsolatedClientGraphRuntime =
     isReactRenderer(config.renderer) &&
@@ -10089,7 +10094,7 @@ function generateVirtualEntryCode(
         hasIsolatedClientGraphRuntime
           ? farmIslandsMode
             ? '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout, withFarmIslandsRender } from "@farm.js/core/internal/islands-runtime";'
-            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage } from "@farm.js/core/internal/server-tree";'
+            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage, renderFarmServerTreeLayout as renderFarmServerTreeLayoutIn } from "@farm.js/core/internal/server-tree";'
           : ""
       }`
     : // The renderer contract is the server module's named exports, which the development
@@ -10124,7 +10129,18 @@ function renderFarmRouteServerTree(element, extra) {
     isolate: isolateFarmRouteServerPage,${farmIslandsMode ? "\n    values: true," : ""}
     ...extra,
   });
+}${
+        farmIslandsMode
+          ? ""
+          : `
+
+// A layout that cannot run in the browser, which rebuilds it from its tree around the page.
+function renderFarmServerTreeLayout(Layout, props, outlets, pattern) {
+  return renderFarmServerTreeLayoutIn(React, Layout, props, outlets, pattern, {
+    isolate: isolateFarmRouteServerPage,
+  });
 }`
+      }`
     : hasRendererIslandsGraph
       ? `function wrapFarmRouteClientGraph(element) {
   return typeof ReactDOMServer.wrapClientGraph === "function" ? ReactDOMServer.wrapClientGraph(element) : element;
@@ -10934,7 +10950,7 @@ async function renderFarmStatusPage(element, plan, layouts, params) {
         islandStrategy: layout.islandStrategy,
         serverTree: layout.serverTree,
       })),
-      renderServerTreeLayout: ${farmIslandsMode ? "renderFarmServerTreeLayout" : "undefined"},
+      renderServerTreeLayout: renderFarmServerTreeLayout,
       layoutKey: function(pattern) { return ${
         farmIslandsMode
           ? "getFarmLayoutKey(pattern, params)"
@@ -14095,8 +14111,7 @@ ${
       serverTree: layout.serverTree,
     })),
     params,
-    // Islands mode only: no other build marks a server-tree layout or imports this renderer.
-    renderServerTreeLayout: ${farmIslandsMode ? "renderFarmServerTreeLayout" : "undefined"},
+    renderServerTreeLayout: renderFarmServerTreeLayout,
     layoutKey: ${
       farmIslandsMode
         ? "function(pattern) { return getFarmLayoutKey(pattern, params); }"
@@ -15640,9 +15655,8 @@ ${
                         : React.createElement(slot.module.default, slot.props),
                   );
                 }
-                // Islands mode: a layout around a client provider, and the server layouts on its
-                // pages, render as server trees, so their modules stay on the server and the
-                // browser rebuilds them around the page.
+                // A layout that the browser rebuilds around the page from its server tree. Its
+                // module stays on the server.
                 wrappedElement = layout.serverTree && shouldHydrateLayout
                   ? await renderFarmServerTreeLayout(
                       LayoutComponent,

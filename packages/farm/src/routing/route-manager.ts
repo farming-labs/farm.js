@@ -280,7 +280,7 @@ export interface FarmClientRouteManifest {
     suppressedAsyncHydration?: true;
     /** Why an async layout's client-side hydration could not become islands. */
     suppressedAsyncHydrationReason?: string;
-    /** Islands mode: the browser rebuilds this layout from its server tree, not its module. */
+    /** The browser rebuilds this layout from its server tree, not its module. */
     serverTree?: true;
   }>;
   slots: Array<{
@@ -1681,16 +1681,16 @@ export class RouteManager {
       };
     });
 
-    // Islands mode: the server layouts a hydrating layout's root renders rebuild from their trees.
-    const treeLayoutPatterns = islandsMode
-      ? getFarmServerTreeLayoutPatterns(
-          layoutEntries.map(({ entry, metadata }) => ({
-            pattern: entry.pattern,
-            shouldHydrate: metadata.shouldHydrate,
-            serverTreeLayout: metadata.serverTreeLayout,
-          })),
-        )
-      : new Set<string>();
+    // The server layouts that a hydrating layout's root renders rebuild from their trees.
+    const treeLayoutPatterns = getFarmServerTreeLayoutPatterns(
+      layoutEntries.map(({ entry, metadata }) => ({
+        pattern: entry.pattern,
+        shouldHydrate: metadata.shouldHydrate,
+        serverTreeLayout: metadata.serverTreeLayout,
+        runsOnServer: metadata.runsOnServer,
+      })),
+      islandsMode,
+    );
     const layouts = layoutEntries.map(({ entry, metadata }) => ({
       pattern: entry.pattern,
       modulePath: toUrlPath(entry.modulePath),
@@ -1834,6 +1834,11 @@ export class RouteManager {
     const normalizedProjectRoot = path.resolve(projectRoot);
     this.generateClientManifest(normalizedProjectRoot);
     return this.clientManifestCache?.isolatedClientBoundaryModules ?? new Set();
+  }
+
+  /** @internal Whether the browser rebuilds a layout from its server tree. */
+  hasServerTreeLayouts(projectRoot: string = this.config.root): boolean {
+    return this.generateClientManifest(projectRoot).layouts.some((layout) => layout.serverTree);
   }
 
   /** The app's error and not-found files. */

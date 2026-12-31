@@ -38,6 +38,7 @@ import {
   describeFarmModuleComponents,
   FARM_ASYNC_SOURCE,
   findFarmAsyncChildren,
+  type FarmAsyncChildren,
 } from "./async-children";
 import { followFarmLayoutContent, type FarmLayoutContent } from "./layout-content";
 import { formatFarmHydrateExportError, readFarmHydrateExport } from "./hydrate-export";
@@ -243,10 +244,15 @@ export interface ClientModuleHydrationPlan extends ClientModuleMetadata {
    */
   islandsError?: string;
   /**
-   * Islands mode: the layout hydrates as one root rebuilt from its server tree. Its module stays
-   * on the server; `isolatedBoundaries` are the client components the tree loads.
+   * The layout hydrates as one root rebuilt from its server tree. Its module stays on the server;
+   * `isolatedBoundaries` are the client components the tree loads.
    */
   serverTreeLayout?: true;
+  /**
+   * React cannot run the layout in the browser: it is async, or every render has an async server
+   * component. Where another layout hydrates the page, the browser rebuilds this one from its tree.
+   */
+  runsOnServer?: true;
 }
 
 export interface FarmClientHydrationPlanOptions {
@@ -997,12 +1003,20 @@ export function getClientModuleHydrationPlan(
   mode: FarmIsolatedClientHydrationMode = "off",
   options: FarmClientHydrationPlanOptions = {},
 ): ClientModuleHydrationPlan {
-  const plan = planClientModuleHydration(modulePath, root, mode, options);
+  const scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false };
+  const plan = planClientModuleHydration(modulePath, root, mode, options, scan);
+  if (options.layout && options.asyncOwnerIslands && scan.mentionsAsync && !scan.ownerHydrates) {
+    const layoutPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
+    if (layoutPath && !plan.isClientComponent && runsLayoutOnServer(layoutPath, root)) {
+      plan.runsOnServer = true;
+    }
+  }
   const rendersTree = options.serverTreeLayouts === true && options.asyncOwnerIslands === true;
   const isIsolated = options.layout === true && plan.hasIsolatedClientBoundaries;
   if (plan.isClientComponent || !(isIsolated || (rendersTree && plan.shouldHydrate))) return plan;
   const resolvedPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
-  const content = options.layout && resolvedPath ? followLayoutContent(resolvedPath, root) : null;
+  const content =
+    options.layout && resolvedPath ? followLayoutContent(resolvedPath, root, rendersTree) : null;
   if (rendersTree && content?.inHooks === true) {
     // A tree would leave the pages out. The layout's client components are islands around them.
     return isIsolated
@@ -1012,9 +1026,19 @@ export function getClientModuleHydrationPlan(
   if (isIsolated) {
     // Islands are roots of their own, and the pages in a provider need to be below it in its root.
     if (!content?.toClient || (rendersTree && content.inHooks)) return plan;
+    if (!rendersTree && plan.asyncOwnerIslands) {
+      // React cannot run such a layout in the browser, which rebuilds it from its tree instead.
+      if (content.inHooks) return plan;
+      const { asyncOwnerIslands: _, ...layout } = plan;
+      return {
+        ...layout,
+        shouldHydrate: true,
+        islandStrategy: sharedIslandStrategy(plan.isolatedBoundaries),
+        hasIsolatedClientBoundaries: false,
+        serverTreeLayout: true,
+      };
+    }
     if (!rendersTree) {
-      // React cannot run an async layout in the browser.
-      if (plan.asyncOwnerIslands) return plan;
       return {
         ...plan,
         shouldHydrate: plan.legacyShouldHydrate,
@@ -1082,7 +1106,20 @@ function sharedIslandStrategy(
   return strategies.size === 1 ? [...strategies][0]! : "load";
 }
 
-function followLayoutContent(layoutPath: string, root: string | undefined): FarmLayoutContent {
+/** Whether React cannot run a layout in the browser, or an async component that it renders. */
+function runsLayoutOnServer(layoutPath: string, root: string | undefined): boolean {
+  return (
+    hasAsyncDefaultExport(readIfExists(layoutPath)) ||
+    findAsyncChildren(layoutPath, root)?.certain === true
+  );
+}
+
+function followLayoutContent(
+  layoutPath: string,
+  root: string | undefined,
+  /** Whether the browser can load a package's client components on their own. */
+  packageReferences: boolean,
+): FarmLayoutContent {
   const isClientModule = (file: string) =>
     parseImportedModuleMetadata(readModuleCode(file)).isClientComponent;
   return followFarmLayoutContent(layoutPath, {
@@ -1095,11 +1132,25 @@ function followLayoutContent(layoutPath: string, root: string | undefined): Farm
       return farmWorkspaceServerEntry(imported.path);
     },
     isClientPackage(importer, specifier, name) {
+      if (!packageReferences) return false;
       const { path: entry } = resolveImportedModule(importer, specifier, root);
       const names = name === "*" ? null : new Set([name]);
       return (
         entry !== null && inspectPackageClientBoundary(entry, root, undefined, names).shouldHydrate
       );
+    },
+  });
+}
+
+function findAsyncChildren(ownerPath: string, root: string | undefined): FarmAsyncChildren | null {
+  return findFarmAsyncChildren(ownerPath, {
+    readServerModule(file) {
+      const content = readModuleCode(file);
+      return parseImportedModuleMetadata(content).isClientComponent ? null : content;
+    },
+    resolve(importer, specifier) {
+      const imported = resolveImportedModule(importer, specifier, root);
+      return imported.local ? imported.path : null;
     },
   });
 }
@@ -1117,16 +1168,7 @@ function planAsyncChildrenIslands(
 ): ClientModuleHydrationPlan | null {
   const ownerPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
   if (!ownerPath) return null;
-  const children = findFarmAsyncChildren(ownerPath, {
-    readServerModule(file) {
-      const content = readModuleCode(file);
-      return parseImportedModuleMetadata(content).isClientComponent ? null : content;
-    },
-    resolve(importer, specifier) {
-      const imported = resolveImportedModule(importer, specifier, root);
-      return imported.local ? imported.path : null;
-    },
-  });
+  const children = findAsyncChildren(ownerPath, root);
   // Inside <Suspense>, React leaves the async component's HTML alone and the rest of the page works.
   // So does a page whose async component is not there. Islands must keep all of it working.
   if (!children || (!children.certain && !children.plain)) return null;
@@ -1160,8 +1202,8 @@ function planClientModuleHydration(
   root: string | undefined,
   mode: FarmIsolatedClientHydrationMode,
   options: FarmClientHydrationPlanOptions,
+  scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false },
 ): ClientModuleHydrationPlan {
-  const scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false };
   const metadata = inspectClientModuleMetadata(
     resolveModuleSourcePath(modulePath, root),
     root,
@@ -1378,6 +1420,7 @@ interface FarmIsolatedHydrationRoutePlan {
   costGuardExceeded?: true;
   fallbackReason?: string;
   serverTreeLayout?: true;
+  runsOnServer?: true;
 }
 
 interface FarmIsolatedHydrationRouteOwner {
@@ -1491,8 +1534,8 @@ export function enforceFarmIsolatedHydrationRouteBudget(
         layoutAppliesToRoute(ancestor.pattern, layout.pattern),
     );
     if (hasRouteWideAncestor) {
-      if (options.serverOwners) {
-        // Islands mode: the ancestor's root rebuilds this server layout from its tree, as
+      if (options.serverOwners || layout.metadata.runsOnServer) {
+        // The ancestor's root rebuilds this server layout from its tree, as
         // getClientModuleHydrationPlan plans a layout that hydrates as one root. Its module stays
         // on the server instead of joining the client entry of every page.
         if (layout.metadata.asyncOwnerIslands) {

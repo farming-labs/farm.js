@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { getFarmServerTreeLayoutPatterns } from "../routing/layout-selector";
 import { findFarmAsyncChildren } from "../utils/async-children";
 import {
   enforceFarmIsolatedHydrationRouteBudget,
@@ -24,7 +25,8 @@ const List = `async function List() { return <ul />; }`;
 const page = (jsx: string, before = "") =>
   `import { Suspense } from "react"; import { Button } from "./button"; ${before}
   export default function Page({ params }) { return <main>${jsx}</main>; }`;
-const button = '"use client"; export function Button() { return <button />; }';
+const button = `"use client"; export function Button() { return <button />; }
+export function Providers({ children }) { return children; }`;
 
 describe("the async components a page renders", () => {
   it("are found in the page's module and in the ones it imports", () => {
@@ -229,6 +231,75 @@ describe("the hydration plan of a page that renders an async component", () => {
     });
     const never = below(page("<Button /><List />", List));
     expect(never).toMatchObject({ shouldHydrate: false, suppressedAsyncHydration: true });
+  });
+
+  describe("of a layout that React cannot run in the browser", () => {
+    const layout = (jsx: string, before = "", how = "async ") => `
+${before}
+import { Button, Providers } from "./button";
+export default ${how}function Layout({ children }) { return <main>${jsx}</main>; }`;
+    const planLayout = (source: string) => plan(source, { layout: true });
+
+    it("rebuilds it from a server tree around the pages that it gives a provider", () => {
+      for (const source of [
+        layout("<Providers>{children}</Providers>"),
+        layout("<List /><Providers>{children}</Providers>", List, ""),
+      ]) {
+        const metadata = planLayout(source);
+        expect(metadata, source).toMatchObject({
+          runsOnServer: true,
+          serverTreeLayout: true,
+          shouldHydrate: true,
+          islandStrategy: "load",
+          hasIsolatedClientBoundaries: false,
+        });
+        expect(metadata.isolatedBoundaries).toHaveLength(1);
+        expect(metadata.asyncOwnerIslands).toBeUndefined();
+      }
+    });
+
+    it("keeps its client components as islands beside the pages, or in a component with a hook", () => {
+      const useId = 'import { useId } from "react";';
+      for (const source of [
+        layout("<Button />{children}"),
+        layout("<Providers id={useId()}>{children}</Providers>", useId),
+      ]) {
+        expect(planLayout(source), source).toMatchObject({
+          runsOnServer: true,
+          shouldHydrate: false,
+          hasIsolatedClientBoundaries: true,
+        });
+      }
+    });
+
+    it("rebuilds it from a server tree where another layout hydrates its pages", () => {
+      const islands = planLayout(layout("<Button />{children}"));
+      const provider = planLayout(layout("<Providers>{children}</Providers>", "", ""));
+      expect(provider).toMatchObject({ shouldHydrate: true });
+      expect(provider.runsOnServer).toBeUndefined();
+      const plain = planLayout(layout("{children}"));
+      expect(plain).toMatchObject({ runsOnServer: true, shouldHydrate: false });
+
+      const entries = [
+        { pattern: "/", depth: 0, metadata: provider },
+        { pattern: "/shop", depth: 1, metadata: islands },
+      ];
+      enforceFarmIsolatedHydrationRouteBudget(entries, [], () => true);
+      expect(islands).toMatchObject({ shouldHydrate: true, serverTreeLayout: true });
+      const patterns = (...layouts: Array<[string, ReturnType<typeof plan>]>) => [
+        ...getFarmServerTreeLayoutPatterns(
+          layouts.map(([pattern, metadata]) => ({ pattern, ...metadata })),
+          false,
+        ),
+      ];
+      expect(patterns(["/", provider], ["/shop", islands])).toEqual(["/shop"]);
+      // Above the one that hydrates too, but not where none does.
+      expect(patterns(["/", plain], ["/shop", provider])).toEqual(["/"]);
+      expect(patterns(["/", plain], ["/shop", plain])).toEqual([]);
+      // A layout that can run in the browser keeps its module.
+      const sync = planLayout(layout("{children}", "", ""));
+      expect(patterns(["/", sync], ["/shop", provider])).toEqual([]);
+    });
   });
 
   it("is made again when an edit adds or moves an async component", () => {

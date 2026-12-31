@@ -1237,6 +1237,22 @@ export class ServerRenderer {
       : this.rendererRuntime.isolateServerPageGraph!(element);
   }
 
+  /** A layout that the browser rebuilds from its server tree, around its outlets. */
+  private async renderLayoutTree(
+    Layout: unknown,
+    props: Record<string, unknown>,
+    outlets: Record<string, unknown>,
+    pattern: string,
+  ): Promise<unknown> {
+    if (islands && this.islandValues()) {
+      const elements = outlets as Record<string, ReactNode>;
+      return islands.renderFarmServerTreeLayout(Layout as never, props, elements, pattern);
+    }
+    return this.rendererRuntime.renderServerTreeLayout
+      ? this.rendererRuntime.renderServerTreeLayout(Layout, props, outlets, pattern)
+      : this.rendererRuntime.createElement(Layout, { ...props, ...outlets });
+  }
+
   private async renderElementToCompleteHTML(
     element: unknown,
     options: {
@@ -1481,15 +1497,11 @@ export class ServerRenderer {
       }
       const outlets = { children: element, ...slotProps };
       element =
-        index >= layoutStartIndex &&
-        input.layoutShouldHydrate &&
-        layout.serverTree &&
-        islands &&
-        this.islandValues()
-          ? await islands.renderFarmServerTreeLayout(
+        index >= layoutStartIndex && input.layoutShouldHydrate && layout.serverTree
+          ? await this.renderLayoutTree(
               LayoutComponent,
               { params: input.params },
-              outlets as Record<string, ReactNode>,
+              outlets,
               layout.pattern,
             )
           : this.rendererRuntime.createElement(LayoutComponent, {
@@ -1583,7 +1595,7 @@ export class ServerRenderer {
       shouldHydrate: layout.shouldHydrate,
       islandStrategy: layout.islandStrategy,
       ...(layout.islands ? { hasIsolatedClientBoundaries: true } : {}),
-      // Islands mode: the browser rebuilds this layout from its tree, not its module.
+      // The browser rebuilds this layout from its tree, not its module.
       ...(shouldHydrateLayout && layout.serverTree ? { serverTree: true } : {}),
     }));
     const globalHref = this.devGlobalStylesheetHref();
@@ -1691,15 +1703,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         route,
         params,
         layouts: treeLayouts,
-        renderServerTreeLayout: islandsMode
-          ? (Layout, props, outlets, pattern) =>
-              islands!.renderFarmServerTreeLayout(
-                Layout as never,
-                props,
-                outlets as Record<string, unknown> as Record<string, never>,
-                pattern,
-              )
-          : undefined,
+        renderServerTreeLayout: (Layout, props, outlets, pattern) =>
+          this.renderLayoutTree(Layout, props, outlets, pattern),
         layoutKey: (pattern) =>
           (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, params),
       },
@@ -1773,15 +1778,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       pageHtml: bodyMatch[2]!,
       layouts: treeLayouts,
       params: matched.params,
-      renderServerTreeLayout: islandsMode
-        ? (Layout, props, outlets, pattern) =>
-            islands!.renderFarmServerTreeLayout(
-              Layout as never,
-              props,
-              outlets as Record<string, unknown> as Record<string, never>,
-              pattern,
-            )
-        : undefined,
+      renderServerTreeLayout: (Layout, props, outlets, pattern) =>
+        this.renderLayoutTree(Layout, props, outlets, pattern),
       layoutKey: (pattern) =>
         (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, matched.params),
     });
@@ -2807,7 +2805,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         ...(layoutHydrationMetadata[index]?.hasIsolatedClientBoundaries === true
           ? { hasIsolatedClientBoundaries: true }
           : {}),
-        // Islands mode: the browser rebuilds this layout from its tree, not its module.
+        // The browser rebuilds this layout from its tree, not its module.
         ...(shouldHydrateLayout && layoutHydrationMetadata[index]?.serverTree === true
           ? { serverTree: true }
           : {}),
@@ -3089,11 +3087,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                 slotProps[slot.name] = slotElement;
               }
               wrappedElement =
-                shouldHydrateLayout &&
-                layoutHydrationMetadata[i]?.serverTree === true &&
-                islands &&
-                this.islandValues()
-                  ? await islands.renderFarmServerTreeLayout(
+                shouldHydrateLayout && layoutHydrationMetadata[i]?.serverTree === true
+                  ? await this.renderLayoutTree(
                       LayoutComponent,
                       { params },
                       { children: wrappedElement, ...slotProps },

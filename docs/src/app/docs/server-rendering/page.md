@@ -506,13 +506,26 @@ mismatches, updates to live roots, and other errors are still reported.
 
 #### Under a layout that hydrates as a whole route
 
-Under a parent layout that hydrates as a whole route, such as one that wraps the app in a client
-provider, the async page hydrates inside the layout's React tree instead, and so does a nested
-async layout.
+Under a layout that hydrates as a whole route, such as one that wraps the app in a client provider,
+the async page hydrates inside the layout's React tree instead. So does an async layout around the
+same page. The layout with the provider can be `async` itself:
+
+```tsx
+export default async function RootLayout({ children }) {
+  const session = await getSession();
+  return (
+    <html lang="en">
+      <body>
+        <Providers session={session}>{children}</Providers>
+      </body>
+    </html>
+  );
+}
+```
 
 Farm.js resolves the page or layout on the server into its elements and client-component
-references, and embeds that tree in the HTML. The browser rebuilds it under the parent layout, so
-its client components read the parent layout's context and share its state. In that tree:
+references, and embeds that tree in the HTML. The browser rebuilds it in the React tree of the
+layouts, so the client components read their context and share their state. In that tree:
 
 - Server JSX passed to a client component, as `children` or any other prop, stays server output.
 - Suspense content streams in.
@@ -520,7 +533,9 @@ its client components read the parent layout's context and share its state. In t
 
 A part the server cannot describe this way, such as a server component that calls hooks or a client
 component whose props do not serialize, stays server HTML whose own client components hydrate as
-islands.
+islands. So does a component from a package that calls hooks: render a provider from a package in a
+local `"use client"` module (a `providers.tsx`). When such a part is around the pages of a layout,
+the pages do not read its context, and Farm.js logs the component and the reason.
 
 That HTML sits in an `<f-html>` element with `display: contents`, so it lays out as if the wrapper
 were not there. Child selectors on its parent (`> *`, `:first-child`, Tailwind's `divide-x`,
