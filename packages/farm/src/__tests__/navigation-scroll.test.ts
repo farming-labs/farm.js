@@ -6,14 +6,15 @@ import { keepBrowserApps, startBrowserApp } from "./browser-app";
 /**
  * A page that a link opens shows before its code has loaded, and people scroll while the next page
  * loads. The router scrolled only once that code had run, so the page showed where the last one was
- * scrolled, and it moved a reader who had scrolled by then.
+ * scrolled, and it moved a reader who had scrolled by then. The site scrolls smoothly, which is for
+ * moves within a page: a page that opens is in its place at once.
  */
 const controls = `import { Controls } from "../../components/controls";
 export const dynamic = "force-dynamic";
 `;
 const FILES = {
   "src/app/layout.tsx": `export default function RootLayout({ children }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en" style={{ scrollBehavior: "smooth" }}><body>{children}</body></html>;
 }`,
   "src/components/controls.tsx": `"use client";
 import { useRouter } from "@farm.js/core/navigation";
@@ -90,7 +91,8 @@ describe.each([
     return { tab, documents, release, loading };
   }
   const scrollY = () => app!.tab.evaluate(() => Math.round(window.scrollY));
-  const scroll = (top: number) => app!.tab.evaluate((y) => window.scrollTo(0, y), top);
+  const scroll = (top: number) =>
+    app!.tab.evaluate((y) => window.scrollTo({ top: y, behavior: "instant" }), top);
   const shows = (title: string) => app!.tab.waitForSelector(`h1:text-is("${title}")`);
 
   it.each([
@@ -101,7 +103,7 @@ describe.each([
     const { tab, documents, release } = await open("code");
     await tab.locator(link).click();
     await shows("slow");
-    await expect.poll(scrollY).toBe(top);
+    expect(await scrollY()).toBe(top);
 
     // The reader goes on, and stays there when the page's code runs.
     await scroll(400);
@@ -140,10 +142,12 @@ describe.each([
     await scroll(300);
     release();
     await shows("next");
-    await expect.poll(scrollY).toBe(0);
+    expect(await scrollY()).toBe(0);
+    // Chromium scrolls for the entry too, as smoothly as the CSS says. Only the router counts here.
+    await tab.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
     await tab.goBack();
     await shows("first");
-    await expect.poll(scrollY).toBe(300);
+    expect(await scrollY()).toBe(300);
     expect(documents).toEqual([]);
   });
 });

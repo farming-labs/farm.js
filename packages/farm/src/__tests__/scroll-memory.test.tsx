@@ -89,10 +89,8 @@ describe("the RSC router's scroll memory", () => {
       history.replaceState(null, "", url);
       scrollToFarmPageStart();
     }
-    expect(scrollTo.mock.calls).toEqual([
-      [0, 0],
-      [0, 0],
-    ]);
+    const top = { left: 0, top: 0, behavior: "instant" };
+    expect(scrollTo.mock.calls).toEqual([[top], [top]]);
   });
 });
 

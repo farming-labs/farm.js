@@ -1167,7 +1167,7 @@ export class SPARouter {
       // the prior route's offset on a hash-destination popstate.
       const scroll = createFarmNavigationScroll((stage) => {
         const target = getHashTargetElement(window.location.hash);
-        target?.scrollIntoView();
+        target?.scrollIntoView({ behavior: "instant" });
         this.restoreScroll(destinationScrollKey, stage, !target);
       });
 
@@ -1436,7 +1436,7 @@ export class SPARouter {
     if (window) {
       restoreScrollPosition(
         `farm-scroll-${scrollKey}`,
-        ({ x, y }) => globalThis.scrollTo(x, y),
+        ({ x, y }) => globalThis.scrollTo({ left: x, top: y, behavior: "instant" }),
         stage,
       );
     }

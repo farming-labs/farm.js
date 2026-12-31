@@ -26,8 +26,12 @@ export function getHashTargetElement(hash: string): Element | null {
  */
 export function scrollToFarmHash(hash: string, opened = false): void {
   const target = getHashTargetElement(hash);
-  if (target) target.scrollIntoView();
-  else if (opened || !hash || hash.toLowerCase() === "#top") window.scrollTo(0, 0);
+  // CSS can make scrolling smooth, which is for moves within a page.
+  const behavior = opened ? "instant" : "auto";
+  if (target) target.scrollIntoView({ behavior });
+  else if (opened || !hash || hash.toLowerCase() === "#top") {
+    window.scrollTo({ left: 0, top: 0, behavior });
+  }
 }
 
 /**

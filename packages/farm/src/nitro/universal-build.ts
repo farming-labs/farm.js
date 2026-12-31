@@ -5003,7 +5003,8 @@ ${
       const saved = sessionStorage.getItem("farm-scroll-" + scrollKey);
       if (saved) {
         const position = JSON.parse(saved);
-        const scroll = () => window.scrollTo(position.x, position.y);
+        const scroll = () =>
+          window.scrollTo({ left: position.x, top: position.y, behavior: "instant" });
         if (stage === "shown") scroll();
         else setTimeout(scroll, 0);
       }

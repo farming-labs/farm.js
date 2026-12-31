@@ -559,7 +559,11 @@ describe("the RSC browser entry and client plugins", () => {
     history.pushState(null, "", "/notes/2?tab=2");
     await pop({ isTrusted: true });
     scrollNow();
-    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 900);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
+      left: 0,
+      top: 900,
+      behavior: "instant",
+    });
     expect(scrollMemory.restoreElements).toHaveBeenCalledTimes(2);
 
     // A blocker keeps the page, and the move that gives it its address back is not one of its own.
