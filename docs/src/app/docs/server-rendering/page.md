@@ -415,6 +415,7 @@ at the route boundary selected by their adapter.
   form submissions, and replays them once it has, in development and in production builds, also for
   a page that a client navigation opened. An early submit runs the page's own handler instead of
   going to the server as a native form post.
+  It does the same for a `lazy()` component in `<Suspense>`, which hydrates after the page around it.
 - **Client navigation does not wait.** These strategies control hydration of the initial
   server-rendered document. During client-side navigation, the navigation itself signals user
   intent, so Farm.js loads and renders a route-wide destination immediately instead of leaving the
