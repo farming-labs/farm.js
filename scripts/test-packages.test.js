@@ -112,6 +112,21 @@ test("the shards run every suite once and split only the longest by file", () =>
   }
 });
 
+test("the shard with a full build and script tests takes fewer equal-sized suites", () => {
+  const projects = Array.from({ length: 60 }, (_, i) => ({ name: `package-${i}` }));
+  for (const count of [3, 5]) {
+    const sizes = Array.from(
+      { length: count },
+      (_, i) => selectShard(projects, { index: i + 1, count }).length,
+    );
+    assert.equal(
+      sizes.reduce((sum, size) => sum + size),
+      projects.length,
+    );
+    assert.ok(sizes.every((size, i) => i === 2 || size > sizes[2]));
+  }
+});
+
 test("the scripts of the split suites take --shard as their only Vitest run", () => {
   // --shard is appended to the script, so a second step would run whole in every shard.
   const projects = collectTestableProjects();
