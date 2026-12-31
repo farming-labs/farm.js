@@ -39,6 +39,7 @@ import {
   FARM_ASYNC_SOURCE,
   findFarmAsyncChildren,
 } from "./async-children";
+import { followFarmLayoutContent, type FarmLayoutContent } from "./layout-content";
 import { formatFarmHydrateExportError, readFarmHydrateExport } from "./hydrate-export";
 import {
   compileFarmRendererSource,
@@ -272,10 +273,14 @@ export interface FarmClientHydrationPlanOptions {
    */
   packageReferences?: boolean;
   /**
-   * Islands mode, for layouts: a synchronous layout whose client components need one React root
-   * (a provider around the pages) renders as a server tree instead of shipping its module. The
-   * browser rebuilds it from the tree and renders the page at its outlet. Requires
-   * `asyncOwnerIslands`.
+   * The module is a layout. One that gives its pages to a client component (a provider) hydrates
+   * with them as one root, so they read its context.
+   */
+  layout?: boolean;
+  /**
+   * Islands mode, for layouts: a layout whose client components need one React root (a provider
+   * around the pages) renders as a server tree instead of shipping its module. The browser rebuilds
+   * it from the tree and renders the page at its outlet. Requires `asyncOwnerIslands`.
    */
   serverTreeLayouts?: boolean;
 }
@@ -978,7 +983,7 @@ export function getClientModuleHydrationPlanKey(
   mode: FarmIsolatedClientHydrationMode,
   options: FarmClientHydrationPlanOptions = {},
 ): string {
-  return `${path.resolve(root)}\0${mode}\0${options.asyncOwnerIslands === true}\0${options.serverOwners === true}\0${options.serverTreeLayouts === true}\0${options.packageReferences === true}\0${path.resolve(modulePath)}`;
+  return `${path.resolve(root)}\0${mode}\0${options.asyncOwnerIslands === true}\0${options.serverOwners === true}\0${options.layout === true}\0${options.serverTreeLayouts === true}\0${options.packageReferences === true}\0${path.resolve(modulePath)}`;
 }
 
 /**
@@ -993,17 +998,34 @@ export function getClientModuleHydrationPlan(
   options: FarmClientHydrationPlanOptions = {},
 ): ClientModuleHydrationPlan {
   const plan = planClientModuleHydration(modulePath, root, mode, options);
-  // Islands mode: a layout that would still hydrate as one root renders as a server tree.
-  if (
-    options.serverTreeLayouts !== true ||
-    options.asyncOwnerIslands !== true ||
-    !plan.shouldHydrate ||
-    plan.isClientComponent ||
-    plan.asyncOwnerIslands
-  ) {
-    return plan;
-  }
+  const rendersTree = options.serverTreeLayouts === true && options.asyncOwnerIslands === true;
+  const isIsolated = options.layout === true && plan.hasIsolatedClientBoundaries;
+  if (plan.isClientComponent || !(isIsolated || (rendersTree && plan.shouldHydrate))) return plan;
   const resolvedPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
+  const content = options.layout && resolvedPath ? followLayoutContent(resolvedPath, root) : null;
+  if (rendersTree && content?.inHooks === true) {
+    // A tree would leave the pages out. The layout's client components are islands around them.
+    return isIsolated
+      ? plan
+      : planClientModuleHydration(modulePath, root, mode, { ...options, serverOwners: true });
+  }
+  if (isIsolated) {
+    // Islands are roots of their own, and the pages in a provider need to be below it in its root.
+    if (!content?.toClient || (rendersTree && content.inHooks)) return plan;
+    if (!rendersTree) {
+      // React cannot run an async layout in the browser.
+      if (plan.asyncOwnerIslands) return plan;
+      return {
+        ...plan,
+        shouldHydrate: plan.legacyShouldHydrate,
+        islandStrategy: plan.legacyIslandStrategy,
+        hasIsolatedClientBoundaries: false,
+        isolatedBoundaries: [],
+        fallbackReason: "the layout gives its pages to a client component",
+      };
+    }
+  }
+  // Islands mode: a layout that hydrates as one root renders as a server tree.
   const owner = parseClientModuleMetadata(
     readIfExists(resolvedPath ?? ""),
     true,
@@ -1018,11 +1040,15 @@ export function getClientModuleHydrationPlan(
   });
   const routeWide = {
     ...plan,
-    shouldHydrate: plan.legacyShouldHydrate,
-    islandStrategy: plan.legacyIslandStrategy,
+    // An async layout has no route-wide plan of its own: the tree awaits it.
+    shouldHydrate: plan.legacyShouldHydrate || plan.asyncOwnerIslands === true,
+    islandStrategy: plan.asyncOwnerIslands
+      ? sharedIslandStrategy(plan.isolatedBoundaries)
+      : plan.legacyIslandStrategy,
     hasIsolatedClientBoundaries: false,
     isolatedBoundaries: [],
   };
+  delete routeWide.asyncOwnerIslands;
   if (layout.fallbackReason) {
     return {
       ...routeWide,
@@ -1046,6 +1072,36 @@ export function getClientModuleHydrationPlan(
     isolatedBoundaries: layout.boundaries,
     ...staticPackages,
   };
+}
+
+/** One root follows one strategy: the one its client components share, or `load`. */
+function sharedIslandStrategy(
+  boundaries: readonly IsolatedClientBoundaryReference[],
+): FarmIslandStrategy {
+  const strategies = new Set(boundaries.map((boundary) => boundary.islandStrategy));
+  return strategies.size === 1 ? [...strategies][0]! : "load";
+}
+
+function followLayoutContent(layoutPath: string, root: string | undefined): FarmLayoutContent {
+  const isClientModule = (file: string) =>
+    parseImportedModuleMetadata(readModuleCode(file)).isClientComponent;
+  return followFarmLayoutContent(layoutPath, {
+    readModule: readModuleCode,
+    isClientModule,
+    resolve(importer, specifier) {
+      const imported = resolveImportedModule(importer, specifier, root);
+      if (imported.local || !imported.path) return imported.path;
+      // A workspace package's own code is app code.
+      return farmWorkspaceServerEntry(imported.path);
+    },
+    isClientPackage(importer, specifier, name) {
+      const { path: entry } = resolveImportedModule(importer, specifier, root);
+      const names = name === "*" ? null : new Set([name]);
+      return (
+        entry !== null && inspectPackageClientBoundary(entry, root, undefined, names).shouldHydrate
+      );
+    },
+  });
 }
 
 /**
@@ -1442,12 +1498,9 @@ export function enforceFarmIsolatedHydrationRouteBudget(
         if (layout.metadata.asyncOwnerIslands) {
           // The tree awaits an async layout, so its client components hydrate there as well. Its
           // plan has no route-wide strategy, so it takes its boundaries' (one shared, else load).
-          const strategies = new Set(
-            layout.metadata.isolatedBoundaries.map((boundary) => boundary.islandStrategy),
-          );
           delete layout.metadata.asyncOwnerIslands;
           layout.metadata.shouldHydrate = true;
-          layout.metadata.islandStrategy = strategies.size === 1 ? [...strategies][0]! : "load";
+          layout.metadata.islandStrategy = sharedIslandStrategy(layout.metadata.isolatedBoundaries);
         } else {
           layout.metadata.shouldHydrate = layout.metadata.legacyShouldHydrate;
           layout.metadata.islandStrategy = layout.metadata.legacyIslandStrategy;

@@ -484,6 +484,7 @@ describe("islands mode", () => {
         root,
         plan: getClientModuleHydrationPlan(path.join(root, "src/app/layout.tsx"), root, "enabled", {
           asyncOwnerIslands: true,
+          layout: true,
           serverTreeLayouts,
         }),
       };
@@ -503,6 +504,47 @@ describe("islands mode", () => {
       ]);
       // Outside islands mode it hydrates whole, as before.
       expect(planLayout(providerLayout, theme, false).plan.serverTreeLayout).toBeUndefined();
+    });
+
+    it("renders as a server tree with nothing but the pages in the provider", () => {
+      const frame = {
+        "theme.tsx":
+          '"use client";\nexport const island = "visible";\nexport function ThemeProvider({ children }) { return <div>{children}</div>; }\n',
+        "frame.tsx":
+          'import { ThemeProvider } from "./theme";\nexport function Frame({ children }) { return <ThemeProvider>{children}</ThemeProvider>; }\n',
+      };
+      const imports =
+        'import { ThemeProvider } from "../theme";\nimport { Frame } from "../frame";\nexport default ';
+      const wraps = "return <ThemeProvider>{children}</ThemeProvider>;";
+      for (const layout of [
+        `function Layout({ children }) { ${wraps} }`,
+        // React awaits an async layout only on the server, which renders the tree.
+        `async function Layout({ children }) { await null; ${wraps} }`,
+        "function Layout({ children }) { return <Frame>{children}</Frame>; }",
+      ]) {
+        const { root, plan } = planLayout(imports + layout, frame);
+        expect(plan, layout).toMatchObject({
+          shouldHydrate: true,
+          islandStrategy: "visible",
+          serverTreeLayout: true,
+          hasIsolatedClientBoundaries: false,
+          isolatedBoundaries: [{ modulePath: path.join(root, "src/theme.tsx") }],
+        });
+        expect(plan.asyncOwnerIslands, layout).toBeUndefined();
+      }
+      // Outside islands mode, isolated hydration leaves such a layout whole.
+      const { plan } = planLayout(
+        `${imports}function Layout({ children }) { ${wraps} }`,
+        frame,
+        false,
+      );
+      expect(plan).toMatchObject({
+        shouldHydrate: true,
+        islandStrategy: "visible",
+        hasIsolatedClientBoundaries: false,
+        isolatedBoundaries: [],
+        fallbackReason: "the layout gives its pages to a client component",
+      });
     });
 
     it("keeps a layout whose client components can be islands as islands", () => {
@@ -592,6 +634,7 @@ describe("islands mode", () => {
           plan.isolatedBoundaries?.map((boundary) => boundary.modulePath),
           body,
         ).toEqual([reference(root, "icon-kit", exportName)]);
+        expect(plan.serverTreeLayout, body).toBe(true);
       }
     });
 
