@@ -2,7 +2,7 @@ import path from "path";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { farmTestDefaults } from "../../vitest.shared";
-import { selectShard, weight } from "./vitest.shard";
+import { selectShard, weight } from "../../vitest.shard";
 
 class DurationBalancedSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {

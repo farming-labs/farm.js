@@ -134,10 +134,11 @@ Keep `--config.dedupe-peer-dependents=false` so pnpm 8 honors the filters.
 When a test loads another app by path, include that app and its dependencies
 with `--filter <app-name>...`.
 
-The core suite divides files by measured build time. To refresh the weights in
-`packages/farm/vitest.shard.ts`, take each file’s median duration across the
-three platforms and Node combinations in a full run. Files without a timing
-still run. Use the same weights on every shard so they agree on the split.
+Core and React unit tests share the file scheduler in `vitest.shard.ts`.
+To refresh its weights, take the median duration for each file across the
+three platform and Node combinations in several fresh runs. Record files that
+take at least six seconds. Files without a timing still run. Use the same
+weights on every shard so they agree on the split.
 The default not-found fixture runs on the full build because it links the
 Preact, Svelte and Vue renderers from their package directories.
 

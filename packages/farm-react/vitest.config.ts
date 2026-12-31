@@ -17,6 +17,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    ...(process.env.GITHUB_ACTIONS === "true" ? { maxWorkers: "100%" } : {}),
     sequence: { sequencer: KeyedArraySequencer },
     include: ["src/**/*.test.{ts,tsx}"],
   },
