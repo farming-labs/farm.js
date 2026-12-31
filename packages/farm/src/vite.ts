@@ -10332,10 +10332,25 @@ function farmIslandsOnlyDocument() {
 
 async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
-  ${islandValues ? "if (!farmIslandsOnlyDocument()) await farmDocumentParsed();" : ""}
+  ${
+    islandValues
+      ? `// Before the wait, during which a link can open another page.
+  rememberFarmRenderedPage(window.__FARM_PROPS__);
+  if (!farmIslandsOnlyDocument()) await farmDocumentParsed();`
+      : ""
+  }
   // A PPR refresh that is still retrying must not replace DOM once hydration starts.
   window.__FARM_PPR_HYDRATING__ = true;
   await farmClientRuntime.start();
+  ${
+    islandValues
+      ? `if (window.__FARM_PAGE_LEFT__) {
+    // That navigation hydrated its page. The islands of a layout it kept still waited here.
+    ${isolatedHydrationEnabled ? "if (!activeLayoutShouldHydrate) await hydrateFarmIsolatedClientBoundaries(document);\n    " : ""}markFarmHydrated();
+    return;
+  }`
+      : ""
+  }
 
   if (isFarmDocsSearchPage()) {
     await mountFarmDocsSearch();

@@ -5949,7 +5949,13 @@ ${generateUniversalRouterStateProperties()}
       isReactRenderer(renderer)
         ? ""
         : "for (const node of readFarmRenderedHead(doc.head)) node.remove();\n    "
-    }reconcileFarmDocumentHead(doc);
+    }reconcileFarmDocumentHead(doc);${
+      islandValues
+        ? `
+    // What the page before this one still streams is not for this one (late-navigation-recovery.ts).
+    window.__FARM_PAGE_LEFT__ = true;`
+        : ""
+    }
     
     // Swap root content: the parsed nodes themselves, not markup the page parses again.
     const newRoot = doc.getElementById("root");
@@ -7160,6 +7166,15 @@ async function hydrate() {
     hasFarmDeferredReference(window.__FARM_ROUTE_SLOTS__)
   ) {
     await farmDocumentParsed();
+  }
+  if (window.__FARM_PAGE_LEFT__) {
+    // A link opened another page before this one ended, and that navigation hydrated it. The
+    // islands of a layout it kept still waited here.
+    ${
+      isolatedHydrationEnabled
+        ? "if (!hasHydratableLayout(window.location.pathname)) await hydrateFarmIsolatedClientBoundaries(document);\n    "
+        : ""
+    }return;
   }`
       : ""
   }
