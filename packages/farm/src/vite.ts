@@ -2438,6 +2438,8 @@ export function farmPlugin(
 
     config(userConfig, configEnv) {
       isBuild = configEnv.command === "build";
+      // In development every load also waits for the setup that `startDevServer` defers.
+      plugin.load = isBuild ? { filter: { id: FARM_LOADED_ID }, handler: load } : load;
       // `@/` resolves to the source directory in development as it does in production
       // builds. An app alias that answers every `@/` import replaces it.
       const farmAliases = {
@@ -7326,6 +7328,7 @@ if (import.meta.hot) {
       return modules;
     },
   };
+  const load = plugin.load as Extract<Plugin["load"], (...args: never[]) => unknown>;
   const setUpDevServer = plugin.configureServer as (
     this: unknown,
     server: ViteDevServer,
@@ -7561,6 +7564,12 @@ function recordFarmIslandInferenceDependency(file: string, island: string): void
   if (!islands) farmIslandInferenceDependents.set(key, (islands = new Set()));
   islands.add(path.resolve(island));
 }
+
+/**
+ * The ids that the `farm` plugin loads: its fonts and images, its `/@farm/` modules, and app modules
+ * that a query turns into a programmatic route or a server function boundary.
+ */
+const FARM_LOADED_ID = /farm:|^\/@farm\/|\?/;
 
 /** Islands mode's boot entry in `farm dev` (RFC 0003, section 10); it runs /@farm/client.js. */
 const FARM_DEV_CLIENT_BOOT_ID = "/@farm/client-boot.js";
