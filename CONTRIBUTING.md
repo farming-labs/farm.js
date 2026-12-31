@@ -121,10 +121,18 @@ any recommendation against the full suite before changing shared defaults.
 
 CI divides each Linux test run into four shards and Windows into five.
 Every leg runs the full set of compatible packages for that environment. The
-third shard on every leg builds all packages and checks their published entries.
-Other shards build the packages they test, including fixture and transitive
-dependencies. For example, before running shard 1 of 5 on Windows, use
-`node scripts/build-packages.js --skip-incompatible --shard=1/5`.
+third shard on every leg installs the entire workspace, builds all packages and
+checks their published entries. The shard testing Convex also installs the full
+workspace so the SDK and provider use compatible React types. Other installs
+include the workspace packages, the apps under test and the fixtures imported
+directly from other apps. Outside shard three, each shard builds the packages
+it tests, including fixture and transitive dependencies. To prepare
+shard 1 of 5 on Windows from a clean checkout, run these commands.
+
+```sh
+node scripts/install-test-packages.js --skip-incompatible --shard=1/5
+node scripts/build-packages.js --skip-incompatible --shard=1/5
+```
 
 Lint uses the root tools. The benchmark harness installs its own dependencies
 without the apps it measures. Browser, storage and deployment jobs install
@@ -134,10 +142,11 @@ Keep `--config.dedupe-peer-dependents=false` so pnpm 8 honors the filters.
 When a test loads another app by path, include that app and its dependencies
 with `--filter <app-name>...`.
 
-The core suite divides files by measured build time. To refresh the weights in
-`packages/farm/vitest.shard.ts`, take each file’s median duration across the
-three platforms and Node combinations in a full run. Files without a timing
-still run. Use the same weights on every shard so they agree on the split.
+Core and React unit tests share the file scheduler in `vitest.shard.ts`.
+To refresh its weights, take the median duration for each file across the
+three platform and Node combinations in several fresh runs. Record files that
+take at least six seconds. Files without a timing still run. Use the same
+weights on every shard so they agree on the split.
 The default not-found fixture runs on the full build because it links the
 Preact, Svelte and Vue renderers from their package directories.
 

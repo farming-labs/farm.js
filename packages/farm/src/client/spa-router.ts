@@ -8,7 +8,13 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
-import { getHashTargetElement, scrollToFarmHash } from "./hash-target";
+import {
+  createFarmNavigationScroll,
+  type FarmNavigationScrollStage,
+  getHashTargetElement,
+  keepFarmPageScroll,
+  scrollToFarmHash,
+} from "./hash-target";
 import { createFarmViewportPrefetch } from "./viewport-prefetch";
 import { prefetchFarmLink } from "./link-prefetch";
 import {
@@ -77,6 +83,8 @@ interface PageData {
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];
+  /** The patterns of the layouts that the browser rebuilds from their server trees. */
+  treeLayouts?: string[];
   routeSlots?: RouteSlotPageData[];
   interception?: {
     from?: string;
@@ -244,6 +252,8 @@ export interface FarmNavigationRenderInfo {
   refresh?: boolean;
   /** The page's URL, when the address names another one: the page below a modal, as Back restores it. */
   path?: string;
+  /** Called as the page takes the place of the one on screen, before it hydrates. */
+  onShown?(): void;
 }
 
 /** Renders a page. Resolves to true when the page on screen stays, below a modal or as one closes. */
@@ -468,7 +478,7 @@ export class SPARouter {
       }
 
       // Save current scroll position
-      if (this.options.scrollRestoration) {
+      if (this.options.scrollRestoration && !this.awaitsTraversedPage) {
         this.saveScrollPosition(this.currentScrollKey());
       }
     }
@@ -752,6 +762,11 @@ export class SPARouter {
       refresh?: boolean;
     },
   ): Promise<void> {
+    // The reader can have scrolled while this page loaded. While Back loads, the entry's page is
+    // not the one on screen.
+    if (this.options.scrollRestoration && !this.awaitsTraversedPage) {
+      this.saveScrollPosition(this.currentScrollKey());
+    }
     this.showNavigation(navigation, options.pageData);
     const historyUrl = resolveFarmNavigationURL(
       options.pageData.canonicalPath || options.fullPath,
@@ -795,19 +810,17 @@ export class SPARouter {
     _hydrateFarmI18n(options.pageData.i18n);
     _hydrateFarmTheme(options.pageData.theme);
 
+    const scroll = createFarmNavigationScroll((stage) => {
+      if (options.scroll) scrollToFarmHash(options.url.hash, true);
+      else this.restoreScroll(this.currentScrollKey(), stage);
+    });
     const keepsPage = await this.onNavigate?.(options.pageData, {
       refresh: options.refresh === true,
+      onShown: scroll.shown,
     });
-
-    if (options.scroll) {
-      // A modal opens and closes over a page that stays where it is.
-      if (!keepsPage) scrollToFarmHash(options.url.hash, true);
-      else if (options.url.href.includes("#")) scrollToFarmHash(options.url.hash);
-    } else if (this.options.scrollRestoration) {
-      const restoreKey = this.currentScrollKey();
-      this.restoreWindowScroll(restoreKey);
-      this.restoreScrollElements(restoreKey);
-    }
+    // A modal opens and closes over a page that stays where it is.
+    if (!keepsPage || !options.scroll) scroll.loaded();
+    else if (options.url.href.includes("#")) scrollToFarmHash(options.url.hash);
   }
 
   private async runViewTransition(
@@ -1066,6 +1079,7 @@ export class SPARouter {
       return;
     }
 
+    keepFarmPageScroll(() => window.location.pathname + window.location.search !== this.shownPath);
     const path = window.location.pathname + window.location.search;
     // The browser has already moved to the destination entry, so its state
     // describes `to`; the page still rendered is the tracked current path.
@@ -1099,7 +1113,7 @@ export class SPARouter {
     }
 
     // Save the entry still on screen before tracking the destination.
-    if (this.options.scrollRestoration) {
+    if (this.options.scrollRestoration && !this.awaitsTraversedPage) {
       this.saveScrollPosition(this.currentScrollKey());
     }
 
@@ -1147,10 +1161,24 @@ export class SPARouter {
       }
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
+      // A fragment in the destination URL is an explicit scroll target for the
+      // window and takes precedence over the saved *window* scroll position,
+      // matching forward navigation and native browser back/forward. Element
+      // scroll positions are keyed without the hash (see
+      // getScrollElementStorageKey), so registered scroll containers are
+      // restored regardless of whether a fragment is present, even when the
+      // anchor resolves, so a persistent-layout scroll element is not left at
+      // the prior route's offset on a hash-destination popstate.
+      const scroll = createFarmNavigationScroll((stage) => {
+        const target = getHashTargetElement(window.location.hash);
+        target?.scrollIntoView({ behavior: "instant" });
+        this.restoreScroll(destinationScrollKey, stage, !target);
+      });
+
       if (below && pageData.interception) {
         this.showNavigation(navigation, below);
         this.shownPath = interceptFrom!;
-        await this.onNavigate?.(below, { path: interceptFrom });
+        await this.onNavigate?.(below, { path: interceptFrom, onShown: scroll.shown });
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       }
       this.showNavigation(navigation, pageData);
@@ -1162,30 +1190,9 @@ export class SPARouter {
 
       // Call the navigation handler to update React
       if (this.onNavigate) {
-        await this.onNavigate(pageData);
+        await this.onNavigate(pageData, { onShown: scroll.shown });
       }
-
-      // A fragment in the destination URL is an explicit scroll target for the
-      // window and takes precedence over the saved *window* scroll position,
-      // matching forward navigation and native browser back/forward. Element
-      // scroll positions are keyed without the hash (see
-      // getScrollElementStorageKey), so registered scroll containers are
-      // restored regardless of whether a fragment is present, even when the
-      // anchor resolves, so a persistent-layout scroll element is not left at
-      // the prior route's offset on a hash-destination popstate.
-      if (window.location.hash) {
-        const target = getHashTargetElement(window.location.hash);
-        if (target) {
-          target.scrollIntoView();
-        } else if (this.options.scrollRestoration) {
-          this.restoreWindowScroll(destinationScrollKey);
-        }
-      } else if (this.options.scrollRestoration) {
-        this.restoreWindowScroll(destinationScrollKey);
-      }
-      if (this.options.scrollRestoration) {
-        this.restoreScrollElements(destinationScrollKey);
-      }
+      scroll.loaded();
 
       if (clientNavigation) {
         await this.clientPlugins?.resolveNavigation(clientNavigation);
@@ -1424,47 +1431,40 @@ export class SPARouter {
   }
 
   /**
-   * Restore the saved window scroll position for a scroll key.
+   * Restore the saved scroll position of the window (unless a fragment names its place) and of
+   * every registered scroll element. A page that is in the document scrolls at once, before it
+   * paints. Its elements do so only then: one that its code adds is restored as it registers.
    */
-  private restoreWindowScroll(scrollKey: string): void {
-    try {
-      const saved = sessionStorage.getItem(`farm-scroll-${scrollKey}`);
-      if (saved) {
-        const { x, y } = JSON.parse(saved);
-        setTimeout(() => window.scrollTo(x, y), 0);
-      }
-    } catch {
-      // Ignore storage errors
+  private restoreScroll(scrollKey: string, stage: FarmNavigationScrollStage, window = true): void {
+    if (!this.options.scrollRestoration) return;
+    if (window) {
+      restoreScrollPosition(
+        `farm-scroll-${scrollKey}`,
+        ({ x, y }) => globalThis.scrollTo({ left: x, top: y, behavior: "instant" }),
+        stage,
+      );
+    }
+    if (stage === "again") return;
+    for (const [key, element] of this.scrollElements) {
+      this.restoreScrollElement(scrollKey, key, element, stage);
     }
   }
 
-  /**
-   * Restore saved scroll positions for every registered scroll element. Keys
-   * are hash-stripped (see getScrollElementStorageKey), so this runs regardless
-   * of whether the destination URL carries a fragment.
-   */
-  private restoreScrollElements(scrollKey: string): void {
-    try {
-      for (const [key, element] of this.scrollElements) {
-        this.restoreScrollElement(scrollKey, key, element);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  private restoreScrollElement(scrollKey: string, key: string, element: HTMLElement): void {
-    try {
-      const saved = sessionStorage.getItem(getScrollElementStorageKey(scrollKey, key));
-      if (!saved) return;
-      const { x, y } = JSON.parse(saved);
-      setTimeout(() => {
+  /** Keys are hash-stripped (see getScrollElementStorageKey). */
+  private restoreScrollElement(
+    scrollKey: string,
+    key: string,
+    element: HTMLElement,
+    stage: FarmNavigationScrollStage = "loaded",
+  ): void {
+    restoreScrollPosition(
+      getScrollElementStorageKey(scrollKey, key),
+      ({ x, y }) => {
         element.scrollLeft = x;
         element.scrollTop = y;
-      }, 0);
-    } catch {
-      // Ignore storage errors
-    }
+      },
+      stage,
+    );
   }
 
   /**
@@ -1592,6 +1592,22 @@ function createNavigationLocation(url: URL): FarmNavigationLocation {
     search: url.search,
     hash: url.hash,
   };
+}
+
+function restoreScrollPosition(
+  storageKey: string,
+  scroll: (position: { x: number; y: number }) => void,
+  stage: FarmNavigationScrollStage,
+): void {
+  try {
+    const saved = sessionStorage.getItem(storageKey);
+    if (!saved) return;
+    const position = JSON.parse(saved);
+    if (stage === "shown") scroll(position);
+    else setTimeout(() => scroll(position), 0);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function getScrollElementStorageKey(scrollKey: string, key: string): string {

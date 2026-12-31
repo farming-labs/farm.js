@@ -143,6 +143,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  createFarmNavigationStreamSource,
 } from "../client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "../client/refresh-fields";
 import { fileURLToPath } from "url";
@@ -268,6 +269,7 @@ import {
 } from "./prerender-optimization";
 import { createFarmRouter, matchFarmRoute } from "../router";
 import {
+  FARM_LAZY_SERVER_TREE_ISLAND,
   FARM_CLIENT_STATUS_MODULE,
   generateFarmClientStatusModule,
   generateFarmStatusPageLoaders,
@@ -2717,6 +2719,7 @@ async function buildClient(
   };
   const layoutPlanOptions = {
     ...planOptions,
+    layout: true,
     serverTreeLayouts: pagePlanOptions.serverOwners,
   };
 
@@ -2787,6 +2790,7 @@ async function buildClient(
           suppressedAsyncHydration: metadata.suppressedAsyncHydration,
           fallbackReason: metadata.fallbackReason,
           serverTreeLayout: metadata.serverTreeLayout,
+          runsOnServer: metadata.runsOnServer,
         };
       } catch (error) {
         logger.warn(`⚠️  Could not inspect layout file ${layout.modulePath}: ${error}`);
@@ -2806,6 +2810,7 @@ async function buildClient(
           suppressedAsyncHydration: undefined,
           fallbackReason: undefined,
           serverTreeLayout: undefined,
+          runsOnServer: undefined,
         };
       }
     });
@@ -3136,6 +3141,13 @@ async function buildClient(
     }),
   );
 
+  // Only an async page or layout, or a Markdown page, gives its islands JSX or promises. With
+  // `isolatedClientHydration: "enabled"`, an app without one has islands too.
+  const islandTrees =
+    isolatedMode !== "enabled" ||
+    resolveFarmMdxComponentsModulePath(resolveMdxConfig(config.mdx), root) !== undefined ||
+    [...hydrationPlanCache.values()].some((metadata) => metadata.asyncOwnerIslands);
+
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
   // the web client. Shared chunks get the same content-hashed name and are written once.
@@ -3170,10 +3182,8 @@ async function buildClient(
         : [],
     ),
   ];
-  // Islands mode rebuilds the server layouts it hydrates from their trees, without their modules.
-  const treeLayouts = islandsMode
-    ? getFarmServerTreeLayoutPatterns(clientLayouts)
-    : new Set<string>();
+  // These server layouts rebuild from their trees, without their modules.
+  const treeLayouts = getFarmServerTreeLayoutPatterns(clientLayouts, islandsMode);
   const styledLayouts = clientLayouts.map((layout) => ({
     modulePath: layout.modulePath,
     directory: layout.pattern,
@@ -3233,6 +3243,7 @@ async function buildClient(
       config.theme.enabled,
       clientStatusPages,
       routeSlots.length > 0,
+      islandTrees,
     );
     if (clientHydrationCode.includes(`import("./${FARM_CLIENT_STATUS_MODULE}")`)) {
       await fs.writeFile(
@@ -3243,6 +3254,7 @@ async function buildClient(
           renderer: config.renderer,
           rendererImports: generateFarmRendererClientImports(config.renderer, root),
           islandsMode,
+          islandTrees,
         }),
       );
     }
@@ -3413,7 +3425,13 @@ async function buildClient(
                       serverTreeImports: ["@farm.js/core/internal/islands-server-tree"],
                       rendererImporter: clientEntryPath,
                     }
-                  : {}),
+                  : isReactRenderer(config.renderer)
+                    ? {
+                        // What an island that got JSX rebuilds it with, imported with the first.
+                        serverTreeImports: ["@farm.js/core/internal/server-tree"],
+                        rendererImporter: clientEntryPath,
+                      }
+                    : {}),
               }),
           ...(platform === "web" && resolveFarmIslxActionsMode(config) !== null
             ? [
@@ -4532,14 +4550,15 @@ ${
   followNavigationStream: function(stream) {
     if (!stream) return;
     this.streamingNavigation = stream;
-    void streamFarmNavigation(
+    void followFarmNavigationStream(
       stream,
       document.getElementById("root") || document.body,
       () => this.streamingNavigation === stream,
+      activateNavigationScripts,
     );
   },
+  // The stream ends itself once nothing in the page waits for it.
   stopNavigationStream: function() {
-    this.streamingNavigation?.cancel();
     this.streamingNavigation = null;
   },
 `
@@ -4557,6 +4576,8 @@ ${
   pendingPrefetches: new Map(),
   prefetchGeneration: 0,
   scrollElements: new Map(),
+  // While Back or Forward loads its page, the entry's page is not the one on screen.
+  awaitsTraversedPage: false,
   currentPath: window.location.pathname + window.location.search,
   currentHistoryIndex: null,
   currentHistoryState: null,
@@ -4653,6 +4674,7 @@ ${
       this.currentPath = shown.path;
       this.currentHistoryState = shown.state;
     }
+    keepFarmPageScroll(() => window.location.pathname + window.location.search !== this.currentPath);
     return this.navigate(window.location.href, {
       action: "pop",
       scroll: false,
@@ -4680,6 +4702,7 @@ ${
   showNavigation: function(navigation) {
     if (this.shownNavigation !== navigation) this.shownNavigation?.controller.abort("superseded");
     this.shownNavigation = navigation;
+    this.awaitsTraversedPage = false;
     this.stopNavigationStream();
   },
 
@@ -4734,6 +4757,7 @@ ${
     if (this.shownNavigation === navigation) this.shownNavigation = null;
     if (this.activeNavigation?.id !== navigation.id) return;
     this.activeNavigation = null;
+    this.awaitsTraversedPage = false;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
   },
 
@@ -4825,7 +4849,7 @@ ${
         : "false"
     };
     const request = async () => {
-      const response = await fetchFarmNavigationDocument(url, {
+      ${streamNavigations ? "const link = linkFarmNavigationRequest(signal);\n      " : ""}const response = await fetchFarmNavigationDocument(url, {
         "Accept": "text/html",
         ...(interceptFrom ? { "X-Farm-Intercept-From": interceptFrom } : {}),
         // Islands mode: the server leaves out island values this browser holds (the swap keeps
@@ -4833,7 +4857,7 @@ ${
         ...getFarmIslandValueHeaders(${streamNavigations ? 'document.getElementById("root") || document.body' : ""}),
         ...partialHeaders,
         ...(streamShell ? { "F-Stream": "flush" } : {}),
-      }, recover, signal);
+      }, recover, ${streamNavigations ? "link.signal" : "signal"});
       if (!response.ok) throw new Error("Failed to fetch page: " + response.status);
       const store = (html) => {
         if (cacheResult && !signal?.aborted && generation === this.prefetchGeneration &&
@@ -4849,7 +4873,13 @@ ${
           store(streamed.shell);
           return streamed.shell;
         }
-        this.navigationStream = { html: streamed.shell, next: streamed.next, cancel: streamed.cancel, store };
+        this.navigationStream = {
+          html: streamed.shell,
+          next: streamed.next,
+          cancel: streamed.cancel,
+          release: link.release,
+          store,
+        };
         return streamed.shell;
       }
 `
@@ -4992,28 +5022,36 @@ ${
     } catch {}
   },
 
-  restoreScrollPosition: function(scrollKey) {
+  // A page that is in the document scrolls at once, before it paints. Its registered elements do
+  // so only then: one that its code adds is restored as it registers.
+  restoreScrollPosition: function(scrollKey, stage) {
     try {
       const saved = sessionStorage.getItem("farm-scroll-" + scrollKey);
       if (saved) {
         const position = JSON.parse(saved);
-        setTimeout(() => window.scrollTo(position.x, position.y), 0);
+        const scroll = () =>
+          window.scrollTo({ left: position.x, top: position.y, behavior: "instant" });
+        if (stage === "shown") scroll();
+        else setTimeout(scroll, 0);
       }
+      if (stage === "again") return;
       for (const [key, element] of this.scrollElements) {
-        this.restoreScrollElement(scrollKey, key, element);
+        this.restoreScrollElement(scrollKey, key, element, stage);
       }
     } catch {}
   },
 
-  restoreScrollElement: function(scrollKey, key, element) {
+  restoreScrollElement: function(scrollKey, key, element, stage) {
     try {
       const saved = sessionStorage.getItem(scrollElementStorageKey(scrollKey, key));
       if (!saved) return;
       const position = JSON.parse(saved);
-      setTimeout(() => {
+      const scroll = () => {
         element.scrollLeft = position.x;
         element.scrollTop = position.y;
-      }, 0);
+      };
+      if (stage === "shown") scroll();
+      else setTimeout(scroll, 0);
     } catch {}
   },
 
@@ -5132,10 +5170,14 @@ const farmRouterStandIn = {
   replaceState: farmRouterCall("replaceState"),
   // The router loads after Back or Forward changed the address, which it would take for the page on
   // screen and find nothing to do.
-  handlePopState: farmRouterCall("handlePopState", event => loadFarmRouter().then(
-    router => router.handlePopState(event, farmDocumentEntry),
-    () => window.location.reload(),
-  )),
+  handlePopState: farmRouterCall("handlePopState", event => {
+    keepFarmPageScroll(() =>
+      window.location.pathname + window.location.search !== farmDocumentEntry.path);
+    return loadFarmRouter().then(
+      router => router.handlePopState(event, farmDocumentEntry),
+      () => window.location.reload(),
+    );
+  }),
   getNavigationState: farmRouterCall("getNavigationState", () => IDLE_NAVIGATION_STATE),
   shouldBlockUnload: farmRouterCall("shouldBlockUnload", () => false),
   saveScrollPosition: farmRouterCall("saveScrollPosition", () => {}),
@@ -5378,6 +5420,7 @@ export function generateClientHydrationEntry(
     hasIsolatedClientBoundaries: boolean;
     isolatedBoundaries: IsolatedClientBoundaryReference[];
     serverTreeLayout?: true;
+    runsOnServer?: true;
   }>,
   clientRouteSlots: UniversalRouteSlot[],
   root: string,
@@ -5423,6 +5466,8 @@ export function generateClientHydrationEntry(
   statusPages: readonly FarmClientStatusPage[] = [],
   /** Whether a layout has an `@name` folder, with server or client pages. */
   hasRouteSlots = clientRouteSlots.length > 0,
+  /** Whether an island can get JSX or a promise, which cross as a server tree. */
+  islandTrees = true,
 ): string {
   const toImportPath = (targetPath: string) => targetPath.replace(/\\/g, "/");
   const clientPluginEntry: FarmClientPluginEntryCode = generateFarmClientPluginEntryCode(
@@ -5505,10 +5550,8 @@ export function generateClientHydrationEntry(
   const hydratingLayoutPatterns = layoutRoutes
     .filter((layout) => layout.shouldHydrate)
     .map((layout) => layout.pattern);
-  // Islands mode: the server layouts this client renders rebuild from their trees.
-  const treeLayoutPatterns = islandValues
-    ? getFarmServerTreeLayoutPatterns(layoutRoutes)
-    : new Set<string>();
+  // The server layouts that rebuild from their trees where this client renders them.
+  const treeLayoutPatterns = getFarmServerTreeLayoutPatterns(layoutRoutes, islandValues);
   layoutRoutes.forEach((layout, index) => {
     const relativePath = toImportPath(layout.modulePath);
     const treeLayout = treeLayoutPatterns.has(layout.pattern);
@@ -5524,7 +5567,7 @@ export function generateClientHydrationEntry(
     const scope = getFarmClientLayoutScope(layout.pattern);
     const lazyLayout =
       rendersOnClient && !treeLayout && (scope.urlPattern ?? layout.pattern) !== "/";
-    // Islands mode: a server-tree layout renders from its tree; its module stays on the server.
+    // A server-tree layout renders from its tree; its module stays on the server.
     if (rendersOnClient && !treeLayout) {
       (lazyLayout ? lazyLayoutImportStatements : layoutImportStatements).push(
         `import Layout${index} from "${relativePath}";`,
@@ -5679,7 +5722,7 @@ function isFarmDocsPath() {
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, keepFarmPageScroll, scrollToFarmHash, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5743,6 +5786,7 @@ ${generateUniversalRouterStateProperties()}
           ? window.history.state?.[FARM_PAGE_STATE_KEY]
           : options.state;
         this.writeHistoryEntry(action, to, pageState, url, "url-search", true, elsewhere ? null : undefined);
+        this.awaitsTraversedPage = false;
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
@@ -5752,6 +5796,7 @@ ${generateUniversalRouterStateProperties()}
       this.cancelActiveNavigation();
       this.currentHistoryIndex = readHistoryIndex(options.popState);
       this.currentHistoryState = options.popState;
+      this.awaitsTraversedPage = false;
       return;
     }
 
@@ -5776,7 +5821,8 @@ ${generateUniversalRouterStateProperties()}
       this.currentHistoryState = options.popState;
     }
 
-    this.saveScrollPosition(fromScrollKey);
+    if (!this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
+    if (action === "pop") this.awaitsTraversedPage = true;
     const navigation = this.startNavigation(from, url, action);
     let clientNavigation;
     try {
@@ -5802,6 +5848,7 @@ ${generateUniversalRouterStateProperties()}
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       await this.runViewTransition(options.viewTransition, async () => {
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+        if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
         if (!this.swapContent(html)) {
           throw new Error("Farm could not swap the target document");
         }
@@ -6093,6 +6140,14 @@ installFarmLinkPrefetch();
   const serverTreeEnabled =
     isolatedHydrationEnabled &&
     (clientPages.some((page) => page.serverTree) || statusPages.some((page) => page.serverTree));
+  const serverTreeImports = islandValues
+    ? []
+    : [
+        ...(serverTreeEnabled ? ["createFarmServerTreeElement"] : []),
+        ...(hasServerTreeLayouts ? ["createFarmServerTreeLayout"] : []),
+      ];
+  // Where the entry holds that code anyway, islands that got JSX use it from there.
+  if (serverTreeImports.length > 0) serverTreeImports.push("createFarmServerTreeIsland");
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   // The lazy renderer's loader (RFC 0010). It comes before the islands runtime, which waits on it.
   const islandsRuntimeExports = [
@@ -6153,7 +6208,7 @@ function loadFarmRenderer() {
     : rendererIslands
       ? 'import { createFarmRendererIslandRuntime } from "@farm.js/core/internal/renderer-islands";'
       : isolatedHydrationEnabled
-        ? `${islandValues ? `import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement${hasServerTreeLayouts ? ", createFarmServerTreeLayout" : ""} } from "@farm.js/core/internal/islands-runtime";` : 'import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";'}${serverTreeEnabled && !islandValues ? '\nimport { createFarmServerTreeElement } from "@farm.js/core/internal/server-tree";' : ""}`
+        ? `${islandValues ? `import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement${hasServerTreeLayouts ? ", createFarmServerTreeLayout" : ""} } from "@farm.js/core/internal/islands-runtime";` : 'import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";'}${serverTreeImports.length > 0 ? `\nimport { ${serverTreeImports.join(", ")} } from "@farm.js/core/internal/server-tree";` : ""}`
         : "";
   const isolatedHydrationRuntime = isolatedHydrationEnabled
     ? `const farmIsolatedBoundaryLoaders = {
@@ -6196,12 +6251,6 @@ function runFarmIslandsWaiting() {
     entry.run(farmIslandsRuntime);
   }
 }
-// Behind a load under way, calls wait for it; one that fails reports itself to whoever awaited it.
-function whenFarmIslandsRuntime(scope, call) {
-  if (farmIslandsRuntime) call(farmIslandsRuntime);
-  else if (farmRendererLoading) farmRendererLoading.then(function() { call(farmIslandsRuntime); }, function() {});
-  else farmIslandsWaiting.push({ scope: scope, run: call });
-}
 const farmIsolatedHydrationRuntime = {
   hydrate: function(scope, signal) {
     if (farmIslandsRuntime) return farmIslandsRuntime.hydrate(scope, signal);
@@ -6233,9 +6282,6 @@ const farmIsolatedHydrationRuntime = {
   carryOver: function(from, to) {
     if (farmIslandsRuntime) farmIslandsRuntime.carryOver(from, to);
   },
-  endStream: function(root) {
-    whenFarmIslandsRuntime(root, function(runtime) { runtime.endStream(root); });
-  },
 };`
     : rendererIslands
       ? `const farmIsolatedHydrationRuntime = createFarmRendererIslandRuntime({
@@ -6252,7 +6298,11 @@ const FarmServerPage = "div";`
   hydrateRoot,
   load: loadFarmIsolatedBoundary,
   schedule: scheduleFarmIslandHydration,
-  wrap: wrapWithIntegrationProviders,
+  wrap: wrapWithIntegrationProviders,${
+    islandValues || !islandTrees
+      ? ""
+      : `\n  loadTree: ${serverTreeImports.length > 0 ? "async () => createFarmServerTreeIsland" : FARM_LAZY_SERVER_TREE_ISLAND},`
+  }
 });
 
 // A hydrating layout keeps a non-hydrating page as server HTML; this wrapper runs its islands.
@@ -6337,7 +6387,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction, saveFarmDocumentHead } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createFarmNavigationScroll, createPluginlessClientRuntime, getFarmIslandValueHeaders, keepFarmPageScroll, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction, saveFarmDocumentHead } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -6505,7 +6555,7 @@ function createLayoutPageBoundary(route, pageElement, serverHtml) {
 }
 let farmLastRouteState = null;
 ${
-  hasServerTreeLayouts && islandValues && isolatedHydrationEnabled
+  hasServerTreeLayouts && isolatedHydrationEnabled
     ? `${FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE}
 function farmTreeLayoutsOf(pathname) {
   return getApplicableLayouts(pathname).filter(function(layout) {
@@ -7322,65 +7372,7 @@ function activateNavigationScripts(root) {
   }
 }
 
-${
-  islandValues
-    ? `// Adds the flushes after a streamed navigation's shell: React's staged Suspense content and the
-// scripts that reveal it. In islands mode, the islands React reveals hydrate as they appear, and
-// the ones it removes (a replaced fallback) are released.
-async function streamFarmNavigation(stream, root, isCurrent) {
-  let html = stream.html;
-  let streaming = true;
-  ${
-    isolatedHydrationEnabled
-      ? `const removed = new Set();
-  let queued = false;
-  const run = function() {
-    queued = false;
-    if (!isCurrent()) return observer.disconnect();
-    for (const node of removed) if (!node.isConnected) disposeFarmIsolatedClientBoundaries(node);
-    removed.clear();
-    if (!streaming && !root.querySelector('div[hidden][id^="S:"]')) observer.disconnect();
-    hydrateFarmIsolatedClientBoundaries(root).catch(function(error) {
-      console.error("[Farm.js] Hydrating streamed islands failed:", error);
-    });
-  };
-  const observer = new MutationObserver(function(records) {
-    for (const record of records) for (const node of record.removedNodes) removed.add(node);
-    if (queued) return;
-    queued = true;
-    queueMicrotask(run);
-  });
-  observer.observe(root, { childList: true, subtree: true });`
-      : "const observer = { disconnect: function() {} };"
-  }
-  try {
-    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
-      if (!isCurrent()) return stream.cancel();
-      html += flush;
-      const parsed = new DOMParser()
-        .parseFromString('<div id="root">' + flush, "text/html")
-        .getElementById("root");
-      adoptFarmParsedNodes(parsed);
-      const fragment = document.createDocumentFragment();
-      for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
-      activateNavigationScripts(fragment);
-      root.appendChild(fragment);
-    }
-  } catch (error) {
-    streaming = false;
-    if (!isCurrent()) return observer.disconnect();
-    console.error("[Farm.js] A streamed navigation failed:", error);
-    ${isolatedHydrationEnabled ? "farmIsolatedHydrationRuntime.endStream?.(root);\n    if (!queued) run();" : ""}
-    return;
-  }
-  // A cancelled stream ends early: keep its partial document out of the cache.
-  if (!isCurrent()) return observer.disconnect();
-  streaming = false;
-  stream.store(html);
-  ${isolatedHydrationEnabled ? "farmIsolatedHydrationRuntime.endStream?.(root);\n  if (!queued) run();" : ""}
-}`
-    : ""
-}
+${islandValues ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}
 
 // Suspense content streams, so a fresh response holds its fallback where the live DOM holds the
 // result. Compare without it.
@@ -7447,8 +7439,6 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${
         })
       : ""
   }function replaceSharedLayoutBoundary(currentRoot, nextRoot, refresh = false${hasRouteSlots ? ", nextRouteSlots = []" : ""}${islandValues ? ", livePage = null" : ""}) {
-  // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
-  if (refresh) revealFarmStreamedContent(nextRoot);
   const currentPatterns = getLayoutPatterns(currentRoot);
   const nextPatterns = getLayoutPatterns(nextRoot);
   let sharedCount = 0;
@@ -7546,7 +7536,7 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${
       const node = nextRoot.firstChild;
       // React's staged Suspense content stays in the root, where a later flush of a streamed
       // navigation reveals it; React removes it then.
-      if (node.nodeType === 1 && node.matches('div[hidden][id^="S:"]')) {
+      if (isFarmLateContent(node)) {
         currentRoot.appendChild(node);
         activateNavigationScripts(node);
       } else {
@@ -7616,6 +7606,7 @@ ${
           ? window.history.state?.[FARM_PAGE_STATE_KEY]
           : options.state;
         this.writeHistoryEntry(action, to, pageState, url, "url-search", true, elsewhere ? null : undefined);
+        this.awaitsTraversedPage = false;
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
@@ -7625,6 +7616,7 @@ ${
       this.cancelActiveNavigation();
       this.currentHistoryIndex = readHistoryIndex(options.popState);
       this.currentHistoryState = options.popState;
+      this.awaitsTraversedPage = false;
       return;
     }
     
@@ -7674,7 +7666,8 @@ ${
       this.currentHistoryState = options.popState;
     }
 
-    this.saveScrollPosition(fromScrollKey);
+    if (!this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
+    if (action === "pop") this.awaitsTraversedPage = true;
     const navigation = this.startNavigation(from, url, action);
     // A refresh keeps the islands still on the page (islands mode).
     navigation.refresh = options.refresh === true;
@@ -7720,6 +7713,16 @@ ${
           return;
         }
       }
+
+      const scroll = createFarmNavigationScroll((stage) => {
+        if (options.scroll === false) {
+          this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to), stage);
+          return;
+        }
+        // A link to a section of this page, clicked while it loaded, moved the address there.
+        const shown = window.location.pathname + window.location.search === this.currentPath;
+        scrollToFarmHash(shown ? window.location.hash : url.hash, true);
+      });
 
       // Back and Forward restore an interception only for an entry that was opened as one,
       // from the page it was opened from, not from whatever page is on screen. A refresh renders
@@ -7770,14 +7773,21 @@ ${
             cancelPendingPageHydration();
             this.showNavigation(navigation);
             this.currentPath = interceptFrom;
-            const swapped = await this.swapContent(page, interceptFrom, navigation, clientNavigation);
+            const swapped = await this.swapContent(
+              page,
+              interceptFrom,
+              navigation,
+              clientNavigation,
+              scroll,
+            );
             if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
             if (!swapped || swapped === "segment-mismatch") {
               throw new Error("Farm could not swap the page below the modal");
             }
-            this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
+            scroll.loaded();
           }
           if (renderRouteInterception(selectedSlot, registration, interceptFrom, doc)) {
+            if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
             this.writeHistoryEntry(action, to, options.state, url, "url-search", true, interceptFrom);
             this.currentPath = to;
             await farmClientRuntime.resolveNavigation(clientNavigation);
@@ -7823,6 +7833,7 @@ ${
 
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
           cancelPendingPageHydration();
           this.showNavigation(navigation);
           this.writeHistoryEntry(
@@ -7858,11 +7869,8 @@ ${
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await farmClientRuntime.markNavigationLoaded(clientNavigation, html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-        // A refresh, and a page whose layouts hydrate, arrive whole (fetchPrefetchedDocument).
-        html = await addFarmHoistedTags(
-          html,
-          options.refresh === true || hasHydratableLayout(url.pathname),
-        );
+        // Only a page whose late content still streams shows without it, and without its stylesheets.
+        html = await addFarmHoistedTags(html, this.navigationStream?.html !== html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
@@ -7872,10 +7880,11 @@ ${
           // A page that loads as a document adds its own.
           requireFarmSameDocumentHTML(html);
           const historyUrl = resolveFarmCanonicalNavigationURL(html, url);
+          if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
           // Nothing of the page this one replaces may start now.
           cancelPendingPageHydration();
           this.showNavigation(navigation);
-          let stream = this.takeNavigationStream(html);
+          const stream = this.takeNavigationStream(html);
           this.writeHistoryEntry(
             action,
             historyUrl.pathname + historyUrl.search,
@@ -7891,11 +7900,13 @@ ${
             url.pathname + url.search,
             navigation,
             clientNavigation,
+            scroll,
+            stream,
           );
-          if (!this.isCurrentNavigation(navigation, clientNavigation)) return stream?.cancel();
+          // Once its page shows, the stream goes on by itself (followNavigationStream).
+          if (stream && !stream.followed) stream.cancel();
+          if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
           if (swapped === "segment-mismatch") {
-            stream?.cancel();
-            stream = null;
             // The page changed since this segment was requested (a prefetch, a later
             // navigation): fetch the whole document instead.
             const documentHtml = await this.fetchPage(
@@ -7912,24 +7923,18 @@ ${
               url.pathname + url.search,
               navigation,
               clientNavigation,
+              scroll,
             );
             if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
           }
           if (!swapped || swapped === "segment-mismatch") {
             throw new Error("Farm could not swap the target document");
           }
-          this.followNavigationStream(stream);
         });
       }
 
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-      if (options.scroll !== false) {
-        // A link to a section of this page, clicked while it loaded, moved the address there.
-        const shown = window.location.pathname + window.location.search === this.currentPath;
-        scrollToFarmHash(shown ? window.location.hash : url.hash, true);
-      } else {
-        this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
-      }
+      scroll.loaded();
       await farmClientRuntime.resolveNavigation(clientNavigation);
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       void farmClientRuntime.scheduleNavigationRendered(clientNavigation);
@@ -7973,7 +7978,7 @@ ${
     return this.fetchPrefetchedDocument(url, interceptFrom, fresh, recover, signal, true, layoutChain);
   },
   
-  swapContent: async function(html, targetPath, navigation, clientNavigation) {
+  swapContent: async function(html, targetPath, navigation, clientNavigation, scroll, stream) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
     requireFarmSameDocument(doc);
@@ -8019,6 +8024,11 @@ ${
       if (!isNavigationCurrent()) return false;
       return this.swapDocument(doc);
     }
+    const lateContent = nameFarmLateContent(newRoot);
+    if (stream) stream.lateContent = lateContent;
+    // The content that has arrived goes into its place before the page shows. React's script would
+    // move it later, when the swap has already looked for the islands in it.
+    const isRevealed = revealFarmStreamedContent(newRoot);
     ${
       isReactRenderer(renderer)
         ? ""
@@ -8066,10 +8076,10 @@ ${
 
     // If React already owns the shared layout, update that root. React keeps
     // matching layout component instances and their state mounted. It takes the page's HTML
-    // without the scripts after it, so streamed content moves into the page first.
+    // without the scripts after it, so all of its streamed content is in place.
     if (
       matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot &&
-      revealFarmStreamedContent(newRoot)
+      isRevealed
     ) {
       const searchParams = searchParamsToObject(targetUrl.searchParams);
       const routeState = await farmRoot.createMatchedHydrationRoute(
@@ -8164,6 +8174,8 @@ ${
     ${islandValues ? "keepValues();" : ""}${theme ? "\n    _hydrateFarmTheme(readFarmDocumentTheme(doc));" : ""}
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "dropDetachedRouteSlotRoots();\n    hydrateInitialRouteSlots();" : ""}
+    scroll?.shown();
+    ${islandValues ? "this.followNavigationStream(stream);" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
@@ -8730,6 +8742,12 @@ async function buildSSRInMemory(
       ];
 
   const ssrSideEffects = createFarmServerModuleSideEffects(root);
+  const serverPackages = resolveFarmOptimizedPackageImports(
+    config.experimental?.optimizePackageImports,
+  );
+  // A route importing only createRoute otherwise loads the schema, database and docs
+  // modules before tree shaking. The browser has its own entry for core imports.
+  if (config.experimental?.optimizePackageImports !== false) serverPackages.add("@farm.js/core");
 
   try {
     const serverViteConfig: ViteUserConfig = {
@@ -8894,7 +8912,7 @@ async function buildSSRInMemory(
         ...(preset.startsWith("cloudflare") ? [farmCloudflareModulesPlugin("worker")] : []),
         farmPackageImportsPlugin({
           root,
-          packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
+          packages: serverPackages,
           bundle: true,
           sourceSnapshot,
         }),
@@ -9826,7 +9844,11 @@ function generateVirtualEntryCode(
         config.root,
         isolatedHydrationMode,
         hydrationPlanCache,
-        { ...hydrationPlanOptions, serverTreeLayouts: pageHydrationPlanOptions.serverOwners },
+        {
+          ...hydrationPlanOptions,
+          layout: true,
+          serverTreeLayouts: pageHydrationPlanOptions.serverOwners,
+        },
       ),
     }));
     const markdownPagePlan = createMarkdownPageHydrationPlanner(
@@ -10081,15 +10103,15 @@ function generateVirtualEntryCode(
   const layoutImports: string[] = [];
   const layoutRegistrations: string[] = [];
 
-  const treeLayoutPatterns = farmIslandsMode
-    ? getFarmServerTreeLayoutPatterns(
-        layoutHydrationPlans.map((layout) => ({
-          pattern: layout.pattern,
-          shouldHydrate: layout.hydration.shouldHydrate,
-          serverTreeLayout: layout.hydration.serverTreeLayout,
-        })),
-      )
-    : new Set<string>();
+  const treeLayoutPatterns = getFarmServerTreeLayoutPatterns(
+    layoutHydrationPlans.map((layout) => ({
+      pattern: layout.pattern,
+      shouldHydrate: layout.hydration.shouldHydrate,
+      serverTreeLayout: layout.hydration.serverTreeLayout,
+      runsOnServer: layout.hydration.runsOnServer,
+    })),
+    farmIslandsMode,
+  );
   // A layout tree also needs the runtime that writes it in an app without islands.
   const hasIsolatedClientGraphRuntime =
     isReactRenderer(config.renderer) &&
@@ -10102,7 +10124,7 @@ function generateVirtualEntryCode(
         hasIsolatedClientGraphRuntime
           ? farmIslandsMode
             ? '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout, withFarmIslandsRender } from "@farm.js/core/internal/islands-runtime";'
-            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage } from "@farm.js/core/internal/server-tree";'
+            : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout as renderFarmServerTreeLayoutIn } from "@farm.js/core/internal/isolated-boundary";'
           : ""
       }`
     : // The renderer contract is the server module's named exports, which the development
@@ -10137,7 +10159,18 @@ function renderFarmRouteServerTree(element, extra) {
     isolate: isolateFarmRouteServerPage,${farmIslandsMode ? "\n    values: true," : ""}
     ...extra,
   });
+}${
+        farmIslandsMode
+          ? ""
+          : `
+
+// A layout that cannot run in the browser, which rebuilds it from its tree around the page.
+function renderFarmServerTreeLayout(Layout, props, outlets, pattern) {
+  return renderFarmServerTreeLayoutIn(React, Layout, props, outlets, pattern, {
+    isolate: isolateFarmRouteServerPage,
+  });
 }`
+      }`
     : hasRendererIslandsGraph
       ? `function wrapFarmRouteClientGraph(element) {
   return typeof ReactDOMServer.wrapClientGraph === "function" ? ReactDOMServer.wrapClientGraph(element) : element;
@@ -10947,7 +10980,7 @@ async function renderFarmStatusPage(element, plan, layouts, params) {
         islandStrategy: layout.islandStrategy,
         serverTree: layout.serverTree,
       })),
-      renderServerTreeLayout: ${farmIslandsMode ? "renderFarmServerTreeLayout" : "undefined"},
+      renderServerTreeLayout: renderFarmServerTreeLayout,
       layoutKey: function(pattern) { return ${
         farmIslandsMode
           ? "getFarmLayoutKey(pattern, params)"
@@ -12854,8 +12887,9 @@ const FARM_CLIENT_MODULE_REFERENCE_PATTERN = /<f-island src="([^"]+)"([^>]*)>|"r
 // A server action reference in a document's markup: an action in an island's or a client
 // component's props (islx's \`{"$":"a",...}\`), or a server form posting one (its \`$F_REF_\` field).
 const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
-// A server tree in a document's markup: the payload a page or layout root rebuilds from.
-const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
+// A server tree in a document's markup: the payload a page or layout root rebuilds from, or the
+// props of an island that got JSX.
+const FARM_SERVER_TREE_PATTERN = /<script type="f\\/(?:tree"|props" for="[^"]*" tree)/;
 // Keep the renderer for deferred or noncanonical boundaries, forms, unfinished Suspense
 // content and docs widgets, even when none of them contribute a module to the manifest.
 const FARM_POSSIBLE_HYDRATION = /<f-island\\b|<form\\b|<!--\\$[!?]-->|data-farm-docs-search-root|__FARM_DOCS_ADAPTER__/i;
@@ -14108,8 +14142,7 @@ ${
       serverTree: layout.serverTree,
     })),
     params,
-    // Islands mode only: no other build marks a server-tree layout or imports this renderer.
-    renderServerTreeLayout: ${farmIslandsMode ? "renderFarmServerTreeLayout" : "undefined"},
+    renderServerTreeLayout: renderFarmServerTreeLayout,
     layoutKey: ${
       farmIslandsMode
         ? "function(pattern) { return getFarmLayoutKey(pattern, params); }"
@@ -15653,9 +15686,8 @@ ${
                         : React.createElement(slot.module.default, slot.props),
                   );
                 }
-                // Islands mode: a layout around a client provider, and the server layouts on its
-                // pages, render as server trees, so their modules stay on the server and the
-                // browser rebuilds them around the page.
+                // A layout that the browser rebuilds around the page from its server tree. Its
+                // module stays on the server.
                 wrappedElement = layout.serverTree && shouldHydrateLayout
                   ? await renderFarmServerTreeLayout(
                       LayoutComponent,

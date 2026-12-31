@@ -90,6 +90,14 @@ export function Badge() {
   return createElement("span", null, createElement(Icon5));
 }
 `,
+    "src/farm.routes.tsx": `import { createRoute, defineRoutes, redirect } from "@farm.js/core";
+const Details = createRoute("/details", { component: () => <main>Product details</main> });
+const Account = createRoute("/account", {
+  guard() { redirect("/details"); },
+  component: () => <main>Private account</main>,
+});
+export default defineRoutes(() => [Details, Account]);
+`,
     "src/app/layout.tsx":
       "export default function RootLayout({ children }) { return <html><body>{children}</body></html>; }",
     "src/components/toolbar.tsx": `"use client";
@@ -123,6 +131,10 @@ describe("build package imports", () => {
         const modules: string[] = JSON.parse(
           await fs.readFile(path.join(root, `modules-${environment}.json`), "utf8"),
         );
+        if (environment === "ssr") {
+          const coreEntry = path.join(packageRoot, "dist", "index.mjs");
+          expect(modules.some((id) => path.normalize(id) === coreEntry)).toBe(false);
+        }
         const iconKit = modules
           .map((id) => id.split(path.sep).join("/"))
           .filter((id) => id.includes("/node_modules/icon-kit/"))
@@ -141,6 +153,13 @@ describe("build package imports", () => {
         const html = await response.text();
         expect(html).toContain('<svg data-icon="3">');
         expect(html).toContain('<svg data-icon="5">');
+
+        const account = await fetch(`${server.origin}/account`, { redirect: "manual" });
+        expect(account.status).toBe(307);
+        expect(account.headers.get("location")).toBe("/details");
+        const details = await fetch(`${server.origin}/details`);
+        expect(details.status).toBe(200);
+        expect(await details.text()).toContain("<main>Product details</main>");
       } finally {
         await server.stop();
       }

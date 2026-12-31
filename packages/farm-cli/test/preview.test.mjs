@@ -1229,11 +1229,13 @@ test("closes the gateway session when the local target stops", async () => {
 });
 
 test("keeps the gateway session alive after one local request fails", async () => {
+  let failureReported;
   const app = await createTestServer((req, res) => {
     if (req.url === "/fail") {
       req.socket.destroy();
       return;
     }
+    if (req.url === "/ok") failureReported = gateway.responses[0]?.requestId;
     res.end("ok");
   });
   const gateway = await createQueuedPreviewGatewayTestServer(
@@ -1255,11 +1257,14 @@ test("keeps the gateway session alive after one local request fails", async () =
 
   try {
     await runPreviewGateway(plan, {
+      // The second request must start after the gateway receives the failure.
+      maxConcurrentRequests: 1,
       maxRequests: 2,
       pollTimeoutMs: 10,
       localProbeIntervalMs: 1_000,
     });
 
+    assert.equal(failureReported, "req_fail");
     assert.deepEqual(
       gateway.responses.map(({ requestId, response }) => [requestId, response.status]),
       [

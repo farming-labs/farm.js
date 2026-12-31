@@ -79,6 +79,7 @@ function createStandIn() {
     .replace('import("./farm-client-routes")', "__loadTable()")
     .replace(/\nexport \{[^}]*\};\n$/, "\n");
   const prefetchRouteTable = vi.fn(async () => ({ default: [], createFarmRouter }));
+  const keepPageScroll = vi.fn((_isWaiting: () => boolean) => {});
   const standIn = new Function(
     "document",
     "__load",
@@ -86,6 +87,7 @@ function createStandIn() {
     "getFarmRoutePathname",
     "getFarmRoutedHref",
     "getFarmPrefetchHref",
+    "keepFarmPageScroll",
     `${code}\nreturn spaRouter;`,
   )(
     entryDocument,
@@ -94,8 +96,9 @@ function createStandIn() {
     (path: string) => path,
     getFarmRoutedHref,
     getFarmPrefetchHref,
+    keepPageScroll,
   );
-  return { standIn, realRouter, load, observers, prefetchRouteTable };
+  return { standIn, realRouter, load, observers, prefetchRouteTable, keepPageScroll };
 }
 
 afterEach(() => {
@@ -275,11 +278,15 @@ describe("the lazy router stand-in", () => {
     const entry = { __farmHistoryKey: "shown" };
     history.replaceState(entry, "", "/shown?tab=1");
     onTestFinished(() => history.replaceState(null, "", "/"));
-    const { standIn, realRouter } = createStandIn();
+    const { standIn, realRouter, keepPageScroll } = createStandIn();
     // The browser has changed the address by the time the event fires.
     history.replaceState(null, "", "/previous");
     const event = new PopStateEvent("popstate");
-    await standIn.handlePopState(event);
+    const handled = standIn.handlePopState(event);
+    // It scrolls for the new entry right after, while the router is yet to load.
+    expect(keepPageScroll).toHaveBeenCalledOnce();
+    expect(keepPageScroll.mock.calls[0][0]()).toBe(true);
+    await handled;
     expect(realRouter.handlePopState.mock.calls).toEqual([
       [event, { path: "/shown?tab=1", state: entry }],
     ]);

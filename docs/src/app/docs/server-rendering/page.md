@@ -491,8 +491,14 @@ never ships to the client. Each eligible client boundary it renders hydrates as 
 the props the server passed it.
 
 This works by default in React apps; it does not need `experimental.isolatedClientHydration`. The
-same applies to a page, async or not, that renders an `async` server component: that component's
-client components hydrate as islands too.
+same applies to a page or layout, async or not, that renders an `async` server component: all of its
+client components hydrate as islands, inside that component and around it.
+
+A synchronous page still hydrates as a whole when its async components are inside `<Suspense>`, or not
+in every render, and the page needs its own code in the browser: it has an event handler or a hook, or
+passes a function or JSX to a client component. The async components then stay server HTML, without
+their client components. Move that code into a client component, or make the page `async`, to hydrate
+those too.
 
 Navigating away cancels pending island work and unmounts its roots without waiting for hydration.
 React's early-update diagnostic during that synchronous cancellation is expected; hydration
@@ -500,21 +506,44 @@ mismatches, updates to live roots, and other errors are still reported.
 
 #### Under a layout that hydrates as a whole route
 
-Under a parent layout that hydrates as a whole route, such as one that wraps the app in a client
-provider, the async page hydrates inside the layout's React tree instead, and so does a nested
-async layout.
+Under a layout that hydrates as a whole route, such as one that wraps the app in a client provider,
+the async page hydrates inside the layout's React tree instead. So does an async layout around the
+same page. The layout with the provider can be `async` itself:
+
+```tsx
+export default async function RootLayout({ children }) {
+  const session = await getSession();
+  return (
+    <html lang="en">
+      <body>
+        <Providers session={session}>{children}</Providers>
+      </body>
+    </html>
+  );
+}
+```
 
 Farm.js resolves the page or layout on the server into its elements and client-component
-references, and embeds that tree in the HTML. The browser rebuilds it under the parent layout, so
-its client components read the parent layout's context and share its state. In that tree:
+references, and embeds that tree in the HTML. The browser rebuilds it in the React tree of the
+layouts, so the client components read their context and share their state. In that tree:
 
 - Server JSX passed to a client component, as `children` or any other prop, stays server output.
 - Suspense content streams in.
 - The tree is rebuilt after client navigation between pages of that layout.
 
+A synchronous layout can hydrate as a whole and still render an `async` component inside
+`<Suspense>`, such as a user menu in the header. React cannot run that component in the browser when
+the layout renders for the next page, so the browser rebuilds this layout from its tree, too. That
+needs a layout without its own code in the browser: no event handler or hook, no component from a
+package, and only strings, numbers, arrays, plain objects and JSX as the props of client components,
+written out in the source. In any other layout, the `async` component shows its fallback after a
+client navigation. Move such code into a local `"use client"` component, or make the layout `async`.
+
 A part the server cannot describe this way, such as a server component that calls hooks or a client
 component whose props do not serialize, stays server HTML whose own client components hydrate as
-islands.
+islands. So does a component from a package that calls hooks: render a provider from a package in a
+local `"use client"` module (a `providers.tsx`). When such a part is around the pages of a layout,
+the pages do not read its context, and Farm.js logs the component and the reason.
 
 That HTML sits in an `<f-html>` element with `display: contents`, so it lays out as if the wrapper
 were not there. Child selectors on its parent (`> *`, `:first-child`, Tailwind's `divide-x`,
@@ -528,9 +557,11 @@ and prefetches without hydrating it.
 Islands have the same limits as
 [islands without server components](#islands-without-server-components):
 
-- **Props must be serializable.** Server-rendered JSX passed as `children` or another prop
-  (`<ClientShell><ServerList /></ClientShell>`) crosses only under a hydrating layout (above);
-  elsewhere that one client component keeps its server HTML and Farm.js logs it once.
+- **Props must be serializable.** Plain data crosses, and so do `undefined`, `Date`, `Map`, `Set`,
+  `BigInt`, `URL`, typed arrays and promises. So does server-rendered JSX, as `children` or another
+  prop (`<Tabs><ServerList /></Tabs>`): it arrives as its rendered elements, and the client
+  components in it join the island and read its context. Functions and class instances do not
+  cross. A client component that gets one keeps its server HTML, and Farm.js logs it once.
 - **Named exports.** A client component must export each component by name
   (`export function Name`, `export { Name }`, `export { Name } from "./name"`, or
   `export default`), not through `export *`.
@@ -572,9 +603,8 @@ Client components that come from a package, such as the icons in `lucide-react`,
 yet. An async page renders them as static HTML and still hydrates its own client components as
 islands, and Farm.js logs which packages it left static.
 
-In islands mode every page does the same, and so does a layout where each element of the package
-closes itself and takes no element props, as icons do. A package component that wraps content,
-such as a provider, fails the build instead: render it from a local `"use client"` module.
+In islands mode they hydrate as islands too, and a layout can render a provider straight from a
+package. See [Islands mode](/docs/server-rendering/islands#providers).
 
 ### Islands without server components
 
@@ -588,6 +618,8 @@ Some routes keep the route-wide root:
 
 - Unsupported routes keep the existing route-wide ownership model.
 - This experiment is disabled when RSC owns the route.
+- So does a layout that gives its pages to a client component, such as
+  `<Providers>{children}</Providers>`: the pages read its context.
 - Integration providers also keep the route-wide root unless they declare `islands: true`: that
   they can be created again around each island.
 
@@ -685,8 +717,12 @@ pages run 2.4 KB of JavaScript and fetch 27.6 KB in all (`"rsc"`: 71.0 KB). See
 
 #### Layouts that hydrate as one root
 
-A server page under a layout that hydrates (a client provider, say) hydrates inside that layout's
-tree, so its client components read the provider's context. So do:
+A layout hydrates as one root with its pages when it gives them to a client component, such as
+`<Providers>{children}</Providers>`. It can be `async`, and the provider can be in one of its
+server components.
+
+Pages under such a layout hydrate inside its tree, so their client components read the provider's
+context. So do:
 
 - a Markdown page's MDX components
 - client components that declare a deferred `island` strategy: inside the tree they hydrate with
@@ -696,8 +732,9 @@ That layout, and the other server layouts on its pages, render as server trees t
 rebuilds them from the HTML, so their modules and their server-only imports never reach it, and a
 navigation keeps the provider's state.
 
-A provider imported straight from a package fails the build; render it from a local `"use client"`
-module (a `providers.tsx`) instead.
+A server tree cannot describe a server component that calls one of React's hooks, such as `useId`.
+A layout with such a component around its pages keeps its client components as islands instead, and
+the pages do not read the provider's context. Move the hook into a client component.
 
 #### Client navigation
 

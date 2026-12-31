@@ -1,3 +1,4 @@
+import { farmLinkedCoreImportsPlugin } from "./package-imports";
 import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
@@ -15,6 +16,7 @@ import {
   FARM_DEV_SERVER_EDIT_EVENT,
   findFarmDevDependents,
   invalidateFarmDevDependents,
+  invalidateFarmDevImporters,
   loadFarmDevModule,
   silenceFarmSsrPreTransformErrors,
 } from "./dev-module";
@@ -190,6 +192,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  createFarmNavigationStreamSource,
 } from "./client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "./client/refresh-fields";
 import {
@@ -1796,7 +1799,7 @@ export function transformIsolatedClientBoundaryModule(options: {
   parse: (code: string) => FarmModuleAstNode;
   /** Islands mode: server output in props travels as DOM slots (RFC 0003). */
   slots?: boolean;
-  /** Islands mode, browser build: islx's wrapper only renders on the server. */
+  /** The browser build, which exports the components as they are: only the server renders islands. */
   browser?: boolean;
   /**
    * Islands mode: the module sets no `island` export and its islands can wait for an interaction
@@ -1851,6 +1854,12 @@ export function transformIsolatedClientBoundaryModule(options: {
   let transformedExports = 0;
 
   const addWrapper = (localName: string, exportName: string, isDefault = false) => {
+    originalEntries.push(`${JSON.stringify(exportName)}: ${localName}`);
+    transformedExports++;
+    if (options.browser) {
+      wrapperStatements.push(`export { ${localName} as ${exportName} };`);
+      return;
+    }
     const safeName = exportName.replace(/[^A-Za-z0-9_$]/g, "_");
     const wrapperName = `__farm_isolated_boundary_${safeName || "default"}__`;
     wrapperStatements.push(
@@ -1866,8 +1875,6 @@ export function transformIsolatedClientBoundaryModule(options: {
     wrapperStatements.push(
       isDefault ? `export default ${wrapperName};` : `export { ${wrapperName} as ${exportName} };`,
     );
-    originalEntries.push(`${JSON.stringify(exportName)}: ${localName}`);
-    transformedExports++;
   };
 
   for (const node of body) {
@@ -1970,14 +1977,14 @@ export function transformIsolatedClientBoundaryModule(options: {
   // Names are a guess: an uppercase export can be a constant (`SURFACES`) or a context, which
   // stay as they are.
   const isComponent = `(value) => typeof value === "function" || (typeof value === "object" && value !== null && [Symbol.for("react.memo"), Symbol.for("react.forward_ref"), Symbol.for("react.lazy")].includes(value.$$typeof))`;
-  const runtimeImport = options.withIsland
-    ? // The renderer's withIsland returns a value that isn't one of its components unchanged.
-      `import { withIsland as __farm_renderer_with_island__ } from ${JSON.stringify(options.withIsland)};\nconst __farm_with_island__ = (component, reference) => component !== null && (typeof component === "function" || typeof component === "object") ? __farm_renderer_with_island__(component, reference) : component;`
-    : options.slots
-      ? options.browser
-        ? "const __farm_islx_island__ = (component) => component;"
-        : `import { createIsland as __farm_islx_create_island__ } from ${islxReact};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_islx_island__ = (component, ...rest) => __farm_is_component__(component) ? __farm_islx_create_island__(component, ...rest) : component;`
-      : `import * as __farm_isolated_react__ from "react";\nimport { createFarmIsolatedClientBoundary as __farm_create_boundary__ } from ${isolatedBoundary};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_create_isolated_boundary__ = (react, component, ...rest) => __farm_is_component__(component) ? __farm_create_boundary__(react, component, ...rest) : component;`;
+  const runtimeImport = options.browser
+    ? ""
+    : options.withIsland
+      ? // The renderer's withIsland returns a value that isn't one of its components unchanged.
+        `import { withIsland as __farm_renderer_with_island__ } from ${JSON.stringify(options.withIsland)};\nconst __farm_with_island__ = (component, reference) => component !== null && (typeof component === "function" || typeof component === "object") ? __farm_renderer_with_island__(component, reference) : component;`
+      : options.slots
+        ? `import { createIsland as __farm_islx_create_island__ } from ${islxReact};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_islx_island__ = (component, ...rest) => __farm_is_component__(component) ? __farm_islx_create_island__(component, ...rest) : component;`
+        : `import * as __farm_isolated_react__ from "react";\nimport { createFarmIsolatedClientBoundary as __farm_create_boundary__ } from ${isolatedBoundary};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_create_isolated_boundary__ = (react, component, ...rest) => __farm_is_component__(component) ? __farm_create_boundary__(react, component, ...rest) : component;`;
   return `${runtimeImport}\n${output}\n${wrapperStatements.join("\n")}\nexport const __farm_client_boundary_originals__ = Object.freeze({ ${originalEntries.join(", ")} });\n`;
 }
 
@@ -3173,8 +3180,21 @@ export function farmPlugin(
         reportOpenAPIDevGenerationResult(spec);
       }
 
+      const readClientBoundaries = () => {
+        try {
+          return new Set(routeManager.getIsolatedClientBoundaryModules(farmConfig.root));
+        } catch {
+          // A file that does not parse: the page that renders it reports the error.
+          return undefined;
+        }
+      };
       refreshRouteDiscovery = async (reason: string) => {
+        const previousBoundaries = readClientBoundaries();
         await routeManager.discoverRoutes();
+        const nextBoundaries = readClientBoundaries();
+        if (previousBoundaries && nextBoundaries) {
+          recompileFarmClientBoundaries(server, previousBoundaries, nextBoundaries);
+        }
         await discoverAPIRoutes();
         invalidateProgrammaticClientRouteModules(server);
         const manifestModule = server.moduleGraph.getModuleById("/@farm/manifest");
@@ -5748,6 +5768,10 @@ export function farmPlugin(
                   // tags a full-page load renders, so it needs the same input.
                   metadata: mergedMetadata,
                   layoutModules: layouts.map((l) => toUrlPath(l.modulePath)),
+                  // The browser may not have loaded the whole manifest yet (ensureFarmManifest).
+                  treeLayouts: layouts
+                    .filter((_layout, index) => layoutHydrationMetadata[index]?.serverTree)
+                    .map((layout) => layout.pattern),
                   // The page's modules are loaded by now, and with them the stylesheets they import.
                   stylesheets: renderer.getDevStylesheets(),
                   routeSlots: routeSlots.map(({ renderModule: _renderModule, ...slot }) => ({
@@ -6258,10 +6282,12 @@ export function farmPlugin(
           renderer,
           isolatedHydrationMode === "enabled" ||
             (isReactRenderer(renderer) &&
-              (
+              ((
                 options.isolatedClientBoundaryModules ??
                 farmApp?.getRouteManager().getIsolatedClientBoundaryModules(root)
-              )?.size > 0),
+              )?.size > 0 ||
+                // A layout tree needs the runtime too, in an app without islands.
+                farmApp?.getRouteManager().hasServerTreeLayouts(root) === true)),
           resolvedConfig?.trailingSlash ?? false,
           resolvedConfig?.basePath ?? "/",
           generateClientCachePersistenceCode(
@@ -7155,20 +7181,7 @@ if (import.meta.hot) {
             if (manifestModule) server.moduleGraph.invalidateModule(manifestModule);
             if (planChanged) {
               for (const mod of modules) server.moduleGraph.invalidateModule(mod);
-              // A component that gained or lost island ownership needs a fresh transform.
-              for (const boundary of new Set([...previousBoundaries, ...nextBoundaries])) {
-                if (previousBoundaries.has(boundary) === nextBoundaries.has(boundary)) continue;
-                // The plan resolves platform paths; Vite keys files by POSIX paths.
-                for (const mod of server.moduleGraph.getModulesByFile(toPosixPath(boundary)) ??
-                  []) {
-                  server.moduleGraph.invalidateModule(mod);
-                }
-              }
-              // The client entry includes the island runtime only when a plan needs it.
-              for (const clientId of ["/@farm/client", "/@farm/client.js"]) {
-                const clientModule = server.moduleGraph.getModuleById(clientId);
-                if (clientModule) server.moduleGraph.invalidateModule(clientModule);
-              }
+              recompileFarmClientBoundaries(server, previousBoundaries, nextBoundaries);
               reloadAfterEdit();
               return [];
             }
@@ -7576,6 +7589,31 @@ function isClientEnvironment(
   if (environment?.config?.consumer) return environment.config.consumer === "client";
   if (environment?.name) return environment.name === "client";
   return loadOptions?.ssr !== true;
+}
+
+/**
+ * After the routes or their hydration plan changed: a client component that gained or lost island
+ * ownership needs a fresh transform. The server modules that import it have to run again with it. A
+ * provider in one copy of a module gives its context to no component in another.
+ */
+function recompileFarmClientBoundaries(
+  server: ViteDevServer,
+  previous: ReadonlySet<string>,
+  next: ReadonlySet<string>,
+): void {
+  for (const boundary of new Set([...previous, ...next])) {
+    if (previous.has(boundary) === next.has(boundary)) continue;
+    // The plan resolves platform paths; Vite keys files by POSIX paths.
+    for (const mod of server.moduleGraph.getModulesByFile(toPosixPath(boundary)) ?? []) {
+      server.moduleGraph.invalidateModule(mod);
+    }
+    invalidateFarmDevImporters(server, boundary);
+  }
+  // The client entry includes the island runtime only when a plan needs it.
+  for (const clientId of ["/@farm/client", "/@farm/client.js"]) {
+    const clientModule = server.moduleGraph.getModuleById(clientId);
+    if (clientModule) server.moduleGraph.invalidateModule(clientModule);
+  }
 }
 
 /**
@@ -8052,7 +8090,7 @@ function generateClientCode(
   const isolatedHydrationImport = rendererIslands
     ? "import { createFarmRendererIslandRuntime } from '@farm.js/core/internal/renderer-islands'"
     : isolatedHydrationEnabled
-      ? `${islandValues ? "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement, createFarmServerTreeLayout } from '@farm.js/core/internal/islands-runtime'" : "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from '@farm.js/core/internal/isolated-boundary'\nimport { createFarmServerTreeElement } from '@farm.js/core/internal/server-tree'"}`
+      ? `${islandValues ? "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement, createFarmServerTreeLayout } from '@farm.js/core/internal/islands-runtime'" : "import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from '@farm.js/core/internal/isolated-boundary'\nimport { createFarmServerTreeElement, createFarmServerTreeIsland, createFarmServerTreeLayout } from '@farm.js/core/internal/server-tree'"}`
       : "";
   const docsAdapterImportBlock = generateFarmDocsAdapterClientRuntime(
     docsAdapterUI,
@@ -8100,7 +8138,7 @@ function rerenderFarmTreeLayouts() {}`
   load: (reference) => import(/* @vite-ignore */ farmModuleUrl(reference)),
   schedule: scheduleFarmIslandHydration,
   wrap: wrapWithIntegrationProviders,
-  report(message, error) {
+${islandValues ? "" : "  loadTree: async () => createFarmServerTreeIsland,\n"}  report(message, error) {
     // The island shows its server HTML and does nothing until the page loads again.
     hasHydrationFailed = true;
     ${islandValues ? "console.error('[islx] ' + message, error);" : "console.warn('[Farm.js] ' + message, error);"}
@@ -8132,9 +8170,7 @@ async function createFarmServerTreePageElement(source, pathname) {
     return null;
   }
 }
-${
-  islandValues
-    ? `${FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE}
+${FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE}
 let farmLastRouteState = null;
 
 // A hot update to a layout tree's client module renders the route again.
@@ -8145,8 +8181,6 @@ function rerenderFarmTreeLayouts() {
   root.render(
     route.wrap(wrapWithLoadedLayouts(route.page, route.layouts, route.params, route.errorPages, route.layoutSlots)),
   );
-}`
-    : "async function buildFarmTreeLayouts() { return true; }\nfunction getFarmTreeLayoutComponent() { return null; }\nlet farmLastRouteState = null;\nfunction rerenderFarmTreeLayouts() {}"
 }`
       : `async function createFarmServerTreePageElement() { return null; }
 async function buildFarmTreeLayouts() { return true; }
@@ -8979,7 +9013,7 @@ async function buildClientHydrationElement(
 }
 
 async function loadLayoutComponents(layouts = [], params = {}, source) {
-  // Islands mode: a layout rendered as a server tree rebuilds from source (the document, or a
+  // A layout rendered as a server tree rebuilds from source (the document, or a
   // navigation's HTML) instead of importing its module. Null when one cannot.
   const loadedLayouts = [];
   // A navigation's layout list names modules only; the manifest knows which render as trees.
@@ -9548,8 +9582,6 @@ function replaceNavigationBoundary(
   refresh = false,
   nextRouteSlots = [],${islandValues ? "\n  livePage = null," : ""}
 ) {
-  // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
-  if (refresh) revealFarmStreamedContent(fragment);
   let sharedCount = 0;
   while (
     sharedCount < currentKeys.length &&
@@ -9645,7 +9677,7 @@ ${
       const node = fragment.firstChild;
       // React's staged Suspense content stays in the root, where a later flush of a streamed
       // navigation reveals it; React removes it then.
-      if (node.nodeType === 1 && node.matches('div[hidden][id^="S:"]')) {
+      if (isFarmLateContent(node)) {
         container.appendChild(node);
         activateFragmentScripts(node);
       } else {
@@ -9709,6 +9741,7 @@ async function fetchFarmNavigationDocument(path, context) {
   if (!match || !container) return null;
   const deploymentId = window.__FARM_DEPLOYMENT_ID__;
   const request = async (keepLayouts) => {
+    const link = linkFarmNavigationRequest(context.signal);
     // A refresh renders every layout; so does a page whose layout React owns, which the swap
     // replaces whole.
     const keys =
@@ -9727,8 +9760,8 @@ async function fetchFarmNavigationDocument(path, context) {
     });
     const target = url.pathname + url.search;
     const response = await (
-      (!context.prefetch && takeFarmEarlyNavigation(target, headers, context.signal)) ||
-      fetch(target, { signal: context.signal, redirect: 'manual', headers })
+      (!context.prefetch && takeFarmEarlyNavigation(target, headers, link.signal)) ||
+      fetch(target, { signal: link.signal, redirect: 'manual', headers })
     );
     if (isFarmDeploymentMismatchResponse(response, deploymentId)) {
       const error = createFarmDeploymentMismatchError(response, deploymentId || 'unknown');
@@ -9746,6 +9779,7 @@ async function fetchFarmNavigationDocument(path, context) {
       throw new Error('Failed to fetch the page: ' + response.status);
     }
     const stream = await readFarmNavigationStream(response.body, response.headers.get('F-Flush'));
+    stream.release = link.release;
     const doc = new DOMParser().parseFromString(stream.shell, 'text/html');
     return { stream, doc, nextRoot: doc.getElementById('root') };
   };
@@ -9790,63 +9824,7 @@ async function fetchFarmNavigationDocument(path, context) {
   };
 }
 
-// Adds the flushes after a streamed navigation's shell, as the production client does: React's
-// staged Suspense content and the scripts that reveal it.${
-        isolatedHydrationEnabled
-          ? " The islands React reveals hydrate as they\n// appear, and the ones it removes (a replaced fallback) are released."
-          : ""
-      }
-async function streamFarmDevNavigation(stream, root, generation) {
-  const isCurrent = () => generation === farmNavigationStreamGeneration && root.isConnected;
-  ${
-    isolatedHydrationEnabled
-      ? `let streaming = true;
-  const removed = new Set();
-  let queued = false;
-  const run = () => {
-    queued = false;
-    if (!isCurrent()) return observer.disconnect();
-    for (const node of removed) if (!node.isConnected) disposeFarmIsolatedClientBoundaries(node);
-    removed.clear();
-    if (!streaming && !root.querySelector('div[hidden][id^="S:"]')) observer.disconnect();
-    hydrateFarmIsolatedClientBoundaries(root).catch((error) => {
-      console.error('[Farm.js] Hydrating streamed islands failed:', error);
-    });
-  };
-  const observer = new MutationObserver((records) => {
-    for (const record of records) for (const node of record.removedNodes) removed.add(node);
-    if (queued) return;
-    queued = true;
-    queueMicrotask(run);
-  });
-  observer.observe(root, { childList: true, subtree: true });`
-      : "const observer = { disconnect() {} };"
-  }
-  try {
-    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
-      if (!isCurrent()) {
-        observer.disconnect();
-        return stream.cancel();
-      }
-      const parsed = new DOMParser()
-        .parseFromString('<div id="root">' + flush, 'text/html')
-        .getElementById('root');
-      adoptFarmParsedNodes(parsed);
-      const fragment = document.createDocumentFragment();
-      for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
-      activateFragmentScripts(fragment);
-      root.appendChild(fragment);
-    }
-  } catch (error) {
-    ${isolatedHydrationEnabled ? "streaming = false;" : ""}
-    if (!isCurrent()) return observer.disconnect();
-    console.error('[Farm.js] A streamed navigation failed:', error);
-    ${isolatedHydrationEnabled ? "farmIsolatedHydrationRuntime.endStream?.(root);\n    if (!queued) run();" : ""}
-    return;
-  }
-  if (!isCurrent()) return observer.disconnect();
-  ${isolatedHydrationEnabled ? "streaming = false;\n  farmIsolatedHydrationRuntime.endStream?.(root);\n  if (!queued) run();" : "observer.disconnect();"}
-}
+${createFarmNavigationStreamSource(isolatedHydrationEnabled)}
 `
     : ""
 }
@@ -9965,6 +9943,7 @@ async function renderPage(pageData, info) {
   const layouts = (pageData.layoutModules || []).map((modulePath, index) => ({
     modulePath,
     pattern: nextLayoutPatterns[index] || (index === 0 ? '/' : modulePath),
+    serverTree: pageData.treeLayouts?.includes(nextLayoutPatterns[index]) === true,
   }));
   const path = destination;
 
@@ -9993,8 +9972,24 @@ async function renderPage(pageData, info) {
       fragmentHtml = undefined;
     }
 
-    // The same for a layout on screen that gets or loses a slot.
+    // Around a component that its tree cannot describe, a layout has the page in its own HTML, and
+    // only that layout's new HTML has the next page.
+    if (updatesInPlace && container.querySelector('f-html #__farm_page__')) fragmentHtml = undefined;
+
     const nextRouteSlots = (pageData.routeSlots || []).filter((slot) => !slot.interception);
+    // The tree of a layout has a place only for the slots that the layout got when it rendered. On
+    // an error or not-found page it gets none.
+    const shownSlots = farmLastRouteState?.layoutSlots;
+    if (
+      updatesInPlace &&
+      pageData.treeLayouts?.length > 0 &&
+      (nextRouteSlots.length !== (shownSlots?.size ?? 0) ||
+        nextRouteSlots.some((slot) => !shownSlots.has(slot.containerId)))
+    ) {
+      fragmentHtml = undefined;
+    }
+
+    // The same for a layout on screen that gets or loses a slot.
     if (
       typeof fragmentHtml === 'string' &&${islandValues ? " !pageData.farmDocument &&" : ""}
       !activeLayoutShouldHydrate && !route.layoutShouldHydrate &&
@@ -10030,6 +10025,10 @@ async function renderPage(pageData, info) {
     if (generation !== farmPageRenderGeneration) return true;
 
     const fragment = parseNavigationFragment(fragmentHtml);
+    const lateContent = nameFarmLateContent(fragment);
+    // As in production, the content that has arrived goes into its place before the page shows.
+    revealFarmStreamedContent(fragment);
+    ${islandValues ? "const pageStream = pageData.farmDocument?.stream;\n    if (pageStream) pageStream.lateContent = lateContent;" : ""}
     ${
       isReactRenderer(renderer)
         ? ""
@@ -10061,6 +10060,7 @@ async function renderPage(pageData, info) {
       activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n      activePagePathname = address.pathname;" : ""}
       window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
       window.__FARM_ERROR_PAGES__ = route.errorPages;
+      info?.onShown?.();
     };
 
     // A React-owned layout can update in place. Rendering the same layout
@@ -10187,6 +10187,14 @@ async function renderPage(pageData, info) {
       ${isolatedHydrationEnabled ? "if (shellChanged) isolatedHydrationScope = container;" : ""}
       ${islandValues ? "keepValues();" : ""}
       showsPage();
+      ${
+        islandValues
+          ? `if (pageStream) {
+        const isCurrent = () => farmStreamGeneration === farmNavigationStreamGeneration && container.isConnected;
+        void followFarmNavigationStream(pageStream, container, isCurrent, activateFragmentScripts);
+      }`
+          : ""
+      }
       if (nextRouteSlots.length > 0 || routeSlotDefinitions.size > 0) {
         await showRouteSlots(nextRouteSlots);
         if (generation !== farmPageRenderGeneration) return true;
@@ -10252,7 +10260,6 @@ async function renderPage(pageData, info) {
       }
     }
 
-    ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}
     return true;
   };
 
@@ -10848,6 +10855,7 @@ export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<
       farmClientRootPlugin(),
       farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
       farmRendererNeutralEntriesPlugin(config.renderer),
+      farmLinkedCoreImportsPlugin(config.experimental?.optimizePackageImports),
       farmIslandContainersPlugin(config),
       farmPlugin(config),
       farmEnvironmentFunctionsPlugin(config),

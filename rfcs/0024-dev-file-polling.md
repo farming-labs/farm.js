@@ -9,11 +9,14 @@ The native event handler still runs and edits can go missing on a busy volume.
 ## Decision
 
 When `CHOKIDAR_USEPOLLING` is `1` or `true`, pass `usePolling` to Vite before
-it creates the development watcher. Keep the app's watch options, including an
+it creates the development watcher. This applies to both the default server and
+the RSC plugin, which can start without the default server. Keep the app's watch options, including an
 explicit polling choice or a disabled watcher. Leave production discovery alone.
 
 Polling costs more filesystem reads. Keep it opt-in and let the existing watcher
-own cleanup. Unset the variable and restart the server to use its normal defaults.
+own cleanup. If a restart fails after that watcher closes, recheck the config snapshot at
+the last server's polling interval. Stop on the next edit or when the caller closes the
+server. Unset the variable and restart the server to use its normal defaults.
 
 ## Verification
 

@@ -1,10 +1,23 @@
 import type React from "react";
 import type { FarmIslandStrategy } from "../island";
+import { restoreIslandPosition } from "../renderer/react/page-position";
 import { getFarmActionId } from "./action-reference";
-import { markFarmClientReference, updateFarmServerTreeModule } from "./client-reference";
+import {
+  type FarmClientReference,
+  markFarmClientReference,
+  updateFarmServerTreeModule,
+} from "./client-reference";
+import { decodeFarmTagged, encodeFarmLeaf, NOT_A_FARM_MARKER } from "./island-codec";
 import { reportFarmIslandError } from "./island-errors";
 import { followFarmNavigationControl } from "./navigation-control";
 import { withFarmIslandRenderedUrl } from "./rendered-url";
+import {
+  type createFarmServerTreeIsland,
+  followPromise,
+  readPromise,
+  type SettledPromise,
+} from "./server-tree";
+import { renderFarmServerTreeIsland } from "./server-tree-render";
 import { getSharedReactContext } from "./shared-react-context";
 import {
   FARM_ACTION_TAG,
@@ -22,6 +35,11 @@ import {
   getFarmTag,
 } from "./island-value-protocol";
 
+export { renderFarmServerTreeLayout, renderFarmServerTreePage } from "./server-tree-render";
+
+/** On the props script: they hold elements or promises, which `server-tree.ts` rebuilds. */
+const TREE_PROPS_ATTRIBUTE = "tree";
+
 /** Selects an island element. */
 const ISLAND_SELECTOR = `${FARM_ISLAND_ELEMENT}[src]`;
 
@@ -36,18 +54,10 @@ function getBoundaryGraphContext(ReactRuntime: typeof React): React.Context<bool
 }
 
 function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unknown {
-  // Islands mode: the server's codec marks values JSON cannot hold (Date, Map, BigInt, …).
-  const codec = getFarmIslandValuesServer();
-  const leaf = codec?.encodeLeaf(value);
+  // Values that JSON cannot hold (undefined, Date, BigInt, …) travel tagged (island-codec.ts).
+  const leaf = encodeFarmLeaf(value);
   if (leaf) return leaf;
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("non-finite numbers are not serializable");
-    return value;
-  }
-  if (typeof value === "undefined") {
-    throw new TypeError("undefined values are not serializable");
-  }
+  if (value === null || ["string", "boolean", "number"].includes(typeof value)) return value;
   if (typeof value === "function") {
     // A server action passes as a reference the browser can call (islands mode).
     const actionId = getFarmActionId(value);
@@ -66,7 +76,7 @@ function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unkno
   seen.add(value);
   try {
     if (Array.isArray(value)) return value.map((entry) => serializeBoundaryProps(entry, seen));
-    if (codec && value instanceof Map) {
+    if (value instanceof Map) {
       return {
         [FARM_TAG]: "M",
         [FARM_TAG_VALUE]: Array.from(value, ([key, entry]) => [
@@ -75,7 +85,7 @@ function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unkno
         ]),
       };
     }
-    if (codec && value instanceof Set) {
+    if (value instanceof Set) {
       return {
         [FARM_TAG]: "S",
         [FARM_TAG_VALUE]: Array.from(value, (entry) => serializeBoundaryProps(entry, seen)),
@@ -88,15 +98,28 @@ function serializeBoundaryProps(value: unknown, seen = new Set<object>()): unkno
     const serialized = Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [key, serializeBoundaryProps(entry, seen)]),
     );
-    // Islands mode: app data that has its own "$" key travels wrapped, never read as a tag.
-    return codec &&
-      !runtimeTagged.has(value) &&
-      Object.prototype.hasOwnProperty.call(value, FARM_TAG)
+    // App data that has its own "$" key travels wrapped, never read as a tag.
+    return !runtimeTagged.has(value) && Object.prototype.hasOwnProperty.call(value, FARM_TAG)
       ? { [FARM_TAG]: FARM_OBJECT_TAG, [FARM_TAG_VALUE]: serialized }
       : serialized;
   } finally {
     seen.delete(value);
   }
+}
+
+/** Whether props hold an element or a promise, which only a server tree carries. */
+function needsServerTree(value: unknown, seen = new Set<object>()): boolean {
+  if (!value || typeof value !== "object" || seen.has(value)) return false;
+  if (isReactElementValue(value) || typeof (value as { then?: unknown }).then === "function") {
+    return true;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) return value.some((entry) => needsServerTree(entry, seen));
+  const prototype = Object.getPrototypeOf(value);
+  return (
+    (prototype === Object.prototype || prototype === null) &&
+    Object.values(value).some((entry) => needsServerTree(entry, seen))
+  );
 }
 
 function serializeBoundaryPayload(value: unknown): string {
@@ -170,33 +193,23 @@ function splitSlotProps(
  * Turns slot references back into elements that keep the server HTML already in `container`.
  * Values without a slot come back as they are, so islands sharing a value share one object.
  */
-// `NOT_A_FARM_MARKER` in island-codec.ts, without importing the codec into every bundle.
-const FARM_NOT_A_MARKER = Symbol.for("farm.codec.not-a-marker");
-
-type FarmMarkerDecoder = (
-  object: Record<string, unknown>,
-  decodeChild: (value: unknown) => unknown,
-) => unknown;
-
 function reviveSlotProps(
   ReactRuntime: typeof React,
   value: unknown,
   container: Element,
   actions?: (id: string) => unknown,
-  decode?: FarmMarkerDecoder,
 ): unknown {
   if (Array.isArray(value)) {
     let changed = false;
     const revived = value.map((entry) => {
-      const next = reviveSlotProps(ReactRuntime, entry, container, actions, decode);
+      const next = reviveSlotProps(ReactRuntime, entry, container, actions);
       if (next !== entry) changed = true;
       return next;
     });
     return changed ? revived : value;
   }
   if (!value || typeof value !== "object") return value;
-  // Tags are read only in islands mode, where the server writes them; elsewhere props are JSON.
-  const tag = decode || actions ? getFarmTag(value) : undefined;
+  const tag = getFarmTag(value);
   const data = tag === undefined ? undefined : (value as Record<string, unknown>)[FARM_TAG_VALUE];
   if (tag === FARM_ACTION_TAG && typeof data === "string") {
     if (!actions) throw new Error("server action props need islands mode");
@@ -221,16 +234,15 @@ function reviveSlotProps(
   if (tag === FARM_REFERENCE_TAG) throw new Error(`island value ${String(data)} was not resolved`);
   if (tag !== undefined) {
     // A value JSON cannot hold (Date, Map, BigInt, …), or app data wrapped as `o`.
-    if (!decode) throw new Error("typed props need islands mode");
-    const decoded = decode(value as Record<string, unknown>, (child) =>
-      reviveSlotProps(ReactRuntime, child, container, actions, decode),
+    const decoded = decodeFarmTagged(value as Record<string, unknown>, (child) =>
+      reviveSlotProps(ReactRuntime, child, container, actions),
     );
-    if (decoded !== FARM_NOT_A_MARKER) return decoded;
+    if (decoded !== NOT_A_FARM_MARKER) return decoded;
   }
   let changed = false;
   const revived: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    const next = reviveSlotProps(ReactRuntime, entry, container, actions, decode);
+    const next = reviveSlotProps(ReactRuntime, entry, container, actions);
     // defineProperty, not assignment: a "__proto__" key stays an ordinary property.
     Object.defineProperty(revived, key, {
       value: next,
@@ -276,13 +288,40 @@ export function createFarmIsolatedClientBoundary(
   islandStrategy: FarmIslandStrategy,
   boundaryOptions: { slots?: boolean; values?: boolean } = {},
 ): React.ComponentType<any> {
+  const clientReference: FarmClientReference = {
+    reference: moduleReference,
+    exportName,
+    Component,
+  };
+
   function FarmIsolatedClientBoundary(props: Record<string, unknown>) {
     const Context = getBoundaryGraphContext(ReactRuntime);
     const belongsToParentClientGraph = ReactRuntime.useContext(Context);
-    const boundaryId = ReactRuntime.useId();
 
     if (belongsToParentClientGraph) {
       return ReactRuntime.createElement(Component, props);
+    }
+    // In an array, the id tells the island's whole position (see `restoreIslandPosition`).
+    return [ReactRuntime.createElement(FarmIsland, { key: "island", props })];
+  }
+
+  function FarmIsland({ props }: { props: Record<string, unknown> }) {
+    const boundaryId = ReactRuntime.useId();
+    if (!boundaryOptions.slots && needsServerTree(props)) {
+      const rendering = renderFarmServerTreeIsland(
+        ReactRuntime,
+        clientReference,
+        props,
+        boundaryId,
+        (part) => isolateFarmServerPageGraph(ReactRuntime, part),
+      );
+      return rendering instanceof Promise
+        ? ReactRuntime.createElement(FarmTreeIsland, {
+            boundaryId,
+            props,
+            rendering: followPromise(rendering),
+          })
+        : renderTreeIsland(boundaryId, props, rendering);
     }
 
     let serializedProps: string;
@@ -313,18 +352,60 @@ export function createFarmIsolatedClientBoundary(
         serializedProps = serializeBoundaryPayload(props);
       }
     } catch (error) {
-      // Once per component and failure: an async page passes the same props on every request.
-      const message = error instanceof Error ? error.message : String(error);
-      const warningKey = `${moduleReference}#${exportName}:${message}`;
-      if (typeof window === "undefined" && !warnedUnserializableBoundaries.has(warningKey)) {
-        warnedUnserializableBoundaries.add(warningKey);
-        console.warn(
-          `[Farm.js] Could not isolate ${moduleReference}#${exportName}: ${message}. The server-rendered component was preserved without client hydration.`,
-        );
-      }
-      return ReactRuntime.createElement(Component, props);
+      return keepServerHtml(props, error instanceof Error ? error.message : String(error));
     }
+    return renderIsland(
+      boundaryId,
+      ReactRuntime.createElement(Component, renderProps),
+      serializedProps,
+      { valueScripts },
+    );
+  }
 
+  /** An island that waits for an async component or a promise in its props. */
+  function FarmTreeIsland({
+    boundaryId,
+    props,
+    rendering,
+  }: {
+    boundaryId: string;
+    props: Record<string, unknown>;
+    rendering: SettledPromise<TreeRendering>;
+  }) {
+    return renderTreeIsland(boundaryId, props, readPromise(ReactRuntime, rendering));
+  }
+
+  type TreeRendering = Awaited<ReturnType<typeof renderFarmServerTreeIsland>>;
+
+  function renderTreeIsland(
+    boundaryId: string,
+    props: Record<string, unknown>,
+    rendered: TreeRendering,
+  ) {
+    return "unsupported" in rendered
+      ? keepServerHtml(props, `it ${rendered.unsupported}`)
+      : renderIsland(boundaryId, rendered.content, rendered.json, { tree: true });
+  }
+
+  function keepServerHtml(props: Record<string, unknown>, message: string) {
+    // Once per component and failure: an async page passes the same props on every request.
+    const warningKey = `${moduleReference}#${exportName}:${message}`;
+    if (typeof window === "undefined" && !warnedUnserializableBoundaries.has(warningKey)) {
+      warnedUnserializableBoundaries.add(warningKey);
+      console.warn(
+        `[Farm.js] Could not isolate ${moduleReference}#${exportName}: ${message}. The server-rendered component was preserved without client hydration.`,
+      );
+    }
+    return ReactRuntime.createElement(Component, props);
+  }
+
+  function renderIsland(
+    boundaryId: string,
+    content: React.ReactNode,
+    json: string,
+    { valueScripts = [], tree = false }: { valueScripts?: React.ReactElement[]; tree?: boolean },
+  ) {
+    const Context = getBoundaryGraphContext(ReactRuntime);
     return ReactRuntime.createElement(
       ReactRuntime.Fragment,
       null,
@@ -338,16 +419,13 @@ export function createFarmIsolatedClientBoundary(
           strategy: islandStrategy,
           style: { display: "contents" },
         },
-        ReactRuntime.createElement(
-          Context.Provider,
-          { value: true },
-          ReactRuntime.createElement(Component, renderProps),
-        ),
+        ReactRuntime.createElement(Context.Provider, { value: true }, content),
       ),
       ReactRuntime.createElement("script", {
         type: FARM_PROPS_SCRIPT_TYPE,
         htmlFor: boundaryId,
-        dangerouslySetInnerHTML: { __html: serializedProps },
+        ...(tree ? { [TREE_PROPS_ATTRIBUTE]: "" } : {}),
+        dangerouslySetInnerHTML: { __html: json },
       }),
     );
   }
@@ -355,11 +433,7 @@ export function createFarmIsolatedClientBoundary(
   FarmIsolatedClientBoundary.displayName = `FarmIsolated(${
     Component.displayName || Component.name || exportName
   })`;
-  markFarmClientReference(FarmIsolatedClientBoundary, {
-    reference: moduleReference,
-    exportName,
-    Component,
-  });
+  markFarmClientReference(FarmIsolatedClientBoundary, clientReference);
   return FarmIsolatedClientBoundary;
 }
 
@@ -370,7 +444,8 @@ type FarmIsolatedRoot = {
 
 interface FarmIsolatedRootRecord {
   root: FarmIsolatedRoot;
-  Component: React.ComponentType<any>;
+  /** Null for an island of a server tree, which follows hot updates itself. */
+  Component: React.ComponentType<any> | null;
   dispose(): void;
   reference: string;
   exportName: string;
@@ -413,8 +488,8 @@ export interface FarmIsolatedHydrationRuntimeOptions {
   values?: Pick<FarmIslandValueStore, "ingest" | "resolve">;
   /** Islands mode: the function a server action reference in props stands for. */
   actions?(id: string): (...args: unknown[]) => unknown;
-  /** Islands mode: decodes props JSON cannot hold (`decodeFarmTagged` in island-codec.ts). */
-  decode?: FarmMarkerDecoder;
+  /** Loads what rebuilds an island whose props hold elements, with a page's first such island. */
+  loadTree?(): Promise<typeof createFarmServerTreeIsland>;
 }
 
 function findBoundaryPayload(container: Element, boundaryId: string): HTMLScriptElement | null {
@@ -492,11 +567,14 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
 
   const createBoundaryGraph = (
     container: Element,
-    Component: React.ComponentType<any>,
-    props: Record<string, unknown>,
+    element: React.ReactElement,
     restore: (error: unknown) => void,
   ) => {
-    const componentElement = options.ReactRuntime.createElement(Component, props);
+    const componentElement = restoreIslandPosition(
+      options.ReactRuntime,
+      container.getAttribute("props") ?? "",
+      element,
+    );
     const wrappedElement = options.wrap ? options.wrap(componentElement) : componentElement;
     return wrapFarmIsolatedClientGraph(
       options.ReactRuntime,
@@ -527,9 +605,40 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       resolvedProps,
       container,
       options.actions,
-      options.decode,
     ) as Record<string, unknown>;
   }
+
+  let createTree: typeof createFarmServerTreeIsland | undefined;
+  /**
+   * The content of an island whose props hold elements, or null for other islands. Once an island
+   * has loaded the code for it, this reads the page before it returns, so the next one can leave
+   * the page right after.
+   */
+  function readTree(container: Element, boundaryId: string): Promise<React.ReactElement> | null {
+    const payload = findBoundaryPayload(container, boundaryId);
+    if (!payload?.hasAttribute(TREE_PROPS_ATTRIBUTE)) return null;
+    const reference = container.getAttribute("src") ?? "";
+    const read = (create: typeof createFarmServerTreeIsland) =>
+      create(
+        options.ReactRuntime,
+        payload,
+        {
+          reference,
+          exportName: container.getAttribute("export") || "default",
+          scope: boundaryId,
+        },
+        { load: options.load, ServerHtml: (ServerHtml ??= createServerHtml()) },
+      );
+    if (createTree) return read(createTree);
+    if (!options.loadTree) return Promise.reject(new Error("the app has no code for JSX in props"));
+    // The component's own module loads at the same time.
+    return Promise.all([options.loadTree(), options.load(reference)]).then(([create]) =>
+      read((createTree = create)),
+    );
+  }
+  let ServerHtml: ReturnType<typeof createFarmServerPageBoundary> | undefined;
+  const createServerHtml = () =>
+    createFarmServerPageBoundary(options.ReactRuntime, { hydrate, dispose });
 
   const topLevelBoundaries = (scope: ParentNode) =>
     Array.from(scope.querySelectorAll<Element>(ISLAND_SELECTOR)).filter(
@@ -558,9 +667,28 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       const boundaryId = container.getAttribute("props");
       if (!previous || !record || !boundaryId) continue;
       try {
-        const props = readBoundaryProps(container, boundaryId);
-        record.root.render(createBoundaryGraph(previous, record.Component, props, record.restore));
-        record.props = props;
+        const tree = readTree(container, boundaryId);
+        // An island with other kinds of props than before starts over.
+        if (Boolean(tree) !== (record.Component === null)) continue;
+        if (tree) {
+          tree.then(
+            (element) => {
+              if (roots.get(previous) !== record) return;
+              record.root.render(createBoundaryGraph(previous, element, record.restore));
+            },
+            (error) => report(`Could not refresh ${boundaryKey(previous)}.`, error),
+          );
+        } else {
+          const props = readBoundaryProps(container, boundaryId);
+          record.root.render(
+            createBoundaryGraph(
+              previous,
+              options.ReactRuntime.createElement(record.Component!, props),
+              record.restore,
+            ),
+          );
+          record.props = props;
+        }
         container.replaceWith(previous);
         carried++;
       } catch (error) {
@@ -577,7 +705,9 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
     }
     const boundaries = candidates.filter((container) => {
       if (roots.has(container) || pending.has(container)) return false;
-      return !container.parentElement?.closest(ISLAND_SELECTOR);
+      // An island around `scope` renders the server HTML that `scope` is, and hydrates it here.
+      const outer = container.parentElement?.closest(ISLAND_SELECTOR);
+      return !outer || !scope.contains(outer);
     });
 
     await Promise.all(
@@ -621,16 +751,18 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
               if (controller.signal.aborted || !container.isConnected) return;
               const serverHTML = container.innerHTML;
               try {
-                const module = await options.load(reference);
+                const tree = readTree(container, boundaryId);
+                const module = tree ? null : await options.load(reference);
+                const treeElement = tree && (await tree);
                 if (controller.signal.aborted || !container.isConnected) return;
-                const originals = module.__farm_client_boundary_originals__ as
+                const originals = module?.__farm_client_boundary_originals__ as
                   | Record<string, unknown>
                   | undefined;
-                const Component = originals?.[exportName];
-                if (typeof Component !== "function" && typeof Component !== "object") {
+                const Component = originals?.[exportName] as React.ComponentType<any> | undefined;
+                if (!tree && typeof Component !== "function" && typeof Component !== "object") {
                   throw new Error("compiled original export was not found");
                 }
-                const props = readBoundaryProps(container, boundaryId);
+                const props = tree ? {} : readBoundaryProps(container, boundaryId);
 
                 let rootFailure: unknown;
                 const restore = (error: unknown) => {
@@ -641,8 +773,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
                 };
                 const graphElement = createBoundaryGraph(
                   container,
-                  Component as React.ComponentType<any>,
-                  props as Record<string, unknown>,
+                  treeElement ?? options.ReactRuntime.createElement(Component!, props),
                   restore,
                 );
                 let disposing = false;
@@ -659,7 +790,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
                 });
                 roots.set(container, {
                   root,
-                  Component: Component as React.ComponentType<any>,
+                  Component: Component ?? null,
                   dispose() {
                     disposing = true;
                     try {
@@ -670,7 +801,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
                   },
                   reference,
                   exportName,
-                  props: props as Record<string, unknown>,
+                  props,
                   serverHTML,
                   restore,
                 });
@@ -714,7 +845,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
     let updated = updateFarmServerTreeModule(reference, module);
 
     for (const [container, record] of roots) {
-      if (record.reference !== reference) continue;
+      if (record.reference !== reference || record.Component === null) continue;
       const Component = originals?.[record.exportName];
       if (typeof Component !== "function" && typeof Component !== "object") {
         failRoot(
@@ -731,8 +862,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
         record.root.render(
           createBoundaryGraph(
             container,
-            Component as React.ComponentType<any>,
-            record.props,
+            options.ReactRuntime.createElement(Component as React.ComponentType<any>, record.props),
             record.restore,
           ),
         );

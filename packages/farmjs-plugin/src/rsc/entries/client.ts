@@ -94,6 +94,7 @@ import {
   createFarmScrollMemory,
   hasFarmNavigationDelegates,
   installFarmRscRouter,
+  keepFarmPageScroll,
   scrollToFarmHash,
   scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
@@ -563,7 +564,9 @@ ${withPlugins(`
           (previous !== location.href || scrollMemory.isShown());
         const traversed = event.isTrusted && !withinPage;
         const { pathname, search } = new URL(previous);
+        let waiting = traversed;
         if (traversed) {
+          keepFarmPageScroll(() => waiting);
           const kept = farmRouter.blocksTraversal(pathname + search);
           if (kept && (await kept)) return;
         }
@@ -572,7 +575,8 @@ ${withPlugins(`
         if (withinPage) return;
         // A synthetic event, such as a query state's, leaves the page where it is.
         const scroll = traversed && (() => {
-          if (saved) window.scrollTo(saved.x, saved.y);
+          waiting = false;
+          if (saved) window.scrollTo({ left: saved.x, top: saved.y, behavior: 'instant' });
           scrollMemory.restoreElements();
         });
         if (traversed) farmRouter.begin(pathname + search, 'pop');

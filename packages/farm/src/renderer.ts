@@ -519,6 +519,17 @@ export interface FarmRendererServerModule {
   /** Resolves an async page below a hydrating layout into a tree the browser rebuilds there. */
   renderServerTreePage?(element: unknown, options?: { values?: boolean }): Promise<unknown>;
   /**
+   * Resolves a layout that cannot run in the browser, such as an async one, into a tree the browser
+   * rebuilds in the root of a page's layouts. `outlets` are what the layout receives as elements:
+   * `children`, and its route slots.
+   */
+  renderServerTreeLayout?(
+    Layout: unknown,
+    props: Record<string, unknown>,
+    outlets: Record<string, unknown>,
+    pattern: string,
+  ): Promise<unknown>;
+  /**
    * Wraps a client component so that, rendered from server output, it starts an island: it calls
    * `resolveFarmIsland` and renders the result around the component. Inside a tree that
    * `wrapClientGraph` marks, it renders the component plain, unless `isolateServerPageGraph`

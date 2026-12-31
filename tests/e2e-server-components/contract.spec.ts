@@ -521,6 +521,23 @@ test("navigations and actions name the deployment that rendered the page", async
   const deploymentId = (await request.get("/action")).headers()[header];
   expect(deploymentId).toBeTruthy();
 
+  if (mode === "rsc") {
+    // The network can go idle between loading the document and loading the router.
+    // Its effect installs the document click listener after React commits the page.
+    await page.addInitScript(() => {
+      document.addEventListener = new Proxy(document.addEventListener, {
+        apply(add, target, args) {
+          const result = Reflect.apply(add, target, args);
+          if (args[0] === "click" && "__FARM_RSC_HYDRATED" in window) {
+            Reflect.deleteProperty(document, "addEventListener");
+            Object.assign(window, { contractRouterReady: true });
+          }
+          return result;
+        },
+      });
+    });
+  }
+
   // A page rendered on request, and one prerendered by the build.
   for (const start of ["/", "/static/a"]) {
     // Islands mode can fetch the page before the click, and RSC mode adds .rsc to its URL.
@@ -529,7 +546,8 @@ test("navigations and actions name the deployment that rendered the page", async
         sent.resourceType() === "fetch" && /^\/action(\.rsc)?$/.test(new URL(sent.url()).pathname),
     );
     await page.goto(start);
-    await hydrated(page);
+    if (mode === "rsc") await page.waitForFunction(() => "contractRouterReady" in window);
+    else await hydrated(page);
     await page.getByRole("link", { name: "Action", exact: true }).click();
     expect((await navigation).headers()[header], `navigation from ${start}`).toBe(deploymentId);
     await expect(page.getByRole("heading", { name: "Action" })).toBeVisible();

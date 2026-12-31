@@ -29,6 +29,29 @@ type LayoutPositionProps = {
   marker?: string;
 };
 
+// Puts `children` at the position `bits`, below arrays that are empty otherwise. Each fork is a run
+// of bits containing a one. Rebuild from the innermost fork out. Split zero runs between adjacent
+// ones to keep even wide sibling lists inexpensive.
+function placeAtBits(react: Runtime, bits: string, children: React.ReactNode): React.ReactElement {
+  let node = react.createElement(react.Fragment, { key: "page" }, children);
+  while (bits.length) {
+    const one = bits.indexOf("1");
+    if (one === -1) throw new Error("Farm received an invalid React page position.");
+    const nextOne = bits.indexOf("1", one + 1);
+    const end = nextOne === -1 ? bits.length : one + 1 + Math.floor((nextOne - one - 1) / 2);
+    const fork = bits.slice(0, end);
+    const slot = 2 ** (fork.length - one - 1);
+    const size = 2 ** (fork.length - 1);
+    if (size > 65536)
+      throw new Error("Farm could not hydrate a page with this many layout siblings.");
+    const siblings = Array<React.ReactNode>(size).fill(null);
+    siblings[slot - 1] = node;
+    node = react.createElement(react.Fragment, { key: "fork" }, siblings);
+    bits = bits.slice(end);
+  }
+  return node;
+}
+
 // The same wrapper on both sides measures from inside the app's integration providers.
 // Its array marks the high bit of the position, including a last fork with leading zeros.
 function LayoutPosition({ react, children, marker }: LayoutPositionProps): React.ReactNode {
@@ -41,26 +64,7 @@ function LayoutPosition({ react, children, marker }: LayoutPositionProps): React
   if (!target.endsWith(base)) {
     throw new Error("Farm could not match the page's server and client provider positions.");
   }
-  let bits = target.slice(0, target.length - base.length);
-  let node = react.createElement(react.Fragment, { key: "page" }, children);
-  // Each fork is a run of bits containing a one. Rebuild from the innermost fork out.
-  // Split zero runs between adjacent ones to keep even wide sibling lists inexpensive.
-  while (bits.length) {
-    const one = bits.indexOf("1");
-    if (one === -1) throw new Error("Farm received an invalid React page position.");
-    const nextOne = bits.indexOf("1", one + 1);
-    const end = nextOne === -1 ? bits.length : one + 1 + Math.floor((nextOne - one - 1) / 2);
-    const fork = bits.slice(0, end);
-    const slot = 2 ** (fork.length - one - 1);
-    const size = 2 ** (fork.length - 1);
-    if (size > 65536)
-      throw new Error("Farm could not hydrate a page with this many layout siblings.");
-    const children = Array<React.ReactNode>(size).fill(null);
-    children[slot - 1] = node;
-    node = react.createElement(react.Fragment, { key: "fork" }, children);
-    bits = bits.slice(end);
-  }
-  return node;
+  return placeAtBits(react, target.slice(0, target.length - base.length), children);
 }
 
 export function markLayoutPosition(react: Runtime, children: React.ReactNode, marker?: string) {
@@ -70,4 +74,23 @@ export function markLayoutPosition(react: Runtime, children: React.ReactNode, ma
 export function restorePagePosition(react: Runtime, container: Element, page: React.ReactNode) {
   const marker = container.getAttribute("data-farm-id-position");
   return marker ? markLayoutPosition(react, page, marker) : page;
+}
+
+/**
+ * An island's component where the server rendered it, so that its `useId` calls return the ids in
+ * its HTML. `id` is the one of the component that renders the island: alone in an array, and with
+ * the island as the first of its two children.
+ */
+export function restoreIslandPosition(
+  react: Runtime,
+  id: string,
+  component: React.ReactElement,
+): React.ReactElement {
+  try {
+    // From the inside out: the first of two, the bit a component adds that calls useId, and its id.
+    return placeAtBits(react, `011${positionBits(id)}`, component);
+  } catch {
+    // Other ids than the HTML's do no harm to an island that does not use them.
+    return component;
+  }
 }

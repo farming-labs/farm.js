@@ -103,14 +103,20 @@ function buildWithSharedCompiler(packages) {
   return run(process.execPath, [tsc, "--build", "--force", ...directories]);
 }
 
-// Core fixtures link these packages into temporary apps, outside the dependency
-// graph in core's own manifest. Shard 3 runs the scripts that inspect every
-// public package, so it always builds the complete workspace. vitest.shard.ts
-// places the cross-renderer fixture on that shard.
-function testBuildTargets(projects, shard) {
+// Shard 3 checks all public packages and runs the cross-renderer fixture.
+// Use the same workspace selection for the install and the build.
+function selectBuildProjects(projects, shard) {
   if (!shard || shard.count < 3 || shard.index === 3) return;
   const { selectShard } = require("./test-packages.js");
   const selected = new Set(selectShard(projects, shard).map((suite) => suite.dir));
+  return projects.filter((project) => selected.has(project.dir));
+}
+
+// Core fixtures link these packages into temporary apps, outside the dependency
+// graph in core's own manifest.
+function testBuildTargets(projects, shard) {
+  const selected = selectBuildProjects(projects, shard);
+  if (!selected) return;
   const targets = new Set([
     "@farm.js/auth",
     "@farm.js/auth0",
@@ -130,8 +136,7 @@ function testBuildTargets(projects, shard) {
     "@farm.js/plugin",
     "@farm.js/ui",
   ]);
-  for (const project of projects) {
-    if (!selected.has(project.dir)) continue;
+  for (const project of selected) {
     targets.add(project.name);
     // Docs and nested examples have tests but are not themselves package builds.
     const pkg = JSON.parse(fs.readFileSync(path.join(project.dir, "package.json"), "utf8"));
@@ -170,4 +175,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { TSC_BUILD, planBuild, readPackages, run, testBuildTargets };
+module.exports = { TSC_BUILD, planBuild, readPackages, run, selectBuildProjects, testBuildTargets };

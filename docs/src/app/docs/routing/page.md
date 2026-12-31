@@ -718,6 +718,10 @@ Positions are saved per history entry, like the browser does: Back and Forward r
 left each visit, even when the same URL is in history twice, and locations with different query
 strings keep independent positions. A link with `scroll={false}` keeps the current scroll.
 
+A page scrolls to its place as soon as it shows, before its code has loaded. If you scroll in the
+meantime, the page stays where you put it. `scroll-behavior: smooth` in your CSS applies to
+links within a page. A page that opens, or that Back restores, is in its place at once.
+
 ```tsx
 "use client";
 

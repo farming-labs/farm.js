@@ -58,23 +58,6 @@ describe("islands mode", () => {
     expect(JSON.stringify(props)).not.toContain("Server comment");
   });
 
-  it("keeps the earlier modes' rule: element props stay static without slots", () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const Boundary = createFarmIsolatedClientBoundary(
-      React,
-      Panel,
-      "/src/panel.tsx",
-      "Panel",
-      "load",
-    );
-    const html = renderToString(
-      <Boundary title="Comments">
-        <p>Server comment</p>
-      </Boundary>,
-    );
-    expect(html).not.toContain("f-island");
-  });
-
   it("plans a synchronous server page like an async one, so it can join a layout's tree", () => {
     const root = mkdtempSync(path.join(tmpdir(), "farm-islands-plan-"));
     roots.push(root);
@@ -293,7 +276,10 @@ describe("islands mode", () => {
     expect(transform(false)).toContain('import { createPortal, useFormStatus } from "react-dom";');
   });
 
-  it("keeps islx's server wrapper out of the browser build", async () => {
+  it.each([
+    [true, "createIsland"],
+    [false, "createFarmIsolatedClientBoundary"],
+  ])("keeps the server wrapper out of the browser build (slots: %s)", async (slots, wrapper) => {
     const { parseSync } = await import("vite");
     const transform = (browser: boolean) =>
       transformIsolatedClientBoundaryModule({
@@ -301,11 +287,12 @@ describe("islands mode", () => {
         moduleReference: "/src/counter.tsx",
         islandStrategy: "load",
         parse: (code) => (parseSync("counter.tsx", code) as { program: unknown }).program as never,
-        slots: true,
+        slots,
         browser,
       })!;
-    expect(transform(true)).not.toContain("createIsland");
-    expect(transform(false)).toContain("createIsland");
+    expect(transform(true)).not.toContain("import");
+    expect(transform(true)).toContain("export { Counter as Counter };");
+    expect(transform(false)).toContain(wrapper);
   });
 
   it("wraps export-list and re-exported components as islands", async () => {
@@ -484,6 +471,7 @@ describe("islands mode", () => {
         root,
         plan: getClientModuleHydrationPlan(path.join(root, "src/app/layout.tsx"), root, "enabled", {
           asyncOwnerIslands: true,
+          layout: true,
           serverTreeLayouts,
         }),
       };
@@ -503,6 +491,47 @@ describe("islands mode", () => {
       ]);
       // Outside islands mode it hydrates whole, as before.
       expect(planLayout(providerLayout, theme, false).plan.serverTreeLayout).toBeUndefined();
+    });
+
+    it("renders as a server tree with nothing but the pages in the provider", () => {
+      const frame = {
+        "theme.tsx":
+          '"use client";\nexport const island = "visible";\nexport function ThemeProvider({ children }) { return <div>{children}</div>; }\n',
+        "frame.tsx":
+          'import { ThemeProvider } from "./theme";\nexport function Frame({ children }) { return <ThemeProvider>{children}</ThemeProvider>; }\n',
+      };
+      const imports =
+        'import { ThemeProvider } from "../theme";\nimport { Frame } from "../frame";\nexport default ';
+      const wraps = "return <ThemeProvider>{children}</ThemeProvider>;";
+      for (const layout of [
+        `function Layout({ children }) { ${wraps} }`,
+        // React awaits an async layout only on the server, which renders the tree.
+        `async function Layout({ children }) { await null; ${wraps} }`,
+        "function Layout({ children }) { return <Frame>{children}</Frame>; }",
+      ]) {
+        const { root, plan } = planLayout(imports + layout, frame);
+        expect(plan, layout).toMatchObject({
+          shouldHydrate: true,
+          islandStrategy: "visible",
+          serverTreeLayout: true,
+          hasIsolatedClientBoundaries: false,
+          isolatedBoundaries: [{ modulePath: path.join(root, "src/theme.tsx") }],
+        });
+        expect(plan.asyncOwnerIslands, layout).toBeUndefined();
+      }
+      // Outside islands mode, isolated hydration leaves such a layout whole.
+      const { plan } = planLayout(
+        `${imports}function Layout({ children }) { ${wraps} }`,
+        frame,
+        false,
+      );
+      expect(plan).toMatchObject({
+        shouldHydrate: true,
+        islandStrategy: "visible",
+        hasIsolatedClientBoundaries: false,
+        isolatedBoundaries: [],
+        fallbackReason: "the layout gives its pages to a client component",
+      });
     });
 
     it("keeps a layout whose client components can be islands as islands", () => {
@@ -592,6 +621,7 @@ describe("islands mode", () => {
           plan.isolatedBoundaries?.map((boundary) => boundary.modulePath),
           body,
         ).toEqual([reference(root, "icon-kit", exportName)]);
+        expect(plan.serverTreeLayout, body).toBe(true);
       }
     });
 

@@ -165,6 +165,32 @@ describe.each([
     await shows(feed);
   });
 
+  it("with a link to another page, and Back that shows the modal before the next frame", async () => {
+    if (!app) return;
+    const { tab, shows, photo, scroll } = await openPhoto();
+    await tab.locator("#other").click();
+    await shows({ path: "/other", page: "other", modal: false, head: "other" });
+    await expect.poll(scroll).toBe(0);
+
+    // Every frame waits until the modal shows, as on a busy computer.
+    await tab.evaluate(() => {
+      const frames = new Map<number, FrameRequestCallback>();
+      const { requestAnimationFrame, cancelAnimationFrame } = window;
+      let id = 0;
+      window.requestAnimationFrame = (run) => (frames.set(--id, run), id);
+      window.cancelAnimationFrame = (frame) => void frames.delete(frame);
+      (window as any).runFrames = () => {
+        Object.assign(window, { requestAnimationFrame, cancelAnimationFrame });
+        for (const run of frames.values()) run(performance.now());
+      };
+    });
+    await tab.goBack();
+    await shows(photo);
+    await expect.poll(scroll).toBe(500);
+    await tab.evaluate(() => (window as any).runFrames());
+    expect(await scroll()).toBe(500);
+  });
+
   it("that another modal opened from", async () => {
     if (!app) return;
     const { tab, shows, feed, photo } = await openPhoto();

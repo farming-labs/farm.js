@@ -12,7 +12,13 @@ test("filtered CI installs include the apps and the fixtures loaded outside thei
   const { jobs } = parse(fs.readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
   const fixtures = {
     lint: [],
-    "framework-e2e": ["farm-example-basic", "farmjs-docs", "farm-ssr-ssg-demo"],
+    "framework-e2e": [
+      "farm-example-basic",
+      "farmjs-docs",
+      // The docs quote route imports its handler from examples/agent/src.
+      "farm-example-agent",
+      "farm-ssr-ssg-demo",
+    ],
     "renderer-e2e": [
       "farm-*-renderer-example",
       "farm-hints-demo",

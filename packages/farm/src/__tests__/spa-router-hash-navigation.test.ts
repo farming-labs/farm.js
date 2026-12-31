@@ -78,7 +78,7 @@ describe("same-page hash navigation", () => {
 
     expect(window.location.hash).toBe("");
     expect(window.history.length).toBe(historyLength + 1);
-    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 0, behavior: "auto" });
     expect(fetch).not.toHaveBeenCalled();
     router.destroy();
   });
@@ -179,7 +179,7 @@ describe("same-page hash navigation", () => {
       await router.navigate("/guide");
       expect(scrollTo).not.toHaveBeenCalled();
       await router.navigate("#");
-      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: "auto" });
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       router.destroy();
@@ -202,7 +202,7 @@ describe("same-page hash navigation", () => {
     try {
       await router.navigate("/reference#missing");
       expect(window.location.hash).toBe("#missing");
-      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: "instant" });
     } finally {
       router.destroy();
     }

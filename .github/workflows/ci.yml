@@ -184,7 +184,7 @@ jobs:
       # No pnpm store cache: on Linux the cache steps and the install took 54s,
       # and installing without a cache takes about 30s.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: node scripts/install-test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}
         env:
           # pnpm's default import tries a reflink first on Windows. On some
           # runners that call fails for paths over 260 characters with
@@ -687,7 +687,8 @@ jobs:
       - name: Install dependencies
         run: >-
           pnpm --config.dedupe-peer-dependents=false --filter .
-          --filter farm-example-basic... --filter farmjs-docs... --filter farm-ssr-ssg-demo...
+          --filter farm-example-basic... --filter farm-ssr-ssg-demo...
+          --filter farmjs-docs... --filter farm-example-agent...
           install --frozen-lockfile
 
       - name: Install Playwright Chromium
@@ -861,6 +862,11 @@ jobs:
             src/__tests__/dev-late-module-navigation.test.ts \
             src/__tests__/navigation-page-keeps-loading.test.ts \
             src/__tests__/lazy-part-interactions.test.ts \
+            src/__tests__/navigation-late-content.test.ts \
+            src/__tests__/async-children-hydration.test.ts \
+            src/__tests__/island-jsx-props-browser.test.ts \
+            src/__tests__/layout-provider-context.test.ts \
+            src/__tests__/navigation-scroll.test.ts \
             src/__tests__/late-navigation-links.test.ts \
             src/__tests__/hoisted-tags-links.test.ts \
             src/__tests__/hash-document-load.test.ts \
