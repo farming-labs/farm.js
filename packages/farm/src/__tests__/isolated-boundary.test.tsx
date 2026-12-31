@@ -886,7 +886,6 @@ describe("isolated client boundary", () => {
   circularValue.self = circularValue;
 
   it.each([
-    ["React elements", { children: <strong>child</strong> }],
     ["class instances", { value: new (class Point {})() }],
     ["circular values", { value: circularValue }],
     ["symbol values", { value: Symbol("unsafe") }],

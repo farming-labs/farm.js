@@ -7,7 +7,8 @@ import {
   isolateFarmServerPageGraph,
   wrapFarmIsolatedClientGraph,
 } from "../client/isolated-boundary";
-import { createFarmServerTreeLayout, renderFarmServerTreeLayout } from "../client/server-tree";
+import { createFarmServerTreeLayout } from "../client/server-tree";
+import { renderFarmServerTreeLayout } from "../client/server-tree-render";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

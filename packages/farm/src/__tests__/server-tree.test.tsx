@@ -15,7 +15,8 @@ import { getFarmIslandValueStore } from "../client/island-value-store";
 import { installFarmIslandValues } from "../client/island-values";
 import { installFarmIslandsServer } from "../client/islands-server";
 import { Link } from "../client/link";
-import { createFarmServerTreeElement, renderFarmServerTreePage } from "../client/server-tree";
+import { createFarmServerTreeElement } from "../client/server-tree";
+import { renderFarmServerTreePage } from "../client/server-tree-render";
 import { _setCurrentRequestResolver } from "../server/request-bridge";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

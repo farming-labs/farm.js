@@ -17,6 +17,15 @@ export interface FarmClientStatusPage {
 /** The module next to a client entry without a renderer (generateFarmClientStatusModule). */
 export const FARM_CLIENT_STATUS_MODULE = "farm-client-status";
 
+/**
+ * The islands runtime's `loadTree` option in a client whose entry doesn't hold that code: it loads
+ * with the first island that got JSX. The import names the export, so the build keeps only that one.
+ */
+export const FARM_LAZY_SERVER_TREE_ISLAND = `() =>
+    import("@farm.js/core/internal/server-tree").then(
+      ({ createFarmServerTreeIsland }) => createFarmServerTreeIsland,
+    )`;
+
 const toImportPath = (targetPath: string) => targetPath.replace(/\\/g, "/");
 
 export function generateFarmStatusPageLoaders(pages: readonly FarmClientStatusPage[]): string {
@@ -41,6 +50,8 @@ export function generateFarmClientStatusModule(options: {
   /** The renderer's client imports, which name `React`, `createRoot` and `hydrateRoot`. */
   rendererImports: string;
   islandsMode: boolean;
+  /** Whether an island can get JSX or a promise, which cross as a server tree. */
+  islandTrees: boolean;
 }): string {
   const { renderer } = options;
   const boundaries = new Map(
@@ -93,7 +104,7 @@ const islands = ${
   hydrateRoot,
   load,
   schedule: scheduleFarmIslandHydration,
-  wrap: (element) => element,
+  wrap: (element) => element,${options.islandsMode || !options.islandTrees ? "" : `\n  loadTree: ${FARM_LAZY_SERVER_TREE_ISLAND},`}
 })`
       };
 `

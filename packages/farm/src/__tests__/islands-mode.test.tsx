@@ -58,23 +58,6 @@ describe("islands mode", () => {
     expect(JSON.stringify(props)).not.toContain("Server comment");
   });
 
-  it("keeps the earlier modes' rule: element props stay static without slots", () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const Boundary = createFarmIsolatedClientBoundary(
-      React,
-      Panel,
-      "/src/panel.tsx",
-      "Panel",
-      "load",
-    );
-    const html = renderToString(
-      <Boundary title="Comments">
-        <p>Server comment</p>
-      </Boundary>,
-    );
-    expect(html).not.toContain("f-island");
-  });
-
   it("plans a synchronous server page like an async one, so it can join a layout's tree", () => {
     const root = mkdtempSync(path.join(tmpdir(), "farm-islands-plan-"));
     roots.push(root);

@@ -96,7 +96,10 @@ const entry = {
   "internal/isolated-boundary": "src/client/isolated-boundary.ts",
   "internal/island-value-store": "src/client/island-value-store.ts",
   "internal/island-codec": "src/client/island-codec.ts",
+  // The browser's half only: production imports it with a page's first island that got JSX. What it
+  // shares with the islands runtime is a file of its own, or each page with an island loads both.
   "internal/server-tree": "src/client/server-tree.ts",
+  "internal/client-reference": "src/client/client-reference.ts",
   "internal/islands-runtime": "src/client/islands-runtime.ts",
   // Its own file, so the islands runtime's import of it and the preload manifest name the same one.
   "internal/islands-action-client": "src/islands-action-client.ts",

@@ -74,14 +74,15 @@ export default function Layout({ children }) { return <>{children}</>; }`,
 import React from "react";
 export function Counter({ start, children }) { return <button>{start}{children}</button>; }`,
   );
-  // A server component between the page and the client boundary. Passing JSX
-  // children keeps the boundary from becoming an island.
+  // A server component between the page and the client boundary. `hydrate = true` below the page
+  // keeps the boundary from becoming an island.
   const wrapper = await writeModule(
     root,
     "src/app/wrapper.tsx",
     `import React from "react";
 import { Counter } from "./counter";
-export function Wrapper() { return <Counter start={1}><b>static</b></Counter>; }`,
+export const hydrate = true;
+export function Wrapper() { return <Counter start={1} />; }`,
   );
   const page = await writeModule(root, "src/app/page.tsx", pageSource);
 
@@ -105,7 +106,7 @@ describe("development async-owner islands across edits", () => {
     expect(await hasIsland()).toBe(false);
 
     // Neither the page nor the client component changes, but the boundary
-    // now receives only serializable props and must be re-transformed.
+    // is an island now and must be re-transformed.
     await fs.writeFile(
       wrapper,
       `import React from "react";

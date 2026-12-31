@@ -558,10 +558,10 @@ Islands have the same limits as
 [islands without server components](#islands-without-server-components):
 
 - **Props must be serializable.** Plain data crosses, and so do `undefined`, `Date`, `Map`, `Set`,
-  `BigInt`, `URL` and typed arrays. Functions and class instances do not. Server-rendered JSX passed
-  as `children` or another prop (`<ClientShell><ServerList /></ClientShell>`) crosses only under a
-  hydrating layout (above). Elsewhere, a client component with such a prop keeps its server HTML and
-  Farm.js logs it once.
+  `BigInt`, `URL`, typed arrays and promises. So does server-rendered JSX, as `children` or another
+  prop (`<Tabs><ServerList /></Tabs>`): it arrives as its rendered elements, and the client
+  components in it join the island and read its context. Functions and class instances do not
+  cross. A client component that gets one keeps its server HTML, and Farm.js logs it once.
 - **Named exports.** A client component must export each component by name
   (`export function Name`, `export { Name }`, `export { Name } from "./name"`, or
   `export default`), not through `export *`.
