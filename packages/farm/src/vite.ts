@@ -9549,8 +9549,6 @@ function replaceNavigationBoundary(
   refresh = false,
   nextRouteSlots = [],${islandValues ? "\n  livePage = null," : ""}
 ) {
-  // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
-  if (refresh) revealFarmStreamedContent(fragment);
   let sharedCount = 0;
   while (
     sharedCount < currentKeys.length &&
@@ -9646,7 +9644,7 @@ ${
       const node = fragment.firstChild;
       // React's staged Suspense content stays in the root, where a later flush of a streamed
       // navigation reveals it; React removes it then.
-      if (node.nodeType === 1 && node.matches('div[hidden][id^="S:"]')) {
+      if (isFarmLateContent(node)) {
         container.appendChild(node);
         activateFragmentScripts(node);
       } else {
@@ -9978,6 +9976,8 @@ async function renderPage(pageData, info) {
 
     const fragment = parseNavigationFragment(fragmentHtml);
     const lateContent = nameFarmLateContent(fragment);
+    // As in production, the content that has arrived goes into its place before the page shows.
+    revealFarmStreamedContent(fragment);
     ${islandValues ? "const pageStream = pageData.farmDocument?.stream;\n    if (pageStream) pageStream.lateContent = lateContent;" : ""}
     ${
       isReactRenderer(renderer)

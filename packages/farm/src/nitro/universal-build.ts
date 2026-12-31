@@ -7409,8 +7409,6 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${
         })
       : ""
   }function replaceSharedLayoutBoundary(currentRoot, nextRoot, refresh = false${hasRouteSlots ? ", nextRouteSlots = []" : ""}${islandValues ? ", livePage = null" : ""}) {
-  // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
-  if (refresh) revealFarmStreamedContent(nextRoot);
   const currentPatterns = getLayoutPatterns(currentRoot);
   const nextPatterns = getLayoutPatterns(nextRoot);
   let sharedCount = 0;
@@ -7508,7 +7506,7 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${
       const node = nextRoot.firstChild;
       // React's staged Suspense content stays in the root, where a later flush of a streamed
       // navigation reveals it; React removes it then.
-      if (node.nodeType === 1 && node.matches('div[hidden][id^="S:"]')) {
+      if (isFarmLateContent(node)) {
         currentRoot.appendChild(node);
         activateNavigationScripts(node);
       } else {
@@ -7841,11 +7839,8 @@ ${
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await farmClientRuntime.markNavigationLoaded(clientNavigation, html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-        // A refresh, and a page whose layouts hydrate, arrive whole (fetchPrefetchedDocument).
-        html = await addFarmHoistedTags(
-          html,
-          options.refresh === true || hasHydratableLayout(url.pathname),
-        );
+        // Only a page whose late content still streams shows without it, and without its stylesheets.
+        html = await addFarmHoistedTags(html, this.navigationStream?.html !== html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
@@ -8001,6 +7996,9 @@ ${
     }
     const lateContent = nameFarmLateContent(newRoot);
     if (stream) stream.lateContent = lateContent;
+    // The content that has arrived goes into its place before the page shows. React's script would
+    // move it later, when the swap has already looked for the islands in it.
+    const isRevealed = revealFarmStreamedContent(newRoot);
     ${
       isReactRenderer(renderer)
         ? ""
@@ -8048,10 +8046,10 @@ ${
 
     // If React already owns the shared layout, update that root. React keeps
     // matching layout component instances and their state mounted. It takes the page's HTML
-    // without the scripts after it, so streamed content moves into the page first.
+    // without the scripts after it, so all of its streamed content is in place.
     if (
       matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot &&
-      revealFarmStreamedContent(newRoot)
+      isRevealed
     ) {
       const searchParams = searchParamsToObject(targetUrl.searchParams);
       const routeState = await farmRoot.createMatchedHydrationRoute(

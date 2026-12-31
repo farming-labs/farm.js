@@ -202,6 +202,8 @@ describe("nodes a navigation moves in from a parsed page", () => {
     const streamed = [
       '<script type="f/props" id="p1">{}</script>',
       '<div hidden="" id="S:0"><p>late</p></div>',
+      '<table hidden=""><tbody><tr id="S:1"><td>late</td></tr></tbody></table>',
+      '<svg aria-hidden="true" style="display:none" id="S:2"><path d="M0 0"></path></svg>',
       "<script>requestAnimationFrame(function(){$RT=performance.now()});</script>",
       '<script>$RC("B:0","S:0")</script>',
       "<script>addEventListener('submit',function(){this.$$reactFormReplay})</script>",
@@ -213,6 +215,7 @@ describe("nodes a navigation moves in from a parsed page", () => {
     root.innerHTML =
       "<script>analytics()</script><header>Shop <script>menu()</script></header> text " +
       '<iframe src="/chat"></iframe><script src="/widget.js"></script>' +
+      '<table hidden=""></table><svg style="display:none"><symbol id="icon"></symbol></svg>' +
       '<!--$?--><template id="B:0"></template><i>loading</i><!--/$-->' +
       `<script type="module">widget()</script>${streamed}<!-- end -->`;
     dropFarmKeptLayouts(root);

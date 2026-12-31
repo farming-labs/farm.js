@@ -7,6 +7,7 @@ import { keepBrowserApps, startBrowserApp } from "./browser-app";
  * Suspense content that resolves late is streamed after the page. React numbers it from the start in
  * every response and finds its place by that number, up to 300 ms after it arrives. A link opened in
  * that time, or while a layout still waited, left content out or put it in another one's place.
+ * Content that came with the page moved into it only after the swap had looked for its islands.
  */
 const page = (title: string, content = "") => `import { Suspense } from "react";
 import { Late } from "../../components/late";
@@ -25,6 +26,8 @@ const links = [
   "/lay/late",
   "/held/x",
   "/held/y",
+  "/parts",
+  "/rows",
 ];
 
 const FILES = {
@@ -50,6 +53,21 @@ export function Count() {
   "src/app/two/page.tsx": page("two", late("two content", 120)),
   "src/app/slow/page.tsx": page("slow", late("slow content", 700)),
   "src/app/slower/page.tsx": page("slower", late("slower content", 1500)),
+  "src/components/part.tsx": `import { Count } from "./count";
+import { Late } from "./late";
+export async function Part() { return <Late ms={120}><b>part</b><Count /></Late>; }`,
+  "src/app/parts/page.tsx": `import { Suspense } from "react";
+import { Part } from "../../components/part";
+export const dynamic = "force-dynamic";
+export default async function Page() {
+  return <main><h1>parts</h1><Suspense fallback={<i>part waits</i>}><Part /></Suspense></main>;
+}`,
+  "src/app/rows/page.tsx": page(
+    "rows",
+    `<table><tbody><Suspense fallback={<tr><td><i>rows wait</i></td></tr>}>
+      <Late ms={120}><tr><td><b>row</b></td></tr></Late>
+    </Suspense></tbody></table>`,
+  ),
   // The first response waits for the layout's content, and the next one has it at once.
   "src/app/lay/layout.tsx": `import { Suspense } from "react";
 import { Late } from "../../components/late";
@@ -106,7 +124,18 @@ describe.each([
         timeout: 10_000,
       })
       .toEqual(parts);
-    expect(await app!.tab.locator('[id^="S:"]').count()).toBe(0);
+    // React removes the hidden elements as it shows their content.
+    await expect.poll(() => app!.tab.locator('[id^="S:"]').count(), { timeout: 10_000 }).toBe(0);
+  };
+
+  /** Clicks until the button counts: its handler comes with hydration. */
+  const expectCount = async () => {
+    const button = app!.tab.locator("#count");
+    await expect
+      .poll(async () => (await button.click(), Number(await button.textContent())), {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(0);
   };
 
   it("shows the content of the page a reader comes back to at once", async () => {
@@ -141,6 +170,32 @@ describe.each([
     await expectContent("side content", "late", "late content");
   });
 
+  // Only production clients have the router in the page.
+  const ways = mode === "production" ? ["opened", "prefetched"] : ["opened"];
+  it.each(ways)("hydrates late content of a page that is %s", async (how) => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/start`, { waitUntil: "networkidle" });
+    if (how === "prefetched") {
+      // A page without client components loads the router with the first link someone reaches.
+      await tab.hover('a[href="/parts"]');
+      await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+      await tab.evaluate(() => (window as any).__FARM_SPA_ROUTER__.prefetch("/parts"));
+      await tab.waitForLoadState("networkidle");
+    }
+    await click("/parts");
+    await expectContent("parts", "part");
+    await expectCount();
+  });
+
+  it("shows late rows of a table", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/start`, { waitUntil: "networkidle" });
+    await click("/rows");
+    await expectContent("rows", "row");
+  });
+
   it.runIf(serverComponents)("hydrates late content of a layout that stays", async () => {
     if (!app) return;
     const { tab, origin } = app;
@@ -149,14 +204,6 @@ describe.each([
     await arrives("side two");
     await click("/held/y");
     await expectContent("side one", "side two", "y");
-    await expect
-      .poll(
-        async () => {
-          await tab.locator("#count").click();
-          return Number(await tab.locator("#count").textContent());
-        },
-        { timeout: 10_000 },
-      )
-      .toBeGreaterThan(0);
+    await expectCount();
   });
 });
