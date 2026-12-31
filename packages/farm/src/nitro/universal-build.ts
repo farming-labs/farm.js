@@ -8919,7 +8919,7 @@ async function buildSSRInMemory(
           : []),
         farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm", sourceSnapshot }),
         farmRendererNeutralEntriesPlugin(config.renderer),
-        farmIslandContainersPlugin(config),
+        farmIslandContainersPlugin({ ...config, isolatedClientBoundaryModules }),
         farmPlugin(
           {
             ...config,

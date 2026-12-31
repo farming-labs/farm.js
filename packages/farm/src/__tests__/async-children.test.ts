@@ -249,14 +249,17 @@ describe("the hydration plan of a page that renders an async component", () => {
     ).toEqual(["button.tsx"]);
   });
 
+  it("makes the element around a component that cannot be an island the island", () => {
+    const islands = plan(page("<select><Button /></select><List />", List));
+    expect(islands).toMatchObject({ shouldHydrate: false, hasIsolatedClientBoundaries: true });
+    expect(
+      islands.isolatedBoundaries.map((boundary) => path.basename(boundary.modulePath)).sort(),
+    ).toEqual(["__island-container.tsx", "button.tsx"]);
+  });
+
   it("stays as it is where that would take something away", () => {
     const suspended = "<Suspense><List /></Suspense>";
     expect(plan(page(`<Button onPick={() => 1} />${suspended}`, List))).toMatchObject({
-      shouldHydrate: true,
-      hasIsolatedClientBoundaries: false,
-    });
-    // Client components in a <select> cannot be islands.
-    expect(plan(page("<select><Button /></select><List />", List))).toMatchObject({
       shouldHydrate: true,
       hasIsolatedClientBoundaries: false,
     });
