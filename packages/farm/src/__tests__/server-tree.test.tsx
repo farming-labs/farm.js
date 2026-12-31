@@ -451,6 +451,97 @@ describe("server tree pages", () => {
     expect(container.querySelector("#disclosure svg[data-icon]")).not.toBeNull();
   });
 
+  // A hook makes it server HTML, like a component of a library that reads a context.
+  function Skeleton() {
+    return <i data-skeleton={useId()}>skeleton</i>;
+  }
+  async function Late({ children }: { children: ReactNode }) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    return <em>{children}</em>;
+  }
+
+  it("hydrates when a client component does not render Suspense content until later", async () => {
+    async function Page() {
+      return (
+        <>
+          <Disclosure
+            icon={
+              <React.Suspense fallback={<Skeleton />}>
+                <Late>first </Late>
+                <Skeleton />
+                <React.Suspense fallback="loading">
+                  <Late> second</Late>
+                </React.Suspense>
+              </React.Suspense>
+            }
+          />
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    // The rest of the page works, and nothing of the content shows before the component opens.
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+    expect(container.querySelector("em")).toBeNull();
+
+    await click(container, "#disclosure");
+    const content = container.querySelector("#disclosure")!.cloneNode(true) as Element;
+    for (const script of content.querySelectorAll("script")) script.remove();
+    expect(content.textContent).toBe("first skeleton second");
+  });
+
+  it("hydrates when Suspense content that a client component does not render fails", async () => {
+    async function Broken(): Promise<never> {
+      throw new Error("broken");
+    }
+    async function Page() {
+      return (
+        <>
+          <Disclosure
+            icon={
+              <React.Suspense fallback="loading">
+                <Broken />
+              </React.Suspense>
+            }
+          />
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const html = await renderPage(<Page />);
+    expect(log.mock.calls).toEqual([[new Error("broken")]]);
+    // What failed on the server stays there.
+    expect(html).not.toContain("broken");
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+  });
+
+  it("hydrates when Suspense content is ready and its fallback never rendered", async () => {
+    async function Page() {
+      return (
+        <>
+          <React.Suspense fallback={<Skeleton />}>
+            <p id="ready">ready</p>
+          </React.Suspense>
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    expect(html).not.toContain("skeleton");
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+    expect(container.querySelector("#ready")!.textContent).toBe("ready");
+  });
+
   it("keeps a client component whose props do not serialize as server HTML", async () => {
     async function Page() {
       return (

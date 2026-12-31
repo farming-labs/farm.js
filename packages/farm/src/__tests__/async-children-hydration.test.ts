@@ -115,6 +115,27 @@ export default async function Page() {
   ),
 });
 
+/** Below that layout, a client component that shows its Suspense content only once it is open. */
+Object.assign(FILES, {
+  "src/components/dialog.tsx": `"use client";
+import { useState } from "react";
+export function Dialog({ children }) {
+  const [open, setOpen] = useState(false);
+  return <><button id="dialog" onClick={() => setOpen(true)}>open</button>{open ? <section>{children}</section> : null}</>;
+}`,
+  "src/app/menu/closed/page.tsx": `import { Suspense } from "react";
+import { Counter } from "../../../components/client";
+import { Dialog } from "../../../components/dialog";
+export const dynamic = "force-dynamic";
+async function List() {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  return <p>items <Counter name="item" /></p>;
+}
+export default async function Page() {
+  return <main><Counter name="own" /><Dialog><Suspense fallback="loading"><List /></Suspense></Dialog></main>;
+}`,
+});
+
 describe.each([
   ["farm dev", "development"],
   ["a production build", "production"],
@@ -182,6 +203,17 @@ describe.each([
     expect(await tab.locator("p").textContent()).toMatch(
       /^1970-01-01T00:00:00\.000Z undefined a b\d+$/,
     );
+  });
+
+  it("hydrates with Suspense content that a client component shows later", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/menu/closed`, { waitUntil: "networkidle" });
+    await expectCounters("layout", "own");
+    expect(await tab.locator("section").count()).toBe(0);
+    await tab.locator("#dialog").click();
+    expect(await tab.locator("section p").textContent()).toBe("items 0");
+    await expectCounters("item");
   });
 
   it("hydrates when a link opens it", async () => {
