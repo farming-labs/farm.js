@@ -107,6 +107,26 @@ export function reconcileFarmDocumentHead(nextDocument: Document): void {
 }
 
 /**
+ * Remember the head tags that `reconcileFarmDocumentHead` replaces. The function returned puts them
+ * back: a modal has metadata of its own, and the page below it is on screen again when it closes.
+ */
+export function saveFarmDocumentHead(): () => void {
+  const { farmTags } = document.head as FarmDocumentHead;
+  const owned = (node: Element) => (farmTags ? farmTags.has(node) : !isReactHeadTag(node));
+  const title = Array.from(document.head.querySelectorAll("title")).find(
+    (node) => !isReactHeadTag(node),
+  )?.textContent;
+  const tags = Array.from(document.head.querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR)).filter(
+    owned,
+  );
+  return () => {
+    setFarmDocumentTitle(title || "");
+    removeFarmHeadTags(FARM_NAVIGATION_HEAD_SELECTOR);
+    for (const node of tags) document.head.appendChild(ownFarmHeadTag(node));
+  };
+}
+
+/**
  * Keep the head tags a server rendered from route metadata in step with client navigation when
  * React renders the page's own elements (the RSC router), so React's nodes in `<head>` stay where
  * React put them. Only the nodes Farm inserted are replaced: on creation, the ones of

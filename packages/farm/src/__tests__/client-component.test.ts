@@ -2312,7 +2312,7 @@ export function Chart() {}
     expect(source).toContain("stripFarmBasePath(pathname)");
     expect(source).toContain("writePageState: function(action, state, href)");
     expect(source).toContain("runViewTransition: async function(enabled, callback)");
-    expect(source.match(/scrollToFarmHash\(url\.hash\)/g)).toHaveLength(2);
+    expect(source.match(/scrollToFarmHash\(url\.hash\)/g)).toHaveLength(3);
     expect(source.match(/scrollToFarmHash\([^()]*, true\)/g)).toHaveLength(2);
     expect(source).not.toContain("document.querySelector(url.hash)");
     expect(
