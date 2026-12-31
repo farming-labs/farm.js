@@ -123,12 +123,20 @@ describe.each([
           const asked = url.searchParams.get("path") ?? url.pathname;
           return route.request().resourceType() === "fetch" && asked === pathname;
         }),
+      async shows(pathname: string, heading: string) {
+        await tab.waitForURL((url) => url.pathname === pathname, { timeout: 10_000 });
+        await text("h1", heading);
+        expect(documents).toEqual([]);
+      },
       async hydrated() {
         await expect
-          .poll(async () => {
-            await tab.locator("#count").click({ timeout: 1_000 });
-            return Number(await tab.locator("#count").innerText());
-          })
+          .poll(
+            async () => {
+              await tab.locator("#count").click({ timeout: 1_000 });
+              return Number(await tab.locator("#count").innerText());
+            },
+            { timeout: 10_000 },
+          )
           .toBeGreaterThan(0);
         expect(documents).toEqual([]);
       },
@@ -220,5 +228,66 @@ describe.each([
     await text("h1", "z");
     code.release();
     await hydrated();
+  });
+
+  describe("and the address names it", () => {
+    /** Opens /a and then /b, and goes back to an /a that does not arrive yet. */
+    async function goBackSlowly() {
+      const page = await open("/a");
+      await page.click("/b");
+      await page.text("h1", "b");
+      const back = await page.holdPage("/a");
+      await page.tab.evaluate(() => history.back());
+      await back.requested;
+      return { ...page, back };
+    }
+
+    it("when its link is clicked while Back loads", async () => {
+      if (!app) return;
+      const page = await goBackSlowly();
+      await page.click("/b");
+      await page.shows("/b", "b");
+      page.back.release();
+      await page.shows("/b", "b");
+    });
+
+    it("when the link of the page that Back loads is clicked", async () => {
+      if (!app) return;
+      const page = await goBackSlowly();
+      await page.click("/a");
+      page.back.release();
+      await page.shows("/a", "a");
+    });
+
+    it("when Back, another link and the page that Back loads follow each other", async () => {
+      if (!app) return;
+      const page = await goBackSlowly();
+      const other = await page.holdPage("/islands");
+      await page.click("/islands");
+      await other.requested;
+      await page.click("/a");
+      page.back.release();
+      await page.shows("/a", "a");
+      other.release();
+      await page.shows("/a", "a");
+    });
+
+    it.each([
+      ["the modal's", "/photo", "the photo"],
+      ["the page's below it", "/a", ""],
+    ])("when a link leaves a modal, and then %s is clicked", async (_link, link, modal) => {
+      if (!app) return;
+      const page = await open("/a");
+      await page.click("/photo");
+      await page.text("#modal", "the photo");
+      const other = await page.holdPage("/b");
+      await page.click("/b");
+      await other.requested;
+      await page.click(link);
+      await page.shows(link, "a");
+      await page.text("#modal", modal);
+      other.release();
+      await page.shows(link, "a");
+    });
   });
 });
