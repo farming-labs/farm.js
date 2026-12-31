@@ -150,6 +150,93 @@ does not depend on this number.
 To lower it, for example when pages call a rate-limited API, set Nitro's `prerender.concurrency`
 from a plugin's [`build.configure`](/docs/plugins/create-plugin#extend-builds) hook.
 
+### Reuse a static HTML shell
+
+If your build already has a list of pages and a shared HTML file, read the file once and pass it
+to `createPrerenderTemplate`. The function splits the shell once. Each call inserts one page's
+values without searching the rendered article or running the route loader.
+
+```tsx
+import { createPrerenderTemplate } from "@farm.js/core/prerender";
+import { renderToString } from "react-dom/server";
+
+const renderPage = createPrerenderTemplate({
+  html: `<!doctype html>
+    <html lang="en">
+      <head>
+        <title>{{farm:title}} · Guides</title>
+        <meta name="description" content="{{farm:description}}">
+      </head>
+      <body><main>{{farm:bodyHtml}}</main></body>
+    </html>`,
+});
+
+for (const guide of guides) {
+  const html = renderPage({
+    title: guide.title,
+    description: guide.summary,
+    bodyHtml: renderToString(<Guide guide={guide} />),
+  });
+  // Write html to this guide's output file.
+}
+```
+
+Use a trusted shell with exactly one `{{farm:bodyHtml}}` in the body. Farm.js inserts this markup
+verbatim, so only pass HTML from a trusted renderer. The optional `{{farm:title}}` and
+`{{farm:description}}` slots can repeat. Farm.js escapes each value for HTML text or quoted
+metadata attributes. Keep slots out of scripts, styles, URLs and event handlers.
+
+Unknown or incomplete slots and missing or duplicate body slots fail when you prepare the shell.
+Each page must supply a string for every slot the shell uses. Prepare a new template when the shell changes.
+This helper runs only when you call it. Normal route prerendering is unchanged.
+
+### Reuse compiled page data
+
+A custom build can spend more time turning Markdown into articles than rendering the pages.
+In a Node build, `cachePrerenderData` can reuse the result of a deterministic compiler across
+runs, even after you empty the site output. The bundler still builds the site and writes every
+page. The first build also pays for checking the inputs and saving the data.
+
+```ts
+import { cachePrerenderData } from "@farm.js/core/prerender/cache";
+import { readdirSync } from "node:fs";
+import { compileGuides } from "./compile-guides.ts";
+
+const guides = await cachePrerenderData({
+  cacheDir: ".farm/cache/guides",
+  key: "guides-v1-en",
+  inputs: () => [
+    "pnpm-lock.yaml",
+    "scripts/compile-guides.ts",
+    ...readdirSync("guides")
+      .filter((name) => name.endsWith(".md"))
+      .sort()
+      .map((name) => "guides/" + name),
+  ],
+  build: ({ readFile }) => compileGuides("guides", readFile),
+});
+```
+
+Pass the callback’s `readFile` to a compiler that accepts a file reader. Use
+`readFile(path, "utf8")` for text or `readFile(path)` for a fresh buffer. On the first
+build, Farm.js can serve those reads from the bytes it already checked. It keeps up
+to 8 MiB for that callback and reads larger inputs from disk as needed. A compiler
+that manages its own reads can use `build: () => compileGuides("guides")` instead.
+
+List **every file the compiler depends on** in `inputs`, including its code, templates, data,
+and assets. Return the current list in a stable order so additions and removals count. Put
+non-file inputs such as locale and compiler options in `key`. Farm.js compares file paths and
+contents on each call. If they change during compilation, the build fails so you can rerun it.
+
+Use a dedicated, trusted local `cacheDir` outside the output and input lists. It holds one
+`prerender-data.bin` file. Deleting it forces a fresh compile. Set `FARM_BUILD_CACHE=0` to
+bypass reads and writes. Missing or damaged data is rebuilt. A compiler error fails the build
+without replacing the last good entry.
+
+Return plain data that Node can serialize, such as strings, arrays, maps and byte arrays.
+Keep side effects such as emitting assets outside `build` because a hit skips that callback.
+Avoid caching personalized data, the current time or responses from a live service.
+
 ### Static-rendering candidates
 
 During a production build, Farm.js also scans routes that use the default dynamic mode. If a

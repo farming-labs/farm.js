@@ -133,6 +133,8 @@ const entry = {
   "internal/cli-runtime": "src/cli-runtime.ts",
   "internal/request-cookies": "src/request-cookies.ts",
   config: "src/config-entry.ts",
+  prerender: "src/prerender.ts",
+  "prerender/cache": "src/build/prerender-cache.ts",
   renderer: "src/renderer-entry.ts",
   "renderer/react/server": "src/renderer/react/server.ts",
   "renderer/react/client": "src/renderer/react/client.ts",

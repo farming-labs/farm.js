@@ -9,6 +9,7 @@ import { FARM_COMPILE_CACHE_DIR } from "../nitro/node-server-entry";
 import { generatesFarmVercelDeploymentId } from "../nitro/vercel-skew-protection";
 import { getFarmSourceRoots } from "../source-roots";
 import { readFarmStampedDirectoryEntries } from "../utils/source-snapshot";
+import { readFarmBuildCacheMode } from "./cache-mode";
 import { FARM_VERSION } from "../version";
 import { startFarmBuildRecord, stopFarmBuildRecord, type FarmBuildRecord } from "./build-record";
 
@@ -246,24 +247,6 @@ function isPlainJsonValue(value: unknown, depth = 0): boolean {
   }
   return Object.values(value as Record<string, unknown>).every((item) =>
     isPlainJsonValue(item, depth + 1),
-  );
-}
-
-type FarmBuildCacheMode = "off" | "default" | "all";
-
-/**
- * `FARM_BUILD_CACHE`: unset reuses an unchanged build that prerendered no pages, `1` also reuses
- * one that did, and `0` always builds. A prerendered page can show what no file holds (a CMS, a
- * database, the date), so reusing it is the app's call.
- */
-function readFarmBuildCacheMode(): FarmBuildCacheMode {
-  const value = process.env.FARM_BUILD_CACHE;
-  if (value === undefined || value === "") return "default";
-  if (value === "0") return "off";
-  if (value === "1") return "all";
-  throw new Error(
-    `FARM_BUILD_CACHE must be "0" to always build or "1" to also reuse builds that prerender ` +
-      `pages; got "${value}".`,
   );
 }
 

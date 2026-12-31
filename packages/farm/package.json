@@ -257,6 +257,12 @@
       "config": [
         "./dist/config.d.ts"
       ],
+      "prerender": [
+        "./dist/prerender.d.ts"
+      ],
+      "prerender/cache": [
+        "./dist/prerender/cache.d.ts"
+      ],
       "renderer": [
         "./dist/renderer.d.ts"
       ],
@@ -322,6 +328,16 @@
       "types": "./dist/config.d.ts",
       "import": "./dist/config.mjs",
       "require": "./dist/config.cjs"
+    },
+    "./prerender": {
+      "types": "./dist/prerender.d.ts",
+      "import": "./dist/prerender.mjs",
+      "require": "./dist/prerender.cjs"
+    },
+    "./prerender/cache": {
+      "types": "./dist/prerender/cache.d.ts",
+      "import": "./dist/prerender/cache.mjs",
+      "require": "./dist/prerender/cache.cjs"
     },
     "./renderer": {
       "types": "./dist/renderer.d.ts",
