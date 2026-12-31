@@ -17,7 +17,6 @@ import {
 import {
   createHydrationRuntime,
   createServerHtml,
-  endStreamedContent,
   type createServerTreeElement,
   type createServerTreeLayout,
 } from "@farm.js/islx/react/client";
@@ -113,8 +112,6 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
       }
     },
     rootCount: runtime.rootCount,
-    // A streamed navigation ended: boundaries it never completed render in the browser.
-    endStream: endStreamedContent,
   };
 }
 

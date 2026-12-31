@@ -152,6 +152,8 @@ describe("react production navigation history", () => {
       expect.anything(),
       expect.anything(),
       expect.anything(),
+      // The page has arrived whole.
+      null,
     );
     expect(router.currentPath).toBe("/meta");
     expect(window.history.pushState).toHaveBeenCalledTimes(1);

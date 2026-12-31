@@ -190,6 +190,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  createFarmNavigationStreamSource,
 } from "./client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "./client/refresh-fields";
 import {
@@ -9709,6 +9710,7 @@ async function fetchFarmNavigationDocument(path, context) {
   if (!match || !container) return null;
   const deploymentId = window.__FARM_DEPLOYMENT_ID__;
   const request = async (keepLayouts) => {
+    const link = linkFarmNavigationRequest(context.signal);
     // A refresh renders every layout; so does a page whose layout React owns, which the swap
     // replaces whole.
     const keys =
@@ -9727,8 +9729,8 @@ async function fetchFarmNavigationDocument(path, context) {
     });
     const target = url.pathname + url.search;
     const response = await (
-      (!context.prefetch && takeFarmEarlyNavigation(target, headers, context.signal)) ||
-      fetch(target, { signal: context.signal, redirect: 'manual', headers })
+      (!context.prefetch && takeFarmEarlyNavigation(target, headers, link.signal)) ||
+      fetch(target, { signal: link.signal, redirect: 'manual', headers })
     );
     if (isFarmDeploymentMismatchResponse(response, deploymentId)) {
       const error = createFarmDeploymentMismatchError(response, deploymentId || 'unknown');
@@ -9746,6 +9748,7 @@ async function fetchFarmNavigationDocument(path, context) {
       throw new Error('Failed to fetch the page: ' + response.status);
     }
     const stream = await readFarmNavigationStream(response.body, response.headers.get('F-Flush'));
+    stream.release = link.release;
     const doc = new DOMParser().parseFromString(stream.shell, 'text/html');
     return { stream, doc, nextRoot: doc.getElementById('root') };
   };
@@ -9790,63 +9793,7 @@ async function fetchFarmNavigationDocument(path, context) {
   };
 }
 
-// Adds the flushes after a streamed navigation's shell, as the production client does: React's
-// staged Suspense content and the scripts that reveal it.${
-        isolatedHydrationEnabled
-          ? " The islands React reveals hydrate as they\n// appear, and the ones it removes (a replaced fallback) are released."
-          : ""
-      }
-async function streamFarmDevNavigation(stream, root, generation) {
-  const isCurrent = () => generation === farmNavigationStreamGeneration && root.isConnected;
-  ${
-    isolatedHydrationEnabled
-      ? `let streaming = true;
-  const removed = new Set();
-  let queued = false;
-  const run = () => {
-    queued = false;
-    if (!isCurrent()) return observer.disconnect();
-    for (const node of removed) if (!node.isConnected) disposeFarmIsolatedClientBoundaries(node);
-    removed.clear();
-    if (!streaming && !root.querySelector('div[hidden][id^="S:"]')) observer.disconnect();
-    hydrateFarmIsolatedClientBoundaries(root).catch((error) => {
-      console.error('[Farm.js] Hydrating streamed islands failed:', error);
-    });
-  };
-  const observer = new MutationObserver((records) => {
-    for (const record of records) for (const node of record.removedNodes) removed.add(node);
-    if (queued) return;
-    queued = true;
-    queueMicrotask(run);
-  });
-  observer.observe(root, { childList: true, subtree: true });`
-      : "const observer = { disconnect() {} };"
-  }
-  try {
-    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
-      if (!isCurrent()) {
-        observer.disconnect();
-        return stream.cancel();
-      }
-      const parsed = new DOMParser()
-        .parseFromString('<div id="root">' + flush, 'text/html')
-        .getElementById('root');
-      adoptFarmParsedNodes(parsed);
-      const fragment = document.createDocumentFragment();
-      for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
-      activateFragmentScripts(fragment);
-      root.appendChild(fragment);
-    }
-  } catch (error) {
-    ${isolatedHydrationEnabled ? "streaming = false;" : ""}
-    if (!isCurrent()) return observer.disconnect();
-    console.error('[Farm.js] A streamed navigation failed:', error);
-    ${isolatedHydrationEnabled ? "farmIsolatedHydrationRuntime.endStream?.(root);\n    if (!queued) run();" : ""}
-    return;
-  }
-  if (!isCurrent()) return observer.disconnect();
-  ${isolatedHydrationEnabled ? "streaming = false;\n  farmIsolatedHydrationRuntime.endStream?.(root);\n  if (!queued) run();" : "observer.disconnect();"}
-}
+${createFarmNavigationStreamSource(isolatedHydrationEnabled)}
 `
     : ""
 }
@@ -10030,6 +9977,8 @@ async function renderPage(pageData, info) {
     if (generation !== farmPageRenderGeneration) return true;
 
     const fragment = parseNavigationFragment(fragmentHtml);
+    const lateContent = nameFarmLateContent(fragment);
+    ${islandValues ? "const pageStream = pageData.farmDocument?.stream;\n    if (pageStream) pageStream.lateContent = lateContent;" : ""}
     ${
       isReactRenderer(renderer)
         ? ""
@@ -10188,6 +10137,14 @@ async function renderPage(pageData, info) {
       ${isolatedHydrationEnabled ? "if (shellChanged) isolatedHydrationScope = container;" : ""}
       ${islandValues ? "keepValues();" : ""}
       showsPage();
+      ${
+        islandValues
+          ? `if (pageStream) {
+        const isCurrent = () => farmStreamGeneration === farmNavigationStreamGeneration && container.isConnected;
+        void followFarmNavigationStream(pageStream, container, isCurrent, activateFragmentScripts);
+      }`
+          : ""
+      }
       if (nextRouteSlots.length > 0 || routeSlotDefinitions.size > 0) {
         await showRouteSlots(nextRouteSlots);
         if (generation !== farmPageRenderGeneration) return true;
@@ -10253,7 +10210,6 @@ async function renderPage(pageData, info) {
       }
     }
 
-    ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}
     return true;
   };
 
