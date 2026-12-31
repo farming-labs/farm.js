@@ -112,9 +112,17 @@ function testBuildTargets(projects, shard) {
   const selected = new Set(selectShard(projects, shard).map((suite) => suite.dir));
   const targets = new Set([
     "@farm.js/auth",
+    "@farm.js/auth0",
     "@farm.js/cli",
-    "@farm.js/integrations",
+    // Core imports these forwarding modules from farm-integrations/src.
+    // Only their providers need built entries, not every integration.
+    "@farm.js/ai",
+    "@farm.js/autumn",
+    "@farm.js/better-auth",
+    "@farm.js/email",
     "@farm.js/jobs",
+    "@farm.js/polar",
+    "@farm.js/stripe",
     "@farm.js/mcp",
     "@farm.js/mobile",
     "@farm.js/otel",

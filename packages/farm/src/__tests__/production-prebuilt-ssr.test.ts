@@ -1676,100 +1676,65 @@ export default defineRoutes(() => [
               /<link rel="modulepreload" href="\/farm-client-h[0-9a-f]{8}\.js">/,
             );
             expect(html).not.toContain("renderToString which does not support Suspense");
+
+            const ppr = await fetch(new URL("/ppr-suspense", response.url));
+            expect(ppr.status).toBe(200);
+            expect(ppr.headers.get("x-farm-ppr")).toBe("bypass");
+            await expect(ppr.text()).resolves.toContain("ppr-suspense-ready");
+
+            const pending = await fetch(new URL("/programmatic-pending?toast=saved", response.url));
+            expect(pending.status).toBe(200);
+            const pendingHtml = await pending.text();
+            expect(pendingHtml).toContain('data-programmatic-ready="true"');
+            expect(pendingHtml).toContain('data-programmatic-count="1"');
+            expect(pendingHtml).not.toContain("programmatic-data-pending");
+            expect(pendingHtml).toContain("history.replaceState");
+            expect(pendingHtml).not.toContain("toast=saved");
+
+            const error = await fetch(new URL("/programmatic-error", response.url));
+            expect(error.status).toBe(500);
+            expect(error.headers.get("cache-control")).toBe("private, no-store");
+            await expect(error.text()).resolves.toContain("programmatic-load-failed");
+
+            const notFound = await fetch(new URL("/programmatic-not-found", response.url));
+            expect(notFound.status).toBe(404);
+            expect(notFound.headers.get("cache-control")).toBe("private, no-store");
+            await expect(notFound.text()).resolves.toContain("programmatic-not-found");
+
+            const guarded = await fetch(new URL("/programmatic-guarded/42", response.url));
+            expect(guarded.status).toBe(404);
+            const guardedHtml = await guarded.text();
+            expect(guardedHtml).toContain("programmatic-not-found");
+            expect(guardedHtml).not.toContain("guarded-private");
+
+            const guardError = await fetch(new URL("/programmatic-guard-error", response.url));
+            expect(guardError.status).toBe(500);
+            const guardErrorHtml = await guardError.text();
+            expect(guardErrorHtml).toContain("guard-refused");
+            expect(guardErrorHtml).not.toContain("guard-error-private-title");
+
+            const redirect = await fetch(new URL("/programmatic-redirect", response.url), {
+              redirect: "manual",
+            });
+            expect(redirect.status).toBe(307);
+            expect(redirect.headers.get("location")).toBe("/programmatic-pending");
+
+            const failure = await fetch(new URL("/failure", response.url));
+            expect(failure.status).toBe(500);
+            expect(failure.headers.get("cache-control")).toBe("private, no-store");
+            expect(failure.headers.get("x-farm-ppr")).not.toBe("hit");
+            const failureHtml = await failure.text();
+            expect(failureHtml).toContain('id="root"');
+            expect(failureHtml).toContain("route-error-boundary");
+            expect(failureHtml).toContain("intentional-production-failure");
+            expect(failureHtml).toContain("/failure");
+
+            const retry = await fetch(new URL("/failure", response.url));
+            expect(retry.status).toBe(500);
+            expect(retry.headers.get("x-farm-ppr")).not.toBe("hit");
+            await expect(retry.text()).resolves.toContain("route-error-boundary");
           },
           "/suspense",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(200);
-            expect(response.headers.get("x-farm-ppr")).toBe("bypass");
-            await expect(response.text()).resolves.toContain("ppr-suspense-ready");
-          },
-          "/ppr-suspense",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(200);
-            const html = await response.text();
-            expect(html).toContain('data-programmatic-ready="true"');
-            expect(html).toContain('data-programmatic-count="1"');
-            expect(html).not.toContain("programmatic-data-pending");
-            expect(html).toContain("history.replaceState");
-            expect(html).not.toContain("toast=saved");
-          },
-          "/programmatic-pending?toast=saved",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(500);
-            expect(response.headers.get("cache-control")).toBe("private, no-store");
-            await expect(response.text()).resolves.toContain("programmatic-load-failed");
-          },
-          "/programmatic-error",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(404);
-            expect(response.headers.get("cache-control")).toBe("private, no-store");
-            await expect(response.text()).resolves.toContain("programmatic-not-found");
-          },
-          "/programmatic-not-found",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(404);
-            const html = await response.text();
-            expect(html).toContain("programmatic-not-found");
-            expect(html).not.toContain("guarded-private");
-          },
-          "/programmatic-guarded/42",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(500);
-            const html = await response.text();
-            expect(html).toContain("guard-refused");
-            expect(html).not.toContain("guard-error-private-title");
-          },
-          "/programmatic-guard-error",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(307);
-            expect(response.headers.get("location")).toBe("/programmatic-pending");
-          },
-          "/programmatic-redirect",
-          { redirect: "manual" },
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(500);
-            expect(response.headers.get("cache-control")).toBe("private, no-store");
-            expect(response.headers.get("x-farm-ppr")).not.toBe("hit");
-            const html = await response.text();
-            expect(html).toContain('id="root"');
-            expect(html).toContain("route-error-boundary");
-            expect(html).toContain("intentional-production-failure");
-            expect(html).toContain("/failure");
-          },
-          "/failure",
-        );
-        await runProductionRequest(
-          serverDir,
-          async (response) => {
-            expect(response.status).toBe(500);
-            expect(response.headers.get("x-farm-ppr")).not.toBe("hit");
-            await expect(response.text()).resolves.toContain("route-error-boundary");
-          },
-          "/failure",
         );
       } finally {
         await fs.rm(root, { recursive: true, force: true });
@@ -1903,81 +1868,46 @@ export default defineRoutes(() => [
         async (response) => {
           expect(response.status).toBe(404);
           expect(await response.text()).toMatch(/custom not found: (<!-- -->)?\/sync-missing/);
-        },
-        "/sync-missing",
-      );
 
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(307);
-          expect(response.headers.get("location")).toBe("/");
-        },
-        "/sync-redirect",
-        manual,
-      );
+          const syncRedirect = await fetch(new URL("/sync-redirect", response.url), manual);
+          expect(syncRedirect.status).toBe(307);
+          expect(syncRedirect.headers.get("location")).toBe("/");
 
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(404);
-          expect(await response.text()).toMatch(/custom not found: (<!-- -->)?\/async-missing/);
-        },
-        "/async-missing",
-      );
+          const asyncMissing = await fetch(new URL("/async-missing", response.url));
+          expect(asyncMissing.status).toBe(404);
+          expect(await asyncMissing.text()).toMatch(/custom not found: (<!-- -->)?\/async-missing/);
 
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(404);
-          const html = await response.text();
-          expect(html).toContain("custom not found");
-          expect(html).not.toContain("should not render");
-        },
-        "/middleware-missing",
-      );
+          const middlewareMissing = await fetch(new URL("/middleware-missing", response.url));
+          expect(middlewareMissing.status).toBe(404);
+          const middlewareMissingHtml = await middlewareMissing.text();
+          expect(middlewareMissingHtml).toContain("custom not found");
+          expect(middlewareMissingHtml).not.toContain("should not render");
 
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(307);
-          expect(response.headers.get("location")).toBe("/");
-        },
-        "/middleware-redirect",
-        manual,
-      );
+          const middlewareRedirect = await fetch(
+            new URL("/middleware-redirect", response.url),
+            manual,
+          );
+          expect(middlewareRedirect.status).toBe(307);
+          expect(middlewareRedirect.headers.get("location")).toBe("/");
 
-      // After the 200 shell, the document recovers in the browser.
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(200);
-          const html = await response.text();
-          expect(html).toMatch(
+          // After the 200 shell, the document recovers in the browser.
+          const lateMissing = await fetch(new URL("/late-missing", response.url));
+          expect(lateMissing.status).toBe(200);
+          const lateMissingHtml = await lateMissing.text();
+          expect(lateMissingHtml).toMatch(
             /<template id="__farm_late_not_found__"><main>custom not found: (<!-- -->)?\/late-missing<\/main><\/template>/,
           );
-          expect(html).toContain('m.content="noindex"');
-        },
-        "/late-missing",
-      );
+          expect(lateMissingHtml).toContain('m.content="noindex"');
 
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(200);
-          expect(await response.text()).toContain('window.location.replace("/")');
-        },
-        "/late-redirect",
-        manual,
-      );
+          const lateRedirect = await fetch(new URL("/late-redirect", response.url), manual);
+          expect(lateRedirect.status).toBe(200);
+          expect(await lateRedirect.text()).toContain('window.location.replace("/")');
 
-      await runProductionRequest(
-        serverDir,
-        async (response) => {
-          expect(response.status).toBe(200);
-          expect(await response.text()).toContain("<button>count</button>");
+          const hydrated = await fetch(new URL("/hydrated", response.url));
+          expect(hydrated.status).toBe(200);
+          expect(await hydrated.text()).toContain("<button>count</button>");
         },
-        "/hydrated",
+        "/sync-missing",
       );
       // The browser bundle resolved notFound from the root entry.
       expect(await readAllClientJavaScript(root)).toContain("FARM_NOT_FOUND");

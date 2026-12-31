@@ -140,6 +140,16 @@ test("a test shard builds its dependencies once and leaves unrelated builds to t
   assert.deepEqual(names(Object.values(planBuild(packages)).flat()).sort(), names(packages).sort());
 });
 
+test("core fixtures build the providers behind source re-exports without the entire catalog", () => {
+  const { testBuildTargets } = require("./build-packages.js");
+  const plan = planBuild(readPackages(), testBuildTargets([], { index: 1, count: 3 }));
+  const built = new Set(names(Object.values(plan).flat()));
+  for (const name of ["ai", "auth0", "autumn", "better-auth", "email", "jobs", "polar", "stripe"]) {
+    assert.ok(built.has(`@farm.js/${name}`), name);
+  }
+  assert.ok(!built.has("@farm.js/integrations"));
+});
+
 test("each CI leg includes a full build and every shard builds its own suites and fixture dependencies", () => {
   const { testBuildTargets } = require("./build-packages.js");
   const { collectTestableProjects, selectShard } = require("./test-packages.js");
