@@ -8844,13 +8844,19 @@ async function renderRouteInterception(pageData, isCurrent) {
     : [];
   if (!pageData.interception || slots.length === 0) return false;
 
+  // A modal opened from another one takes its place: below both is what the first one covered.
+  const open = activeRouteInterception;
   const previous = new Map();
   for (const slot of slots) {
     const key = getRouteSlotKey(slot);
-    previous.set(key, routeSlotDefinitions.get(key) || null);
+    previous.set(key, (open?.previous.has(key) ? open.previous : routeSlotDefinitions).get(key) || null);
     if (!(await renderRouteSlot(slot, 'intercept', isCurrent))) {
       return false;
     }
+  }
+  for (const slot of open?.slots || []) {
+    const key = getRouteSlotKey(slot);
+    if (!previous.has(key)) await restoreRouteSlot(slot, open.previous.get(key));
   }
 
   activeRouteInterception = {
@@ -8861,28 +8867,32 @@ async function renderRouteInterception(pageData, isCurrent) {
   return true;
 }
 
+// Puts back what a slot showed before a modal opened in it.
+async function restoreRouteSlot(slot, previous) {
+  const key = getRouteSlotKey(slot);
+  const root = routeSlotRoots.get(key);
+  if (root) {
+    try { root.unmount(); } catch (error) {}
+    routeSlotRoots.delete(key);
+  }
+
+  if (previous && (previous.isClientComponent || previous.shouldHydrate)) {
+    await renderRouteSlot(previous, 'render');
+    return;
+  }
+  const container = document.getElementById(slot.containerId);
+  if (container) container.replaceChildren();
+  if (previous) routeSlotDefinitions.set(key, previous);
+  else routeSlotDefinitions.delete(key);
+}
+
 async function clearRouteInterception(destination) {
   if (!activeRouteInterception) return false;
   const active = activeRouteInterception;
   activeRouteInterception = null;
 
   for (const slot of active.slots) {
-    const key = getRouteSlotKey(slot);
-    const root = routeSlotRoots.get(key);
-    if (root) {
-      try { root.unmount(); } catch (error) {}
-      routeSlotRoots.delete(key);
-    }
-
-    const previous = active.previous.get(key);
-    if (previous && (previous.isClientComponent || previous.shouldHydrate)) {
-      await renderRouteSlot(previous, 'render');
-    } else {
-      const container = document.getElementById(slot.containerId);
-      if (container) container.replaceChildren();
-      if (previous) routeSlotDefinitions.set(key, previous);
-      else routeSlotDefinitions.delete(key);
-    }
+    await restoreRouteSlot(slot, active.previous.get(getRouteSlotKey(slot)));
   }
 
   if (!active.from) return false;
@@ -9221,6 +9231,11 @@ async function tryHydrateImportedPage(
 
   const islandStrategy = hydrationOptions.islandStrategy || route.islandStrategy || 'load';
   const errorPages = hydrationOptions.errorPages || window.__FARM_ERROR_PAGES__;
+  // The address names another page once a modal is open over this one, or while Back loads.
+  const address =
+    hydrationOptions.address && hydrationOptions.address.pathname !== window.location.pathname
+      ? hydrationOptions.address
+      : window.location;
   let pageElement = null;
   // Import layouts before the page, root first, so Vite injects their CSS in the same
   // layout-then-page order as the server's stylesheet links and the production bundle.
@@ -9263,8 +9278,8 @@ async function tryHydrateImportedPage(
     currentPageProps = await buildRouteComponentProps(
       pageModule,
       params,
-      getCurrentSearchParams(),
-      window.location.pathname,
+      searchParamsToObject(new URLSearchParams(address.search)),
+      address.pathname,
       existingProps,
     );
     pageElement = await buildClientHydrationElement(
@@ -9281,7 +9296,7 @@ async function tryHydrateImportedPage(
       ? serverPage
       : hydrationOptions.navigationPage;
     const serverTree = pageSource
-      ? await createFarmServerTreePageElement(pageSource, window.location.pathname)
+      ? await createFarmServerTreePageElement(pageSource, address.pathname)
       : null;
     if (signal?.aborted || !container?.isConnected) return false;
     pageElement = serverTree
@@ -9894,7 +9909,9 @@ async function renderPage(pageData, info) {
     // A newer navigation rendered its page meanwhile.
     if (generation !== farmPageRenderGeneration) return;
   }
-  const destination = window.location.pathname + window.location.search;
+  // Below a modal that Back or Forward restores, the page is not the one the address names.
+  const address = new URL(info?.path ?? window.location.href, window.location.href);
+  const destination = address.pathname + address.search;
 
   if (pageData.interception) {
     const isCurrent = () => generation === farmPageRenderGeneration;
@@ -9921,7 +9938,7 @@ async function renderPage(pageData, info) {
   // Page data carries the route's render plan, which the manifest entry only backs up. Islands
   // mode also reads which layouts render as server trees (loadLayoutComponents).
   if (${islandValues ? "true" : "!pageData.renderPlan"}) await ensureFarmManifest();
-  const manifestRoute = findRoute(window.location.pathname)?.route;
+  const manifestRoute = findRoute(address.pathname)?.route;
   const renderPlan = pageData.renderPlan || manifestRoute?.renderPlan;
   const hydrationMode = renderPlan?.hydration;
   const route = {
@@ -9949,7 +9966,7 @@ async function renderPage(pageData, info) {
     modulePath,
     pattern: nextLayoutPatterns[index] || (index === 0 ? '/' : modulePath),
   }));
-  const path = window.location.pathname + window.location.search;
+  const path = destination;
 
   // A legacy server may omit the fragment. Keep one compatibility fallback,
   // but current servers send HTML in the page-data response and avoid this
@@ -10041,7 +10058,7 @@ async function renderPage(pageData, info) {
       activeLayoutKeys = layoutKeys;
       activeLayoutShouldHydrate = layoutShouldHydrate;
       activePageModule = route.modulePath;
-      activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n      activePagePathname = window.location.pathname;" : ""}
+      activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n      activePagePathname = address.pathname;" : ""}
       window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
       window.__FARM_ERROR_PAGES__ = route.errorPages;
     };
@@ -10062,6 +10079,7 @@ async function renderPage(pageData, info) {
         {
           pageShouldHydrate,
           layoutShouldHydrate,
+          address,
           islandStrategy: route.islandStrategy,
           navigationPage: nextPage,
           layoutSource: fragment,
@@ -10092,7 +10110,7 @@ async function renderPage(pageData, info) {
         !activeLayoutShouldHydrate &&
         activePageShouldHydrate &&
         activePageModule === route.modulePath &&
-        activePagePathname === window.location.pathname &&
+        activePagePathname === address.pathname &&
         nextPage &&
         (appRoot || reactRoot) &&
         // A page that failed starts over from its HTML.
@@ -10106,6 +10124,7 @@ async function renderPage(pageData, info) {
           livePage: true,
           pageShouldHydrate,
           layoutShouldHydrate,
+          address,
           islandStrategy: route.islandStrategy,
           loadingModulePath: route.loadingModulePath,
           errorPages: route.errorPages,
@@ -10205,7 +10224,8 @@ async function renderPage(pageData, info) {
               {
                 pageShouldHydrate,
                 layoutShouldHydrate,
-                islandStrategy: route.islandStrategy,
+                address,
+          islandStrategy: route.islandStrategy,
                 loadingModulePath: route.loadingModulePath,
                 errorPages: route.errorPages,
               },
@@ -10241,7 +10261,8 @@ async function renderPage(pageData, info) {
   } catch (error) {
     console.error('[Farm.js] Render error:', error);
     // Fallback to full navigation
-    window.location.href = path;
+    if (info?.path) window.location.reload();
+    else window.location.href = path;
   }
 }
 
@@ -10398,6 +10419,7 @@ async function hydrate() {
     pageContainer.dataset.farmIsland = 'page';
     pageContainer.dataset.farmIslandStrategy = islandStrategy;
 
+    const address = new URL(window.location.href);
     const hydrationController = new AbortController();
     pendingPageHydrationController = hydrationController;
     try {
@@ -10430,6 +10452,7 @@ async function hydrate() {
                 pageShouldHydrate,
                 layoutShouldHydrate,
                 islandStrategy,
+                address,
               },
             );
             // A navigation replaced this route before it hydrated. Like a superseded

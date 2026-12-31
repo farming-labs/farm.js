@@ -7173,11 +7173,16 @@ ${
 // on its idle, visible or interaction trigger (RFC 0003, section 11). The first load schedules it,
 // and so does a navigation that swaps a page into a root that never hydrated (RFC 0011): nothing
 // in that root ran, so it waits for the next page's trigger as a first load of that page would.
-function scheduleFarmRouteHydration(matched, pathname, container, serverProps) {
+function scheduleFarmRouteHydration(
+  matched,
+  pathname,
+  container,
+  serverProps,
+  search = window.location.search,
+) {
   container.dataset.farmIsland = "page";
   container.dataset.farmIslandStrategy = matched.route.islandStrategy || "load";
 
-  const search = window.location.search;
   const hydrationController = new AbortController();
   pendingPageHydrationController = hydrationController;
   return scheduleFarmIslandHydration({
@@ -7720,8 +7725,9 @@ ${
       // from the page it was opened from, not from whatever page is on screen. A refresh renders
       // the entry on screen the same way: a modal stays one, and a page stays a page.
       const restoredFrom = options.refresh ? this.currentHistoryState : options.popState;
+      // A link in a modal opens the next one over the same page.
       const interceptFrom = action !== "pop" && !options.refresh
-        ? from
+        ? this.currentPath
         : typeof restoredFrom?.[FARM_INTERCEPT_FROM_KEY] === "string"
           ? restoredFrom[FARM_INTERCEPT_FROM_KEY]
           : null;
@@ -7729,13 +7735,13 @@ ${
         ? matchInterceptedRouteSlot(pathname, interceptFrom)
         : null;
       if (intercepted) {
-        const html = await this.fetchPage(
-          to,
-          interceptFrom,
-          options.refresh === true,
-          true,
-          navigation.controller.signal,
-        );
+        // Back or Forward from another page: the one the modal was opened from comes with it.
+        const showsBelow = action === "pop" && interceptFrom !== this.currentPath;
+        const signal = navigation.controller.signal;
+        const [html, below] = await Promise.all([
+          this.fetchPage(to, interceptFrom, options.refresh === true, true, signal),
+          showsBelow ? this.fetchPage(interceptFrom, undefined, false, true, signal, false) : null,
+        ]);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         const doc = new DOMParser().parseFromString(html, "text/html");
         const slotPayload = (await readFarmDocumentPayload(doc)).slots;
@@ -7757,6 +7763,20 @@ ${
           });
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
           if (activeRouteInterception) clearRouteInterception(to);
+          if (showsBelow) {
+            requireFarmSameDocumentHTML(below);
+            const page = await addFarmHoistedTags(below, true);
+            if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+            cancelPendingPageHydration();
+            this.showNavigation(navigation);
+            this.currentPath = interceptFrom;
+            const swapped = await this.swapContent(page, interceptFrom, navigation, clientNavigation);
+            if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+            if (!swapped || swapped === "segment-mismatch") {
+              throw new Error("Farm could not swap the page below the modal");
+            }
+            this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
+          }
           if (renderRouteInterception(selectedSlot, registration, interceptFrom, doc)) {
             this.writeHistoryEntry(action, to, options.state, url, "url-search", true, interceptFrom);
             this.currentPath = to;
@@ -8162,11 +8182,15 @@ ${
       ) {
         // A root that waits for its trigger waits after a navigation too, as on a first load:
         // the page is server HTML and its tree until then, and React DOM loads when it hydrates.
-        scheduleFarmRouteHydration(matched, newPathname, pageContainer, nextPageProps).catch(
-          function(error) {
-            console.error("[Farm.js] Hydration error:", error);
-          },
-        );
+        scheduleFarmRouteHydration(
+          matched,
+          newPathname,
+          pageContainer,
+          nextPageProps,
+          targetUrl.search,
+        ).catch(function(error) {
+          console.error("[Farm.js] Hydration error:", error);
+        });
       } else if (farmRoot) {
         // The server's HTML shows before the page's code has loaded. As on a first load, clicks and
         // submits made meanwhile wait for the root, instead of doing nothing or posting natively.

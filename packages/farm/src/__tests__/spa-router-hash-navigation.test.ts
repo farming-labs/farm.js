@@ -49,7 +49,7 @@ describe("same-page hash navigation", () => {
   });
 
   it("still reloads route data when a fragment traversal changes interception context", async () => {
-    vi.mocked(fetch).mockResolvedValue(
+    vi.mocked(fetch).mockImplementation(async () =>
       Response.json({ props: {}, modulePath: "/src/app/page.tsx", metadata: {} }),
     );
     const router = new SPARouter({ scrollRestoration: false });
@@ -59,7 +59,11 @@ describe("same-page hash navigation", () => {
       window.history.pushState({ __farmInterceptFrom: "/feed" }, "", "/guide#new");
       window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
       await vi.waitFor(() => expect(render).toHaveBeenCalledOnce());
-      expect(fetch).toHaveBeenCalledOnce();
+      // The entry's page, and the one it was opened over, which is not on screen.
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+        "/__farm/page-data?path=%2Fguide",
+        "/__farm/page-data?path=%2Ffeed",
+      ]);
     } finally {
       router.destroy();
     }
