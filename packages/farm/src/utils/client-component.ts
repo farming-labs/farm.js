@@ -34,6 +34,11 @@ import {
   PackageInspectionTrace,
   runWithPackageClientBoundaryCacheFile,
 } from "./package-client-boundary-cache";
+import {
+  describeFarmModuleComponents,
+  FARM_ASYNC_SOURCE,
+  findFarmAsyncChildren,
+} from "./async-children";
 import { formatFarmHydrateExportError, readFarmHydrateExport } from "./hydrate-export";
 import {
   compileFarmRendererSource,
@@ -1043,13 +1048,85 @@ export function getClientModuleHydrationPlan(
   };
 }
 
+/**
+ * A synchronous page or layout that renders an async server component cannot hydrate as one root:
+ * React cannot run that component in the browser. Its client components become islands, as those of
+ * an async page do. Null when it renders none, or when islands would take something away.
+ */
+function planAsyncChildrenIslands(
+  modulePath: string,
+  root: string | undefined,
+  mode: FarmIsolatedClientHydrationMode,
+  metadata: ClientModuleMetadata,
+): ClientModuleHydrationPlan | null {
+  const ownerPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
+  if (!ownerPath) return null;
+  const children = findFarmAsyncChildren(ownerPath, {
+    readServerModule(file) {
+      const content = readModuleCode(file);
+      return parseImportedModuleMetadata(content).isClientComponent ? null : content;
+    },
+    resolve(importer, specifier) {
+      const imported = resolveImportedModule(importer, specifier, root);
+      return imported.local ? imported.path : null;
+    },
+  });
+  // Inside <Suspense>, React leaves the async component's HTML alone and the rest of the page works.
+  // So does a page whose async component is not there. Islands must keep all of it working.
+  if (!children || (!children.certain && !children.plain)) return null;
+  const inspection = collectIsolatedClientBoundaries(ownerPath, root, {
+    allowDynamicCardinality: true,
+    allowElementProps: true,
+    staticPackageBoundaries: children.certain,
+  });
+  if (inspection.fallbackReason || inspection.boundaries.length === 0) return null;
+  return {
+    isClientComponent: false,
+    shouldHydrate: false,
+    islandStrategy: null,
+    mode,
+    // Where one root never works, nothing goes back to it.
+    legacyShouldHydrate: !children.certain && metadata.shouldHydrate,
+    legacyIslandStrategy: children.certain ? null : metadata.islandStrategy,
+    estimatedIsolatedRootCount: inspection.estimatedBoundaryCount,
+    isolatedHydrationEligible: true,
+    hasIsolatedClientBoundaries: true,
+    isolatedBoundaries: inspection.boundaries,
+    asyncOwnerIslands: true,
+    ...(inspection.staticPackages.length > 0
+      ? { staticPackageBoundaries: inspection.staticPackages }
+      : {}),
+  };
+}
+
 function planClientModuleHydration(
   modulePath: string,
   root: string | undefined,
   mode: FarmIsolatedClientHydrationMode,
   options: FarmClientHydrationPlanOptions,
 ): ClientModuleHydrationPlan {
-  const metadata = getClientModuleMetadata(modulePath, root);
+  const scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false };
+  const metadata = inspectClientModuleMetadata(
+    resolveModuleSourcePath(modulePath, root),
+    root,
+    new Set(),
+    true,
+    scan,
+  );
+  if (
+    metadata.shouldHydrate &&
+    !metadata.isClientComponent &&
+    // Most pages render nothing async, and need no closer look.
+    scan.mentionsAsync &&
+    !scan.ownerHydrates &&
+    options.asyncOwnerIslands === true &&
+    // Islands mode ships no page or layout to the browser whole: nothing async runs there.
+    options.serverOwners !== true &&
+    options.serverTreeLayouts !== true
+  ) {
+    const plan = planAsyncChildrenIslands(modulePath, root, mode, metadata);
+    if (plan) return plan;
+  }
   const emptyPlan = (
     fallbackReason?: string,
     costGuardExceeded = false,
@@ -1261,9 +1338,11 @@ function restoreRouteWideHydration(
   metadata.islandStrategy = metadata.legacyIslandStrategy;
   metadata.hasIsolatedClientBoundaries = false;
   metadata.isolatedBoundaries = [];
-  if (metadata.asyncOwnerIslands) {
+  const asyncOwner = metadata.asyncOwnerIslands === true;
+  delete metadata.asyncOwnerIslands;
+  // One that renders its async components inside <Suspense> does have a route-wide root.
+  if (asyncOwner && !metadata.legacyShouldHydrate) {
     // An async owner has no route-wide root: it goes back to server-only.
-    delete metadata.asyncOwnerIslands;
     metadata.suppressedAsyncHydration = true;
     metadata.fallbackReason = fallbackReason ?? "a parent layout hydrates the whole route";
     return;
@@ -1469,6 +1548,7 @@ function serverModulePlanSignature(
       parseClientModuleMetadata(content, true, file),
       DEFAULT_REEXPORT.exec(content)?.[2] ?? null,
       hasAsyncDefaultExport(content),
+      describeFarmModuleComponents(content, file),
       specifiers,
       getImportSpecifiers(content, { dynamic: true }),
       getImportSpecifiers(content, { reexportsOnly: true }),
@@ -2454,11 +2534,20 @@ function collectIsolatedClientBoundaries(
   };
 }
 
+/** What `inspectClientModuleMetadata` notes of the server modules it reads. */
+interface ServerModuleScan {
+  /** One may declare an async component. */
+  mentionsAsync: boolean;
+  /** The owner exports `hydrate = true`. */
+  ownerHydrates: boolean;
+}
+
 function inspectClientModuleMetadata(
   resolvedPath: string | null,
   root: string | undefined,
   visited: Set<string>,
   inspectIslandExport: boolean,
+  scan?: ServerModuleScan,
 ): ClientModuleMetadata {
   if (!resolvedPath || visited.has(resolvedPath)) {
     return {
@@ -2474,7 +2563,7 @@ function inspectClientModuleMetadata(
   // An owner (the page or layout itself) that re-exports another module's default is that module.
   if (inspectIslandExport) {
     const target = resolveDefaultReexport(resolvedPath, content, root);
-    if (target) return inspectClientModuleMetadata(target, root, visited, true);
+    if (target) return inspectClientModuleMetadata(target, root, visited, true, scan);
   }
   const parsed = parseClientModuleMetadata(content, inspectIslandExport, resolvedPath);
   if (parsed.isClientComponent) {
@@ -2484,6 +2573,10 @@ function inspectClientModuleMetadata(
       islandStrategy: parsed.islandStrategy ?? "load",
     };
   }
+  if (scan) {
+    if (inspectIslandExport) scan.ownerHydrates = parsed.hasHydrateExport;
+    if (content && FARM_ASYNC_SOURCE.test(content)) scan.mentionsAsync = true;
+  }
 
   let importsClientBoundary = false;
   let importsAsyncOwner = false;
@@ -2492,7 +2585,7 @@ function inspectClientModuleMetadata(
   for (const specifier of getImportSpecifiers(content)) {
     const imported = resolveImportedModule(resolvedPath, specifier, root);
     const importedMetadata = imported.local
-      ? inspectClientModuleMetadata(imported.path, root, visited, false)
+      ? inspectClientModuleMetadata(imported.path, root, visited, false, scan)
       : inspectPackageClientBoundary(
           imported.path,
           root,

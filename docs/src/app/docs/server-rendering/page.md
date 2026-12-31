@@ -491,8 +491,14 @@ never ships to the client. Each eligible client boundary it renders hydrates as 
 the props the server passed it.
 
 This works by default in React apps; it does not need `experimental.isolatedClientHydration`. The
-same applies to a page, async or not, that renders an `async` server component: that component's
-client components hydrate as islands too.
+same applies to a page or layout, async or not, that renders an `async` server component: all of its
+client components hydrate as islands, inside that component and around it.
+
+A synchronous page still hydrates as a whole when its async components are inside `<Suspense>`, or not
+in every render, and the page needs its own code in the browser: it has an event handler or a hook, or
+passes a function or JSX to a client component. The async components then stay server HTML, without
+their client components. Move that code into a client component, or make the page `async`, to hydrate
+those too.
 
 Navigating away cancels pending island work and unmounts its roots without waiting for hydration.
 React's early-update diagnostic during that synchronous cancellation is expected; hydration
