@@ -292,17 +292,14 @@ export function useSearchParams(): URLSearchParams {
   return searchParams;
 }
 
+const readNavigation = () =>
+  getActiveFarmSPARouter()?.getNavigationState() ?? IDLE_NAVIGATION_STATE;
+const readServerNavigation = () => IDLE_NAVIGATION_STATE;
+
 export function useNavigation(): FarmNavigationState {
-  const [state, setState] = useState<FarmNavigationState>(
-    () => getActiveFarmSPARouter()?.getNavigationState() ?? IDLE_NAVIGATION_STATE,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    return subscribeFarmNavigation(setState);
-  }, []);
-
-  return state;
+  // Another island can start a navigation before this one hydrates. Match the
+  // server's idle markup first, then read the transition already in progress.
+  return useSyncExternalStore(subscribeFarmNavigation, readNavigation, readServerNavigation);
 }
 
 export function useBlocker(options: UseBlockerOptions): UseBlockerReturn {

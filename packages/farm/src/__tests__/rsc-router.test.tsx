@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  */
 import { act, createElement, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBlocker, useNavigation, useRouter, useScrollRestoration } from "../client/router";
 import { getActiveFarmSPARouter, loadFarmSPARouter } from "../client/router-runtime";
@@ -91,6 +92,30 @@ describe("the router hooks where the RSC client is the router", () => {
     act(() => router.finish());
     act(() => router.finish());
     expect(seen).toEqual(["idle", "loading push /here?tab=1 /there?tab=2", "idle"]);
+  });
+
+  it("hydrates the server's idle indicator when a link is already loading", async () => {
+    function Indicator() {
+      const { pending, action, to } = useNavigation();
+      return createElement("output", null, pending ? `${action} ${to?.pathname}` : "idle");
+    }
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(createElement(Indicator));
+    const indicator = container.firstElementChild;
+    expect(container.textContent).toBe("idle");
+
+    history.pushState(null, "", "/there");
+    router.begin("/here?tab=1", "push");
+    const onRecoverableError = vi.fn();
+    await act(async () => {
+      root = hydrateRoot(container, createElement(Indicator), { onRecoverableError });
+    });
+
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(container.firstElementChild).toBe(indicator);
+    expect(container.textContent).toBe("push /there");
+    act(() => router.finish());
+    expect(container.textContent).toBe("idle");
   });
 
   it("keep an element's scroll position", () => {

@@ -2406,6 +2406,9 @@ export function TopProgress() {
 the route is committed. `navigation.to` includes the target `pathname`, `search`, `hash`, and full
 `href`.
 
+The server renders the indicator as idle. If a link starts a navigation before the indicator
+hydrates, React keeps the server HTML and then shows the pending navigation.
+
 Use route `loading.tsx` for segment-level Suspense fallbacks, and `useNavigation()` when the
 surrounding app shell should react to a navigation.
 
