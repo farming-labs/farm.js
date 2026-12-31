@@ -222,6 +222,9 @@ Which page renders for the intercepted URL depends on how it is reached:
   canonical `photo/[id]/page.tsx` instead.
 - **Refresh and history.** `router.refresh()`, Back and Forward render the entry again as it was
   opened: an open modal stays open over the page it was opened from, and a page stays a page.
+- **Closing.** `router.back()`, `router.replace("/feed")`, or a link to the page below closes the
+  modal. The address and metadata are that page's again. It keeps its scroll position as a modal
+  opens and closes.
 
 Interception markers are relative to the slot's owning route:
 

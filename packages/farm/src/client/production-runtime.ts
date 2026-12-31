@@ -34,6 +34,7 @@ export {
   createFarmMetadataHeadReconciler,
   readFarmRenderedHead,
   reconcileFarmDocumentHead,
+  saveFarmDocumentHead,
   trackFarmHeadTags,
 } from "./document-head";
 export {

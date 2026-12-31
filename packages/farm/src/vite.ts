@@ -9898,14 +9898,14 @@ async function renderPage(pageData, info) {
 
   if (pageData.interception) {
     const isCurrent = () => generation === farmPageRenderGeneration;
-    if (await renderRouteInterception(pageData, isCurrent)) return;
+    if (await renderRouteInterception(pageData, isCurrent)) return true;
     // A newer navigation shows its page.
     if (isCurrent()) window.location.assign(destination);
     return;
   }
 
   if (await clearRouteInterception(destination)) {
-    return;
+    return true;
   }
 
   if (needsAnotherDocument(pageData)) {

@@ -244,6 +244,12 @@ export interface FarmNavigationRenderInfo {
   refresh?: boolean;
 }
 
+/** Renders a page. Resolves to true when the page on screen stays, below a modal or as one closes. */
+type FarmNavigationHandler = (
+  data: PageData,
+  info?: FarmNavigationRenderInfo,
+) => Promise<boolean | void>;
+
 export class SPARouter {
   private cache: Map<string, CacheEntry> = new Map();
   private prefetchingUrls: Set<string> = new Set();
@@ -282,7 +288,7 @@ export class SPARouter {
   private scrollElements: Map<string, HTMLElement> = new Map();
   private options: Required<Omit<RouterOptions, "deploymentId" | "fetchNavigationDocument">> &
     Pick<RouterOptions, "deploymentId" | "fetchNavigationDocument">;
-  private onNavigate?: (data: PageData, info?: FarmNavigationRenderInfo) => Promise<void>;
+  private onNavigate?: FarmNavigationHandler;
   private clientPlugins?: Pick<
     FarmClientPluginManager,
     | "beginNavigation"
@@ -371,9 +377,7 @@ export class SPARouter {
   /**
    * Set the navigation handler that updates React
    */
-  setNavigationHandler(
-    handler: (data: PageData, info?: FarmNavigationRenderInfo) => Promise<void>,
-  ) {
+  setNavigationHandler(handler: FarmNavigationHandler) {
     this.onNavigate = handler;
   }
 
@@ -775,12 +779,14 @@ export class SPARouter {
     _hydrateFarmI18n(options.pageData.i18n);
     _hydrateFarmTheme(options.pageData.theme);
 
-    if (this.onNavigate) {
-      await this.onNavigate(options.pageData, { refresh: options.refresh === true });
-    }
+    const keepsPage = await this.onNavigate?.(options.pageData, {
+      refresh: options.refresh === true,
+    });
 
     if (options.scroll) {
-      scrollToFarmHash(options.url.hash, true);
+      // A modal opens and closes over a page that stays where it is.
+      if (!keepsPage) scrollToFarmHash(options.url.hash, true);
+      else if (options.url.href.includes("#")) scrollToFarmHash(options.url.hash);
     } else if (this.options.scrollRestoration) {
       const restoreKey = this.currentScrollKey();
       this.restoreWindowScroll(restoreKey);
