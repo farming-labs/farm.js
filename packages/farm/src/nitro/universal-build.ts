@@ -19740,6 +19740,17 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       }
     });
   }
+  // Minifying the prebuilt SSR bundle depends neither on the pages nor on Nitro's output, so do it
+  // while the pages render and Nitro builds; the files are written once Nitro has finished
+  // preparing the server directory.
+  const prebuiltSSRFilesPromise = canReusePrebuiltSSR
+    ? prepareSSRBundleFiles(
+        ssrBundle,
+        shouldMinify ? { keepNames: keepServerNames, target: "node18" } : null,
+      )
+    : Promise.resolve(null);
+  // Nothing awaits it when a page fails to render, and the build reports that error.
+  prebuiltSSRFilesPromise.catch(() => {});
   if (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath) {
     const ssgPageCount = prerenderRoutes.length - staticPageCandidatePaths.length;
     if (ssgPageCount > 0) {
@@ -19796,15 +19807,6 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   const sharpRuntimeStagePromise = needsSharpRuntime
     ? stageSharpRuntime(config, root, distDir, fs, preset)
     : Promise.resolve<StagedSharpRuntime | null>(null);
-  // Minifying the prebuilt SSR bundle does not depend on Nitro's output, so do it
-  // alongside the Nitro build; the files are written once Nitro has finished
-  // preparing the server directory.
-  const prebuiltSSRFilesPromise = canReusePrebuiltSSR
-    ? prepareSSRBundleFiles(
-        ssrBundle,
-        shouldMinify ? { keepNames: keepServerNames, target: "node18" } : null,
-      )
-    : Promise.resolve(null);
   const [nitroBuildResult, sharpRuntimeStageResult, prebuiltSSRFilesResult] =
     await Promise.allSettled([
       nitroBuilder.build(nitroInstance),
