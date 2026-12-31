@@ -10,9 +10,12 @@ for (const [change, button, done, late] of [
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/late-address");
+    const changed = page.getByRole("button", { name: done });
     await expect(async () => {
+      // A click made before the button hydrates is replayed, which can take longer than this try.
+      if (await changed.isVisible()) return;
       await page.getByRole("button", { name: button }).click({ timeout: 250 });
-      await expect(page.getByRole("button", { name: done })).toBeVisible({ timeout: 250 });
+      await expect(changed).toBeVisible({ timeout: 250 });
     }).toPass();
 
     const address = page.getByTestId("late");
