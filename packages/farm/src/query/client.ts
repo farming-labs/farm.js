@@ -573,12 +573,19 @@ export function usePagination(options?: {
   const [page, setPage] = useQueryState(pageKey, asIntegerClient.withDefault(defaultPage));
   const [limit, setLimit] = useQueryState(limitKey, asIntegerClient.withDefault(defaultLimit));
 
+  // Match createPaginationMeta: a zero, negative, or unsafe URL value must not reach a data call.
+  const safeLimit = Number.isSafeInteger(limit) && limit >= 1 ? limit : defaultLimit;
+  const safePage =
+    Number.isSafeInteger(page) && page >= 1 && Number.isSafeInteger((page - 1) * safeLimit)
+      ? page
+      : 1;
+
   return {
-    page,
+    page: safePage,
     setPage,
-    limit,
+    limit: safeLimit,
     setLimit,
-    offset: (page - 1) * limit,
+    offset: (safePage - 1) * safeLimit,
     resetPagination: () => {
       setPage(defaultPage);
       setLimit(defaultLimit);
