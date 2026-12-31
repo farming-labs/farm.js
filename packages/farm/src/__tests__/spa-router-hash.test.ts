@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scrollToFarmHash } from "../client/hash-target";
+import { keepFarmPageScroll, scrollToFarmHash } from "../client/hash-target";
 import { getHashTargetElement } from "../client/spa-router";
 
 afterEach(() => {
@@ -64,5 +64,38 @@ describe("scrollToFarmHash", () => {
     scrollToFarmHash("#install", true);
     expect(install.scrollIntoView).toHaveBeenLastCalledWith({ behavior: "instant" });
     scrollTo.mockRestore();
+  });
+});
+
+describe("keepFarmPageScroll", () => {
+  it("leaves the page to the browser when no position is saved for the entry", () => {
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+      run(0);
+      return 0;
+    });
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    window.history.replaceState({ __farmHistoryKey: "entry" }, "", "/kept");
+    try {
+      keepFarmPageScroll(() => true);
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      sessionStorage.setItem("farm-scroll-entry", JSON.stringify({ x: 0, y: 900 }));
+      keepFarmPageScroll(() => false);
+      expect(scrollTo).not.toHaveBeenCalled();
+      keepFarmPageScroll(() => true);
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: "instant" });
+
+      // A browser that blocks storage throws.
+      const blocked = vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+      keepFarmPageScroll(() => true);
+      blocked.mockRestore();
+      expect(scrollTo).toHaveBeenCalledOnce();
+    } finally {
+      sessionStorage.clear();
+      frame.mockRestore();
+      scrollTo.mockRestore();
+    }
   });
 });

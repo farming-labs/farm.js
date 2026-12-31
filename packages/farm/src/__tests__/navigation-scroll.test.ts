@@ -134,6 +134,36 @@ describe.each([
     expect(documents).toEqual([]);
   });
 
+  it("leaves the page on screen where it is while Back loads", async () => {
+    if (!app) return;
+    const { tab, documents, release, loading } = await open("page");
+    release();
+    await tab.locator("#next").click();
+    await loading;
+    await shows("next");
+    await scroll(1200);
+    // Chromium's own move for the entry then takes one frame.
+    await tab.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    let show = () => {};
+    const held = new Promise<void>((resolve) => (show = resolve));
+    await tab.route(/first/, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    // The first page was left at 900.
+    await tab.evaluate(() => history.back());
+    await tab.waitForURL("**/first");
+    await tab.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    expect(await tab.locator("h1").innerText()).toBe("next");
+    expect(await scrollY()).toBe(1200);
+    show();
+    await shows("first");
+    expect(await scrollY()).toBe(900);
+    expect(documents).toEqual([]);
+  });
+
   it("goes back to where the reader left the page", async () => {
     if (!app) return;
     const { tab, documents, release, loading } = await open("page");

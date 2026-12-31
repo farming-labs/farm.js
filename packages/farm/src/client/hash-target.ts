@@ -1,3 +1,5 @@
+import { FARM_HISTORY_KEY, FARM_SCROLL_PREFIX } from "./early-traversal";
+
 export function getHashTargetElement(hash: string): Element | null {
   // A fragment is not a CSS selector. Match by decoded id, raw id, then the
   // legacy anchor name so SPA navigation follows native browser semantics.
@@ -63,4 +65,24 @@ export function createFarmNavigationScroll(
       else if (left.x === window.scrollX && left.y === window.scrollY) scroll("again");
     },
   };
+}
+
+/**
+ * @internal Call on `popstate`. The browser scrolls for the new entry right after that event, but
+ * the entry's page may have to load first. Puts the page still on screen back where it was, before
+ * the next paint. `isWaiting` tells whether that page is on screen then.
+ */
+export function keepFarmPageScroll(isWaiting: () => boolean): void {
+  try {
+    const { pathname, search } = window.location;
+    const key = window.history.state?.[FARM_HISTORY_KEY] || pathname + search;
+    // Without a saved position, the entry's page keeps the one that the browser gives it.
+    if (!sessionStorage.getItem(FARM_SCROLL_PREFIX + key)) return;
+  } catch {
+    return;
+  }
+  const { scrollX: left, scrollY: top } = window;
+  requestAnimationFrame(() => {
+    if (isWaiting()) window.scrollTo({ left, top, behavior: "instant" });
+  });
 }

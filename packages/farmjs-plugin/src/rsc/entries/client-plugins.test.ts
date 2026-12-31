@@ -512,6 +512,7 @@ describe("the RSC browser entry and client plugins", () => {
 
     // Back and forward are navigations too, from a page the browser already left.
     const scrollTo = vi.fn();
+    const keepFarmPageScroll = vi.fn((_isWaiting: () => boolean) => {});
     const pop = extract(
       generateClientEntry(withPlugins),
       "const nav = async (event) => {",
@@ -524,6 +525,7 @@ describe("the RSC browser entry and client plugins", () => {
         scrollToFarmPageStart,
         window: { scrollTo },
         farmRouter,
+        keepFarmPageScroll,
       },
     )("return nav;");
     refetch.mockClear();
@@ -550,9 +552,15 @@ describe("the RSC browser entry and client plugins", () => {
     // Back returns to the position saved for the entry, and else leaves it to the browser.
     const scrollNow = () =>
       (refetch.mock.calls as unknown as Array<[string, () => void]>).at(-1)![1]();
+    keepFarmPageScroll.mockClear();
     history.pushState(null, "", "/notes/2?tab=1");
     await pop({ isTrusted: true });
+    // The page on screen stays where it is until the entry's page shows.
+    expect(keepFarmPageScroll).toHaveBeenCalledOnce();
+    const isWaiting = keepFarmPageScroll.mock.calls[0][0];
+    expect(isWaiting()).toBe(true);
     scrollNow();
+    expect(isWaiting()).toBe(false);
     expect(scrollTo).not.toHaveBeenCalled();
     expect(farmRouter.begin).toHaveBeenLastCalledWith("/notes/2", "pop");
     scrollMemory.move.mockReturnValueOnce({ x: 0, y: 900 });

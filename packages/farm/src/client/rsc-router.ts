@@ -160,6 +160,8 @@ export function installFarmRscRouter(
     },
     begin(from, action) {
       const { href, pathname, search, hash } = window.location;
+      // A refresh renders the page on screen again.
+      if (from !== pathname + search) scrollMemory.waiting = true;
       setState({
         state: "loading",
         pending: true,
@@ -170,6 +172,7 @@ export function installFarmRscRouter(
       });
     },
     finish() {
+      scrollMemory.waiting = false;
       if (state.pending) setState(IDLE_NAVIGATION_STATE);
     },
   };
