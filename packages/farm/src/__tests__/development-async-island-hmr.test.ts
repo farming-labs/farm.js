@@ -116,4 +116,29 @@ export function Wrapper() { return <Counter start={1} />; }`,
     server.watcher.emit("change", wrapper);
     await waitFor(hasIsland);
   }, 60_000);
+
+  it("makes a table the island once its row becomes a client component", async () => {
+    const { server, wrapper, page, hasIsland } = await startProject(asyncPage);
+    const save = async (file: string, source: string) => {
+      await fs.writeFile(file, source);
+      server.watcher.emit("change", file);
+    };
+    const row = (directive: string) => `${directive}import React from "react";
+export function Wrapper() { return <tr><td>row</td></tr>; }`;
+    await save(wrapper, row(""));
+    await save(
+      page,
+      `import React from "react";
+import { Wrapper } from "./wrapper";
+export default async function Page() { return <table><tbody><Wrapper /></tbody></table>; }`,
+    );
+    const address = server.httpServer!.address() as { port: number };
+    const html = async () => (await fetch(`http://localhost:${address.port}`)).text();
+    await waitFor(async () => (await html()).includes("<table><tbody><tr><td>row"));
+    expect(await hasIsland()).toBe(false);
+
+    // The page, whose source stays the same, must be transformed again.
+    await save(wrapper, row('"use client";\n'));
+    await waitFor(async () => /<f-island[^>]*><table><tbody><tr>/.test(await html()));
+  }, 60_000);
 });

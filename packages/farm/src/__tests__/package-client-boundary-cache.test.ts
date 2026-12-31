@@ -755,7 +755,7 @@ describe("incremental dev replans", () => {
       toolbar,
       original.replace(
         "return <><Button /><Extra /></>",
-        'return <header className="toolbar">Toolbar v2: <Button /><Extra /></header>',
+        'return <><header className="toolbar">Toolbar v2</header><Button /><Extra /></>',
       ),
     );
     routeManager.noteSourceChange(toolbar, "update");
@@ -800,7 +800,18 @@ describe("incremental dev replans", () => {
       const edits: Array<{ file: string; source: string; neutral?: boolean }> = [
         {
           file: toolbar,
+          source: toolbarSource.replace(body, "return <><b>Tools</b>: <Button /><Extra /></>"),
+          neutral: true,
+        },
+        {
+          // Its client components no longer stand where a table or a list renders the toolbar.
+          file: toolbar,
           source: toolbarSource.replace(body, "return <nav>Tools: <Button /><Extra /></nav>"),
+          neutral: false,
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(body, 'return <nav id="tools"><Button /><Extra /></nav>'),
           neutral: true,
         },
         {
@@ -862,7 +873,7 @@ describe("incremental dev replans", () => {
           file: layout,
           source: layoutSource.replace(
             "<><Toolbar />{children}</>",
-            "<main><Toolbar /><p>Docs</p>{children}</main>",
+            "<><Toolbar /><p>Docs</p>{children}</>",
           ),
           neutral: true,
         },
@@ -874,7 +885,7 @@ describe("incremental dev replans", () => {
           file: docs,
           source: docsSource.replace(
             "<><ClientNav /><Extra /><Button /></>",
-            "<section>Docs <ClientNav /><Extra /><Button /></section>",
+            "<><p>Docs</p><ClientNav /><Extra /><Button /></>",
           ),
           neutral: true,
         },

@@ -12,8 +12,8 @@ import {
   usesFarmServerTree,
 } from "../utils/client-component";
 import { getFarmServerTreeLayoutPatterns } from "../routing/layout-selector";
-import { transformIsolatedClientBoundaryModule } from "../vite";
-import { wrapFarmIslandContainers } from "../islands-containers";
+import { farmIslandContainersPlugin, transformIsolatedClientBoundaryModule } from "../vite";
+import { farmIslandContainerReferencePath, wrapFarmIslandContainers } from "../islands-containers";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -84,7 +84,12 @@ describe("islands mode", () => {
   });
 
   describe("a client component that cannot become an island", () => {
-    const plan = (page: string, files: Record<string, string>) => {
+    const plan = (
+      page: string,
+      files: Record<string, string>,
+      options: Parameters<typeof getClientModuleHydrationPlan>[3] = { serverOwners: true },
+      mode: Parameters<typeof getClientModuleHydrationPlan>[2] = "off",
+    ) => {
       const root = mkdtempSync(path.join(tmpdir(), "farm-islands-error-"));
       roots.push(root);
       mkdirSync(path.join(root, "src/app"), { recursive: true });
@@ -92,53 +97,110 @@ describe("islands mode", () => {
         writeFileSync(path.join(root, "src", file), content);
       }
       writeFileSync(path.join(root, "src/app/page.tsx"), page);
-      return getClientModuleHydrationPlan(path.join(root, "src/app/page.tsx"), root, "off", {
+      return getClientModuleHydrationPlan(path.join(root, "src/app/page.tsx"), root, mode, {
         asyncOwnerIslands: true,
-        serverOwners: true,
+        ...options,
       });
     };
     const row = {
       "row.tsx": '"use client";\nexport function Row() { return <tr><td>row</td></tr>; }\n',
     };
 
-    it("grows the island to the element that can hold it (RFC 0006)", () => {
-      for (const [body, files] of [
-        ["<table><tbody><Row /></tbody></table>", row],
-        [
-          "<ul><Item /></ul>",
-          { "item.tsx": '"use client";\nexport function Item() { return <li>item</li>; }\n' },
-        ],
-        [
-          "<select><Option /></select>",
-          {
-            "option.tsx":
-              '"use client";\nexport function Option() { return <option>one</option>; }\n',
-          },
-        ],
-        [
-          "<svg><Shape /></svg>",
-          { "shape.tsx": '"use client";\nexport function Shape() { return <circle r={1} />; }\n' },
-        ],
-      ] as const) {
-        const name = /<(Row|Item|Option|Shape)/.exec(body)![1]!;
-        const file = Object.keys(files)[0]!;
-        const page = plan(
-          `import { ${name} } from "../${file.replace(".tsx", "")}";\nimport { secret } from "../secret";\nexport default function Page() { return <main>${body}{secret()}</main>; }\n`,
-          files,
-        );
-        const own = page.isolatedBoundaries.find((boundary) =>
-          boundary.modulePath.endsWith(path.join("src", file)),
-        );
-        expect(own, body).toBeDefined();
-        const root = path.dirname(path.dirname(own!.modulePath));
-        expect(page.islandsError, body).toBeUndefined();
-        expect(page.asyncOwnerIslands, body).toBe(true);
-        expect(page.isolatedBoundaries.map((boundary) => boundary.modulePath).sort(), body).toEqual(
+    it.each([
+      ["a page in islands mode", "function", { serverOwners: true }],
+      ["an async page", "async function", {}],
+    ])(
+      "grows the island to the element that can hold it (RFC 0006), on %s",
+      (_, declaration, options) => {
+        for (const [body, files] of [
+          ["<table><tbody><Row /></tbody></table>", row],
           [
-            path.join(root, ".farm/client-references/farm.js+core/__island-container.tsx"),
-            path.join(root, "src", file),
-          ].sort(),
-        );
+            "<ul><Item /></ul>",
+            { "item.tsx": '"use client";\nexport function Item() { return <li>item</li>; }\n' },
+          ],
+          [
+            "<select><Option /></select>",
+            {
+              "option.tsx":
+                '"use client";\nexport function Option() { return <option>one</option>; }\n',
+            },
+          ],
+          [
+            "<svg><Shape /></svg>",
+            {
+              "shape.tsx": '"use client";\nexport function Shape() { return <circle r={1} />; }\n',
+            },
+          ],
+        ] as const) {
+          const name = /<(Row|Item|Option|Shape)/.exec(body)![1]!;
+          const file = Object.keys(files)[0]!;
+          const page = plan(
+            `import { ${name} } from "../${file.replace(".tsx", "")}";\nimport { secret } from "../secret";\nexport default ${declaration} Page() { return <main>${body}{secret()}</main>; }\n`,
+            files,
+            options,
+          );
+          const own = page.isolatedBoundaries.find((boundary) =>
+            boundary.modulePath.endsWith(path.join("src", file)),
+          );
+          expect(own, body).toBeDefined();
+          const root = path.dirname(path.dirname(own!.modulePath));
+          expect(page.islandsError, body).toBeUndefined();
+          expect(page.asyncOwnerIslands, body).toBe(true);
+          expect(
+            page.isolatedBoundaries.map((boundary) => boundary.modulePath).sort(),
+            body,
+          ).toEqual(
+            [
+              path.join(root, ".farm/client-references/farm.js+core/__island-container.tsx"),
+              path.join(root, "src", file),
+            ].sort(),
+          );
+        }
+      },
+    );
+
+    it("grows the island in a synchronous layout of islands mode", () => {
+      const layout = plan(
+        'import { Row } from "../row";\nexport default function Layout({ children }) { return <><table><tbody><Row /></tbody></table>{children}</>; }\n',
+        row,
+        { layout: true, serverTreeLayouts: true },
+        "enabled",
+      );
+      expect(layout.fallbackReason).toBeUndefined();
+      expect(layout.hasIsolatedClientBoundaries).toBe(true);
+      expect(layout.isolatedBoundaries.map(({ modulePath }) => path.basename(modulePath))).toEqual(
+        expect.arrayContaining(["__island-container.tsx", "row.tsx"]),
+      );
+    });
+
+    it("keeps islands small where a server component has an element for them", () => {
+      const button = {
+        "button.tsx": '"use client";\nexport function Button() { return <button />; }\n',
+      };
+      for (const [item, grows] of [
+        ["export function Item() { return <tr><td><Button /></td></tr>; }", false],
+        ["export default () => <li>{[1].map((n) => <Button key={n} />)}</li>;", false],
+        ["export function Item() { return <tr><Button /></tr>; }", true],
+        ["const Item = () => <Button />;\nexport default Item;", true],
+        // What the page does not use has no say, and neither has what the module keeps to itself.
+        [
+          "export const Row = () => <Button />;\nexport const Item = () => <tr><td><Row /></td></tr>;",
+          false,
+        ],
+        ["export { Button as Item };", true],
+      ] as const) {
+        for (const options of [{ serverOwners: true }, {}]) {
+          const page = plan(
+            `import ${item.includes("default") ? "Item" : "{ Item }"} from "../item";\nexport default async function Page() { return <table><tbody><Item /></tbody></table>; }\n`,
+            { ...button, "item.tsx": `import { Button } from "./button";\n${item}\n` },
+            options,
+          );
+          expect(page.fallbackReason, item).toBeUndefined();
+          expect(
+            page.isolatedBoundaries.map(({ modulePath }) => path.basename(modulePath)).sort(),
+            item,
+          ).toEqual([...(grows ? ["__island-container.tsx"] : []), "button.tsx"]);
+        }
       }
     });
 
@@ -669,12 +731,97 @@ describe("islands containers (RFC 0006)", () => {
     }
   });
 
+  it("follows the module's own components and variables", () => {
+    const list = "<table><tbody>{rows}</tbody></table>";
+    for (const [declarations, body] of [
+      ["", `const rows = orders.map((order) => <Row key={order} />); return ${list};`],
+      ["", `const rows = []; for (const order of orders) rows.push(<Row />); return ${list};`],
+      ["", `let rows = null; if (orders) rows = <Row />; return ${list};`],
+      ["", `const rows = () => <Row />; return ${list.replace("rows", "rows()")};`],
+      ["const Line = () => <tr><Row /></tr>;", "return <table><tbody><Line /></tbody></table>;"],
+      [
+        "const Line = memo(function Named() { return <><Row /></>; });\nconst Lines = () => <Line />;",
+        "return <table><Lines /></table>;",
+      ],
+      ["const parts = { Line: Row };", "return <table><parts.Line /></table>;"],
+      ["const Line = () => createElement(Row);", "return <table><Line /></table>;"],
+    ]) {
+      const code = wrap(
+        `import { Row } from "../row";\n${declarations}\nexport default function Page() { ${body} }\n`,
+      );
+      expect(code, body).toContain("<__FarmIslandContainer__><table>");
+    }
+    for (const [declarations, body] of [
+      ["const Line = () => <tr><td><Row /></td></tr>;", "return <table><Line /></table>;"],
+      ["", "const row = <Row />; return <table><tr><td>{row}</td></tr></table>;"],
+      ["", "const row = <Row />; return <section>{row}<table>{rows}</table></section>;"],
+      // Not a component of the client module: `buttonVariants()`.
+      ["", "return <table className={row()} />;"],
+    ]) {
+      const code = `${declarations}\nexport default function Page() { ${body} }\n`;
+      expect(wrap(code, ["Row", "row"]), body).toBeNull();
+    }
+  });
+
   it("keeps the directive prologue first and wraps each container once", () => {
     const code = wrap(
       '"use cache";\nexport default function Page() { return <><ul><Row /><Row /></ul><ol><Row /></ol></>; }\n',
     )!;
     expect(code.startsWith('"use cache";\nimport { FarmIslandContainer')).toBe(true);
     expect(code.match(/<__FarmIslandContainer__>/g)).toHaveLength(2);
+  });
+
+  it("gives the wrapper the container's key, for a container in a list", () => {
+    expect(
+      wrap(
+        "export default () => lists.map((list) => <ul key={list.id} id={list.id}><Row /></ul>);\n",
+      ),
+    ).toContain(
+      "<__FarmIslandContainer__ key={list.id}><ul  id={list.id}><Row /></ul></__FarmIslandContainer__>",
+    );
+  });
+
+  it("wraps server modules for the default engine's async pages, in the server graph only", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "farm-island-container-plugin-"));
+    roots.push(root);
+    mkdirSync(path.join(root, "src/app"), { recursive: true });
+    writeFileSync(
+      path.join(root, "src/row.tsx"),
+      '"use client";\nexport const Row = () => <tr />;\n',
+    );
+    writeFileSync(path.join(root, "src/plain.tsx"), "export const Plain = () => <tr />;\n");
+    const transform = (
+      name: string,
+      {
+        ssr = true,
+        ...config
+      }: { ssr?: boolean } & Partial<Parameters<typeof farmIslandContainersPlugin>[0]> = {},
+    ) => {
+      const plugin = farmIslandContainersPlugin({ root, ...config });
+      (plugin.configResolved as (config: unknown) => void)({ root, plugins: [] });
+      const { handler } = plugin.transform as {
+        handler(code: string, id: string, options: { ssr: boolean }): { code: string } | null;
+      };
+      return handler.call(
+        {},
+        `import { ${name} } from "../${name.toLowerCase()}";\nexport default async () => <table><tbody><${name} /></tbody></table>;\n`,
+        path.join(root, "src/app/page.tsx"),
+        { ssr },
+      )?.code;
+    };
+    expect(transform("Row")).toContain("<__FarmIslandContainer__><table>");
+    expect(transform("Plain")).toBeUndefined();
+    expect(transform("Row", { ssr: false })).toBeUndefined();
+    expect(
+      transform("Row", { experimental: { serverComponents: { mode: "rsc" } } }),
+    ).toBeUndefined();
+    // A build whose plans grow no island keeps every module as it is.
+    expect(transform("Row", { isolatedClientBoundaryModules: new Set() })).toBeUndefined();
+    expect(
+      transform("Row", {
+        isolatedClientBoundaryModules: new Set([farmIslandContainerReferencePath(root)]),
+      }),
+    ).toContain("<__FarmIslandContainer__><table>");
   });
 
   it("does not wrap a container around components that are not client components", () => {

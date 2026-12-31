@@ -202,6 +202,8 @@ import {
   collectFarmServerBundledPackageInfo,
   getFarmClientReachableModules,
   getFarmClientRenderingBindings,
+  getFarmIslandRenderingBindings,
+  getStaticImportBindings,
   hasUseClientDirective,
   isFarmPackageClientBoundary,
   isIsolatableClientBoundarySource,
@@ -319,6 +321,7 @@ import {
 import {
   FARM_ISLAND_CONTAINER_TAG,
   ensureFarmIslandContainerReference,
+  findFarmIslandContainers,
   farmIslandContainerReferencePath,
   wrapFarmIslandContainers,
 } from "./islands-containers";
@@ -700,16 +703,28 @@ interface FarmPackageInspectionPluginApi {
 }
 
 /**
- * Islands mode (RFC 0006): a client component in a position that cannot hold `<f-island>` (a row in
- * a table, an option in a select, a shape in an svg, an item in a list) makes the element around it
+ * Islands (RFC 0006): a client component in a position that cannot hold `<f-island>` (a row in a
+ * table, an option in a select, a shape in an svg, an item in a list) makes the element around it
  * the island. Runs before JSX compiles, on the server module's source.
  */
 export function farmIslandContainersPlugin(config: {
   root?: string;
+  renderer?: FarmVitePluginOptions["renderer"];
   experimental?: FarmVitePluginOptions["experimental"];
+  /** @internal A build's island modules. The default engine's pages need no container without one. */
+  isolatedClientBoundaryModules?: ReadonlySet<string>;
 }): Plugin {
   let root = config.root ?? process.cwd();
   let farmApi: FarmPackageInspectionPluginApi | undefined;
+  const mode = () => resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config));
+  /** Whether the default engine can render an island in a server module of this graph. */
+  const rendersAsyncPages = (isClient: boolean) =>
+    !isClient &&
+    mode() === undefined &&
+    isReactRenderer(resolveFarmRenderer(config.renderer)) &&
+    config.isolatedClientBoundaryModules?.has(
+      path.resolve(farmIslandContainerReferencePath(root)),
+    ) !== false;
   return {
     name: "farm:island-containers",
     enforce: "pre",
@@ -726,20 +741,25 @@ export function farmIslandContainersPlugin(config: {
         id: { include: /\.[jt]sx(?:$|\?)/, exclude: /\/node_modules\// },
         code: FARM_ISLAND_CONTAINER_TAG,
       },
-      handler(code, id) {
-        if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== "islands") {
-          return null;
-        }
+      handler(code, id, options) {
+        const islandsMode = mode() === "islands";
+        // The browser hydrates the default engine's synchronous pages from their own code.
+        if (!islandsMode && !rendersAsyncPages(isClientEnvironment(this, options))) return null;
         if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
           return null;
         }
         if (hasUseClientDirective(code)) return null;
-        // Before the import analysis below, which reads every package the module imports.
+        // Before the import analysis below, which reads every module and package this one imports.
         if (!FARM_ISLAND_CONTAINER_TAG.test(code)) return null;
         const file = id.split("?", 1)[0]!;
+        const imported = [...getStaticImportBindings(code).values()].flat();
+        if (!findFarmIslandContainers(code, file, imported)?.length) return null;
         // With the dev plan's package inspections, as Farm's other transforms: each server module
         // that imports an icon barrel would otherwise read every one of its icon modules again.
-        const inspect = () => getFarmClientRenderingBindings(code, file, root);
+        const inspect = () =>
+          islandsMode
+            ? getFarmClientRenderingBindings(code, file, root)
+            : getFarmIslandRenderingBindings(code, file, root);
         const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
         if (bindings.length === 0) return null;
         const grown = wrapFarmIslandContainers({
