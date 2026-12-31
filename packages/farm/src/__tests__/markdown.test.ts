@@ -602,6 +602,27 @@ describe("htmlToMarkdown", () => {
     );
   });
 
+  it("reads tags whose attributes contain angle brackets", () => {
+    const convert = (html: string) =>
+      htmlToMarkdown(`<body><main class="[&>h1]:mt-2">${html}</main></body>`, {
+        includeMetadata: false,
+      });
+
+    // As Svelte and Solid write them.
+    expect(
+      convert(
+        `<div class="[&amp;>p]:mt-2"><p title="a > b <c>">One</p><a title='x > y' href="/a?b=1>0">Two</a></div>`,
+      ),
+    ).toBe("One\n\n[Two](/a?b=1>0)\n");
+    expect(
+      convert('<img alt="1 < 2 > 0" src="/a.png"><p aria-hidden="true" title=">">No</p>'),
+    ).toBe("![1 < 2 > 0](/a.png)\n");
+    // Text that looks like an attribute stays text.
+    expect(convert('<p>if x="1 > 0" and y=\'2</p><p>it\'s > 3"</p>')).toBe(
+      `if x="1 > 0" and y='2\n\nit's > 3"\n`,
+    );
+  });
+
   it("moves a link around a card to the text that names it", () => {
     const convert = (html: string) =>
       htmlToMarkdown(`<main>${html}</main>`, { includeMetadata: false });

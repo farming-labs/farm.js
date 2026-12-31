@@ -924,7 +924,21 @@ function extractHtmlTitle(html: string): string | undefined {
  * first, while its hidden segments and boundary comments are still there.
  */
 function readHtmlContentRegion(html: string): string {
-  return extractHtmlBody(_readFarmRenderedHtml(html));
+  return extractHtmlBody(escapeAttributeBrackets(_readFarmRenderedHtml(html)));
+}
+
+const BRACKET_IN_ATTRIBUTE = /=\s*(?:"[^"]*[<>]|'[^']*[<>])/;
+const WHOLE_TAG = /<[a-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+
+/**
+ * Svelte and Solid write `<` and `>` into attribute values as they are, such as in the class name
+ * `[&>p]:mt-2`. As entities, they no longer end the tag for the expressions that read the page.
+ */
+function escapeAttributeBrackets(html: string): string {
+  if (!BRACKET_IN_ATTRIBUTE.test(html)) return html;
+  return html.replace(WHOLE_TAG, (tag) =>
+    tag.replace(/"[^"]*"|'[^']*'/g, (value) => value.replace(/</g, "&lt;").replace(/>/g, "&gt;")),
+  );
 }
 
 /**
