@@ -8736,7 +8736,7 @@ function getRouteSlotKey(slot) {
   return slot.ownerPattern + ':' + slot.name;
 }
 
-async function renderRouteSlot(slot, mode = 'render') {
+async function renderRouteSlot(slot, mode = 'render', isCurrent = () => true) {
   const container = document.getElementById(slot.containerId);
   if (!container || !slot.modulePath) return false;
   if (mode === 'intercept' && !slot.isClientComponent && !slot.shouldHydrate) {
@@ -8747,6 +8747,8 @@ async function renderRouteSlot(slot, mode = 'render') {
   if (!slotModule) {
     slotModule = await import(/* @vite-ignore */ farmModuleUrl(slot.modulePath));
     pageModuleCache.set(slot.modulePath, slotModule);
+    // A navigation while it loaded: the element shows another page's slot now, or is gone.
+    if (!container.isConnected || !isCurrent()) return false;
   }
   const SlotComponent = slotModule?.default;
   if (!SlotComponent) return false;
@@ -8817,11 +8819,13 @@ async function hydrateInitialRouteSlots() {
     : [];
   let hydrated = false;
 
+  const isCurrent = () => window.__FARM_ROUTE_SLOTS__ === slots;
   for (const slot of slots) {
+    if (!isCurrent()) break;
     routeSlotDefinitions.set(getRouteSlotKey(slot), slot);
     if (!slot.isClientComponent && !slot.shouldHydrate) continue;
     try {
-      const slotHydrated = await renderRouteSlot(slot, 'hydrate');
+      const slotHydrated = await renderRouteSlot(slot, 'hydrate', isCurrent);
       hydrated = slotHydrated || hydrated;
       if (slotHydrated) {
         replayPreHydrationClicks(document.getElementById(slot.containerId));
@@ -8834,7 +8838,7 @@ async function hydrateInitialRouteSlots() {
   return hydrated;
 }
 
-async function renderRouteInterception(pageData) {
+async function renderRouteInterception(pageData, isCurrent) {
   const slots = Array.isArray(pageData.routeSlots)
     ? pageData.routeSlots.filter((slot) => slot.interception)
     : [];
@@ -8844,7 +8848,7 @@ async function renderRouteInterception(pageData) {
   for (const slot of slots) {
     const key = getRouteSlotKey(slot);
     previous.set(key, routeSlotDefinitions.get(key) || null);
-    if (!(await renderRouteSlot(slot, 'intercept'))) {
+    if (!(await renderRouteSlot(slot, 'intercept', isCurrent))) {
       return false;
     }
   }
@@ -9897,8 +9901,10 @@ async function renderPage(pageData, info) {
   const destination = window.location.pathname + window.location.search;
 
   if (pageData.interception) {
-    if (await renderRouteInterception(pageData)) return;
-    window.location.assign(destination);
+    const isCurrent = () => generation === farmPageRenderGeneration;
+    if (await renderRouteInterception(pageData, isCurrent)) return;
+    // A newer navigation shows its page.
+    if (isCurrent()) window.location.assign(destination);
     return;
   }
 
@@ -10030,9 +10036,22 @@ async function renderPage(pageData, info) {
 
     rememberFarmRenderedPage(pageProps, path);
 
+    // Runs as the page shows, before its modules load: a navigation made meanwhile swaps this page,
+    // not the one before it.
+    const showsPage = () => {
+      activeLayoutKeys = layoutKeys;
+      activeLayoutShouldHydrate = layoutShouldHydrate;
+      activePageModule = route.modulePath;
+      activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n      activePagePathname = window.location.pathname;" : ""}
+      window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
+      window.__FARM_ERROR_PAGES__ = route.errorPages;
+    };
+
     // A React-owned layout can update in place. Rendering the same layout
     // component chain preserves its state while changing only the route child.
     if (activeLayoutShouldHydrate && layoutShouldHydrate && (appRoot || reactRoot)) {
+      const renderController = new AbortController();
+      pendingPageHydrationController = renderController;
       await tryHydrateImportedPage(
         container,
         route,
@@ -10040,7 +10059,7 @@ async function renderPage(pageData, info) {
         layouts,
         false,
         pageProps,
-        null,
+        renderController.signal,
         {
           pageShouldHydrate,
           layoutShouldHydrate,
@@ -10052,6 +10071,9 @@ async function renderPage(pageData, info) {
           errorPages: route.errorPages,
         },
       );
+      // A newer navigation shows its page.
+      if (renderController.signal.aborted) return true;
+      showsPage();
       ${
         isReactRenderer(renderer)
           ? ""
@@ -10146,6 +10168,7 @@ async function renderPage(pageData, info) {
       }
       ${isolatedHydrationEnabled ? "if (shellChanged) isolatedHydrationScope = container;" : ""}
       ${islandValues ? "keepValues();" : ""}
+      showsPage();
       if (nextRouteSlots.length > 0 || routeSlotDefinitions.size > 0) {
         await showRouteSlots(nextRouteSlots);
         if (generation !== farmPageRenderGeneration) return true;
@@ -10211,12 +10234,6 @@ async function renderPage(pageData, info) {
       }
     }
 
-    activeLayoutKeys = layoutKeys;
-    activeLayoutShouldHydrate = layoutShouldHydrate;
-    activePageModule = route.modulePath;
-    activePageShouldHydrate = pageShouldHydrate;${islandValues ? "\n    activePagePathname = window.location.pathname;" : ""}
-    window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
-    window.__FARM_ERROR_PAGES__ = route.errorPages;
     ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}
     return true;
   };
