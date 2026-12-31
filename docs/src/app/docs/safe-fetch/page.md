@@ -55,7 +55,7 @@ IPv6 forms that carry a private IPv4 address are refused too, such as `::ffff:12
 - **Every redirect.** Each hop is checked like the first URL. A redirect to another origin drops `authorization`, `cookie` and `proxy-authorization`.
 - **A fresh connection each time.** Pooled sockets skip the lookup, so `safeFetch` never reuses one.
 
-Everything else is plain `fetch`: pass a `signal` for a timeout, and read and limit the body yourself. Request bodies are buffered, so a 307 or 308 redirect can send them again.
+Everything else is plain `fetch`: pass a `signal` for a timeout, and read and limit the body yourself. Like `fetch` on Node, it sends `user-agent: node` unless you set another. Request bodies are buffered, so a 307 or 308 redirect can send them again.
 
 ## Options
 
