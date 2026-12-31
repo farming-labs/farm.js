@@ -183,7 +183,7 @@ table when the schema must work through those targets.
 **src/integrations/billing.ts**
 
 ```ts
-import { defineIntegration, integrationRoute } from "@farm.js/core";
+import { defineIntegration } from "@farm.js/core";
 import { billingSchema } from "./billing-schema";
 
 export const billing = defineIntegration({
@@ -195,8 +195,8 @@ export const billing = defineIntegration({
     const db = await ctx.args.getDb();
     await db.billingAccount.findMany();
   },
-  routes: [
-    integrationRoute.get("/api/billing/account", {
+  routes: ({ route }) => [
+    route.get("/api/billing/account", {
       async handler(_request, ctx) {
         const account = await ctx.args.db.billingAccount.findFirst({
           where: {
@@ -218,7 +218,8 @@ export const billing = defineIntegration({
 
 `ctx.args.db` is lazy in request handlers. Use `await ctx.args.getDb()` when setup or lifecycle code should resolve the client explicitly.
 
-The integration schema controls the type of `ctx.args.db`:
+The integration schema controls the type of `ctx.args.db` in lifecycle hooks and in the routes that
+the `route` argument builds:
 
 - Model names become properties such as `ctx.args.db.billingAccount`.
 - Field names become typed input and output fields.

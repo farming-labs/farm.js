@@ -392,7 +392,9 @@ plugin. Farm.js binds the owning integration when it normalizes the config.
 import { defineIntegration, definePlugin } from "@farm.js/core";
 import { betterAuth } from "better-auth";
 
-type BetterAuthInstance = ReturnType<typeof betterAuth>;
+const instance = betterAuth({ emailAndPassword: { enabled: true } });
+
+type BetterAuthInstance = typeof instance;
 
 export function betterAuthSessionPlugin() {
   return definePlugin.forIntegration<BetterAuthInstance>()({
@@ -412,7 +414,7 @@ export function betterAuthSessionPlugin() {
 export const auth = defineIntegration({
   category: "auth",
   type: "better-auth",
-  instance: betterAuth(),
+  instance,
   plugins: [betterAuthSessionPlugin()],
 });
 ```
@@ -602,8 +604,8 @@ not two `[id]` segments, so both identifiers reach the handler. Farm.js rejects 
 `constructor`, and `prototype` as parameter names, including catch-all parameters. Validation
 applies to plain routes, typed builders, grouped endpoints, and raw integration objects.
 
-`integrationRoute` is the route factory. It supports `get`, `post`, `put`, `patch`, `delete`,
-`options`, and `head`.
+`integrationRoute` is the route factory. It supports `get`, `post`, `query`, `put`, `patch`,
+`delete`, `options`, and `head`.
 
 ```ts
 import { defineIntegration, integrationRoute } from "@farm.js/core";
@@ -833,7 +835,7 @@ integration ORM so route handlers and lifecycle hooks can use `ctx.args.db`. Thi
 from KV mounts read with `getStorage()`.
 
 ```ts
-import { defineIntegration, defineSchema, integrationRoute } from "@farm.js/core";
+import { defineIntegration, defineSchema } from "@farm.js/core";
 
 const billingSchema = defineSchema({
   models: {
@@ -877,8 +879,8 @@ export const billing = defineIntegration({
   type: "custom-billing",
   instance: {},
   schema: billingSchema,
-  routes: [
-    integrationRoute.get("/api/billing/account", {
+  routes: ({ route }) => [
+    route.get("/api/billing/account", {
       async handler(_request, ctx) {
         const account = await ctx.args.db.billingAccount.findFirst({
           where: {
@@ -894,6 +896,9 @@ export const billing = defineIntegration({
   ],
 });
 ```
+
+The `route` that Farm.js passes to `routes` knows the schema, so `ctx.args.db` has its models and
+fields. `integrationRoute` works the same way, but its handlers have no type for `ctx.args.db`.
 
 If an integration does not define `schema`, `ctx.args.db` throws. Use `ctx.args.storage.getClient()`
 only when the integration needs the raw database or provider client.
