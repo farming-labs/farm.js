@@ -11,6 +11,7 @@ const head = "b".repeat(40);
 const merge = "c".repeat(40);
 const workflow = "d".repeat(40);
 const other = "e".repeat(40);
+const revision = "f".repeat(40);
 const now = Date.parse("2026-12-01T12:00:00Z");
 
 function fixture(event = "pull_request") {
@@ -40,12 +41,13 @@ function fixture(event = "pull_request") {
   const file = { sha: workflow };
   const get = async (url) => {
     if (url.startsWith("actions/workflows/ci.yml/runs?")) return { workflow_runs: [run] };
+    if (url === "commits/" + revision + "/pulls") return [{ head: { sha: head } }];
     if (url === "actions/runs/100/jobs?per_page=100") return listing;
     if (url === "git/commits/" + merge) return commit;
     if (url === "contents/.github/workflows/ci.yml?ref=" + head) return file;
     throw new Error("Unexpected request " + url);
   };
-  const options = { repository, tree, workflow, get, now };
+  const options = { repository, tree, workflow, get, now, revision };
   return { options, run, listing, jobs, checkout, file, commit };
 }
 
@@ -61,6 +63,26 @@ test("a matching branch tip does not certify a different merge checkout", async 
   run.head_commit.tree_id = tree;
   commit.tree.sha = other;
   assert.equal(await findVerifiedRun(options), undefined);
+});
+
+test("a miss checks the current change once instead of opening every unrelated PR run", async () => {
+  const { options, run } = fixture();
+  const requests = [];
+  const get = async (url) => {
+    requests.push(url);
+    if (url.startsWith("actions/workflows/")) {
+      return {
+        workflow_runs: Array.from({ length: 10 }, (_, index) => ({ ...run, id: index + 1 })),
+      };
+    }
+    if (url === "commits/" + revision + "/pulls") return [];
+    return { jobs: [], total_count: 0 };
+  };
+  assert.equal(await findVerifiedRun({ ...options, get }), undefined);
+  assert.equal(requests.length, 2);
+  requests.length = 0;
+  assert.equal(await findVerifiedRun({ ...options, get, prHead: other }), undefined);
+  assert.equal(requests.length, 1);
 });
 
 test("a hit points to the original full run even when a newer run reused it", async () => {
@@ -116,10 +138,15 @@ test("every existing job stays reachable on a miss, even if the lookup fails", (
   const { jobs } = parse(
     fs.readFileSync(path.join(__dirname, "../.github/workflows/ci.yml"), "utf8"),
   );
-  assert.deepEqual(jobs.inputs.permissions, { contents: "read", actions: "read" });
+  assert.deepEqual(jobs.inputs.permissions, {
+    contents: "read",
+    actions: "read",
+    "pull-requests": "read",
+  });
   assert.equal(jobs.inputs.steps[0].name, "Checkout ${{ github.sha }}");
   assert.equal(jobs.inputs.outputs.verified, "${{ steps.previous.outputs.verified }}");
   const check = jobs.inputs.steps.find((step) => step.id === "previous");
+  assert.equal(check.env.PR_HEAD, "${{ github.event.pull_request.head.sha }}");
   assert.equal(check.run, "node scripts/ci-reuse.js");
   assert.match(
     check.if,

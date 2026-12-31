@@ -23,13 +23,23 @@ function testedCheckout({ jobs, total_count }, isPR) {
     return checkout.name.match(/^Checkout ([0-9a-f]{40})$/)?.[1];
 }
 
-async function findVerifiedRun({ repository, tree, workflow, get, now = Date.now() }) {
+async function findVerifiedRun({
+  repository,
+  tree,
+  workflow,
+  revision,
+  prHead,
+  get,
+  now = Date.now(),
+}) {
   const cutoff = now - maxAgeMs;
   const since = encodeURIComponent(">=" + new Date(cutoff).toISOString());
   const { workflow_runs } = await get(
     "actions/workflows/ci.yml/runs?status=success&per_page=10&created=" + since,
   );
-  // Check known matches first. A pull request can require two more API calls.
+  // A branch with a different tree is relevant only if GitHub merged it into
+  // this revision. Find those heads once, after checking exact matches.
+  let heads = prHead ? [prHead] : undefined;
   const byTree = (run) => Number(run.head_commit?.tree_id === tree);
   for (const run of workflow_runs.sort((a, b) => byTree(b) - byTree(a))) {
     const created = Date.parse(run.created_at);
@@ -45,13 +55,13 @@ async function findVerifiedRun({ repository, tree, workflow, get, now = Date.now
       continue;
 
     const isPR = run.event === "pull_request";
-    if (
-      !isPR &&
-      (!["push", "workflow_dispatch"].includes(run.event) ||
-        run.head_branch !== "main" ||
-        run.head_commit?.tree_id !== tree)
-    )
+    if (!isPR && (run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)))
       continue;
+    if (run.head_commit?.tree_id !== tree) {
+      if (!isPR) continue;
+      heads ??= (await get(`commits/${revision}/pulls`)).map((pr) => pr.head.sha);
+      if (!heads.includes(run.head_sha)) continue;
+    }
 
     const jobs = await get(`actions/runs/${run.id}/jobs?per_page=100`);
     const checkout = testedCheckout(jobs, isPR);
@@ -81,6 +91,8 @@ async function findVerifiedRun({ repository, tree, workflow, get, now = Date.now
 async function main() {
   const {
     GITHUB_REPOSITORY: repository,
+    GITHUB_SHA: revision,
+    PR_HEAD: prHead,
     GITHUB_API_URL,
     GITHUB_SERVER_URL,
     GH_TOKEN,
@@ -102,7 +114,7 @@ async function main() {
 
   let verified;
   try {
-    verified = await findVerifiedRun({ repository, tree, workflow, get });
+    verified = await findVerifiedRun({ repository, tree, workflow, revision, prHead, get });
   } catch (error) {
     console.warn(
       "::warning::Could not verify earlier CI. Running the full suite. " + error.message,

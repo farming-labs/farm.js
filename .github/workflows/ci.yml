@@ -63,6 +63,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       verified: ${{ steps.previous.outputs.verified }}
     steps:
@@ -76,6 +77,7 @@ jobs:
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-reuse.js
 
   test:
