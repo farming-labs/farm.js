@@ -105,6 +105,10 @@ describe("content asset Vite output", () => {
     });
     try {
       await server.listen();
+      // An edit made before Vite watches the file is no change to it.
+      await expect
+        .poll(() => Object.values(server.watcher.getWatched()).flat(), { timeout: 10_000 })
+        .toContain("guide#v1.pdf");
       const address = server.httpServer!.address() as { port: number };
       const load = async () => (await server.ssrLoadModule(entry)).getEntryOrThrow("posts", "post");
       const before = await load();
@@ -115,8 +119,9 @@ describe("content asset Vite output", () => {
       expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from([0, 255, 128, 0, 10]));
       const source = path.join(root, "content", "guide#v1.pdf");
       await writeFile(source, Buffer.from([0, 255, 128, 42, 10]));
+      // Polling looks at a binary file every 300 ms, and the content is built again after that.
       await expect
-        .poll(async () => (await load()).data.downloads[0].src)
+        .poll(async () => (await load()).data.downloads[0].src, { timeout: 10_000 })
         .not.toBe(before.data.downloads[0].src);
       const after = await load();
       const updated = await fetch(`http://127.0.0.1:${address.port}${after.data.downloads[0].src}`);
