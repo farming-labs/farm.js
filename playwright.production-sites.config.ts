@@ -12,7 +12,7 @@ export default defineConfig({
     timeout: 5_000,
   },
   fullyParallel: false,
-  workers: 1,
+  workers: process.env.CI ? 2 : 1,
   retries: 0,
   use: {
     screenshot: "only-on-failure",

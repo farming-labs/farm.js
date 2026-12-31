@@ -119,4 +119,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { TSC_BUILD, planBuild, readPackages };
+module.exports = { TSC_BUILD, planBuild, readPackages, run };

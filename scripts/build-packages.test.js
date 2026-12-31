@@ -4,6 +4,8 @@ const path = require("node:path");
 const { test } = require("node:test");
 
 const { TSC_BUILD, planBuild, readPackages } = require("./build-packages.js");
+const { planTypeChecks } = require("./type-check-packages.js");
+const { listWorkspaceProjectDirs } = require("./test-packages.js");
 
 const root = path.resolve(__dirname, "..");
 const names = (packages) => packages.map((pkg) => pkg.name);
@@ -74,4 +76,20 @@ test("keeps a package out of the shared compiler when it needs another build", (
   assert.deepEqual(names(plan.alongside), ["bundled", "on-bundled", "hooked"]);
   assert.deepEqual(names(plan.last), ["bundles-plain"]);
   assertOrder(plan);
+});
+
+test("CI type checks each workspace project once and preserves custom scripts", () => {
+  const dirs = listWorkspaceProjectDirs();
+  const { shared, custom } = planTypeChecks(dirs);
+  const manifests = dirs.map((dir) => require(path.join(dir, "package.json")));
+  const expected = manifests
+    .filter((project) => project.scripts?.["type-check"])
+    .map((project) => project.name);
+  const batched = shared.map((dir) => require(path.join(dir, "package.json")).name);
+  assert.deepEqual([...batched, ...custom].sort(), expected.sort());
+  assert.ok(batched.includes("@farm.js/react"));
+  assert.ok(batched.includes("farm-server-components-example"));
+  assert.ok(custom.includes("@farm.js/core"));
+  assert.ok(custom.includes("@farm.js/svelte"));
+  assert.ok(custom.includes("farm-example-stripe-prisma-integration"));
 });

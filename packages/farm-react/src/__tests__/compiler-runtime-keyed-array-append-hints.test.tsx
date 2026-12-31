@@ -1632,7 +1632,10 @@ describe("compiled keyed-array append hints", () => {
     15_000,
   );
 
-  it("matches React across 2,000 randomized structural removals, appends, and maps", async () => {
+  // The stress suite also collects this file. Run the seeded cases there once.
+  const test = it.runIf(process.env.FARM_REACT_STRESS === "1");
+
+  test("matches React across 2,000 randomized structural removals, appends, and maps", async () => {
     const initialItems = Array.from(
       { length: 1_001 },
       (_, index): Item => ({ id: `row-${index}`, label: `Row ${index}` }),
@@ -1732,7 +1735,7 @@ describe("compiled keyed-array append hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized removals, maps, and later appends", async () => {
+  test("matches React across 2,000 randomized removals, maps, and later appends", async () => {
     const initialItems = Array.from(
       { length: 1_001 },
       (_, index): Item => ({ id: `row-${index}`, label: `Row ${index}` }),

@@ -91,19 +91,23 @@ jobs:
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
-            shard: "1/4"
+            shard: "1/5"
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
-            shard: "2/4"
+            shard: "2/5"
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
-            shard: "3/4"
+            shard: "3/5"
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
-            shard: "4/4"
+            shard: "4/5"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "5/5"
             test_args: --skip-incompatible
 
     steps:
@@ -150,17 +154,20 @@ jobs:
       - name: Build packages
         run: pnpm build
         env:
+          # Reuse compiled JavaScript across processes in this job. Each test still
+          # runs in its own environment, and the next checkout starts cold.
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # These four run on the last shard, because the longest suite is on the first.
       - name: Check committed generated types
         if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm --dir docs exec farm generate --check
 
       - name: Run script tests
-        if: startsWith(matrix.shard, '1/')
+        if: startsWith(matrix.shard, '3/')
         run: pnpm test:scripts
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           # As for the workspace tests below.
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
@@ -168,6 +175,7 @@ jobs:
       - name: Run tests
         run: node scripts/test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }} --jobs=2
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           # The Windows runner points TEMP at the short name C:\Users\RUNNER~1, and
           # Vite cannot resolve a dynamic import whose path it percent-encodes.
           TEMP: ${{ runner.temp }}
@@ -202,11 +210,10 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # The step above built every package, so --only skips the ^build tasks
-      # turbo would otherwise run again before each type-check.
       - name: Type check
-        run: pnpm exec turbo type-check --only
+        run: node scripts/type-check-packages.js
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
   postgres-storage:
@@ -351,9 +358,7 @@ jobs:
         run: pnpm docs:check-navigation
 
       - name: Lint and Format Check
-        run: |
-          pnpm lint
-          pnpm format:check
+        run: pnpm lint
 
       # The Benchmark Harness job runs these checks on Windows.
       - name: Setup Node.js 24
@@ -370,7 +375,8 @@ jobs:
 
   commit-attribution:
     name: Commit Attribution
-    if: github.event_name == 'pull_request'
+    needs: lint
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

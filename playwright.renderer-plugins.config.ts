@@ -19,7 +19,7 @@ export default defineConfig({
     timeout: 5_000,
   },
   fullyParallel: false,
-  workers: 1,
+  workers: process.env.CI ? 3 : 1,
   retries: 0,
   use: {
     ...devices["Desktop Chrome"],
@@ -36,6 +36,8 @@ export default defineConfig({
   })),
   projects: apps.map(({ renderer, server, port }) => ({
     name: `${renderer}-${server}`,
+    // Projects serve separate copies. Two files in the same project edit the same component.
+    workers: 1,
     metadata: { server },
     use: { baseURL: `http://127.0.0.1:${port}` },
   })),

@@ -77,7 +77,7 @@ const splitSuites = ["@farm.js/core", "@farm.js/react test:unit"];
 
 test("the shards run every suite once and split only the longest by file", () => {
   const projects = collectTestableProjects();
-  for (const count of [1, 2, 3, 4]) {
+  for (const count of [1, 2, 3, 4, 5]) {
     const shards = Array.from({ length: count }, (_, index) =>
       selectShard(projects, { index: index + 1, count }),
     );
@@ -197,4 +197,22 @@ test("CI runs every shard of each Test leg", () => {
 
   const run = workflow.jobs.test.steps.find((step) => step.name === "Run tests");
   assert.match(run.run, /--shard=\$\{\{ matrix\.shard \}\}/);
+});
+
+test("CI leaves enough runners for every test shard to start together", () => {
+  const { jobs } = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const legs = Map.groupBy(jobs.test.strategy.matrix.include, (job) => job.os);
+  assert.equal(legs.get("windows-latest").length, 5);
+  const ready = Object.entries(jobs).filter(
+    ([id, job]) => !job.needs && id !== "app-scale-benchmark",
+  );
+  const count = ready.reduce((total, [, job]) => {
+    const matrix = job.strategy?.matrix;
+    if (!matrix) return total + 1;
+    return (
+      total +
+      (matrix.include?.length ?? Object.values(matrix).reduce((n, axis) => n * axis.length, 1))
+    );
+  }, 0);
+  assert.ok(count <= 20, `${count} jobs compete for 20 runners`);
 });
