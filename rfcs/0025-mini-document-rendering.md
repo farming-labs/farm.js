@@ -51,6 +51,28 @@ Check byte parity through the packed package, run the renderer and failure suite
 and compare production HTTP, file writes and browser behavior. Test a native listener
 before adding a new native implementation or a compiler dependency.
 
+### Live rendering on the Rust listener
+
+The live example currently needs Bun even when the document writer is Rust.
+Use the same Rust HTTP implementation for live and static requests. Build the
+live host as a separate, optional Node-API binding in the example. Keep HTTP
+dependencies out of Mini's writer and JavaScript entry. The static executable
+must still work on its own.
+
+Let Rust bind loopback, enforce the connection limit, check the method, match
+public paths and send the complete response. Keep fixed public responses in
+Rust memory. A live request invokes the app's renderer in the same process.
+Node runs component code and React DOM. The page still receives fresh props
+and the selected Mini writer still generates the HTML. This avoids a second
+HTTP hop and preserves normal React hooks and escaping.
+
+Accept only buffered GET and HEAD responses. Preserve the request path,
+query, headers, response status and repeated cookies. The listener owns HTTP
+framing. Do not expose renderer failures to the browser. Stop accepting
+connections on shutdown and bound the time spent draining them. Prove this
+with concurrent React requests, error recovery, shutdown and port reuse,
+then compare the same live workload with the previous host.
+
 ### Serve a public export
 
 For a site that needs only static files, try a separate, optional Rust listener in

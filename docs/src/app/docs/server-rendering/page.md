@@ -1039,10 +1039,12 @@ It runs the same validation and escaping as `renderPage`, then returns a string
 with the JavaScript writer or UTF-8 bytes with a native writer. Your HTTP host sets
 the status and `Content-Type: text/html; charset=utf-8`.
 
-With the same Rust build and Bun installed, run
-`pnpm --filter farm-mini-example serve`. The example serves a fixed public page
-at `/docs/start` and renders `/live` on each request. Restart to refresh the fixed
-page. Keep request-specific content out of the public route table.
+To try the Rust HTTP listener, run `pnpm --filter farm-mini-example build:server`
+and `pnpm --filter farm-mini-example serve`. Open `/live` at the printed address.
+Rust handles HTTP, routing and document output. Node runs React DOM in the same
+process on each request. The example also serves a fixed public page at
+`/docs/start` directly from Rust memory. Restart to refresh that page. Keep
+request-specific content out of the public route table.
 
 To try in-page navigation, use `pnpm --filter farm-mini-example serve:links`.
 Follow **Run locally**, then go back. The example fetches fresh HTML for those two

@@ -76,18 +76,36 @@ Finish rendering before sending headers so your host can handle errors.
 
 ### Try the local server
 
-With Bun installed, build the default writer with `pnpm --filter @farm.js/mini build:rust`.
-Run `pnpm --filter farm-mini-example serve` and open the printed loopback URL.
-The [example](../../examples/mini/server.mjs) registers one public document at
-`/docs/start` with Bun's native HTTP router and renders `/live` on every request.
-Stop it with Ctrl+C. Restart after editing a page. Run
-`pnpm --filter farm-mini-example test:server` to exercise the listener.
+Build the two native modules with Rust and run the example with Node.
 
-Use the fixed paths only for public content that is identical for every visitor,
-including requests with cookies or query strings. The example accepts GET and HEAD
-and does no authentication, compression or content negotiation. It does not serve
-arbitrary files. Keep private pages behind your own request handler. The Bun runtime
-is optional and the listener belongs to the example.
+```sh
+pnpm --filter farm-mini-example build:server
+pnpm --filter farm-mini-example serve
+```
+
+Open `/live` at the printed loopback address. Each request gets a fresh
+`data-request` value on `<main>`. The [Rust listener](../../examples/mini/server/src/lib.rs)
+accepts HTTP connections, matches paths and writes responses. Node runs
+[the React component](../../examples/mini/src/app/live/page.mjs) and React DOM
+in the same process. Mini's Rust writer builds the document. No Bun installation
+or second server is needed. React and the listener belong to the example.
+
+The [host](../../examples/mini/server.mjs) also renders `/docs/start` once with a
+custom renderer. Rust serves that page directly from memory, ignoring cookies and
+query strings. Use this only for content every visitor may see. Restart after edits.
+
+In the example, `await serve({ files, paths, render })` reads each public `Response`
+in the `files` map before listening. List literal live paths in `paths`. If omitted,
+`render(request)` handles every path outside the public map. Return document bytes,
+a string, a buffered Web response or `null` for a 404. GET and HEAD run the same
+handler. Rust sets the body length and omits the bytes on HEAD. The host rejects
+connection-specific response headers and reports render failures as a generic 500.
+It provides no authentication, compression, request body or streaming support.
+
+Stop with Ctrl+C or `await server.stop()`. The listener caps both connections and
+pending renders at 256. It waits up to 30 seconds for a render and five seconds to
+drain connections on shutdown. A timeout does not cancel application work.
+Run `pnpm --filter farm-mini-example test:server` to exercise the listener.
 
 ### Try in-page navigation
 
@@ -122,7 +140,7 @@ pnpm --filter farm-mini-example serve:static
 ```
 
 Open `/docs/start` at the printed loopback address. The [exporter](../../examples/mini/export-static.mjs)
-uses the default Rust writer. The [server](../../examples/mini/static-server/src/main.rs) accepts the
+uses the default Rust writer. The [server](../../examples/mini/server/src/main.rs) accepts the
 same UTF-8 output from any renderer. Decode native writer bytes with
 `new TextDecoder("utf-8", { fatal: true }).decode(bytes)` before writing the JSON.
 

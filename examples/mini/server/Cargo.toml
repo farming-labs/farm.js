@@ -5,7 +5,19 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 
+[lib]
+name = "mini_server"
+crate-type = ["cdylib"]
+
+[features]
+live = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
+
+[build-dependencies]
+napi-build = { version = "2", optional = true }
+
 [dependencies]
+napi = { version = "3", optional = true, default-features = false, features = ["napi8", "dyn-symbols"] }
+napi-derive = { version = "3", optional = true }
 bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }

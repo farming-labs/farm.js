@@ -4,15 +4,18 @@
   "type": "module",
   "scripts": {
     "start": "node example.mjs",
-    "serve": "bun server.mjs",
-    "serve:links": "bun server.mjs --links",
+    "build:server": "pnpm --filter @farm.js/mini build:rust && node build-server.mjs",
+    "serve": "node server.mjs",
+    "serve:links": "node server.mjs --links",
     "test:links": "node --test links.test.mjs",
-    "test:server": "bun test server.test.mjs",
+    "test:server": "node build-server.mjs && node --test server.test.mjs",
     "export:static": "node export-static.mjs",
-    "serve:static": "cargo run --manifest-path static-server/Cargo.toml --release --locked -- .farm/public.json",
-    "test:static": "cargo build --manifest-path static-server/Cargo.toml --release --locked && node --test static.test.mjs"
+    "serve:static": "cargo run --manifest-path server/Cargo.toml --release --locked -- .farm/public.json",
+    "test:static": "cargo build --manifest-path server/Cargo.toml --release --locked && node --test static.test.mjs"
   },
   "dependencies": {
-    "@farm.js/mini": "workspace:*"
+    "@farm.js/mini": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

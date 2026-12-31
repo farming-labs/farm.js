@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { chromium } from "@playwright/test";
 
 test("the optional reader keeps real links, history and full document fallbacks", async (t) => {
-  const server = spawn("bun", ["server.mjs", "--links"], {
+  const server = spawn(process.execPath, ["server.mjs", "--links"], {
     cwd: new URL(".", import.meta.url),
     stdio: ["ignore", "pipe", "inherit"],
   });
