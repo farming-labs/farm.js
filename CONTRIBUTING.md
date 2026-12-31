@@ -121,10 +121,16 @@ any recommendation against the full suite before changing shared defaults.
 
 CI divides each Linux test run into four shards and Windows into five.
 Every leg runs the full set of compatible packages for that environment. The
-third shard on every leg builds all packages and checks their published entries.
-Other shards build the packages they test, including fixture and transitive
-dependencies. For example, before running shard 1 of 5 on Windows, use
-`node scripts/build-packages.js --skip-incompatible --shard=1/5`.
+third shard on every leg installs the entire workspace, builds all packages and
+checks their published entries. The other shards install the workspace packages,
+the apps they test and the fixtures imported directly from other apps. They build
+the packages they test, including fixture and transitive dependencies. To prepare
+shard 1 of 5 on Windows from a clean checkout, run these commands.
+
+```sh
+node scripts/install-test-packages.js --skip-incompatible --shard=1/5
+node scripts/build-packages.js --skip-incompatible --shard=1/5
+```
 
 Lint uses the root tools. The benchmark harness installs its own dependencies
 without the apps it measures. Browser, storage and deployment jobs install

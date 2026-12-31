@@ -112,6 +112,63 @@ test("the shards run every suite once and split only the longest by file", () =>
   }
 });
 
+test("scoped installs include outside fixtures and the apps assigned to each shard", () => {
+  const { installArgs } = require("./install-test-packages");
+  const projects = collectTestableProjects();
+  const fixtures = [
+    "farm-rsc-demo",
+    "farm-server-components-example",
+    "farm-simple-demo",
+    "farm-example-mobile",
+    "farm-react-compiler-dashboard-example",
+    "farm-api-mcp-demo",
+  ];
+  const { jobs } = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const step = jobs.test.steps.find((step) => step.name === "Install dependencies");
+  assert.equal(
+    step.run,
+    "node scripts/install-test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}",
+  );
+
+  for (const { shard: label, test_args: options } of jobs.test.strategy.matrix.include) {
+    const { shard } = parseOptions([`--shard=${label}`]);
+    const leg = projects.filter(
+      (p) => p.nodeEngine || !options.includes("--only-with-node-engine"),
+    );
+    const args = installArgs(leg, shard);
+    if (shard.index === 3) {
+      assert.deepEqual(args, ["install", "--frozen-lockfile"]);
+      continue;
+    }
+    assert.deepEqual(args.slice(-2), ["install", "--frozen-lockfile"]);
+    assert.ok(args.includes("--config.dedupe-peer-dependents=false"));
+    assert.ok(args.includes("--filter=."));
+    assert.ok(args.includes("--filter=./packages/*"));
+    for (const name of fixtures) assert.ok(args.includes(`--filter=${name}...`), name);
+    for (const { dir } of selectShard(leg, shard)) {
+      if (dir.startsWith(path.join(root, "packages") + path.sep)) continue;
+      const { name } = projects.find((project) => project.dir === dir);
+      assert.ok(args.includes(`--filter=${name}...`), name);
+    }
+  }
+});
+
+test("the install follows outside apps between shards and rejects shell syntax", () => {
+  const { installArgs } = require("./install-test-packages");
+  const docs = { dir: path.join(root, "docs"), name: "farmjs-docs" };
+  const shard = { index: 1, count: 4 };
+  for (const full of [undefined, { index: 1, count: 2 }, { index: 3, count: 5 }]) {
+    assert.deepEqual(installArgs([docs], full), ["install", "--frozen-lockfile"]);
+  }
+  const args = installArgs([docs], shard);
+  assert.ok(args.includes("--filter=farmjs-docs..."));
+  assert.ok(args.includes("--filter=farm-example-agent..."));
+  const other = installArgs([docs], { ...shard, index: 2 });
+  assert.ok(!other.includes("--filter=farmjs-docs..."));
+  assert.ok(!other.includes("--filter=farm-example-agent..."));
+  assert.throws(() => installArgs([{ ...docs, name: "invalid&name" }], shard), /Invalid workspace/);
+});
+
 test("the shard with a full build and script tests takes fewer equal-sized suites", () => {
   const projects = Array.from({ length: 60 }, (_, i) => ({ name: `package-${i}` }));
   for (const count of [3, 4, 5]) {

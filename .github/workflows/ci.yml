@@ -184,7 +184,7 @@ jobs:
       # No pnpm store cache: on Linux the cache steps and the install took 54s,
       # and installing without a cache takes about 30s.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: node scripts/install-test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}
         env:
           # pnpm's default import tries a reflink first on Windows. On some
           # runners that call fails for paths over 260 characters with
