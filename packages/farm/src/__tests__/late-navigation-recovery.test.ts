@@ -32,7 +32,7 @@ describe("late navigation recovery", () => {
   it("escapes the target so it cannot close the script", () => {
     const html = createLateRedirectRecovery("/x</script><script>alert(1)</script>");
     expect(html).toBe(
-      '<script>window.location.replace("/x\\u003c/script>\\u003cscript>alert(1)\\u003c/script>")</script>',
+      '<script>window.__FARM_PAGE_LEFT__||window.location.replace("/x\\u003c/script>\\u003cscript>alert(1)\\u003c/script>")</script>',
     );
   });
 

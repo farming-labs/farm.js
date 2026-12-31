@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import { build } from "../build";
 import { resolveConfig } from "../config";
 import { createServer } from "../server/create-server";
+import { startBrowserApp } from "./browser-app";
 import { getAvailablePort } from "./dev-server-port";
 import {
   createProductionFixture,
@@ -157,6 +158,68 @@ it.each([
       expect(await main()).toBe("nothing here");
     }
     expect(errors).toEqual([]);
+  },
+  120_000,
+);
+
+// Islands mode starts the client while a page still streams, so a link can leave it before its end.
+it.each([
+  ["development", "without client components"],
+  ["development", "with client components"],
+  ["production", "without client components"],
+  ["production", "with client components"],
+] as const)(
+  "keeps the page that a link opened when the one before it ends, in islands mode in %s, %s",
+  async (mode, kind) => {
+    const slow = (name: string, call: string) => latePage(name, call).replace("150", "2_500");
+    const files: Record<string, string> = {
+      ...SERVER_FILES,
+      "src/app/gone/page.tsx": slow("gone", "notFound()"),
+      "src/app/moved/page.tsx": slow("moved", 'redirect("/target")'),
+    };
+    const pages = ["gone", "moved"];
+    if (kind === "with client components") {
+      // In a layout that stays, and in a page that waits for its end to hydrate.
+      files["src/components/counter.tsx"] = `"use client";
+import { useState } from "react";
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>{count}</button>;
+}`;
+      files["src/app/layout.tsx"] = SERVER_FILES["src/app/layout.tsx"]
+        .replace("export", 'import { Counter } from "../components/counter";\nexport')
+        .replace("<div>", "<div><Counter />");
+      files["src/app/late/page.tsx"] = CLIENT_FILES["src/app/lost/page.tsx"]
+        .replaceAll("lost", "late")
+        .replace("150", "2_500")
+        .replace("use(data);", 'if (typeof window === "undefined") use(data);')
+        .replace("notFound();\n", "return null;\n");
+      pages.push("late");
+    }
+    const app = await startBrowserApp(files, mode, true);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const main = () => tab.locator("main").innerText();
+    for (const name of pages) {
+      await tab.goto(`${origin}/${name}`, { waitUntil: "commit" });
+      await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+      documents.length = 0;
+      await tab.locator('a[href="/"]').click();
+      await expect.poll(main, { timeout: 2_000 }).toBe("home");
+      expect(await tab.evaluate(() => document.readyState)).toBe("loading");
+
+      await tab.waitForLoadState("networkidle");
+      expect(await main(), name).toBe("home");
+      expect(await tab.locator('meta[name="robots"][content="noindex"]').count()).toBe(0);
+      if (kind === "with client components") {
+        await tab.locator("button").first().click();
+        await expect.poll(() => tab.locator("button").first().innerText()).toBe("1");
+      }
+      expect(documents).toEqual([]);
+      expect(errors).toEqual([]);
+    }
   },
   120_000,
 );

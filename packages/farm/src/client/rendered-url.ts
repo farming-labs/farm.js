@@ -5,6 +5,8 @@ import { getSharedReactContext } from "./shared-react-context";
 type RenderedUrlWindow = Window & {
   /** The URL the server rendered the HTML on screen with. */
   __FARM_RENDERED_URL__?: string;
+  /** Another page took the place of the one the document was sent with (late-navigation-recovery). */
+  __FARM_PAGE_LEFT__?: boolean;
 };
 
 /** An island in a layout that stayed while the page changed: the URL its HTML was rendered with. */
@@ -24,6 +26,7 @@ export function rememberFarmRenderedUrl(rendered?: string | null): void {
   // The next page can keep a layout, whose HTML stays as it is. An island in it that has not
   // hydrated yet still has to read the URL of the page it came with.
   if (previous && previous !== next) {
+    shown.__FARM_PAGE_LEFT__ = true;
     for (const island of document.querySelectorAll<RenderedIsland>(FARM_ISLAND_ELEMENT)) {
       island.__farmRenderedUrl ??= previous;
     }
