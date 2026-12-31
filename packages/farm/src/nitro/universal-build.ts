@@ -18660,16 +18660,15 @@ function keepFarmPrivateCacheControl(event, cacheControl) {
 `
       : ""
   }
-function mergeVaryHeaders(target, source) {
-  const values = new Set(
-    [target.get('Vary'), source]
-      .filter(Boolean)
-      .flatMap((value) => value.split(','))
-      .map((value) => value.trim())
-      .filter(Boolean),
-  )
-
-  if (values.size > 0) target.set('Vary', Array.from(values).join(', '))
+// H3 appends the event's Vary to the response's own, so leave only the names Farm did not set.
+function mergeVaryHeaders(nitroHeaders, farmVary) {
+  const names = (vary) => vary.split(',').map((name) => name.trim()).filter(Boolean)
+  const farmNames = new Set(names(farmVary).map((name) => name.toLowerCase()))
+  const rest = farmNames.has('*')
+    ? []
+    : names(nitroHeaders.get('Vary')).filter((name) => !farmNames.has(name.toLowerCase()))
+  if (rest.length > 0) nitroHeaders.set('Vary', rest.join(', '))
+  else nitroHeaders.delete('Vary')
 }
 
 // The peer address the server adapter already knows. The Request handed to
@@ -18784,10 +18783,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       : ""
   }
 
-  // Nitro records asset compression negotiation on the event response. Merge
-  // Farm's cache signals there so H3 preserves both sets of Vary values. Only
-  // merge into a Vary Nitro set: any event header makes H3 rebuild the response
-  // around its body, and without one H3 keeps Farm's Vary as it is.
+  // Nitro records asset compression negotiation on the event response, and H3 adds it to Farm's
+  // own Vary. Any event header makes H3 rebuild the response around its body, so none is left
+  // there that Farm's response already has.
   const nitroHeaders = event.res.headers
   if (nitroHeaders.has('Vary')) {
     const farmVary = response.headers.get('Vary')

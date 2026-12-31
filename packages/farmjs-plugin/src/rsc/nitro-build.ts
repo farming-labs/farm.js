@@ -402,15 +402,19 @@ export default defineEventHandler(async (event) => {
       prerenderedPagesModule ? "\n    readPrerenderedPage: readFarmPrerenderedPage," : ""
     }
   });
-  // H3's prepared headers override Response headers. Keep both the runtime's
-  // fields (e.g. Accept-Encoding from static middleware) and the app's fields.
+  // H3 appends the event's Vary (e.g. Accept-Encoding from static middleware) to the response's
+  // own, which the app and the runtime both add to. Name each field once, on the response.
   const vary = [event.res.headers.get('vary'), response.headers.get('vary')]
     .filter(Boolean).join(',').split(',').map(value => value.trim()).filter(Boolean);
-  if (vary.length) {
-    const fields = new Map(vary.map(value => [value.toLowerCase(), value]));
-    event.res.headers.set('vary', fields.has('*') ? '*' : [...fields.values()].join(', '));
-  }
-  return response;
+  if (!vary.length) return response;
+  const fields = new Map(vary.map(value => [value.toLowerCase(), value]));
+  const merged = fields.has('*') ? '*' : [...fields.values()].join(', ');
+  event.res.headers.delete('vary');
+  if (response.headers.get('vary') === merged) return response;
+  // Copied, because the app may return the same Response again.
+  const headers = new Headers(response.headers);
+  headers.set('vary', merged);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 });
 `.trim();
   const entryPath = path.join(buildDir, "rsc-entry.mjs");

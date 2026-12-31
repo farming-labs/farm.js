@@ -516,11 +516,10 @@ function decodePublicPath(file: string): string {
   });
 }
 
-/** The strong entity tag that Nitro gives a file, from the `etag` package. */
+/** The strong entity tag that Nitro gives a file: its size in base 32 and its SHA-256. */
 function entityTag(contents: Uint8Array): string {
-  if (contents.length === 0) return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
-  const hash = createHash("sha1").update(contents).digest("base64").slice(0, 27);
-  return `"${contents.length.toString(16)}-${hash}"`;
+  const hash = createHash("sha256").update(contents).digest("base64url");
+  return `"${contents.length.toString(32)}~${hash}"`;
 }
 
 /** Every file below `dir`, dotfiles and linked folders included, as POSIX paths. */
