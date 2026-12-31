@@ -15,7 +15,7 @@ export { setFarmRedirectLocalizer } from "./navigation-control";
 export { createFarmPageBoundaryWrapper, hasFarmPageFailed } from "./error-page-boundary";
 export { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
-export { scrollToFarmHash } from "./hash-target";
+export { createFarmNavigationScroll, scrollToFarmHash } from "./hash-target";
 export { rememberFarmRenderedPage, rememberFarmRenderedUrl } from "./rendered-url";
 export { getFarmPrefetchHref } from "./link-prefetch-href";
 export { installFarmLinkPrefetch, prefetchFarmLink } from "./link-prefetch";

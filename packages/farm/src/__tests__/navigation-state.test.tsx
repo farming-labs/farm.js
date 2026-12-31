@@ -198,7 +198,7 @@ describe("navigation state and blocking", () => {
       expect.objectContaining({
         modulePath: "/src/app/page.tsx",
       }),
-      { refresh: false },
+      { refresh: false, onShown: expect.any(Function) },
     );
     expect(window.location.pathname).toBe("/gallery");
   });
@@ -225,7 +225,7 @@ describe("navigation state and blocking", () => {
 
     expect(onNavigate).toHaveBeenCalledWith(
       expect.objectContaining({ modulePath: "/src/app/server/page.tsx" }),
-      { refresh: true },
+      { refresh: true, onShown: expect.any(Function) },
     );
   });
 
@@ -264,7 +264,7 @@ describe("navigation state and blocking", () => {
         isClientComponent: false,
         fragment: expect.objectContaining({ layoutPatterns: ["/"] }),
       }),
-      { refresh: false },
+      { refresh: false, onShown: expect.any(Function) },
     );
     expect(window.location.pathname).toBe("/server");
   });

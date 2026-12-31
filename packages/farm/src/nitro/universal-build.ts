@@ -4557,6 +4557,8 @@ ${
   pendingPrefetches: new Map(),
   prefetchGeneration: 0,
   scrollElements: new Map(),
+  // While Back or Forward loads its page, the entry's page is not the one on screen.
+  awaitsTraversedPage: false,
   currentPath: window.location.pathname + window.location.search,
   currentHistoryIndex: null,
   currentHistoryState: null,
@@ -4680,6 +4682,7 @@ ${
   showNavigation: function(navigation) {
     if (this.shownNavigation !== navigation) this.shownNavigation?.controller.abort("superseded");
     this.shownNavigation = navigation;
+    this.awaitsTraversedPage = false;
     this.stopNavigationStream();
   },
 
@@ -4734,6 +4737,7 @@ ${
     if (this.shownNavigation === navigation) this.shownNavigation = null;
     if (this.activeNavigation?.id !== navigation.id) return;
     this.activeNavigation = null;
+    this.awaitsTraversedPage = false;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
   },
 
@@ -4992,28 +4996,35 @@ ${
     } catch {}
   },
 
-  restoreScrollPosition: function(scrollKey) {
+  // A page that is in the document scrolls at once, before it paints. Its registered elements do
+  // so only then: one that its code adds is restored as it registers.
+  restoreScrollPosition: function(scrollKey, stage) {
     try {
       const saved = sessionStorage.getItem("farm-scroll-" + scrollKey);
       if (saved) {
         const position = JSON.parse(saved);
-        setTimeout(() => window.scrollTo(position.x, position.y), 0);
+        const scroll = () => window.scrollTo(position.x, position.y);
+        if (stage === "shown") scroll();
+        else setTimeout(scroll, 0);
       }
+      if (stage === "again") return;
       for (const [key, element] of this.scrollElements) {
-        this.restoreScrollElement(scrollKey, key, element);
+        this.restoreScrollElement(scrollKey, key, element, stage);
       }
     } catch {}
   },
 
-  restoreScrollElement: function(scrollKey, key, element) {
+  restoreScrollElement: function(scrollKey, key, element, stage) {
     try {
       const saved = sessionStorage.getItem(scrollElementStorageKey(scrollKey, key));
       if (!saved) return;
       const position = JSON.parse(saved);
-      setTimeout(() => {
+      const scroll = () => {
         element.scrollLeft = position.x;
         element.scrollTop = position.y;
-      }, 0);
+      };
+      if (stage === "shown") scroll();
+      else setTimeout(scroll, 0);
     } catch {}
   },
 
@@ -5743,6 +5754,7 @@ ${generateUniversalRouterStateProperties()}
           ? window.history.state?.[FARM_PAGE_STATE_KEY]
           : options.state;
         this.writeHistoryEntry(action, to, pageState, url, "url-search", true, elsewhere ? null : undefined);
+        this.awaitsTraversedPage = false;
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
@@ -5752,6 +5764,7 @@ ${generateUniversalRouterStateProperties()}
       this.cancelActiveNavigation();
       this.currentHistoryIndex = readHistoryIndex(options.popState);
       this.currentHistoryState = options.popState;
+      this.awaitsTraversedPage = false;
       return;
     }
 
@@ -5776,7 +5789,8 @@ ${generateUniversalRouterStateProperties()}
       this.currentHistoryState = options.popState;
     }
 
-    this.saveScrollPosition(fromScrollKey);
+    if (!this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
+    if (action === "pop") this.awaitsTraversedPage = true;
     const navigation = this.startNavigation(from, url, action);
     let clientNavigation;
     try {
@@ -5802,6 +5816,7 @@ ${generateUniversalRouterStateProperties()}
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       await this.runViewTransition(options.viewTransition, async () => {
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+        if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
         if (!this.swapContent(html)) {
           throw new Error("Farm could not swap the target document");
         }
@@ -6337,7 +6352,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction, saveFarmDocumentHead } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createFarmNavigationScroll, createPluginlessClientRuntime, getFarmIslandValueHeaders, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction, saveFarmDocumentHead } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -7616,6 +7631,7 @@ ${
           ? window.history.state?.[FARM_PAGE_STATE_KEY]
           : options.state;
         this.writeHistoryEntry(action, to, pageState, url, "url-search", true, elsewhere ? null : undefined);
+        this.awaitsTraversedPage = false;
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (options.scroll !== false && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
@@ -7625,6 +7641,7 @@ ${
       this.cancelActiveNavigation();
       this.currentHistoryIndex = readHistoryIndex(options.popState);
       this.currentHistoryState = options.popState;
+      this.awaitsTraversedPage = false;
       return;
     }
     
@@ -7674,7 +7691,8 @@ ${
       this.currentHistoryState = options.popState;
     }
 
-    this.saveScrollPosition(fromScrollKey);
+    if (!this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
+    if (action === "pop") this.awaitsTraversedPage = true;
     const navigation = this.startNavigation(from, url, action);
     // A refresh keeps the islands still on the page (islands mode).
     navigation.refresh = options.refresh === true;
@@ -7720,6 +7738,16 @@ ${
           return;
         }
       }
+
+      const scroll = createFarmNavigationScroll((stage) => {
+        if (options.scroll === false) {
+          this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to), stage);
+          return;
+        }
+        // A link to a section of this page, clicked while it loaded, moved the address there.
+        const shown = window.location.pathname + window.location.search === this.currentPath;
+        scrollToFarmHash(shown ? window.location.hash : url.hash, true);
+      });
 
       // Back and Forward restore an interception only for an entry that was opened as one,
       // from the page it was opened from, not from whatever page is on screen. A refresh renders
@@ -7770,14 +7798,21 @@ ${
             cancelPendingPageHydration();
             this.showNavigation(navigation);
             this.currentPath = interceptFrom;
-            const swapped = await this.swapContent(page, interceptFrom, navigation, clientNavigation);
+            const swapped = await this.swapContent(
+              page,
+              interceptFrom,
+              navigation,
+              clientNavigation,
+              scroll,
+            );
             if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
             if (!swapped || swapped === "segment-mismatch") {
               throw new Error("Farm could not swap the page below the modal");
             }
-            this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
+            scroll.loaded();
           }
           if (renderRouteInterception(selectedSlot, registration, interceptFrom, doc)) {
+            if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
             this.writeHistoryEntry(action, to, options.state, url, "url-search", true, interceptFrom);
             this.currentPath = to;
             await farmClientRuntime.resolveNavigation(clientNavigation);
@@ -7823,6 +7858,7 @@ ${
 
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
           cancelPendingPageHydration();
           this.showNavigation(navigation);
           this.writeHistoryEntry(
@@ -7872,6 +7908,7 @@ ${
           // A page that loads as a document adds its own.
           requireFarmSameDocumentHTML(html);
           const historyUrl = resolveFarmCanonicalNavigationURL(html, url);
+          if (action !== "pop" && !this.awaitsTraversedPage) this.saveScrollPosition(fromScrollKey);
           // Nothing of the page this one replaces may start now.
           cancelPendingPageHydration();
           this.showNavigation(navigation);
@@ -7891,6 +7928,7 @@ ${
             url.pathname + url.search,
             navigation,
             clientNavigation,
+            scroll,
           );
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return stream?.cancel();
           if (swapped === "segment-mismatch") {
@@ -7912,6 +7950,7 @@ ${
               url.pathname + url.search,
               navigation,
               clientNavigation,
+              scroll,
             );
             if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
           }
@@ -7923,13 +7962,7 @@ ${
       }
 
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-      if (options.scroll !== false) {
-        // A link to a section of this page, clicked while it loaded, moved the address there.
-        const shown = window.location.pathname + window.location.search === this.currentPath;
-        scrollToFarmHash(shown ? window.location.hash : url.hash, true);
-      } else {
-        this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
-      }
+      scroll.loaded();
       await farmClientRuntime.resolveNavigation(clientNavigation);
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       void farmClientRuntime.scheduleNavigationRendered(clientNavigation);
@@ -7973,7 +8006,7 @@ ${
     return this.fetchPrefetchedDocument(url, interceptFrom, fresh, recover, signal, true, layoutChain);
   },
   
-  swapContent: async function(html, targetPath, navigation, clientNavigation) {
+  swapContent: async function(html, targetPath, navigation, clientNavigation, scroll) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
     requireFarmSameDocument(doc);
@@ -8164,6 +8197,7 @@ ${
     ${islandValues ? "keepValues();" : ""}${theme ? "\n    _hydrateFarmTheme(readFarmDocumentTheme(doc));" : ""}
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "dropDetachedRouteSlotRoots();\n    hydrateInitialRouteSlots();" : ""}
+    scroll?.shown();
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
