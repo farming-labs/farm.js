@@ -19,7 +19,9 @@ export {
   asIsoDateTime,
   createParser,
   type ArrayParserOptions,
+  type DefaultableParser,
   type Parser,
+  type ParserWithDefault,
   type inferParserType,
 } from "./parsers";
 
@@ -31,12 +33,12 @@ export type SearchParams = Record<string, string | string[] | undefined>;
  * @example
  * ```tsx
  * // In a server component
- * import { loadSearchParams, parseAsString, parseAsInteger } from 'farm/query/server';
+ * import { loadSearchParams, asString, asInteger } from '@farm.js/core/query/server';
  *
  * export default async function MyPage({ searchParams }: PageProps) {
  *   const params = await loadSearchParams(searchParams, {
- *     search: parseAsString.withDefault!(''),
- *     page: parseAsInteger.withDefault!(1),
+ *     search: asString.withDefault(''),
+ *     page: asInteger.withDefault(1),
  *   });
  *
  *   return <div>Search: {params.search}, Page: {params.page}</div>;

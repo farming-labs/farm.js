@@ -18,12 +18,12 @@ function FarmClientQueryDemo() {
   });
   
   // Other fields update immediately
-  const [page, setPage] = useQueryState('page', asInteger.withDefault!(1));
-  const [category, setCategory] = useQueryState('category', asString.withDefault!('all'));
-  const [enabled, setEnabled] = useQueryState('enabled', asBoolean.withDefault!(false));
-  const [tags, setTags] = useQueryState('tags', asArrayOf(asString).withDefault!([]));
-  const [sortBy, setSortBy] = useQueryState('sortBy', asString.withDefault!('date'));
-  const [sortOrder, setSortOrder] = useQueryState('sortOrder', asString.withDefault!('desc'));
+  const [page, setPage] = useQueryState('page', asInteger.withDefault(1));
+  const [category, setCategory] = useQueryState('category', asString.withDefault('all'));
+  const [enabled, setEnabled] = useQueryState('enabled', asBoolean.withDefault(false));
+  const [tags, setTags] = useQueryState('tags', asArrayOf(asString).withDefault([]));
+  const [sortBy, setSortBy] = useQueryState('sortBy', asString.withDefault('date'));
+  const [sortOrder, setSortOrder] = useQueryState('sortOrder', asString.withDefault('desc'));
   const [currentUrl, setCurrentUrl] = useState('');
 
   useEffect(() => {
