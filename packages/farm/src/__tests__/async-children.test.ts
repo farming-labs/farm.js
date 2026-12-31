@@ -30,7 +30,7 @@ export function Providers({ children }) { return children; }`;
 
 describe("the async components a page renders", () => {
   it("are found in the page's module and in the ones it imports", () => {
-    const certain = { certain: true, plain: false };
+    const certain = { certain: true, plain: false, tree: false };
     expect(find({ page: page("<List />", List) })).toEqual(certain);
     expect(find({ page: page("<List />", `const List = async () => <ul />;`) })).toEqual(certain);
     expect(
@@ -159,7 +159,65 @@ describe("the async components a page renders", () => {
           }`,
         button,
       }),
-    ).toEqual({ certain: false, plain: false });
+    ).toEqual({ certain: false, plain: false, tree: true });
+  });
+
+  it("tell whether a server tree can hold the rest of a layout", () => {
+    const tree = (jsx: string, before = "") =>
+      find({
+        page: `import { createContext, createElement, Suspense, useState } from "react";
+          import { Link } from "@farm.js/core/client"; import { Toaster } from "toaster";
+          import { Button, Providers } from "./button"; import { items } from "./items"; ${before}
+          ${List}
+          const links = [{ id: 1, label: "One" }, { id: 2, label: "Two" }];
+          const client = new Client();
+          const Theme = createContext("light");
+          function Counter() { const [count] = useState(0); return <b>{count}</b>; }
+          function Shell({ title, children }) {
+            return <Providers title={title}><h1>{title}</h1>{children}</Providers>;
+          }
+          export default function Layout({ children, ...rest }) {
+            return <html><body>${jsx}<Suspense><List /></Suspense></body></html>;
+          }`,
+        button,
+      })?.tree;
+
+    for (const jsx of [
+      "{children}",
+      "<Providers>{children}</Providers>",
+      '<Providers theme="dark" size={-1} on options={{ tags: ["a"], id: process.env.ID }} />',
+      "<Providers icon={<i />} label={`Hi ${items}`}><header /><Suspense><List /></Suspense>{children}</Providers>",
+      "<nav>{links.map((link) => <Button key={link.id} id={link.id}>{link.label}</Button>)}</nav>",
+      "<nav>{links.map(({ id, label }) => <Button key={id}>{label}</Button>)}</nav>",
+      "{items.map((item) => <Link key={item.href} href={item.href}>{item.label}</Link>)}",
+      '<Shell title="Shop">{children}</Shell>',
+      "<Providers>{items.open && <i />}</Providers>",
+      "<footer>© {new Date().getFullYear()}</footer>",
+    ]) {
+      expect(tree(jsx), jsx).toBe(true);
+    }
+    for (const jsx of [
+      // Its own code in the browser.
+      "<button onClick={() => 1} />",
+      "<Counter />",
+      '{typeof window === "undefined" ? null : <i />}',
+      // Props that are not data, or may not be.
+      "<Button onPick={() => 1} />",
+      "<Providers client={client}>{children}</Providers>",
+      "<Providers client={new Client()}>{children}</Providers>",
+      "<Providers session={getSession()}>{children}</Providers>",
+      "<Providers items={items}>{children}</Providers>",
+      "<Providers items={items || []}>{children}</Providers>",
+      "<Providers {...rest}>{children}</Providers>",
+      "<Shell title={getTitle()}>{children}</Shell>",
+      "<Link href={items[0].href} onClick={() => 1}>One</Link>",
+      // Components that a tree does not hold.
+      "<Toaster />",
+      '<Theme value="dark">{children}</Theme>',
+      "{createElement(Button, { client })}",
+    ]) {
+      expect(tree(jsx), jsx).toBe(false);
+    }
   });
 });
 
@@ -239,11 +297,16 @@ ${before}
 import { Button, Providers } from "./button";
 export default ${how}function Layout({ children }) { return <main>${jsx}</main>; }`;
     const planLayout = (source: string) => plan(source, { layout: true });
+    const suspended = `import { Suspense } from "react"; ${List}`;
 
     it("rebuilds it from a server tree around the pages that it gives a provider", () => {
       for (const source of [
         layout("<Providers>{children}</Providers>"),
         layout("<List /><Providers>{children}</Providers>", List, ""),
+        // React shows the fallback for good when it renders the layout for the next page.
+        layout("<Suspense><List /></Suspense><Providers>{children}</Providers>", suspended, ""),
+        layout("<Providers><Suspense><List /></Suspense>{children}</Providers>", suspended, ""),
+        layout("<Button><b /></Button><Suspense><List /></Suspense>{children}", suspended, ""),
       ]) {
         const metadata = planLayout(source);
         expect(metadata, source).toMatchObject({
@@ -262,6 +325,7 @@ export default ${how}function Layout({ children }) { return <main>${jsx}</main>;
       const useId = 'import { useId } from "react";';
       for (const source of [
         layout("<Button />{children}"),
+        layout("<Button /><Suspense><List /></Suspense>{children}", suspended, ""),
         layout("<Providers id={useId()}>{children}</Providers>", useId),
       ]) {
         expect(planLayout(source), source).toMatchObject({
@@ -269,6 +333,18 @@ export default ${how}function Layout({ children }) { return <main>${jsx}</main>;
           shouldHydrate: false,
           hasIsolatedClientBoundaries: true,
         });
+      }
+    });
+
+    it("leaves it whole when it is synchronous and a tree may lose a part of it", () => {
+      for (const jsx of [
+        "<Providers pick={() => 1}><Suspense><List /></Suspense>{children}</Providers>",
+        "<div onClick={() => 1}><Suspense><List /></Suspense></div><Providers>{children}</Providers>",
+      ]) {
+        const metadata = planLayout(layout(jsx, suspended, ""));
+        expect(metadata, jsx).toMatchObject({ shouldHydrate: true, isolatedBoundaries: [] });
+        expect(metadata.serverTreeLayout, jsx).toBeUndefined();
+        expect(metadata.runsOnServer, jsx).toBeUndefined();
       }
     });
 
@@ -296,6 +372,9 @@ export default ${how}function Layout({ children }) { return <main>${jsx}</main>;
       // Above the one that hydrates too, but not where none does.
       expect(patterns(["/", plain], ["/shop", provider])).toEqual(["/"]);
       expect(patterns(["/", plain], ["/shop", plain])).toEqual([]);
+      // React cannot run its async component there, for the next page.
+      const waits = planLayout(layout("<Suspense><List /></Suspense>{children}", suspended, ""));
+      expect(patterns(["/", waits], ["/shop", provider])).toEqual(["/"]);
       // A layout that can run in the browser keeps its module.
       const sync = planLayout(layout("{children}", "", ""));
       expect(patterns(["/", sync], ["/shop", provider])).toEqual([]);

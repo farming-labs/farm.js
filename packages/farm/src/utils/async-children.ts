@@ -22,6 +22,9 @@ export interface ImportedName {
  */
 type PlainProps = boolean | "inherited";
 
+/** What an element or a reference leads to: an app's server or client component, or neither. */
+type ComponentKind = "server" | "client" | "other";
+
 export interface ComponentUse {
   /** The binding: `Row`, or `Parts` in `<Parts.Row />`. */
   name: string;
@@ -37,10 +40,19 @@ export interface ComponentUse {
    */
   certain: boolean;
   plain: PlainProps;
+  /**
+   * Whether a server tree can carry the props: elements too, but no value that the source does not
+   * show to be data.
+   */
+  tree: PlainProps;
 }
 
 export interface ComponentSource {
   async: boolean;
+  /** A function: something else that renders, such as a context, has no place in a server tree. */
+  isFunction: boolean;
+  /** Its own code reads the page, or makes elements that a server tree cannot hold. */
+  opaque: boolean;
   uses: ComponentUse[];
   /** The other bindings its code reads: a function it calls may return elements too. */
   references: Set<string>;
@@ -66,6 +78,8 @@ export interface FarmAsyncChildren {
    * its client components get only data. They work the same as islands.
    */
   plain: boolean;
+  /** Outside the async components, a server tree holds all of the owner, and it works the same. */
+  tree: boolean;
 }
 
 export interface FarmAsyncChildrenResolver {
@@ -104,6 +118,20 @@ const CONDITIONAL_TYPES = new Set([
 ]);
 /** The props of a page and a layout that are data. */
 const ROUTE_DATA_PROPS = new Set(["params", "searchParams"]);
+/** React's components that a server tree holds. */
+const TREE_REACT_COMPONENTS = new Set(["Fragment", "StrictMode", "Suspense"]);
+/** Calls that make elements from components and props that `ComponentUse` does not show. */
+const ELEMENT_CALLS = new Set(["cloneElement", "createElement", "jsx", "jsxs"]);
+const BROWSER_GLOBALS = new Set([
+  "document",
+  "localStorage",
+  "location",
+  "navigator",
+  "sessionStorage",
+  "window",
+]);
+/** Calls on data that return data, or what their callback does. */
+const DATA_METHODS = new Set(["filter", "flatMap", "join", "map", "slice"]);
 /** Calls that return the component they get. */
 const COMPONENT_WRAPPERS = new Set(["cache", "memo"]);
 /** Expressions around a value that types add. */
@@ -121,10 +149,9 @@ export function findFarmAsyncChildren(
 ): FarmAsyncChildren | null {
   const rendered = walkComponents(ownerFile, resolver, false);
   if (!rendered.async) return null;
-  return {
-    certain: rendered.certain,
-    plain: !rendered.certain && walkComponents(ownerFile, resolver, true).plain,
-  };
+  if (rendered.certain) return { certain: true, plain: false, tree: false };
+  const { plain, tree } = walkComponents(ownerFile, resolver, true);
+  return { certain: false, plain, tree };
 }
 
 /** How a component is rendered. */
@@ -132,6 +159,8 @@ interface Rendering {
   certain: boolean;
   /** Whether the props it gets are data. */
   plain: boolean;
+  /** Whether a server tree can carry the props it gets. */
+  tree: boolean;
 }
 
 function walkComponents(
@@ -139,19 +168,30 @@ function walkComponents(
   resolver: FarmAsyncChildrenResolver,
   /** Also follow what a component's code calls and reads, not only the elements it renders. */
   followReferences: boolean,
-): { async: boolean; certain: boolean; plain: boolean } {
+): { async: boolean; certain: boolean; plain: boolean; tree: boolean } {
   const seen = new Set<string>();
-  const result = { async: false, certain: false, plain: true };
+  const result = { async: false, certain: false, plain: true, tree: true };
 
-  /** Visits an export of an app module. Returns whether it is server code. */
-  const visitExport = (file: string, name: string, how: Rendering, depth: number): boolean => {
-    const code = depth > MAX_REEXPORTS ? null : resolver.readServerModule(file);
-    const module = code === null ? null : readFarmModuleComponents(code, file);
-    if (!module) return false;
+  /** Visits an export of an app module. */
+  const visitExport = (
+    file: string,
+    name: string,
+    how: Rendering,
+    depth: number,
+  ): ComponentKind => {
+    if (depth > MAX_REEXPORTS) return "other";
+    const code = resolver.readServerModule(file);
+    if (code === null) return "client";
+    const module = readFarmModuleComponents(code, file);
+    if (!module) return "other";
     const target = module.exports.get(name);
     if (typeof target === "string") return visitBinding(file, module, target, how, depth);
     if (target) return visitImport(file, target, how, depth);
-    return module.stars.some((specifier) => visitImport(file, { specifier, name }, how, depth));
+    for (const specifier of module.stars) {
+      const kind = visitImport(file, { specifier, name }, how, depth);
+      if (kind === "server") return kind;
+    }
+    return "other";
   };
 
   const visitImport = (
@@ -159,9 +199,9 @@ function walkComponents(
     imported: ImportedName,
     how: Rendering,
     depth: number,
-  ): boolean => {
+  ): ComponentKind => {
     const file = imported.name === "*" ? null : resolver.resolve(importer, imported.specifier);
-    return file !== null && visitExport(file, imported.name, how, depth + 1);
+    return file === null ? "other" : visitExport(file, imported.name, how, depth + 1);
   };
 
   const visitBinding = (
@@ -170,50 +210,64 @@ function walkComponents(
     name: string,
     how: Rendering,
     depth: number,
-  ): boolean => {
+  ): ComponentKind => {
     const component = module.components.get(name);
     if (!component) {
       const imported = module.imports.get(name);
-      return imported !== undefined && visitImport(file, imported, how, depth);
+      return imported === undefined ? "other" : visitImport(file, imported, how, depth);
     }
+    const kind = component.isFunction ? "server" : "other";
     const isOwner = seen.size === 0;
     if (component.async && !isOwner) {
       result.async = true;
       if (how.certain) result.certain = true;
-      return true;
+      return kind;
     }
-    const key = [file, name, how.certain, how.plain].join("\0");
-    if (seen.has(key)) return true;
+    const key = [file, name, how.certain, how.plain, how.tree].join("\0");
+    if (seen.has(key)) return kind;
     seen.add(key);
     if (component.interactive) result.plain = false;
+    if (component.interactive || component.opaque) result.tree = false;
     for (const use of component.uses) {
       const next = {
         certain: how.certain && use.certain,
         plain: use.plain === "inherited" ? how.plain : use.plain,
+        tree: use.tree === "inherited" ? how.tree : use.tree,
       };
-      const namespace = use.member === undefined ? undefined : module.imports.get(use.name);
-      const isServer =
-        namespace?.name === "*"
-          ? visitImport(file, { ...namespace, name: use.member! }, next, 0)
+      const imported = module.imports.get(use.name);
+      const used =
+        use.member !== undefined && imported?.name === "*"
+          ? visitImport(file, { ...imported, name: use.member }, next, 0)
           : visitBinding(file, module, use.name, next, 0);
       // A client component, or one that this cannot follow.
-      if (!isServer && !next.plain) result.plain = false;
+      if (used !== "server" && !next.plain) result.plain = false;
+      if (
+        used === "client" ? !next.tree : used === "other" && !(isFarmLink(imported) && next.plain)
+      )
+        result.tree = false;
     }
     if (followReferences) {
       for (const reference of component.references) {
         const target = module.components.get(reference);
         // A call of an async function is how a component gets data.
         if (!target?.async) {
-          visitBinding(file, module, reference, { certain: false, plain: false }, 0);
+          visitBinding(file, module, reference, { certain: false, plain: false, tree: false }, 0);
         }
       }
     }
-    return true;
+    return kind;
   };
 
   // The props of a page or layout are data, but for the content a layout wraps (ROUTE_DATA_PROPS).
-  visitExport(ownerFile, "default", { certain: true, plain: false }, 0);
+  // A tree has a place for that content.
+  const how = { certain: true, plain: false, tree: true };
+  if (visitExport(ownerFile, "default", how, 0) !== "server") result.tree = false;
   return result;
+}
+
+/** A server tree holds a `Link` as its anchor. */
+function isFarmLink(imported: ImportedName | undefined): boolean {
+  return imported?.name === "Link" && imported.specifier.startsWith("@farm.js/core");
 }
 
 /**
@@ -226,7 +280,14 @@ export function describeFarmModuleComponents(code: string, file: string): unknow
   const uses = (component: ComponentSource) => [
     ...new Set(
       component.uses.map((use) =>
-        [use.name, use.member ?? "", use.certain ? "certain" : "", use.plain, ...use.passes].join(),
+        [
+          use.name,
+          use.member ?? "",
+          use.certain ? "certain" : "",
+          use.plain,
+          use.tree,
+          ...use.passes,
+        ].join(),
       ),
     ),
   ];
@@ -234,7 +295,9 @@ export function describeFarmModuleComponents(code: string, file: string): unknow
     [...module.components].map(([name, component]) => [
       name,
       component.async,
+      component.isFunction,
       component.interactive,
+      component.opaque,
       [...component.hooks],
       uses(component),
       [...component.references],
@@ -266,7 +329,7 @@ function scanProgram(program: AstNode): ModuleComponents {
     exports: new Map(),
     stars: [],
   };
-  const scan = new ComponentScan(module);
+  const scan = new ComponentScan(module, readDataNames(program));
   // Imports come first: a component's props are read against them.
   for (const statement of program.body as AstNode[]) scanImport(statement, module);
   for (const statement of program.body as AstNode[]) {
@@ -335,7 +398,11 @@ class ComponentScan {
   /** The names in that component that hold its props, or something made of them. */
   private held: HeldProps = new Map();
 
-  constructor(private readonly module: ModuleComponents) {}
+  constructor(
+    private readonly module: ModuleComponents,
+    /** The names in the module that hold only data, as its source shows. */
+    private readonly data: ReadonlySet<string>,
+  ) {}
 
   /** Declares what a statement binds, and returns the names. */
   declareStatement(statement: AstNode): string[] {
@@ -359,6 +426,8 @@ class ComponentScan {
     if (isFunction) this.functions.add(name);
     const component: ComponentSource = {
       async: isFunction && source.async === true,
+      isFunction,
+      opaque: false,
       uses: [],
       references: new Set(),
       interactive: false,
@@ -411,6 +480,8 @@ class ComponentScan {
     if (node.type === "Identifier") {
       if (this.module.components.has(node.name) || this.module.imports.has(node.name)) {
         component.references.add(node.name);
+      } else if (BROWSER_GLOBALS.has(node.name)) {
+        component.opaque = true;
       }
       return;
     }
@@ -419,6 +490,7 @@ class ComponentScan {
       const isMember = callee.type === "MemberExpression";
       const name = isMember ? callee.property?.name : (callee.name as string);
       if (typeof name === "string" && HOOK_NAME.test(name)) component.interactive = true;
+      if (ELEMENT_CALLS.has(name)) component.opaque = true;
       if (name === "use" || HOOK_NAME.test(name)) {
         component.hooks.add(isMember ? String(unwrap(callee.object).name) : name);
       }
@@ -438,13 +510,16 @@ class ComponentScan {
     const isComponent = !isFragment && (member !== undefined || COMPONENT_NAME.test(name));
     if (this.module.imports.get(name)?.specifier === "react") {
       // <Suspense> and the like: React's own, on both sides.
+      const own = member ?? this.module.imports.get(name)!.name;
+      if (!TREE_REACT_COMPONENTS.has(own)) component.opaque = true;
     } else if (isComponent) {
       component.uses.push({
         name,
         member,
         passes: this.readPasses(node),
         certain,
-        plain: this.readProps(node),
+        plain: this.readProps(node, (value) => this.readValue(value)),
+        tree: this.readProps(node, (value) => readTreeValue(value, this.data, this.props)),
       });
     } else if (
       (attributes as AstNode[]).some(
@@ -474,10 +549,10 @@ class ComponentScan {
     return passes;
   }
 
-  private readProps(node: AstNode): PlainProps {
+  private readProps(node: AstNode, readValue: (value: AstNode) => PlainProps): PlainProps {
     let plain: PlainProps = true;
     for (const value of [...node.openingElement.attributes, ...node.children] as AstNode[]) {
-      const own = value.type === "JSXSpreadAttribute" ? false : this.readValue(value);
+      const own = value.type === "JSXSpreadAttribute" ? false : readValue(value);
       if (own === false) return false;
       if (own === "inherited") plain = own;
     }
@@ -510,6 +585,119 @@ class ComponentScan {
     });
     return plain;
   }
+}
+
+/**
+ * Whether a server tree can carry a prop's value. Only what the source shows to be data or elements
+ * counts: a call or an import can return anything.
+ */
+function readTreeValue(
+  node: AstNode | null | undefined,
+  data: ReadonlySet<string>,
+  props: ReadonlySet<string> = new Set(),
+): PlainProps {
+  const read = (child: AstNode | null | undefined) => readTreeValue(child, data, props);
+  const all = (nodes: ReadonlyArray<AstNode | null | undefined>): PlainProps => {
+    const kinds = nodes.map(read);
+    if (kinds.includes(false)) return false;
+    return kinds.includes("inherited") ? "inherited" : true;
+  };
+  // An attribute without a value, or a hole in an array.
+  if (!node) return true;
+  const value = unwrap(node);
+  switch (value.type) {
+    case "JSXAttribute":
+      return read(value.value);
+    case "JSXExpressionContainer":
+    case "ChainExpression":
+      return read(value.expression);
+    case "Literal":
+      return !value.regex && typeof value.value !== "bigint";
+    case "JSXElement":
+    case "JSXFragment":
+      // What is in it is read where it renders.
+      return true;
+    case "JSXEmptyExpression":
+    case "JSXText":
+    case "TemplateLiteral":
+    case "BinaryExpression":
+    case "UnaryExpression":
+      return true;
+    case "ConditionalExpression":
+      return all([value.consequent, value.alternate]);
+    case "LogicalExpression":
+      // `&&` gives its left side only when that is falsy: nothing a tree could not carry.
+      return all(value.operator === "&&" ? [value.right] : [value.left, value.right]);
+    case "ArrayExpression":
+      return all(value.elements);
+    case "SpreadElement":
+      return read(value.argument);
+    case "ObjectExpression":
+      return all(
+        (value.properties as AstNode[]).map((property) =>
+          property.type === "SpreadElement" ? property : property.value,
+        ),
+      );
+    case "Identifier":
+      if (props.has(value.name)) return "inherited";
+      return value.name === "undefined" || data.has(value.name);
+    case "MemberExpression":
+      return isEnvironment(value) || read(value.object);
+    case "CallExpression": {
+      const callee = unwrap(value.callee);
+      if (callee.type !== "MemberExpression" || callee.computed) return false;
+      if (!DATA_METHODS.has(callee.property.name)) return false;
+      const returned = value.arguments.map((argument: AstNode) => {
+        if (!FUNCTION_TYPES.has(argument.type)) return argument;
+        if (argument.body.type !== "BlockStatement") return argument.body;
+        const [last] = argument.body.body.slice(-1);
+        // One `return`, at its end.
+        return last?.type === "ReturnStatement" && !argument.body.body.slice(0, -1).some(mayReturn)
+          ? last.argument
+          : argument;
+      });
+      return all([callee.object, ...returned]);
+    }
+    default:
+      return false;
+  }
+}
+
+/** `process.env.NAME` or `import.meta.env.NAME`. */
+function isEnvironment(node: AstNode): boolean {
+  const object = unwrap(node.object);
+  if (object.type !== "MemberExpression" || object.property.name !== "env") return false;
+  const owner = unwrap(object.object);
+  return owner.type === "MetaProperty" || owner.name === "process";
+}
+
+/** The names that a module binds only to data: constants, and items of them in `items.map()`. */
+function readDataNames(program: AstNode): Set<string> {
+  const data = new Set<string>();
+  const others = new Set<string>();
+  const bind = (names: Iterable<string>, isData: boolean) => {
+    for (const name of names) {
+      if (isData && !others.has(name)) data.add(name);
+      else {
+        others.add(name);
+        data.delete(name);
+      }
+    }
+  };
+  walk(program, (node, parent) => {
+    if (node.type === "VariableDeclarator") {
+      const isData = parent?.kind === "const" && node.init && node.id.type === "Identifier";
+      bind(boundNames([node.id]), Boolean(isData) && readTreeValue(node.init, data) === true);
+    } else if (FUNCTION_TYPES.has(node.type)) {
+      const callee = parent?.type === "CallExpression" ? unwrap(parent.callee) : null;
+      const isItem =
+        callee?.type === "MemberExpression" &&
+        DATA_METHODS.has(callee.property.name) &&
+        readTreeValue(callee.object, data) === true;
+      bind(boundNames(node.params), isItem);
+    }
+  });
+  return data;
 }
 
 /** The names that a function's parameters bind. */

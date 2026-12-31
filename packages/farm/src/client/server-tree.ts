@@ -540,6 +540,19 @@ function collectServerHtml(value: TreeValue, ids: number[]): number[] {
 }
 
 /**
+ * In development, React asks for keys in a list, but not in the children that JSX writes out. The
+ * server has checked both. Here, `{children}` of several elements is a list like any other.
+ */
+function skipKeyCheck(ReactRuntime: typeof React, items: unknown[]): unknown[] {
+  for (const item of items) {
+    if (!ReactRuntime.isValidElement(item)) continue;
+    const { _store: store } = item as { _store?: { validated?: unknown } };
+    if (store) store.validated = 1;
+  }
+  return items;
+}
+
+/**
  * `inClient`: inside a client component's props, whose server HTML parts the outermost client
  * component's template keeps when they do not render.
  */
@@ -551,7 +564,10 @@ function createTreeValue(
 ): unknown {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value))
-    return value.map((entry) => createTreeValue(ReactRuntime, entry, resolver, inClient));
+    return skipKeyCheck(
+      ReactRuntime,
+      value.map((entry) => createTreeValue(ReactRuntime, entry, resolver, inClient)),
+    );
   switch (value.$) {
     case "h": {
       const { props, children } = createTreeProps(

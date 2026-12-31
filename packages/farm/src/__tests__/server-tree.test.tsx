@@ -373,6 +373,30 @@ describe("server tree pages", () => {
     expect(await createFarmServerTreeElement(React, source, { load, ServerHtml })).not.toBeNull();
   });
 
+  it("does not ask for keys in children that JSX wrote out", async () => {
+    function Titled({ title, children }: { title: string; children: ReactNode }) {
+      return (
+        <article>
+          {title}
+          {children}
+        </article>
+      );
+    }
+    async function Page() {
+      return (
+        <Titled title="title">
+          <em>one</em>
+          <PageButton label="two" />
+        </Titled>
+      );
+    }
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await hydratePage(await renderPage(<Page />));
+    const messages = logged.mock.calls.map(([message]) => String(message));
+    logged.mockRestore();
+    expect(messages.filter((message) => message.includes('unique "key"'))).toEqual([]);
+  });
+
   it("keeps a server component that calls hooks as server HTML whose client components are islands", async () => {
     function UsesHooks() {
       const id = useId();

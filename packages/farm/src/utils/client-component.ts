@@ -249,8 +249,9 @@ export interface ClientModuleHydrationPlan extends ClientModuleMetadata {
    */
   serverTreeLayout?: true;
   /**
-   * React cannot run the layout in the browser: it is async, or every render has an async server
-   * component. Where another layout hydrates the page, the browser rebuilds this one from its tree.
+   * React cannot run the layout in the browser: it is async, or it renders an async server component
+   * and its tree works the same. Where another layout hydrates the page, the browser rebuilds this
+   * one from its tree.
    */
   runsOnServer?: true;
 }
@@ -1005,15 +1006,33 @@ export function getClientModuleHydrationPlan(
 ): ClientModuleHydrationPlan {
   const scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false };
   const plan = planClientModuleHydration(modulePath, root, mode, options, scan);
+  // The plan of a layout that hydrates whole, as one root.
+  let hydrateWhole = (whole: ClientModuleHydrationPlan) => whole;
   if (options.layout && options.asyncOwnerIslands && scan.mentionsAsync && !scan.ownerHydrates) {
     const layoutPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
-    if (layoutPath && !plan.isClientComponent && runsLayoutOnServer(layoutPath, root)) {
-      plan.runsOnServer = true;
+    if (layoutPath && !plan.isClientComponent) {
+      if (hasAsyncDefaultExport(readIfExists(layoutPath))) {
+        plan.runsOnServer = true;
+      } else {
+        const children = findAsyncChildren(layoutPath, root);
+        if (children?.certain || children?.tree) plan.runsOnServer = true;
+        if (children?.tree && !options.serverTreeLayouts) {
+          // The layout's own code works in the browser until it renders again, for the next page:
+          // React cannot run the async component then, and its <Suspense> shows the fallback for
+          // good. The browser rebuilds the layout from its tree instead.
+          hydrateWhole = ({ fallbackReason, ...whole }) => {
+            const tree = planLayoutTree(whole, layoutPath, root, { staticPackageBoundaries: true });
+            return tree.fallbackReason ? { ...whole, fallbackReason } : tree;
+          };
+        }
+      }
     }
   }
   const rendersTree = options.serverTreeLayouts === true && options.asyncOwnerIslands === true;
   const isIsolated = options.layout === true && plan.hasIsolatedClientBoundaries;
-  if (plan.isClientComponent || !(isIsolated || (rendersTree && plan.shouldHydrate))) return plan;
+  if (plan.isClientComponent || !(isIsolated || (rendersTree && plan.shouldHydrate))) {
+    return plan.shouldHydrate ? hydrateWhole(plan) : plan;
+  }
   const resolvedPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
   const content =
     options.layout && resolvedPath ? followLayoutContent(resolvedPath, root, rendersTree) : null;
@@ -1039,14 +1058,14 @@ export function getClientModuleHydrationPlan(
       };
     }
     if (!rendersTree) {
-      return {
+      return hydrateWhole({
         ...plan,
         shouldHydrate: plan.legacyShouldHydrate,
         islandStrategy: plan.legacyIslandStrategy,
         hasIsolatedClientBoundaries: false,
         isolatedBoundaries: [],
         fallbackReason: "the layout gives its pages to a client component",
-      };
+      });
     }
   }
   // Islands mode: a layout that hydrates as one root renders as a server tree.
@@ -1057,10 +1076,20 @@ export function getClientModuleHydrationPlan(
   );
   // An owner that is a client component, or opts into hydrating whole, keeps its root.
   if (!resolvedPath || owner.isClientComponent || owner.hasHydrateExport) return plan;
-  const layout = collectIsolatedClientBoundaries(resolvedPath, root, {
+  return planLayoutTree(plan, resolvedPath, root, { packageReferences: true });
+}
+
+/** The plan of a layout that hydrates as one root rebuilt from its server tree. */
+function planLayoutTree(
+  plan: ClientModuleHydrationPlan,
+  layoutPath: string,
+  root: string | undefined,
+  packages: { packageReferences?: boolean; staticPackageBoundaries?: boolean },
+): ClientModuleHydrationPlan {
+  const layout = collectIsolatedClientBoundaries(layoutPath, root, {
     allowDynamicCardinality: true,
     allowElementProps: true,
-    packageReferences: true,
+    ...packages,
   });
   const routeWide = {
     ...plan,
@@ -1104,14 +1133,6 @@ function sharedIslandStrategy(
 ): FarmIslandStrategy {
   const strategies = new Set(boundaries.map((boundary) => boundary.islandStrategy));
   return strategies.size === 1 ? [...strategies][0]! : "load";
-}
-
-/** Whether React cannot run a layout in the browser, or an async component that it renders. */
-function runsLayoutOnServer(layoutPath: string, root: string | undefined): boolean {
-  return (
-    hasAsyncDefaultExport(readIfExists(layoutPath)) ||
-    findAsyncChildren(layoutPath, root)?.certain === true
-  );
 }
 
 function followLayoutContent(
