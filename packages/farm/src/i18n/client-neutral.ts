@@ -6,14 +6,13 @@
  * instead (`farmRendererNeutralEntriesPlugin`), its own browser entry's included: the same
  * functions, and hooks that say where to read the locale from.
  */
-import { createFarmLocaleCookie } from "./resolver";
-import { localizeFarmHref } from "./routing";
 import {
   _hydrateFarmI18n,
   createFarmClientTranslator,
   getFarmI18nClientState,
   t,
 } from "./client-runtime";
+import { openFarmLocale } from "./client-state";
 import type { FarmI18nClientSnapshot, FarmI18nLocale, FarmTranslator } from "./types";
 
 interface FarmListFormatOptions {
@@ -35,17 +34,7 @@ export function createTranslator(): FarmTranslator {
 }
 
 export function setLocale(locale: FarmI18nLocale): void {
-  const snapshot = requireSnapshot();
-  if (!snapshot.locales.includes(locale)) {
-    throw new Error(`Unsupported Farm i18n locale "${locale}".`);
-  }
-  if (typeof window === "undefined") return;
-
-  document.cookie = createFarmLocaleCookie(locale, { cookie: snapshot.cookie });
-
-  const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  const nextHref = localizeFarmHref(currentHref, locale, snapshot);
-  window.location.assign(nextHref);
+  openFarmLocale(locale, requireSnapshot());
 }
 
 export function _setFarmI18nClientSnapshot(snapshot: FarmI18nClientSnapshot): void {

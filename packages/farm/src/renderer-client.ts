@@ -32,13 +32,13 @@ import {
   toggleTheme,
 } from "./theme/runtime";
 import type { FarmThemePreference, FarmThemeSnapshot } from "./theme/types";
-import { createFarmLocaleCookie } from "./i18n/resolver";
-import { localizeFarmHref, stripFarmLocaleFromPathname } from "./i18n/routing";
+import { stripFarmLocaleFromPathname } from "./i18n/routing";
 import {
   createFarmClientTranslator,
   getFarmI18nClientState,
   subscribeFarmI18n,
 } from "./i18n/client-runtime";
+import { openFarmLocale } from "./i18n/client-state";
 import type { FarmI18nClientSnapshot, FarmI18nLocale, FarmTranslator } from "./i18n/types";
 
 export type { FarmI18nClientSnapshot, FarmI18nLocale, FarmTranslator } from "./i18n/types";
@@ -544,13 +544,7 @@ export function createRendererI18n(): FarmRendererI18n {
     setLocale(locale) {
       const snapshot = getFarmI18nClientState();
       if (!snapshot) throw new Error("Farm i18n is not configured or has not been hydrated.");
-      if (!snapshot.locales.includes(locale)) {
-        throw new Error(`Unsupported Farm i18n locale "${locale}".`);
-      }
-      if (typeof window === "undefined") return;
-      document.cookie = createFarmLocaleCookie(locale, { cookie: snapshot.cookie });
-      const href = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      window.location.assign(localizeFarmHref(href, locale, snapshot));
+      openFarmLocale(locale, snapshot);
     },
   };
 }

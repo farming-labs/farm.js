@@ -23,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   delete window.__FARM_I18N__;
   document.documentElement.removeAttribute("lang");
   document.documentElement.removeAttribute("dir");
@@ -41,6 +42,30 @@ describe("lightweight client locale state", () => {
     expect(state.localizeActiveFarmHref("/products?sort=name#top")).toBe(
       "/fr/products?sort=name#top",
     );
+  });
+
+  it.each([
+    // Opening the URL the page already has only scrolls when it has a hash.
+    ["reloads a URL with a hash that names no locale", "none", "/shop#new", "reload", undefined],
+    ["opens a URL without a hash", "none", "/shop?page=2", "assign", "/shop?page=2"],
+    ["opens the URL of the locale", "prefix-except-default", "/shop#new", "assign", "/fr/shop#new"],
+  ] as const)("%s to change the locale", async (_, routing, href, method, target) => {
+    const { setLocale } = await import("../i18n/client-neutral");
+    // What the hooks of the other renderers call.
+    const { createRendererI18n } = await import("../renderer-client");
+    for (const change of [setLocale, createRendererI18n().setLocale]) {
+      const { pathname, search, hash } = new URL(href, "https://shop.test");
+      const location = { pathname, search, hash, assign: vi.fn(), reload: vi.fn() };
+      vi.stubGlobal("window", { location, __FARM_I18N__: { ...snapshot("en"), routing } });
+
+      expect(() => change("de")).toThrow('Unsupported Farm i18n locale "de".');
+      change("fr");
+
+      expect(document.cookie).toContain("farm_locale=fr");
+      document.cookie = "farm_locale=; Max-Age=0; Path=/";
+      expect(location[method]).toHaveBeenCalledExactlyOnceWith(...(target ? [target] : []));
+      expect(location[method === "reload" ? "assign" : "reload"]).not.toHaveBeenCalled();
+    }
   });
 
   it("remembers the locale a <Link locale> moves to, as setLocale() does", async () => {

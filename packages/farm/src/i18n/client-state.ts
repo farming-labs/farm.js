@@ -75,6 +75,22 @@ export function isFarmLocaleChangeHref(href: string): boolean {
   return targetLocale !== snapshot.locale;
 }
 
+/** Remembers the locale the visitor chose and loads the page in it (`setLocale()`). */
+export function openFarmLocale(locale: string, snapshot: FarmI18nClientSnapshot): void {
+  if (!snapshot.locales.includes(locale)) {
+    throw new Error(`Unsupported Farm i18n locale "${locale}".`);
+  }
+  if (typeof window === "undefined") return;
+  document.cookie = createFarmLocaleCookie(locale, { cookie: snapshot.cookie });
+
+  const { pathname, search, hash } = window.location;
+  const current = pathname + search + hash;
+  const next = localizeFarmHref(current, locale, snapshot);
+  // Without prefixes the URL stays the same, and opening it again only scrolls when it has a hash.
+  if (hash && next === current) window.location.reload();
+  else window.location.assign(next);
+}
+
 /**
  * Remember the locale a `<Link locale>` moves to, as setLocale() does: `Link` writes it into its
  * anchor as `data-farm-locale`. The default locale's unprefixed URL names no locale, so without
