@@ -9687,8 +9687,6 @@ function farmDocumentNavigationRoute(pathname) {
 }
 
 async function fetchFarmNavigationDocument(path, context) {
-  // A prefetch reads the page whole for the router's cache, and leaves a page that streams alone.
-  if (!context.prefetch) farmNavigationStreamGeneration++;
   const url = new URL(path, window.location.href);
   await ensureFarmManifest();
   const match = farmDocumentNavigationRoute(url.pathname);
@@ -9896,8 +9894,6 @@ async function renderPage(pageData, info) {
     // A newer navigation rendered its page meanwhile.
     if (generation !== farmPageRenderGeneration) return;
   }
-  cancelPendingPageHydration();
-  ${islandValues ? "const farmStreamGeneration = ++farmNavigationStreamGeneration;" : ""}
   const destination = window.location.pathname + window.location.search;
 
   if (pageData.interception) {
@@ -9919,6 +9915,9 @@ async function renderPage(pageData, info) {
     return;
   }
 
+  // Another page takes this one's place. Below a modal, it goes on loading.
+  cancelPendingPageHydration();
+  ${islandValues ? "const farmStreamGeneration = ++farmNavigationStreamGeneration;" : ""}
   // Page data carries the route's render plan, which the manifest entry only backs up. Islands
   // mode also reads which layouts render as server trees (loadLayoutComponents).
   if (${islandValues ? "true" : "!pageData.renderPlan"}) await ensureFarmManifest();
@@ -10224,10 +10223,9 @@ async function renderPage(pageData, info) {
       ${
         isolatedHydrationEnabled
           ? `if (hasIsolatedClientBoundaries${rendererIslands ? "" : " && !layoutShouldHydrate"}) {
-        await hydrateFarmIsolatedClientBoundaries(
-          isolatedHydrationScope,
-          hydrationController.signal,
-        );
+        // Not cancelled by a navigation: the swap disposes the islands it removes, and one in a
+        // layout it keeps still hydrates.
+        await hydrateFarmIsolatedClientBoundaries(isolatedHydrationScope);
         if (hydrationController.signal.aborted) return;
       }`
           : ""
@@ -10400,7 +10398,6 @@ async function hydrate() {
     pageContainer.dataset.farmIsland = 'page';
     pageContainer.dataset.farmIslandStrategy = islandStrategy;
 
-    const hydrationPathname = window.location.pathname;
     const hydrationController = new AbortController();
     pendingPageHydrationController = hydrationController;
     try {
@@ -10409,13 +10406,7 @@ async function hydrate() {
         strategy: islandStrategy,
         signal: hydrationController.signal,
         hydrate: async () => {
-          if (
-            hydrationController.signal.aborted ||
-            !pageContainer.isConnected ||
-            window.location.pathname !== hydrationPathname
-          ) {
-            return;
-          }
+          if (hydrationController.signal.aborted || !pageContainer.isConnected) return;
 
           const hydrationSession = await farmClientRuntime.beginHydration({
             container: pageContainer,
@@ -10459,9 +10450,11 @@ async function hydrate() {
       });
       ${
         isolatedHydrationEnabled
-          ? `const isolatedHydration =
+          ? `// Not cancelled with the page: a navigation disposes the islands it removes, and one in a
+      // layout it keeps still waits for its trigger.
+      const isolatedHydration =
         hasIsolatedClientBoundaries${rendererIslands ? "" : " &&\n        !layoutShouldHydrate"}
-          ? hydrateFarmIsolatedClientBoundaries(rootContainer, hydrationController.signal)
+          ? hydrateFarmIsolatedClientBoundaries(rootContainer)
           : Promise.resolve();
       await Promise.all([pageHydration, isolatedHydration]);`
           : "await pageHydration;"
