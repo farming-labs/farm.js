@@ -53,6 +53,13 @@ export default function Layout({ children }) {
   return <><Header /><Counter name="layout" />{children}</>;
 }`,
   "src/app/header/page.tsx": page(`<Counter name="own" />`),
+  // React moves late content into the page up to 300 ms after it arrives, often after hydration.
+  "src/app/under/layout.tsx": `"use client";
+import { Counter } from "../../components/client";
+export default function Layout({ children }) { return <><Counter name="layout" />{children}</>; }`,
+  "src/app/under/page.tsx": page(
+    `<Counter name="own" /><Suspense fallback={<i>waits</i>}><Late><Counter name="late" /></Late></Suspense>`,
+  ),
 };
 
 describe.each([
@@ -86,6 +93,7 @@ describe.each([
     ["inside <Suspense>", "inside", ["own", "late"]],
     ["in its layout", "header", ["header", "layout", "own"]],
     ["beside a component that gets a function", "function", ["shout"]],
+    ["inside <Suspense> under a layout that hydrates", "under", ["layout", "own", "late"]],
   ])("hydrates with one %s", async (_, path, names) => {
     if (!app) return;
     const { tab, origin } = app;

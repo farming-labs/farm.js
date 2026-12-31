@@ -1147,7 +1147,6 @@ async function prepareServerTree(
   scope = "",
   outlet: TreeResolver["outlet"] = () => null,
 ): Promise<PreparedServerTree | null> {
-  const root = typeof source === "string" ? parseHtml(source) : source;
   // The number in the name of a chunk or HTML part, or null for one of another tree.
   const readId = (element: Element): number | null => {
     const name = element.getAttribute("name") ?? "";
@@ -1155,10 +1154,14 @@ async function prepareServerTree(
     const id = name.startsWith(prefix) ? name.slice(prefix.length) : "";
     return /^\d+$/.test(id) ? Number(id) : null;
   };
+  const page = typeof source === "string" ? parseHtml(source) : source;
   const script = Array.from(
-    root.querySelectorAll<HTMLScriptElement>(`script[type="${FARM_SERVER_TREE_SCRIPT_TYPE}"]`),
+    page.querySelectorAll<HTMLScriptElement>(`script[type="${FARM_SERVER_TREE_SCRIPT_TYPE}"]`),
   ).find((candidate) => (candidate.getAttribute("name") ?? "") === scope);
   if (!script) return null;
+  // Content that streamed late arrives in a hidden element at the end of the document. React moves
+  // it into the page a moment later, so its chunks and HTML parts can still be outside `source`.
+  const root = script.getRootNode() as ParentNode & Node;
   const json = script.textContent ?? "";
   // A payload that names island values reads them from the page (or this navigation's HTML) and
   // from the values the browser already holds.
