@@ -687,7 +687,8 @@ jobs:
       - name: Install dependencies
         run: >-
           pnpm --config.dedupe-peer-dependents=false --filter .
-          --filter farm-example-basic... --filter farmjs-docs... --filter farm-ssr-ssg-demo...
+          --filter farm-example-basic... --filter farm-ssr-ssg-demo...
+          --filter farmjs-docs... --filter farm-example-agent...
           install --frozen-lockfile
 
       - name: Install Playwright Chromium
