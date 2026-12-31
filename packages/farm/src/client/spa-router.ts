@@ -266,6 +266,8 @@ export class SPARouter {
     id: number;
     controller: AbortController;
   };
+  /** The navigation whose page is on screen and still loads its code or its late content. */
+  private shownNavigation?: { id: number; controller: AbortController };
   /**
    * The plugin session of the navigation `activeNavigation` is running, if
    * one was started. `cancelActiveNavigation` aborts it alongside the
@@ -357,6 +359,7 @@ export class SPARouter {
     if (typeof window === "undefined") return;
     this.destroyed = true;
     this.cancelActiveNavigation();
+    this.shownNavigation?.controller.abort("superseded");
     this.clearCache();
     this.viewportPrefetch?.disconnect();
     this.viewportPrefetch = undefined;
@@ -506,7 +509,7 @@ export class SPARouter {
 
       await this.runViewTransition(viewTransition, () =>
         this.isCurrentNavigation(navigation, clientNavigation)
-          ? this.commitNavigation({
+          ? this.commitNavigation(navigation, {
               fullPath,
               pageData,
               pathname,
@@ -699,16 +702,38 @@ export class SPARouter {
     this.writePageState(action, readPageState(), href, false);
   }
 
-  private async commitNavigation(options: {
-    fullPath: string;
-    pageData: PageData;
-    pathname: string;
-    replace: boolean;
-    scroll: boolean;
-    state: unknown;
-    url: URL;
-    refresh?: boolean;
-  }): Promise<void> {
+  /**
+   * A page goes on loading until another page takes its place. Another navigation can be
+   * cancelled, or open a modal over it.
+   */
+  private showNavigation(
+    navigation: { id: number; controller: AbortController },
+    pageData: PageData,
+  ): void {
+    if (pageData.interception) return;
+    if (this.shownNavigation !== navigation) this.shownNavigation?.controller.abort("superseded");
+    this.shownNavigation = navigation;
+  }
+
+  private abortActiveNavigation(): void {
+    if (this.activeNavigation === this.shownNavigation) return;
+    this.activeNavigation?.controller.abort("superseded");
+  }
+
+  private async commitNavigation(
+    navigation: { id: number; controller: AbortController },
+    options: {
+      fullPath: string;
+      pageData: PageData;
+      pathname: string;
+      replace: boolean;
+      scroll: boolean;
+      state: unknown;
+      url: URL;
+      refresh?: boolean;
+    },
+  ): Promise<void> {
+    this.showNavigation(navigation, options.pageData);
     const historyUrl = resolveFarmNavigationURL(
       options.pageData.canonicalPath || options.fullPath,
       window.location.href,
@@ -1098,6 +1123,7 @@ export class SPARouter {
       }
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
+      this.showNavigation(navigation, pageData);
       this.updateDocumentMetadata(pageData);
 
       _hydrateFarmI18n(pageData.i18n);
@@ -1209,7 +1235,7 @@ export class SPARouter {
     to: FarmNavigationLocation;
     action: FarmNavigationBlockerContext["action"];
   }): { id: number; controller: AbortController } {
-    this.activeNavigation?.controller.abort("superseded");
+    this.abortActiveNavigation();
     const navigation = {
       id: ++this.navigationSequence,
       controller: new AbortController(),
@@ -1249,6 +1275,7 @@ export class SPARouter {
   }
 
   private finishNavigation(navigation: { id: number; controller: AbortController }): void {
+    if (this.shownNavigation === navigation) this.shownNavigation = undefined;
     if (this.activeNavigation?.id !== navigation.id) return;
     this.activeNavigation = undefined;
     this.activeClientNavigation = undefined;
@@ -1278,7 +1305,7 @@ export class SPARouter {
       this.clientPlugins?.cancelNavigation(clientNavigation, "superseded");
     }
     if (!this.activeNavigation) return;
-    this.activeNavigation.controller.abort("superseded");
+    this.abortActiveNavigation();
     this.activeNavigation = undefined;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
   }

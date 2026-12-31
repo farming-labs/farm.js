@@ -804,6 +804,7 @@ jobs:
             src/__tests__/dev-server-refresh-layouts.test.ts \
             src/__tests__/route-slot-navigation.test.ts \
             src/__tests__/dev-late-module-navigation.test.ts \
+            src/__tests__/navigation-page-keeps-loading.test.ts \
             src/__tests__/late-navigation-links.test.ts \
             src/__tests__/hoisted-tags-links.test.ts \
             src/__tests__/hash-document-load.test.ts \

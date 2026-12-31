@@ -4519,14 +4519,18 @@ ${
     ? `  // A streamed navigation swaps in the page's shell; its Suspense content follows flush by flush.
   navigationStream: null,
   streamingNavigation: null,
+  // The rest of the page about to show: a later navigation's response has a stream of its own.
   takeNavigationStream: function(html) {
     const stream = this.navigationStream;
     this.navigationStream = null;
-    if (!stream) return;
-    if (stream.html !== html) {
+    if (stream && stream.html !== html) {
       stream.cancel();
-      return;
+      return null;
     }
+    return stream;
+  },
+  followNavigationStream: function(stream) {
+    if (!stream) return;
     this.streamingNavigation = stream;
     void streamFarmNavigation(
       stream,
@@ -4535,13 +4539,12 @@ ${
     );
   },
   stopNavigationStream: function() {
-    this.navigationStream?.cancel();
     this.streamingNavigation?.cancel();
-    this.navigationStream = null;
     this.streamingNavigation = null;
   },
 `
-    : `  takeNavigationStream: function() {},
+    : `  takeNavigationStream: function() { return null; },
+  followNavigationStream: function() {},
   stopNavigationStream: function() {},
 `
 }  blockers: new Set(),
@@ -4550,6 +4553,7 @@ ${
   navigationState: IDLE_NAVIGATION_STATE,
   navigationSequence: 0,
   activeNavigation: null,
+  shownNavigation: null,
   pendingPrefetches: new Map(),
   prefetchGeneration: 0,
   scrollElements: new Map(),
@@ -4671,8 +4675,23 @@ ${
     } catch {}
   },
 
-  startNavigation: function(from, to, action) {
+  // A page goes on loading (its code, its late content) until another page takes its place. Another
+  // navigation can be cancelled, or open a modal over it.
+  showNavigation: function(navigation) {
+    if (this.shownNavigation !== navigation) this.shownNavigation?.controller.abort("superseded");
+    this.shownNavigation = navigation;
+    this.stopNavigationStream();
+  },
+
+  abortActiveNavigation: function() {
+    if (this.activeNavigation === this.shownNavigation) return;
     this.activeNavigation?.controller.abort("superseded");
+  },
+
+  startNavigation: function(from, to, action) {
+    this.abortActiveNavigation();
+    this.navigationStream?.cancel();
+    this.navigationStream = null;
     const navigation = {
       id: ++this.navigationSequence,
       controller: new AbortController(),
@@ -4691,6 +4710,7 @@ ${
   },
 
   isCurrentNavigation: function(navigation, clientNavigation) {
+    if (this.shownNavigation === navigation) return !navigation.controller.signal.aborted;
     return this.activeNavigation?.id === navigation.id &&
       !navigation.controller.signal.aborted &&
       !clientNavigation?.signal.aborted;
@@ -4711,6 +4731,7 @@ ${
   },
 
   finishNavigation: function(navigation) {
+    if (this.shownNavigation === navigation) this.shownNavigation = null;
     if (this.activeNavigation?.id !== navigation.id) return;
     this.activeNavigation = null;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
@@ -4722,7 +4743,7 @@ ${
       this.activeNavigation.clientNavigation || undefined,
       "superseded",
     );
-    this.activeNavigation.controller.abort("superseded");
+    this.abortActiveNavigation();
     this.activeNavigation = null;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
   },
@@ -4828,7 +4849,6 @@ ${
           store(streamed.shell);
           return streamed.shell;
         }
-        this.stopNavigationStream();
         this.navigationStream = { html: streamed.shell, next: streamed.next, cancel: streamed.cancel, store };
         return streamed.shell;
       }
@@ -7152,6 +7172,7 @@ function scheduleFarmRouteHydration(matched, pathname, container, serverProps) {
   container.dataset.farmIsland = "page";
   container.dataset.farmIslandStrategy = matched.route.islandStrategy || "load";
 
+  const search = window.location.search;
   const hydrationController = new AbortController();
   pendingPageHydrationController = hydrationController;
   return scheduleFarmIslandHydration({
@@ -7159,14 +7180,10 @@ function scheduleFarmRouteHydration(matched, pathname, container, serverProps) {
     strategy: matched.route.islandStrategy,
     signal: hydrationController.signal,
     hydrate: async function() {
-      if (
-        hydrationController.signal.aborted ||
-        !container.isConnected ||
-        window.location.pathname !== pathname
-      ) {
-        return;
-      }
-      const searchParams = searchParamsToObject(new URLSearchParams(window.location.search));
+      if (hydrationController.signal.aborted || !container.isConnected) return;
+      // The address names another page once a modal is open over this one, or while Back loads.
+      const shownSearch = window.location.pathname === pathname ? window.location.search : search;
+      const searchParams = searchParamsToObject(new URLSearchParams(shownSearch));
       const shouldHydrate = !isHydrated && Boolean(container.innerHTML.trim());
       // The code that renders the root loads when its strategy is due (RFC 0013).
       const farmRoot = await loadFarmRoot();
@@ -7645,9 +7662,6 @@ ${
       this.currentHistoryState = options.popState;
     }
 
-    // A route transition invalidates any trigger waiting on the previous DOM boundary.
-    cancelPendingPageHydration();
-    this.stopNavigationStream();
     this.saveScrollPosition(fromScrollKey);
     const navigation = this.startNavigation(from, url, action);
     // A refresh keeps the islands still on the page (islands mode).
@@ -7777,6 +7791,8 @@ ${
 
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          cancelPendingPageHydration();
+          this.showNavigation(navigation);
           this.writeHistoryEntry(
             action,
             url.pathname + url.search,
@@ -7824,6 +7840,10 @@ ${
           // A page that loads as a document adds its own.
           requireFarmSameDocumentHTML(html);
           const historyUrl = resolveFarmCanonicalNavigationURL(html, url);
+          // Nothing of the page this one replaces may start now.
+          cancelPendingPageHydration();
+          this.showNavigation(navigation);
+          let stream = this.takeNavigationStream(html);
           this.writeHistoryEntry(
             action,
             historyUrl.pathname + historyUrl.search,
@@ -7834,15 +7854,16 @@ ${
             null,
           );
           this.currentPath = historyUrl.pathname + historyUrl.search;
-          let swappedHtml = html;
           let swapped = await this.swapContent(
             html,
             url.pathname + url.search,
             navigation,
             clientNavigation,
           );
-          if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          if (!this.isCurrentNavigation(navigation, clientNavigation)) return stream?.cancel();
           if (swapped === "segment-mismatch") {
+            stream?.cancel();
+            stream = null;
             // The page changed since this segment was requested (a prefetch, a later
             // navigation): fetch the whole document instead.
             const documentHtml = await this.fetchPage(
@@ -7854,7 +7875,6 @@ ${
               false,
             );
             if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-            swappedHtml = documentHtml;
             swapped = await this.swapContent(
               documentHtml,
               url.pathname + url.search,
@@ -7866,13 +7886,15 @@ ${
           if (!swapped || swapped === "segment-mismatch") {
             throw new Error("Farm could not swap the target document");
           }
-          this.takeNavigationStream(swappedHtml);
+          this.followNavigationStream(stream);
         });
       }
 
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       if (options.scroll !== false) {
-        scrollToFarmHash(url.hash, true);
+        // A link to a section of this page, clicked while it loaded, moved the address there.
+        const shown = window.location.pathname + window.location.search === this.currentPath;
+        scrollToFarmHash(shown ? window.location.hash : url.hash, true);
       } else {
         this.restoreScrollPosition(historyScrollKey(this.currentHistoryState, to));
       }
@@ -7882,6 +7904,8 @@ ${
       this.finishNavigation(navigation);
     } catch (error) {
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+      // The page of a later navigation takes the place of the one that failed.
+      if (this.activeNavigation && this.activeNavigation !== navigation) return;
       if (error?.name === "FarmNavigationRedirect") {
         this.cancelActiveNavigation();
         // This navigation has its history entry by now.
@@ -8157,12 +8181,11 @@ ${
       ${
         isolatedHydrationEnabled
           ? lazyRenderer
-            ? `if (matched.route.hasIsolatedClientBoundaries && !hydrateLayouts) {
+            ? `// Not cancelled with the navigation: the swap disposes the islands it removes, and one in a
+      // layout it keeps still hydrates.
+      if (matched.route.hasIsolatedClientBoundaries && !hydrateLayouts) {
         if (farmRendererLoaded) {
-          await hydrateFarmIsolatedClientBoundaries(
-            isolatedHydrationScope,
-            navigation.controller.signal,
-          );
+          await hydrateFarmIsolatedClientBoundaries(isolatedHydrationScope);
           if (!isNavigationCurrent()) return false;
         } else {
           // React DOM and islx are still on their way (RFC 0010): the page shows now, and its
@@ -8172,11 +8195,9 @@ ${
           });
         }
       }`
-            : `if (matched.route.hasIsolatedClientBoundaries${rendererIslands ? "" : " && !hydrateLayouts"}) {
-        await hydrateFarmIsolatedClientBoundaries(
-          isolatedHydrationScope,
-          navigation.controller.signal,
-        );
+            : `// Not cancelled with the navigation, as above.
+      if (matched.route.hasIsolatedClientBoundaries${rendererIslands ? "" : " && !hydrateLayouts"}) {
+        await hydrateFarmIsolatedClientBoundaries(isolatedHydrationScope);
         if (!isNavigationCurrent()) return false;
       }`
           : ""

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { afterEach } from "vitest";
+import { afterAll, afterEach } from "vitest";
 import { build } from "../build";
 import { resolveConfig } from "../config";
 import { createServer } from "../server/create-server";
@@ -17,9 +17,19 @@ import { startProductionServer } from "./production-server";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const closers: (() => Promise<unknown>)[] = [];
 
-afterEach(async () => {
+let keepsApps = false;
+
+async function closeApps() {
   for (const close of closers.splice(0).reverse()) await close();
-});
+}
+
+afterEach(() => (keepsApps ? undefined : closeApps()));
+
+/** Called in a `describe` whose tests share the app that its `beforeAll` starts. */
+export function keepBrowserApps(): void {
+  keepsApps = true;
+  afterAll(closeApps);
+}
 
 async function serve(
   root: string,
@@ -51,7 +61,7 @@ async function serve(
 
 /**
  * Serves an app of these files and opens a browser tab for it. Null when there is no browser to test
- * with. It all closes after the test.
+ * with. It all closes after the test, or after a `describe` that called `keepBrowserApps`.
  */
 export async function startBrowserApp(
   files: Record<string, string>,
