@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig, type Options } from "tsup";
+import { buildNodeAdapter } from "./scripts/build-node-adapter";
 import { restoreDynamicImportsInDirectory } from "./scripts/restore-cjs-dynamic-imports";
 import { collectBundledPackages, writeThirdPartyLicenses } from "./scripts/third-party-licenses";
 import { writeReactServerClientEntry } from "./scripts/write-react-server-client";
@@ -197,6 +198,9 @@ export const farmPackageBuildOptions = {
   async onSuccess() {
     await restoreDynamicImportsInDirectory(path.join(process.cwd(), "dist"));
     await writeReactServerClientEntry(path.join(process.cwd(), "dist"));
+    // `farm build` in a watched package bundles its server with Nitro, as it does without this.
+    const watching = process.argv.includes("--watch");
+    if (!watching) bundledPackages.set("node-adapter", await buildNodeAdapter(process.cwd()));
     await writeThirdPartyLicenses(path.join(process.cwd(), "dist"), bundledPackages);
   },
 } satisfies Options;

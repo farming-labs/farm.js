@@ -233,6 +233,7 @@ let isShuttingDown = false;${
 const activeResponses = new Set();
 const srvxRequestListener = server.node.handler;
 const farmPublicPaths = collectFarmPublicAssetPaths();
+const invalidHostUrl = /^https?:\\/\\/_invalid_(?=[:/])/;
 if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
   nodeServer.off("request", srvxRequestListener);
   nodeServer.on("request", (req, res) => {
@@ -260,6 +261,14 @@ if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
     try {
       const srvxReq = new NodeRequest({ req, res });
       request = srvxReq._request || srvxReq;
+      // Newer srvx replaces a Host it refuses with "_invalid_" instead of throwing. That includes
+      // hosts a URL can hold, such as "example.com.", so only refuse the ones it can't.
+      if (
+        invalidHostUrl.test(request.url) &&
+        !URL.canParse("http://" + (req.headers.host || req.headers[":authority"]))
+      ) {
+        throw new TypeError("Invalid Host header");
+      }
     } catch {
       // A Web Request can't be a TRACE, nor have a Host such as "example.com:99999" in its URL.
       res.statusCode = req.method === "TRACE" ? 501 : 400;
