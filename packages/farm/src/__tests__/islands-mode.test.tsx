@@ -293,7 +293,10 @@ describe("islands mode", () => {
     expect(transform(false)).toContain('import { createPortal, useFormStatus } from "react-dom";');
   });
 
-  it("keeps islx's server wrapper out of the browser build", async () => {
+  it.each([
+    [true, "createIsland"],
+    [false, "createFarmIsolatedClientBoundary"],
+  ])("keeps the server wrapper out of the browser build (slots: %s)", async (slots, wrapper) => {
     const { parseSync } = await import("vite");
     const transform = (browser: boolean) =>
       transformIsolatedClientBoundaryModule({
@@ -301,11 +304,12 @@ describe("islands mode", () => {
         moduleReference: "/src/counter.tsx",
         islandStrategy: "load",
         parse: (code) => (parseSync("counter.tsx", code) as { program: unknown }).program as never,
-        slots: true,
+        slots,
         browser,
       })!;
-    expect(transform(true)).not.toContain("createIsland");
-    expect(transform(false)).toContain("createIsland");
+    expect(transform(true)).not.toContain("import");
+    expect(transform(true)).toContain("export { Counter as Counter };");
+    expect(transform(false)).toContain(wrapper);
   });
 
   it("wraps export-list and re-exported components as islands", async () => {

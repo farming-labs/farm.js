@@ -1799,7 +1799,7 @@ export function transformIsolatedClientBoundaryModule(options: {
   parse: (code: string) => FarmModuleAstNode;
   /** Islands mode: server output in props travels as DOM slots (RFC 0003). */
   slots?: boolean;
-  /** Islands mode, browser build: islx's wrapper only renders on the server. */
+  /** The browser build, which exports the components as they are: only the server renders islands. */
   browser?: boolean;
   /**
    * Islands mode: the module sets no `island` export and its islands can wait for an interaction
@@ -1854,6 +1854,12 @@ export function transformIsolatedClientBoundaryModule(options: {
   let transformedExports = 0;
 
   const addWrapper = (localName: string, exportName: string, isDefault = false) => {
+    originalEntries.push(`${JSON.stringify(exportName)}: ${localName}`);
+    transformedExports++;
+    if (options.browser) {
+      wrapperStatements.push(`export { ${localName} as ${exportName} };`);
+      return;
+    }
     const safeName = exportName.replace(/[^A-Za-z0-9_$]/g, "_");
     const wrapperName = `__farm_isolated_boundary_${safeName || "default"}__`;
     wrapperStatements.push(
@@ -1869,8 +1875,6 @@ export function transformIsolatedClientBoundaryModule(options: {
     wrapperStatements.push(
       isDefault ? `export default ${wrapperName};` : `export { ${wrapperName} as ${exportName} };`,
     );
-    originalEntries.push(`${JSON.stringify(exportName)}: ${localName}`);
-    transformedExports++;
   };
 
   for (const node of body) {
@@ -1973,14 +1977,14 @@ export function transformIsolatedClientBoundaryModule(options: {
   // Names are a guess: an uppercase export can be a constant (`SURFACES`) or a context, which
   // stay as they are.
   const isComponent = `(value) => typeof value === "function" || (typeof value === "object" && value !== null && [Symbol.for("react.memo"), Symbol.for("react.forward_ref"), Symbol.for("react.lazy")].includes(value.$$typeof))`;
-  const runtimeImport = options.withIsland
-    ? // The renderer's withIsland returns a value that isn't one of its components unchanged.
-      `import { withIsland as __farm_renderer_with_island__ } from ${JSON.stringify(options.withIsland)};\nconst __farm_with_island__ = (component, reference) => component !== null && (typeof component === "function" || typeof component === "object") ? __farm_renderer_with_island__(component, reference) : component;`
-    : options.slots
-      ? options.browser
-        ? "const __farm_islx_island__ = (component) => component;"
-        : `import { createIsland as __farm_islx_create_island__ } from ${islxReact};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_islx_island__ = (component, ...rest) => __farm_is_component__(component) ? __farm_islx_create_island__(component, ...rest) : component;`
-      : `import * as __farm_isolated_react__ from "react";\nimport { createFarmIsolatedClientBoundary as __farm_create_boundary__ } from ${isolatedBoundary};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_create_isolated_boundary__ = (react, component, ...rest) => __farm_is_component__(component) ? __farm_create_boundary__(react, component, ...rest) : component;`;
+  const runtimeImport = options.browser
+    ? ""
+    : options.withIsland
+      ? // The renderer's withIsland returns a value that isn't one of its components unchanged.
+        `import { withIsland as __farm_renderer_with_island__ } from ${JSON.stringify(options.withIsland)};\nconst __farm_with_island__ = (component, reference) => component !== null && (typeof component === "function" || typeof component === "object") ? __farm_renderer_with_island__(component, reference) : component;`
+      : options.slots
+        ? `import { createIsland as __farm_islx_create_island__ } from ${islxReact};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_islx_island__ = (component, ...rest) => __farm_is_component__(component) ? __farm_islx_create_island__(component, ...rest) : component;`
+        : `import * as __farm_isolated_react__ from "react";\nimport { createFarmIsolatedClientBoundary as __farm_create_boundary__ } from ${isolatedBoundary};\nconst __farm_is_component__ = ${isComponent};\nconst __farm_create_isolated_boundary__ = (react, component, ...rest) => __farm_is_component__(component) ? __farm_create_boundary__(react, component, ...rest) : component;`;
   return `${runtimeImport}\n${output}\n${wrapperStatements.join("\n")}\nexport const __farm_client_boundary_originals__ = Object.freeze({ ${originalEntries.join(", ")} });\n`;
 }
 
