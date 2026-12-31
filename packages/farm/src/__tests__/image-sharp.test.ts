@@ -15,12 +15,13 @@ vi.mock("node:http", async (importOriginal) => ({
 
 describe("Sharp image adapter", () => {
   it("rejects invalid upstream status codes without constructing a Response", async () => {
-    const resume = vi.fn();
+    const destroy = vi.fn();
     requestMock.mockImplementationOnce((_url, _options, onResponse) => {
       return {
+        on: vi.fn(),
         once: vi.fn(),
         end() {
-          onResponse({ statusCode: 700, resume });
+          onResponse({ statusCode: 700, destroy });
         },
       };
     });
@@ -36,7 +37,8 @@ describe("Sharp image adapter", () => {
     await expect(fetchRemote("http://images.example.test/photo.png")).rejects.toThrow(
       "invalid HTTP status",
     );
-    expect(resume).toHaveBeenCalledOnce();
+    // Its body is not read to the end, which could take forever.
+    expect(destroy).toHaveBeenCalledOnce();
   });
 
   it("performs a real format conversion without enlarging the image", async () => {

@@ -30,7 +30,7 @@ Every refusal is a `SafeFetchError` with a stable `code`:
 | `DNS_FAILED`           | The host didn't resolve; `cause` holds the resolver's error                                                                   |
 | `REDIRECT_NOT_ALLOWED` | The response redirected and the request set `redirect: "error"`                                                               |
 | `TOO_MANY_REDIRECTS`   | More redirects than `maxRedirects`                                                                                            |
-| `INVALID_RESPONSE`     | The server answered with a status outside 200-599                                                                             |
+| `INVALID_RESPONSE`     | The server answered with a status outside 200-599, or with a response that can't be read                                      |
 | `UNSUPPORTED_RUNTIME`  | The app isn't running on Node; see [Runtimes](#runtimes)                                                                      |
 
 ```ts
