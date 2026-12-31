@@ -23,7 +23,7 @@ it.skipIf(!hasBrowser && process.env.FARM_REQUIRE_TEST_BROWSER !== "1").each([
   ["production", "19"],
   ["production", "18"],
 ])(
-  "keeps the server IDs for a page under server and client layouts in %s with React %s",
+  "keeps the server IDs for a page under server and client layouts, and for an island, in %s with React %s",
   async (mode, reactVersion) => {
     const root = await fs.mkdtemp(path.join(core, ".tmp-route-ids-"));
     let stop: (() => Promise<void>) | undefined;
@@ -61,6 +61,10 @@ export default function Layout({children}) {
 }`,
         "src/app/server/deep/page.tsx": `"use client"; export { default } from "../../../field";`,
         "src/app/server/page.tsx": `"use client"; export { default } from "../../field";`,
+        "src/app/server/deep/island/page.tsx": `import Field from "../../../../field";
+export default async function Page() {
+  return <div>{[<p key="first">First</p>, <div key="field"><Field /></div>]}</div>;
+}`,
         "src/app/client/page.tsx": `"use client"; export { default } from "../../field";`,
       };
       for (const [file, source] of Object.entries(files)) {
@@ -92,11 +96,14 @@ export default function Layout({children}) {
           hydrationErrors.push(message.text());
         }
       });
-      for (const route of ["server", "server/deep", "client"]) {
+      for (const route of ["server", "server/deep", "server/deep/island", "client"]) {
         const response = await page.goto(origin + "/" + route);
         const html = await response!.text();
         const serverId = /<button aria-controls="([^"]+)"/.exec(html)?.[1];
         expect(serverId).toBeTruthy();
+        await page.waitForFunction(
+          () => !document.querySelector("f-island:not([data-farm-hydrated])"),
+        );
         await page.locator("button").click();
         await page.waitForFunction(
           () => document.querySelector("section")?.textContent !== "closed",

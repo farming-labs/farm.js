@@ -97,13 +97,20 @@ function staticLayoutsCanCoverSamePage(a: string, b: string): boolean {
 }
 
 /**
- * Internal, islands mode: the layouts the browser rebuilds from their server trees instead of
- * importing their modules. A server layout that hydrates as one root renders as a tree, and so
- * does every other server layout on the same pages, since that root renders the page's whole
- * layout chain. A `"use client"` layout keeps its module.
+ * Internal: the layouts the browser rebuilds from their server trees instead of importing their
+ * modules. A server layout that hydrates as one root can render as a tree, and so can the other
+ * server layouts on the same pages, since that root renders the page's whole layout chain. In
+ * islands mode every one does (`everyServerLayout`), and otherwise the ones that React cannot run
+ * in the browser. A `"use client"` layout keeps its module.
  */
 export function getFarmServerTreeLayoutPatterns(
-  layouts: ReadonlyArray<{ pattern: string; shouldHydrate: boolean; serverTreeLayout?: true }>,
+  layouts: ReadonlyArray<{
+    pattern: string;
+    shouldHydrate: boolean;
+    serverTreeLayout?: true;
+    runsOnServer?: true;
+  }>,
+  everyServerLayout = true,
 ): Set<string> {
   const hydrating = layouts
     .filter((layout) => layout.shouldHydrate)
@@ -119,7 +126,9 @@ export function getFarmServerTreeLayoutPatterns(
   for (const layout of layouts) {
     if (
       layout.serverTreeLayout ||
-      (!layout.shouldHydrate && hydrating.some((pattern) => overlaps(layout.pattern, pattern)))
+      (!layout.shouldHydrate &&
+        (everyServerLayout || layout.runsOnServer) &&
+        hydrating.some((pattern) => overlaps(layout.pattern, pattern)))
     ) {
       patterns.add(layout.pattern);
     }

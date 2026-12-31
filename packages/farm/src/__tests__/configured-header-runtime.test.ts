@@ -79,6 +79,7 @@ describe("prepared configured response header routes", () => {
       "/a/[...rest]/end",
       "/a/[[...rest]]",
       "/a/:rest*",
+      "/a/:rest+",
       "/a/*tail?",
       "/a/*/end",
       "/a/ab*cd",
@@ -106,6 +107,8 @@ describe("prepared configured response header routes", () => {
     "/a/ab*cd",
     "/a/[__proto__]",
     "/a/:id/:id",
+    "/a/:rest+",
+    "/a/:rest+/end",
   ];
   it.each([
     "/",

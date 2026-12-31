@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { KeyedArraySequencer } from "./vitest.sequencer";
 
 export default defineConfig({
   root: path.resolve(__dirname),
@@ -10,13 +11,15 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    fileParallelism: false,
+    maxWorkers: process.env.CI ? 3 : 1,
     globals: true,
+    sequence: { sequencer: KeyedArraySequencer },
     include: [
       "src/__tests__/compiler-runtime-recursive-host-blocks.test.tsx",
       "src/__tests__/compiler-runtime-keyed-array-reorder-hints.test.tsx",
       "src/__tests__/compiler-runtime-keyed-array-sort-hints.test.tsx",
-      "src/__tests__/compiler-runtime-keyed-array-map-reorder-hints.test.tsx",
+      "src/__tests__/compiler-runtime-keyed-array-map-reorder-hints-complete.test.tsx",
+      "src/__tests__/compiler-runtime-keyed-array-map-reorder-hints-plain.test.tsx",
       "src/__tests__/compiler-runtime-keyed-array-structural-reorder-hints.test.tsx",
       "src/__tests__/compiler-runtime-keyed-array-append-hints.test.tsx",
       "src/__tests__/compiler-runtime-keyed-array-prepend-hints.test.tsx",

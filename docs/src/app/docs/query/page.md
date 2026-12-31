@@ -34,8 +34,8 @@ import { asInteger, asString, loadSearchParams } from "@farm.js/core/query/serve
 
 export default async function SearchPage({ searchParams }: PagePropsSafe) {
   const query = await loadSearchParams(searchParams, {
-    q: asString.withDefault!(""),
-    page: asInteger.withDefault!(1),
+    q: asString.withDefault(""),
+    page: asInteger.withDefault(1),
   });
 
   return <pre>{JSON.stringify(query, null, 2)}</pre>;
@@ -52,7 +52,7 @@ export default async function SearchPage({ searchParams }: PagePropsSafe) {
 import { asString, useQueryState } from "@farm.js/core/query/client";
 
 export function SearchControls() {
-  const [q, setQ] = useQueryState("q", asString.withDefault!(""), {
+  const [q, setQ] = useQueryState("q", asString.withDefault(""), {
     throttleMs: 150,
   });
   return <input value={q} onChange={(event) => setQ(event.target.value)} />;
@@ -136,8 +136,8 @@ import { asInteger, asString, useQueryStates } from "@farm.js/core/query/client"
 export function ProductFilters() {
   const [filters, setFilters] = useQueryStates(
     {
-      q: asString.withDefault!(""),
-      page: asInteger.withDefault!(1),
+      q: asString.withDefault(""),
+      page: asInteger.withDefault(1),
       plan: asString,
     },
     {
@@ -208,12 +208,43 @@ Object-based route params are unchanged.
 
 ## Pagination metadata
 
-`createPaginationMeta(searchParams, { totalItems, itemsPerPage })` returns a safe page, offset,
-limit, and next/previous flags for server-rendered lists.
+`await createPaginationMeta(searchParams, { totalItems, itemsPerPage, pageParam })` returns a safe
+page, offset, limit, and next/previous flags for server-rendered lists. It is async, so await it.
+`pageParam` defaults to `"page"` and `itemsPerPage` defaults to `10`.
 
 Missing, malformed, zero, negative, or unsafe `page` values fall back to page 1. `totalItems` must
 be a non-negative safe integer and `itemsPerPage` must be a positive safe integer; invalid
 configuration throws a `RangeError`.
+
+## Pagination and filter hooks
+
+`@farm.js/core/query/client` also exports two convenience hooks built on `useQueryState`.
+
+```tsx
+"use client";
+
+import { usePagination, useSearchFilters } from "@farm.js/core/query/client";
+
+export function ProductList() {
+  const { page, setPage, limit, offset, resetPagination } = usePagination({ defaultLimit: 20 });
+  const { search, setSearch, filters, setFilters, clearFilters } = useSearchFilters({
+    defaultFilters: { category: "" },
+  });
+  // ...
+}
+```
+
+`usePagination({ defaultPage, defaultLimit, pageKey, limitKey })` reads `page` and `limit` from the
+URL. The defaults are `1`, `10`, `"page"`, and `"limit"`. It returns `page`, `limit`, `offset`
+(`(page - 1) * limit`), the `setPage` and `setLimit` setters, and `resetPagination()`, which writes
+the defaults back. Like `createPaginationMeta`, it falls back to page 1 for a missing, malformed,
+zero, negative, or unsafe `page`, and to `defaultLimit` for a missing, malformed, zero, negative, or
+unsafe `limit`, so `offset` is never negative.
+
+`useSearchFilters({ searchKey, defaultFilters, filterKeys })` reads a string search value (key
+`"search"` by default) and one string value per filter key. `filterKeys` defaults to the keys of
+`defaultFilters`. It returns `search`, `setSearch`, `filters`, `setFilters`, and `clearFilters()`,
+which removes the search value and every filter from the URL.
 
 ## Parser reference
 
@@ -260,7 +291,8 @@ Because the default parser never reserves that namespace, existing literal value
 ## Production notes
 
 - Parse query on the server before passing values to database queries.
-- Use defaults for values that should always be present in UI state.
+- Use defaults for values that should always be present in UI state. A parser with a default never
+  returns `null`, and setting its value to `null` removes the parameter and shows the default.
 - Use `replaceState` for filters that change often, and `pushState` when each change should be
   browser-history navigable.
 - Keep large state out of the URL; store only the values users should be able to share.

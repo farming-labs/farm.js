@@ -1289,7 +1289,10 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 mapped structural removals", async () => {
+  // The stress suite also collects this file. Run the seeded cases there once.
+  const test = it.runIf(process.env.FARM_REACT_STRESS === "1");
+
+  test("matches React across 2,000 mapped structural removals", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({
@@ -1363,7 +1366,7 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized interleaved map and structural removals", async () => {
+  test("matches React across 2,000 randomized interleaved map and structural removals", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({
@@ -1442,7 +1445,7 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized terminal structural-map row transitions", async () => {
+  test("matches React across 2,000 randomized terminal structural-map row transitions", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({
@@ -1519,7 +1522,7 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized mapped terminal-structural row transitions", async () => {
+  test("matches React across 2,000 randomized mapped terminal-structural row transitions", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({
@@ -1593,7 +1596,7 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized queued mapped structural transitions", async () => {
+  test("matches React across 2,000 randomized queued mapped structural transitions", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({
@@ -1667,7 +1670,7 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized queued structural mapped transitions", async () => {
+  test("matches React across 2,000 randomized queued structural mapped transitions", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({
@@ -1746,7 +1749,7 @@ describe("compiled keyed-array structural reorder hints", () => {
     expect(harness.counters.executions).toBe(1);
   }, 20_000);
 
-  it("matches React across 2,000 randomized queued structural mapped reorders", async () => {
+  test("matches React across 2,000 randomized queued structural mapped reorders", async () => {
     const initialItems = Array.from(
       { length: 2_001 },
       (_, index): Item => ({

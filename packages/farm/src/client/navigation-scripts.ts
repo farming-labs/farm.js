@@ -42,9 +42,17 @@ function createFarmNavigationScript(script) {
 // Those parse as a page without scripting, so a <noscript>'s content comes out as elements, whose
 // images and frames would load once in the page. They become the text the page's own parser makes
 // of that markup.
+// React's script ($RR) moves the styles that late content brings into the document's head, whether
+// or not an earlier page left the same ones there. Those stay out.
 function adoptFarmParsedNodes(root) {
   for (const noscript of Array.from(root.querySelectorAll("noscript"))) {
     noscript.textContent = noscript.innerHTML;
+  }
+  for (const style of Array.from(root.querySelectorAll('style[data-href][media="not all"]'))) {
+    const present = style.dataset.href.split(" ").every(function(name) {
+      return document.querySelector('style[data-href~="' + CSS.escape(name) + '"]:not([media])');
+    });
+    if (present) style.remove();
   }
 }
 // Whether the renderer wrote a script to put late content into place: $R functions and form replay,
@@ -52,16 +60,25 @@ function adoptFarmParsedNodes(root) {
 function isFarmRendererScript(script) {
   return /\\$R|FormReplay|\\$df|_\\$HY|customElements\\.define\\("p\\w+-island"/.test(script.textContent || "");
 }
+// Whether React streamed late content in this element. It is hidden, and of the kind that can hold the
+// content: a div, a table for rows, an svg or a math. The id is on the table's body or row.
+function isFarmLateContent(node) {
+  if (node.nodeType !== 1) return false;
+  return node.matches('[id^="S:"]') || (node.matches("table[hidden]") && node.querySelector('[id^="S:"]') !== null);
+}
 // Drops the layouts a navigation keeps from what is left of its response once the changed part is
 // taken out. A layout that renders <html> has no element of its own, so its markup is there beside
 // the content the renderer streams after the page. That layout stays on screen as it is: another
 // copy would run its scripts and load its frames again. Of the scripts, only data and the
-// renderer's own stay. Late content arrives in a hidden div or a template.
+// renderer's own stay. Late content arrives in a hidden element or a template. A template named "B:"
+// marks the place of late content in the layout instead: without it, the renderer's script drops
+// that content.
 function dropFarmKeptLayouts(rest) {
   for (const node of Array.from(rest.childNodes)) {
     const keeps = node.localName === "script"
       ? (node.type && !/^module$|javascript/i.test(node.type)) || isFarmRendererScript(node)
-      : node.nodeType === 1 && node.matches("link, style, template, div[hidden]");
+      : isFarmLateContent(node) ||
+        (node.nodeType === 1 && node.matches('link, style, template:not([id^="B:"]), div[hidden]'));
     if (!keeps) node.remove();
   }
 }
@@ -87,6 +104,24 @@ function takeFarmLateNavigation(doc) {
   doc.head.appendChild(robots);
   return true;
 }
+// React numbers the late content of every response from the start, and its script takes the first
+// element in the page with that number. Content of an earlier page can still be there: a layout that
+// stays waits for its own, and React holds content back for up to 300 ms. So the numbers of each
+// response get a prefix of their own, in the parsed page and in the scripts that name them. Returns
+// the prefix, for the parts of the response that follow.
+let farmLateContentCount = 0;
+function nameFarmLateContent(root, prefix = ++farmLateContentCount + ".") {
+  for (const node of Array.from(root.querySelectorAll('template[id^="B:"], template[id^="P:"], [id^="S:"]'))) {
+    if (/^.:[0-9a-f]+$/.test(node.id)) node.id = node.id.slice(0, 2) + prefix + node.id.slice(2);
+  }
+  for (const script of Array.from(root.querySelectorAll("script"))) {
+    if (!isFarmRendererScript(script)) continue;
+    script.textContent = script.textContent.replace(/\\$R[CRSX]\\("[^"]*"(,"[^"]*")?/g, function(call) {
+      return call.replace(/"[BPS]:/g, function(start) { return start + prefix; });
+    });
+  }
+  return prefix;
+}
 // Ends a navigation whose target loads as a document: where a late redirect() leads, or this page.
 function leaveFarmNavigation(target) {
   const error = new Error("Farm navigation requires a document load");
@@ -95,7 +130,8 @@ function leaveFarmNavigation(target) {
   throw error;
 }
 function openFarmDocument(target, push) {
-  if (target === window.location.href) window.location.reload();
+  // Opening the URL that the page already has only scrolls when it has a hash.
+  if (target === window.location.href && window.location.hash) window.location.reload();
   else if (push) window.location.assign(target);
   else window.location.replace(target);
 }
@@ -163,10 +199,10 @@ function revealFarmStreamedContent(root) {
  * React writes them into the document's head (a fragment starts with them), so a swap of the page
  * leaves them out. A page that shows when it is `whole`, with its late content in place, needs the
  * stylesheets of that content too. Returns the page's HTML. The first page that has any loads the
- * code (hoisted-tags.ts). Other renderers hoist nothing.
+ * code (hoisted-tags.ts). Other renderers hoist nothing, but Svelte writes tags into the head too.
  */
 export function createFarmHoistedTagsSource(isReact: boolean): string {
-  if (!isReact) return "async function addFarmHoistedTags(html) { return html; }";
+  if (!isReact) return RENDERED_HEAD_SOURCE;
   return `async function addFarmHoistedTags(html, whole) {
   const end = html.indexOf("</head>");
   const head = end === -1 ? html : html.slice(0, end);
@@ -178,3 +214,21 @@ export function createFarmHoistedTagsSource(isReact: boolean): string {
   return late ? hoistedTags.settleFarmLateStylesheets(html) : html;
 }`;
 }
+
+/**
+ * The tags that components write into the head (`<svelte:head>`). The first page that has any, but
+ * for a title, loads the code that shows and removes them (rendered-head.ts).
+ */
+const RENDERED_HEAD_SOURCE = `import { readFarmRenderedHead, trackFarmHeadTags } from "@farm.js/core/internal/client-runtime";
+trackFarmHeadTags();
+let farmRenderedHead = null;
+async function addFarmHoistedTags(html) {
+  if (farmRenderedHead || html.includes("<!--farm-head-->") || readFarmRenderedHead(document.head).length > 0) {
+    farmRenderedHead = await import("@farm.js/core/internal/rendered-head");
+    await farmRenderedHead.prepareFarmRenderedHead(html);
+  }
+  return html;
+}
+async function showFarmRenderedHead(rendered) {
+  await farmRenderedHead?.showFarmRenderedHead(createFarmNavigationScript, rendered);
+}`;

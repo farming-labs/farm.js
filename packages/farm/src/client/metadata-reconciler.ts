@@ -2,6 +2,8 @@ import { FARM_METADATA_ATTRIBUTE, renderMetadataHead, resolveMetadataTitle } fro
 import type { Metadata } from "../types";
 import {
   FARM_NAVIGATION_HEAD_SELECTOR,
+  ownFarmHeadTag,
+  readFarmRenderedHead,
   removeFarmHeadTags,
   setFarmDocumentTitle,
 } from "./document-head";
@@ -70,13 +72,16 @@ export function applyFarmMetadataToDocument(
 ): void {
   const own = document.createElement("template");
   own.innerHTML = renderedHead;
-  // A page without a title renders none on a document load, and production navigation copies
-  // that empty title; a framework placeholder here would name the page only after a navigation.
-  setFarmDocumentTitle(
-    resolveMetadataTitle(metadata?.title) || own.content.querySelector("title")?.textContent || "",
-  );
-
+  for (const node of readFarmRenderedHead(own.content)) node.remove();
   const rendered = renderMetadataHead(metadata, { pathname });
+  // A document load names a page without a title after the framework, but leaves the title out of a
+  // document that the app's own layout renders. Production navigation copies either one.
+  const hasDocumentLayout = document.documentElement.hasAttribute("data-farm-document-layouts");
+  setFarmDocumentTitle(
+    resolveMetadataTitle(metadata?.title) ||
+      own.content.querySelector("title")?.textContent ||
+      (hasDocumentLayout ? "" : rendered.title),
+  );
   const template = document.createElement("template");
   template.innerHTML = rendered.tags;
   const viewport = document.createElement("template");
@@ -92,7 +97,10 @@ export function applyFarmMetadataToDocument(
     if (name && document.head.querySelector(`meta[name="${name}"]:not([${MANAGED_ATTRIBUTE}])`)) {
       continue;
     }
-    document.head.insertBefore(element, charset ? charset.nextSibling : document.head.firstChild);
+    document.head.insertBefore(
+      ownFarmHeadTag(element),
+      charset ? charset.nextSibling : document.head.firstChild,
+    );
   }
   removeFarmHeadTags(renderedTags);
   removeFarmHeadTags(PAGE_JSON_LD_SELECTOR);
@@ -101,14 +109,14 @@ export function applyFarmMetadataToDocument(
 
   for (const element of Array.from(template.content.children)) {
     element.setAttribute(MANAGED_ATTRIBUTE, "");
-    document.head.appendChild(element);
+    document.head.appendChild(ownFarmHeadTag(element));
   }
 
   const present = new Set(Array.from(document.head.children, readTag));
   renderedTags = Array.from(own.content.querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR)).filter(
     (element) => !present.has(readTag(element)),
   );
-  document.head.append(...renderedTags);
+  document.head.append(...renderedTags.map(ownFarmHeadTag));
 }
 
 /** The tags the page on screen rendered itself, which leave with it. */

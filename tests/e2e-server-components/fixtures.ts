@@ -1,4 +1,4 @@
-import { test as base } from "@playwright/test";
+import { test as base, type Page } from "@playwright/test";
 
 export { expect, type Page, type Request } from "@playwright/test";
 
@@ -17,3 +17,23 @@ export const test = base.extend({
     await request.dispose();
   },
 });
+
+// Farm.js marks each eager island when React commits it. RSC roots and pages without
+// eager islands have no such signal, so keep waiting for the network to settle there.
+export async function hydrated(page: Page) {
+  const eager = 'f-island[strategy="load"]';
+  if (
+    process.env.FARM_SERVER_COMPONENTS_MODE === "islands" &&
+    (await page.locator(eager).count())
+  ) {
+    await page.waitForFunction((selector) => {
+      const islands = Array.from(document.querySelectorAll(selector));
+      return (
+        islands.length > 0 &&
+        islands.every((island) => island.getAttribute("data-farm-hydrated") === "true")
+      );
+    }, eager);
+    return;
+  }
+  await page.waitForLoadState("networkidle");
+}

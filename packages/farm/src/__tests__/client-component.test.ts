@@ -2158,8 +2158,9 @@ export function Chart() {}
       expect(disposeTarget).toBeGreaterThan(-1);
       expect(replaceTarget).toBeGreaterThan(disposeTarget);
       expect(source).toContain("isolatedHydrationScope");
-      expect(source).toMatch(
-        /hydrateFarmIsolatedClientBoundaries\(\s*isolatedHydrationScope,\s*(?:hydrationController|navigation\.controller)\.signal,/,
+      // Without a cancellation signal, as on the first load (below).
+      expect(source).toContain(
+        "await hydrateFarmIsolatedClientBoundaries(isolatedHydrationScope);",
       );
     }
 
@@ -2311,8 +2312,8 @@ export function Chart() {}
     expect(source).toContain("stripFarmBasePath(pathname)");
     expect(source).toContain("writePageState: function(action, state, href)");
     expect(source).toContain("runViewTransition: async function(enabled, callback)");
-    expect(source.match(/scrollToFarmHash\(url\.hash\)/g)).toHaveLength(2);
-    expect(source.match(/scrollToFarmHash\(url\.hash, true\)/g)).toHaveLength(2);
+    expect(source.match(/scrollToFarmHash\(url\.hash\)/g)).toHaveLength(3);
+    expect(source.match(/scrollToFarmHash\([^()]*, true\)/g)).toHaveLength(2);
     expect(source).not.toContain("document.querySelector(url.hash)");
     expect(
       source.match(/isFarmExternalNavigationURL\(url, window\.location\.origin\)/g),
@@ -2350,7 +2351,7 @@ export function Chart() {}
     expect(source).toContain("navigation.clientNavigation = clientNavigation;");
     expect(source).toContain("farmClientRuntime.cancelNavigation(");
     expect(source).toContain(
-      "swapContent: async function(html, targetPath, navigation, clientNavigation)",
+      "swapContent: async function(html, targetPath, navigation, clientNavigation, scroll, stream)",
     );
     expect(source).toContain("if (!isNavigationCurrent()) return false;");
     expect(source).toContain("reactRootContainer !== container");

@@ -212,6 +212,12 @@
       "internal/hoisted-tags": [
         "./dist/internal/hoisted-tags.d.ts"
       ],
+      "internal/rendered-head": [
+        "./dist/internal/rendered-head.d.ts"
+      ],
+      "internal/document-shell": [
+        "./dist/internal/document-shell.d.ts"
+      ],
       "internal/client-error-overlay": [
         "./dist/internal/client-error-overlay.d.ts"
       ],
@@ -250,6 +256,12 @@
       ],
       "config": [
         "./dist/config.d.ts"
+      ],
+      "prerender": [
+        "./dist/prerender.d.ts"
+      ],
+      "prerender/cache": [
+        "./dist/prerender/cache.d.ts"
       ],
       "renderer": [
         "./dist/renderer.d.ts"
@@ -316,6 +328,16 @@
       "types": "./dist/config.d.ts",
       "import": "./dist/config.mjs",
       "require": "./dist/config.cjs"
+    },
+    "./prerender": {
+      "types": "./dist/prerender.d.ts",
+      "import": "./dist/prerender.mjs",
+      "require": "./dist/prerender.cjs"
+    },
+    "./prerender/cache": {
+      "types": "./dist/prerender/cache.d.ts",
+      "import": "./dist/prerender/cache.mjs",
+      "require": "./dist/prerender/cache.cjs"
     },
     "./renderer": {
       "types": "./dist/renderer.d.ts",
@@ -752,6 +774,16 @@
       "import": "./dist/internal/hoisted-tags.mjs",
       "require": "./dist/internal/hoisted-tags.cjs"
     },
+    "./internal/rendered-head": {
+      "types": "./dist/internal/rendered-head.d.ts",
+      "import": "./dist/internal/rendered-head.mjs",
+      "require": "./dist/internal/rendered-head.cjs"
+    },
+    "./internal/document-shell": {
+      "types": "./dist/internal/document-shell.d.ts",
+      "import": "./dist/internal/document-shell.mjs",
+      "require": "./dist/internal/document-shell.cjs"
+    },
     "./internal/root-neutral": {
       "types": "./dist/internal/root-neutral.d.ts",
       "import": "./dist/internal/root-neutral.mjs",
@@ -934,7 +966,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@farm.js/islx": "0.0.31",
+    "@farm.js/islx": "0.0.32",
     "@farming-labs/orm": "0.0.66",
     "@farming-labs/orm-runtime": "0.0.66",
     "@farming-labs/orm-sql": "0.0.66",
@@ -947,7 +979,8 @@
     "better-call": "^1.0.19",
     "db0": "^0.3.4",
     "es-module-lexer": "2.0.0",
-    "h3": "2.0.8",
+    "h3": "2.1.2",
+    "hookable": "6.1.2",
     "image-size": "^2.0.4",
     "intl-messageformat": "11.2.12",
     "marked": "^12.0.2",
@@ -956,6 +989,8 @@
     "picocolors": "^1.0.0",
     "promise-limit": "2.7.0",
     "rolldown": "~1.3.4",
+    "rou3": "1.0.0",
+    "srvx": "1.0.11",
     "sugar-high": "^0.9.5",
     "supports-color": "^10.2.2",
     "tinyglobby": "^0.2.17",

@@ -115,6 +115,21 @@ function createStylexVitePlugin(
   const plugins = stylexUnplugin.vite(options);
   if (development) return plugins;
 
+  // StyleX notes on the plugin that a build has its rules, and would skip the client when the server
+  // finished first. So each build writes them with a plugin of its own. The rules are shared.
+  const writers = new WeakMap<object, Record<string, unknown>>();
+  const writeRules = (hook: "generateBundle" | "writeBundle"): BundleHook =>
+    async function (this: unknown, outputOptions, bundle) {
+      const { environment } = this as { environment: ViteBuildEnvironment };
+      let writer = writers.get(environment);
+      if (!writer) {
+        writer = [stylexUnplugin.vite(options)].flat()[0] as unknown as Record<string, unknown>;
+        writers.set(environment, writer);
+      }
+      await waitForServerBundle(environment);
+      return (writer[hook] as BundleHook).call(this, outputOptions, bundle);
+    };
+
   const keepProductionTransforms = (plugin: Record<string, unknown>) => ({
     ...plugin,
     // Farm evaluates routes through an internal Vite server during builds.
@@ -125,8 +140,9 @@ function createStylexVitePlugin(
     handleHotUpdate: undefined,
     transformIndexHtml: undefined,
     ...(typeof plugin.generateBundle === "function"
-      ? { generateBundle: appendToAppStylesheetOnWrite(plugin.generateBundle as BundleHook) }
+      ? { generateBundle: appendToAppStylesheetOnWrite(writeRules("generateBundle")) }
       : {}),
+    ...(typeof plugin.writeBundle === "function" ? { writeBundle: writeRules("writeBundle") } : {}),
   });
 
   return Array.isArray(plugins)
@@ -135,6 +151,22 @@ function createStylexVitePlugin(
 }
 
 type BundleHook = (this: unknown, options: unknown, bundle: Record<string, unknown>) => unknown;
+
+interface ViteBuildEnvironment {
+  config: { plugins: readonly { name: string; api?: unknown }[] };
+}
+
+/**
+ * Farm.js builds the client and the server at the same time, and StyleX writes the rules it has
+ * collected so far. Those of components that only render on the server come from the server's
+ * modules, so the client waits for them. The server build never waits for the client's.
+ */
+async function waitForServerBundle(environment: ViteBuildEnvironment): Promise<void> {
+  const serverBundle = environment.config.plugins.find(
+    (plugin) => plugin.name === "farm:server-bundle",
+  )?.api as { settled: Promise<void> } | undefined;
+  await serverBundle?.settled;
+}
 
 /**
  * StyleX adds its rules in `generateBundle` by re-emitting the stylesheet it picks under a new

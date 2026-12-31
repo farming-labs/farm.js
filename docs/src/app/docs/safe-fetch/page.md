@@ -30,7 +30,7 @@ Every refusal is a `SafeFetchError` with a stable `code`:
 | `DNS_FAILED`           | The host didn't resolve; `cause` holds the resolver's error                                                                   |
 | `REDIRECT_NOT_ALLOWED` | The response redirected and the request set `redirect: "error"`                                                               |
 | `TOO_MANY_REDIRECTS`   | More redirects than `maxRedirects`                                                                                            |
-| `INVALID_RESPONSE`     | The server answered with a status outside 200-599                                                                             |
+| `INVALID_RESPONSE`     | The server answered with a status outside 200-599, or with a response that can't be read                                      |
 | `UNSUPPORTED_RUNTIME`  | The app isn't running on Node; see [Runtimes](#runtimes)                                                                      |
 
 ```ts
@@ -55,7 +55,7 @@ IPv6 forms that carry a private IPv4 address are refused too, such as `::ffff:12
 - **Every redirect.** Each hop is checked like the first URL. A redirect to another origin drops `authorization`, `cookie` and `proxy-authorization`.
 - **A fresh connection each time.** Pooled sockets skip the lookup, so `safeFetch` never reuses one.
 
-Everything else is plain `fetch`: pass a `signal` for a timeout, and read and limit the body yourself. Request bodies are buffered, so a 307 or 308 redirect can send them again.
+Everything else is plain `fetch`: pass a `signal` for a timeout, and read and limit the body yourself. Like `fetch` on Node, it sends `user-agent: node` unless you set another. Request bodies are buffered, so a 307 or 308 redirect can send them again.
 
 ## Options
 

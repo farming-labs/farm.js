@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import nativeFs, { writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +15,7 @@ const cleanups: Array<() => Promise<unknown>> = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup().catch(() => {});
 });
 
@@ -332,6 +333,38 @@ describe("development server on a Farm config edit", () => {
     // loads, the server starts with it and restarts once more: wait for what it serves in the end.
     await vi.waitFor(() => expect(restarts).not.toHaveLength(0), { timeout: 30_000 });
     await vi.waitFor(async () => expect(await theme()).toBe("light"), { timeout: 30_000 });
+  }, 90_000);
+
+  it("keeps polling for a fix when native watches fail during a restart", async () => {
+    const root = await createProject();
+    vi.stubEnv("CHOKIDAR_USEPOLLING", "1");
+    const { restarts, theme, editConfig } = await start(root);
+    const app = path.join(root, "src", "app");
+    const saved = path.join(root, "app-saved");
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const watch = vi.spyOn(nativeFs, "watch").mockImplementation(() => {
+      throw new Error("Native notifications unavailable");
+    });
+
+    await fs.rename(app, saved);
+    await editConfig(config("light"));
+    await vi.waitFor(
+      () => expect(errors).toHaveBeenCalledWith(expect.stringContaining("did not restart")),
+      { timeout: 30_000 },
+    );
+    const reads = vi.spyOn(fs, "readFile");
+    const file = path.join(root, "farm.config.ts");
+    // Save after the initial check for changes made while the new server was starting.
+    await vi.waitFor(
+      () => expect(reads.mock.calls.filter(([name]) => name === file).length).toBeGreaterThan(1),
+      { timeout: 5_000 },
+    );
+    watch.mockRestore();
+    reads.mockRestore();
+    await fs.rename(saved, app);
+    await fs.writeFile(file, config("dark"));
+    await vi.waitFor(() => expect(restarts).not.toHaveLength(0), { timeout: 30_000 });
+    await vi.waitFor(async () => expect(await theme()).toBe("dark"), { timeout: 30_000 });
   }, 90_000);
 
   it("retries after a failed start for an edit saved before the retry watched", async () => {

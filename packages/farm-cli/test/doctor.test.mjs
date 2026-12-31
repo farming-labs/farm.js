@@ -1151,6 +1151,7 @@ test("warns once about Next.js route files Farm.js ignores", async () => {
       "src/app/blog/not-found.tsx": "export default function NotFound() { return null; }\n",
       "src/app/feed.xml/route.ts": "export function GET() { return new Response(''); }\n",
       "src/app/api/users/route.ts": "export function GET() { return Response.json([]); }\n",
+      "src/middleware.ts": "export function middleware(request) {}\n",
     };
     for (const [file, contents] of Object.entries(files)) {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
@@ -1172,11 +1173,13 @@ test("warns once about Next.js route files Farm.js ignores", async () => {
       "src/app/feed.xml/route.ts",
       "src/app/global-error.tsx",
       "src/app/template.tsx",
+      "src/middleware.ts",
     ]) {
       assert.match(ignored[0].message, new RegExp(`${file.replaceAll(".", "\\.")}:`), file);
     }
     assert.doesNotMatch(ignored[0].message, /src\/app\/not-found\.tsx|api\/users/);
     assert.match(ignored[0].action, /defineRoutes/);
+    assert.match(ignored[0].action, /src\/app\/middleware\.ts/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

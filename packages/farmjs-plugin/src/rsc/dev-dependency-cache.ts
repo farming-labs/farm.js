@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { version as viteVersion, type DevEnvironment, type TransformResult } from "vite";
+import { dropReactSourceMap } from "./dev-source-maps.js";
 
 interface CompiledDependency {
   /** The stamp of the pre-bundled file it was compiled from. */
@@ -13,6 +14,9 @@ interface CompiledDependency {
 /** Lets the modules a start compiles together go into one write. */
 const WRITE_DELAY_MS = 500;
 
+/** Changes when results are kept in another form. */
+const FORMAT = 2;
+
 /**
  * Keeps what a server environment compiles of its pre-bundled packages for the next dev start.
  * React's Flight runtimes are most of the JavaScript an RSC app's first page needs, and every start
@@ -23,7 +27,7 @@ export function reuseCompiledDependencies(environment: DevEnvironment): void {
   const { cacheDir, define } = environment.config;
   const file = path.join(cacheDir, `farm-compiled-deps-${environment.name}.json`);
   const key = createHash("sha256")
-    .update(JSON.stringify([viteVersion, define]))
+    .update(JSON.stringify([FORMAT, viteVersion, define]))
     .digest("hex");
   const read = async () => {
     try {
@@ -68,6 +72,7 @@ export function reuseCompiledDependencies(environment: DevEnvironment): void {
     }
 
     const result = await compile(url, ...options);
+    if (result) dropReactSourceMap(result, module.file);
     // The first start pre-bundles the file while it compiles.
     const bundled = stat ?? (await fs.stat(module.file).catch(() => null));
     if (result && bundled) {

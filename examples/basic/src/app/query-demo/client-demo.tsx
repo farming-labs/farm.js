@@ -26,12 +26,12 @@ const parseAsColor = createParser({
 
 export default function ClientQueryDemo() {
   const [search, setSearch] = useQueryState('search', asString);
-  const [count, setCount] = useQueryState('count', asInteger.withDefault!(0));
+  const [count, setCount] = useQueryState('count', asInteger.withDefault(0));
   const [price, setPrice] = useQueryState('price', asFloat);
-  const [enabled, setEnabled] = useQueryState('enabled', asBoolean.withDefault!(false));
+  const [enabled, setEnabled] = useQueryState('enabled', asBoolean.withDefault(false));
   const [color, setColor] = useQueryState('color', parseAsColor);
   const [date, setDate] = useQueryState('date', asIsoDate);
-  const [tags, setTags] = useQueryState('tags', asArrayOf(asString).withDefault!([]));
+  const [tags, setTags] = useQueryState('tags', asArrayOf(asString).withDefault([]));
   
   const filtersParser = createParser<{ category: string; sort: string }>({
     parse: (value: string) => {
@@ -48,7 +48,7 @@ export default function ClientQueryDemo() {
   const [multiState, setMultiState] = useQueryStates({
     name: asString,
     age: asInteger,
-    active: asBoolean.withDefault!(true),
+    active: asBoolean.withDefault(true),
   });
 
   const pagination = usePagination({

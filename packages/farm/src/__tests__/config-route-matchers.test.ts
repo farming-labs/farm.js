@@ -139,6 +139,28 @@ describe("config route matchers", () => {
     expect(required.regex.test("/files/a/b")).toBe(true);
   });
 
+  it("match `:name+` sources as a required catch-all and fill `:name+` destinations", () => {
+    const redirect = createConfigRedirectMatcher([
+      { source: "/old/:path+", destination: "/new/:path+" },
+      { source: "/files/:p+.json", destination: "/data/:p+.json" },
+    ]);
+    expect(redirect(new URL("https://farm.test/old/a/b"))?.destination).toBe("/new/a/b");
+    expect(redirect(new URL("https://farm.test/old/a%2Fb/c"))?.destination).toBe("/new/a%2Fb/c");
+    expect(redirect(new URL("https://farm.test/old"))).toBeNull();
+    expect(redirect(new URL("https://farm.test/files/a/.json"))?.destination).toBe("/data/a.json");
+    expect(redirect(new URL("https://farm.test/files/.json"))).toBeNull();
+
+    const rewrite = createConfigRewriteMatcher([{ source: "/api/:path+", destination: "/v2/$1" }]);
+    expect(rewrite(new URL("https://farm.test/api/users"))?.pathname).toBe("/v2/users");
+    expect(rewrite(new URL("https://farm.test/api"))).toBeNull();
+
+    const headers = createConfigHeadersMatcher([
+      { source: "/api/:path+", headers: [{ key: "x-api", value: "on" }] },
+    ]);
+    expect(headers(new URL("https://farm.test/api/a/b"))).toHaveLength(1);
+    expect(headers(new URL("https://farm.test/api"))).toHaveLength(0);
+  });
+
   it("rewrite to a destination URL in the request's locale", () => {
     const i18n = resolveFarmI18nConfig(
       { locales: ["en", "fr"], defaultLocale: "en" },

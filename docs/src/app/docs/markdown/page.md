@@ -275,16 +275,18 @@ head link somewhere else.
 
 ### How HTML becomes Markdown
 
-| In the rendered page                                                                              | In the mirror                                                                      |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Headings, paragraphs, blockquotes                                                                 | Converted into markdown                                                            |
-| Lists                                                                                             | Converted into markdown; ordered lists keep their numbers                          |
-| Tables                                                                                            | GFM tables                                                                         |
-| Code blocks                                                                                       | Fenced code, keeping a `language-*` class or `data-language` as the fence language |
-| Scripts and styles                                                                                | Stripped                                                                           |
-| Elements hidden by an attribute (`aria-hidden="true"`, or `hidden` except `hidden="until-found"`) | Stripped                                                                           |
-| `hidden="until-found"` elements, which the browser can reveal                                     | Kept                                                                               |
-| Text hidden only by a stylesheet (`display: none`, a collapsed menu)                              | Kept, since the mirror is built without CSS                                        |
+| In the rendered page                                                                              | In the mirror                                                                                           |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Headings, paragraphs, blockquotes                                                                 | Converted into markdown                                                                                 |
+| Links, images, emphasis, and inline code, in any element                                          | Converted into markdown                                                                                 |
+| Links around a whole card                                                                         | Moved to the card's heading, or else to its first text                                                  |
+| Lists                                                                                             | Converted into markdown, nested lists and code included; ordered lists keep their numbers               |
+| Tables                                                                                            | GFM tables                                                                                              |
+| Code blocks                                                                                       | Fenced code with its line breaks, keeping a `language-*` class or `data-language` as the fence language |
+| Scripts and styles                                                                                | Stripped                                                                                                |
+| Elements hidden by an attribute (`aria-hidden="true"`, or `hidden` except `hidden="until-found"`) | Stripped                                                                                                |
+| `hidden="until-found"` elements, which the browser can reveal                                     | Kept                                                                                                    |
+| Text hidden only by a stylesheet (`display: none`, a collapsed menu)                              | Kept, since the mirror is built without CSS                                                             |
 
 Mark decorative text `aria-hidden` to keep it out of the mirror as well as out of screen readers.
 

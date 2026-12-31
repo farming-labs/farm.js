@@ -222,6 +222,9 @@ Which page renders for the intercepted URL depends on how it is reached:
   canonical `photo/[id]/page.tsx` instead.
 - **Refresh and history.** `router.refresh()`, Back and Forward render the entry again as it was
   opened: an open modal stays open over the page it was opened from, and a page stays a page.
+- **Closing.** `router.back()`, `router.replace("/feed")`, or a link to the page below closes the
+  modal. The address and metadata are that page's again. It keeps its scroll position as a modal
+  opens and closes.
 
 Interception markers are relative to the slot's owning route:
 
@@ -570,7 +573,8 @@ Route patterns, and the params you supply for them, must follow these rules:
 - **Browser-stable patterns.** Programmatic route patterns must remain stable when a browser parses
   their URLs. Farm.js rejects dot-only segments, encoded path separators or control characters,
   and raw backslashes instead of building a URL that the browser would canonicalize to a different
-  route. Ordinary encoded static segments such as `/files/hello%20farm` remain supported.
+  route. Ordinary encoded static segments such as `/files/hello%20farm` remain supported. Params
+  you pass to `router.build()` or a `Link` follow the same rule: a `.` or `..` value throws.
 - **Catch-alls come last.** A required or optional catch-all must be the final URL segment. Farm.js
   reports paths such as `docs/[...slug]/edit/page.tsx` during route discovery because the
   catch-all would otherwise consume the `edit` segment and make the route unreachable.
@@ -713,6 +717,10 @@ owns its own scroll container.
 Positions are saved per history entry, like the browser does: Back and Forward return to where you
 left each visit, even when the same URL is in history twice, and locations with different query
 strings keep independent positions. A link with `scroll={false}` keeps the current scroll.
+
+A page scrolls to its place as soon as it shows, before its code has loaded. If you scroll in the
+meantime, the page stays where you put it. `scroll-behavior: smooth` in your CSS applies to
+links within a page. A page that opens, or that Back restores, is in its place at once.
 
 ```tsx
 "use client";
@@ -1288,7 +1296,8 @@ This creates `/`, `/dashboard`, `/dashboard/settings`, `/blog/:slug`, and `/docs
 ## Markdown pages
 
 Use `page.md` or `page.mdx` for static content routes. They behave like app pages, participate in
-layouts, and get route types.
+layouts, and get route types. Both can use MDX syntax. An HTML comment (`<!-- note -->`) is not
+rendered, but it stays in the page's exact `.md` source.
 
 Markdown/MDX visual routes currently use the React content renderer. Preact treats this as a
 `preact/compat` surface, while Solid, Vue, and Svelte applications can still serve renderer-neutral
@@ -2403,6 +2412,9 @@ export function TopProgress() {
 `navigation.state` is `"loading"` while route data is being fetched and returns to `"idle"` after
 the route is committed. `navigation.to` includes the target `pathname`, `search`, `hash`, and full
 `href`.
+
+The server renders the indicator as idle. If a link starts a navigation before the indicator
+hydrates, React keeps the server HTML and then shows the pending navigation.
 
 Use route `loading.tsx` for segment-level Suspense fallbacks, and `useNavigation()` when the
 surrounding app shell should react to a navigation.

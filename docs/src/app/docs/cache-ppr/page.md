@@ -278,20 +278,23 @@ import { createServerFn } from "@farm.js/core/server-fn";
 
 export const updateProduct = createServerFn({
   input: UpdateProduct,
-  invalidates: ({ input, result }) => [
-    { key: ["product", input.id] },
-    { key: ["products", "list"] },
-    { tag: "products" },
-    { path: `/products/${result.id}` },
-  ],
   async handler({ input }) {
     return db.product.update({
       where: { id: input.id },
       data: { name: input.name },
     });
   },
+  invalidates: ({ input, result }) => [
+    { key: ["product", input.id] },
+    { key: ["products", "list"] },
+    { tag: "products" },
+    { path: `/products/${result.id}` },
+  ],
 });
 ```
+
+Write `invalidates` after `handler` when it reads `result`: TypeScript takes the type of `result` from
+the handler above it.
 
 Endpoints accept the same `{ key }`, `{ tag }`, and `{ path }` targets.
 

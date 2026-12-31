@@ -3,6 +3,12 @@
  * runtime; `pnpm --filter @farm.js/sync type-check` fails if any expectation
  * breaks. Mirrors what the generated farm.d.ts does in an app.
  */
+import {
+  sync,
+  type SyncMiddleware,
+  type SyncMiddlewareContext,
+  type SyncWhereContext,
+} from "./index.js";
 import { useLiveQuery, useSyncAction } from "./react.js";
 
 declare module "./client.js" {
@@ -66,4 +72,93 @@ export function compileTimeContract() {
   });
 
   return { title, persisted, handle, counts };
+}
+
+interface Org {
+  id: string;
+}
+
+/** `where` reads what the middleware returns. */
+export function contextContract(schema: Parameters<typeof sync>[0]["schema"]) {
+  const withOrg = async ({ request }: SyncMiddlewareContext) => {
+    if (!request.headers.get("cookie")) throw new Error("Not signed in");
+    return { org: { id: "o1" } as Org, role: "member" };
+  };
+  const withRole = () => ({ role: 1 });
+  const withUser = async ({ request }: SyncMiddlewareContext) =>
+    request.headers.get("cookie") ? { user: { id: "u1" } } : undefined;
+
+  sync({
+    schema,
+    models: {
+      tasks: "write",
+      lists: { access: "read", where: ({ context }) => ({ orgId: context.org.id }) },
+    },
+    middleware: [withOrg],
+    where: ({ context }) => {
+      const id: string = context.org.id;
+      // @ts-expect-error a field that no middleware returns
+      context.orgs;
+      // @ts-expect-error a field that the org does not have
+      context.org.uuid;
+      return { orgId: id };
+    },
+  });
+
+  // In order: a later middleware replaces a field, and one that can return nothing may add none.
+  sync({
+    schema,
+    models: { tasks: "write" },
+    middleware: [withOrg, withRole, withUser],
+    where: ({ context }) => {
+      const role: number = context.role;
+      // @ts-expect-error nobody may be signed in
+      context.user.id;
+      return { orgId: context.org.id, role, ownerId: context.user?.id ?? null };
+    },
+  });
+
+  // Written in place, before `where`.
+  sync({
+    schema,
+    models: { tasks: "write" },
+    middleware: [({ request }) => ({ listId: request.url })],
+    where: ({ context }) => {
+      const listId: string = context.listId;
+      return { listId };
+    },
+  });
+
+  // Without a type for the middleware, the fields are unknown, as they were.
+  const untyped: SyncMiddleware = () => ({ listId: "l1" });
+  const list: SyncMiddleware[] = [withOrg, untyped];
+  for (const middleware of [[untyped], list, undefined]) {
+    sync({
+      schema,
+      models: { tasks: "write" },
+      middleware,
+      where: ({ context }) => {
+        const listId: unknown = context.listId;
+        // @ts-expect-error unknown
+        context.listId.length;
+        return { listId };
+      },
+    });
+  }
+
+  // Filters and options that name their types keep working.
+  const byOrg = ({ context }: SyncWhereContext) => ({ orgId: (context.org as Org).id });
+  sync({ schema, models: { tasks: "write" }, middleware: [withOrg], where: byOrg });
+  sync({
+    schema,
+    models: { tasks: "write" },
+    where: ({ context }) => ({ listId: context.listId }),
+    middleware: [() => ({ listId: "l1" })],
+  });
+  sync({
+    schema,
+    models: { tasks: "write" },
+    middleware: [withOrg],
+    where: ({ context }) => ({ orgId: (context as { org: Org }).org.id }),
+  });
 }

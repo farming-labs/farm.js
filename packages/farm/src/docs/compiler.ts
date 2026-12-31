@@ -130,6 +130,7 @@ export async function compileFarmDocsManifest(
     globalStylesheetHref: options.globalStylesheetHref,
     isPathGuarded: options.isPathGuarded,
     basePath,
+    cachePageList: true,
   });
   const apiHandler = createFarmDocsAPIHandler({
     rootDir: options.root,

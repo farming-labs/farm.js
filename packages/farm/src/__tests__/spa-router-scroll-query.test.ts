@@ -49,14 +49,18 @@ describe("SPA router query scroll restoration", () => {
 
     scrollY(78);
     window.history.back();
-    await vi.waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(12, 56));
+    await vi.waitFor(() =>
+      expect(scrollTo).toHaveBeenLastCalledWith({ left: 12, top: 56, behavior: "instant" }),
+    );
     expect(sessionStorage.getItem(`farm-scroll-${thirdKey}`)).toBe(
       JSON.stringify({ x: 12, y: 78 }),
     );
 
     window.history.back();
     // The first /items?page=1 entry restores its own position, not the later visit's.
-    await vi.waitFor(() => expect(scrollTo).toHaveBeenLastCalledWith(12, 34));
+    await vi.waitFor(() =>
+      expect(scrollTo).toHaveBeenLastCalledWith({ left: 12, top: 34, behavior: "instant" }),
+    );
     router.destroy();
   });
 });

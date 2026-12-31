@@ -7,8 +7,10 @@
  * (`packages/farm/src/route-runtime.ts`): literals, `:param` / `[param]`
  * for exactly one segment, `[...rest]` for the rest of the path (at least
  * one segment), `[[...rest]]` for an optional rest (zero or more
- * segments). The plugin additionally keeps its original trailing `*` as
- * the rest of the path, so existing `exclude` entries keep working.
+ * segments), and core's wildcards: a mid-pattern `*` is exactly one
+ * segment and a mid-pattern `**` is one or more segments. The plugin
+ * additionally keeps its original trailing `*` (or `**`) as the rest of the
+ * path, so existing `exclude` entries keep working.
  */
 
 /** The smallest document surface capability detection needs. */
@@ -51,10 +53,16 @@ function segments(path: string): string[] {
   return trimmed.split("/").filter((segment) => segment.length > 0);
 }
 
-type SegmentKind = "literal" | "param" | "catchAll" | "optionalCatchAll" | "rest";
+type SegmentKind = "literal" | "param" | "catchAll" | "optionalCatchAll" | "rest" | "wildcard";
 
-function segmentKind(segment: string): SegmentKind {
-  if (segment === "*" || segment === "**") return "rest";
+/** `*` and `**` mean the rest of the path only as the last segment. In the
+ * middle of a pattern `*` is one segment and `**` is one or more, as in
+ * core's `farmRouteRuleMatches`. */
+function segmentKind(segment: string, isLast = true): SegmentKind {
+  if (segment === "*" || segment === "**") {
+    if (isLast) return "rest";
+    return segment === "*" ? "param" : "wildcard";
+  }
   if (/^\[\[\.\.\..+\]\]$/.test(segment)) return "optionalCatchAll";
   if (/^\[\.\.\..+\]$/.test(segment)) return "catchAll";
   if (/^\[.+\]$/.test(segment) || /^:.+$/.test(segment)) return "param";
@@ -65,8 +73,9 @@ function segmentKind(segment: string): SegmentKind {
  * Match a pathname against one route pattern. A pattern segment is a
  * literal, `:param` / `[param]` (exactly one segment), `[...rest]` (the
  * rest of the path, at least one segment), `[[...rest]]` (the rest of the
- * path, zero or more segments), or a trailing `*` (the rest of the path).
- * The whole pathname must match unless the pattern ends with a rest.
+ * path, zero or more segments), a mid-pattern `*` (exactly one segment),
+ * a mid-pattern `**` (one or more segments), or a trailing `*` (the rest of
+ * the path). The whole pathname must match unless the pattern ends with a rest.
  */
 export function matchRoutePattern(pattern: string, pathname: string): boolean {
   const wanted = segments(pattern);
@@ -89,8 +98,15 @@ export function matchRoutePatternAgainstRoute(pattern: string, routePattern: str
 function matchSegments(wanted: string[], actual: string[], actualIsPattern: boolean): boolean {
   for (let i = 0; i < wanted.length; i++) {
     const part = wanted[i]!;
-    const kind = segmentKind(part);
+    const kind = segmentKind(part, i === wanted.length - 1);
     if (kind === "rest") return true;
+    if (kind === "wildcard") {
+      const tail = wanted.slice(i + 1);
+      for (let next = i + 1; next <= actual.length; next++) {
+        if (matchSegments(tail, actual.slice(next), actualIsPattern)) return true;
+      }
+      return false;
+    }
     if (kind === "catchAll") return actual.length > i;
     if (kind === "optionalCatchAll") return true;
     if (i >= actual.length) return false;

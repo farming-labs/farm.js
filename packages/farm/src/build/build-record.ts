@@ -239,6 +239,11 @@ export function farmBuildRecordPlugin() {
   };
 }
 
+/** A module whose contents a build used without a bundle loading it. */
+export function recordFarmBuildModule(file: string): void {
+  for (const record of activeRecords) record.modules.add(path.resolve(file));
+}
+
 /** A generated declaration or client file the build rewrote inside the app. */
 export function recordFarmBuildGeneratedFile(file: string): void {
   for (const record of activeRecords) record.generatedFiles.add(path.resolve(file));

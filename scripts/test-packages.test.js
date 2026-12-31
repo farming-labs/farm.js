@@ -77,7 +77,7 @@ const splitSuites = ["@farm.js/core", "@farm.js/react test:unit"];
 
 test("the shards run every suite once and split only the longest by file", () => {
   const projects = collectTestableProjects();
-  for (const count of [1, 2, 3, 4]) {
+  for (const count of [1, 2, 3, 4, 5]) {
     const shards = Array.from({ length: count }, (_, index) =>
       selectShard(projects, { index: index + 1, count }),
     );
@@ -109,6 +109,94 @@ test("the shards run every suite once and split only the longest by file", () =>
       const steps = project.scripts.test.split("&&").map((step) => step.trim());
       assert.deepEqual([...scripts].map((script) => `pnpm run ${script}`).sort(), steps.sort());
     }
+  }
+});
+
+test("Convex builds with the full workspace React types wherever its tests land", () => {
+  const { installArgs } = require("./install-test-packages");
+  const convex = { dir: path.join(root, "packages/farm-convex"), name: "@farm.js/convex" };
+  const projects = [convex, { dir: path.join(root, "docs"), name: "farmjs-docs" }];
+  for (const count of [4, 5]) {
+    for (let index = 1; index <= count; index++) {
+      const shard = { index, count };
+      const suites = selectShard(projects, shard);
+      if (suites.some((suite) => suite.dir === convex.dir)) {
+        assert.deepEqual(installArgs(projects, shard), ["install", "--frozen-lockfile"]);
+      }
+    }
+  }
+});
+
+test("scoped installs include outside fixtures and the apps assigned to each shard", () => {
+  const { installArgs } = require("./install-test-packages");
+  const projects = collectTestableProjects();
+  const fixtures = [
+    "farm-rsc-demo",
+    "farm-server-components-example",
+    "farm-simple-demo",
+    "farm-example-mobile",
+    "farm-react-compiler-dashboard-example",
+    "farm-api-mcp-demo",
+  ];
+  const { jobs } = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const step = jobs.test.steps.find((step) => step.name === "Install dependencies");
+  assert.equal(
+    step.run,
+    "node scripts/install-test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}",
+  );
+
+  for (const { shard: label, test_args: options } of jobs.test.strategy.matrix.include) {
+    const { shard } = parseOptions([`--shard=${label}`]);
+    const leg = projects.filter(
+      (p) => p.nodeEngine || !options.includes("--only-with-node-engine"),
+    );
+    const args = installArgs(leg, shard);
+    const suites = selectShard(leg, shard);
+    if (shard.index === 3 || suites.some((suite) => suite.name === "@farm.js/convex")) {
+      assert.deepEqual(args, ["install", "--frozen-lockfile"]);
+      continue;
+    }
+    assert.deepEqual(args.slice(-2), ["install", "--frozen-lockfile"]);
+    assert.ok(args.includes("--config.dedupe-peer-dependents=false"));
+    assert.ok(args.includes("--filter=."));
+    assert.ok(args.includes("--filter=./packages/*"));
+    for (const name of fixtures) assert.ok(args.includes(`--filter=${name}...`), name);
+    for (const { dir } of suites) {
+      if (dir.startsWith(path.join(root, "packages") + path.sep)) continue;
+      const { name } = projects.find((project) => project.dir === dir);
+      assert.ok(args.includes(`--filter=${name}...`), name);
+    }
+  }
+});
+
+test("the install follows outside apps between shards and rejects shell syntax", () => {
+  const { installArgs } = require("./install-test-packages");
+  const docs = { dir: path.join(root, "docs"), name: "farmjs-docs" };
+  const shard = { index: 1, count: 4 };
+  for (const full of [undefined, { index: 1, count: 2 }, { index: 3, count: 5 }]) {
+    assert.deepEqual(installArgs([docs], full), ["install", "--frozen-lockfile"]);
+  }
+  const args = installArgs([docs], shard);
+  assert.ok(args.includes("--filter=farmjs-docs..."));
+  assert.ok(args.includes("--filter=farm-example-agent..."));
+  const other = installArgs([docs], { ...shard, index: 2 });
+  assert.ok(!other.includes("--filter=farmjs-docs..."));
+  assert.ok(!other.includes("--filter=farm-example-agent..."));
+  assert.throws(() => installArgs([{ ...docs, name: "invalid&name" }], shard), /Invalid workspace/);
+});
+
+test("the shard with a full build and script tests takes fewer equal-sized suites", () => {
+  const projects = Array.from({ length: 60 }, (_, i) => ({ name: `package-${i}` }));
+  for (const count of [3, 4, 5]) {
+    const sizes = Array.from(
+      { length: count },
+      (_, i) => selectShard(projects, { index: i + 1, count }).length,
+    );
+    assert.equal(
+      sizes.reduce((sum, size) => sum + size),
+      projects.length,
+    );
+    assert.ok(sizes.every((size, i) => i === 2 || size > sizes[2]));
   }
 });
 
@@ -195,6 +283,43 @@ test("CI runs every shard of each Test leg", () => {
     assert.equal(new Set(jobs.map((job) => job.test_args)).size, 1, `${leg} must share test_args`);
   }
 
+  const generated = workflow.jobs.test.steps.find(
+    (step) => step.name === "Check committed generated types",
+  );
+  assert.equal(generated.if, "matrix.node-version == '22.13' && startsWith(matrix.shard, '3/')");
+  const scriptTests = workflow.jobs.test.steps.find((step) => step.name === "Run script tests");
+  assert.equal(scriptTests.if, "startsWith(matrix.shard, '3/')");
+  for (const jobs of legs.values()) {
+    assert.equal(jobs.filter((job) => job.shard.startsWith("3/")).length, 1);
+  }
+
   const run = workflow.jobs.test.steps.find((step) => step.name === "Run tests");
-  assert.match(run.run, /--shard=\$\{\{ matrix\.shard \}\}/);
+  const build = workflow.jobs.test.steps.find((step) => step.name === "Build packages");
+  for (const step of [build, run]) {
+    assert.ok(step.run.includes("${{ matrix.test_args }} --shard=${{ matrix.shard }}"));
+  }
+});
+
+test("CI leaves enough runners for every test shard to start together", () => {
+  const { jobs } = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const legs = Map.groupBy(jobs.test.strategy.matrix.include, (job) => job.os);
+  assert.equal(legs.get("windows-latest").length, 5);
+  // The input check releases the matrix while the initial lint job can still be running.
+  const ready = Object.entries(jobs).filter(
+    ([id, job]) =>
+      id !== "app-scale-benchmark" && id !== "inputs" && (!job.needs || job.needs === "inputs"),
+  );
+  assert.ok(
+    ready.some(([, job]) => job === jobs.test),
+    "the test matrix starts after the input check",
+  );
+  const count = ready.reduce((total, [, job]) => {
+    const matrix = job.strategy?.matrix;
+    if (!matrix) return total + 1;
+    return (
+      total +
+      (matrix.include?.length ?? Object.values(matrix).reduce((n, axis) => n * axis.length, 1))
+    );
+  }, 0);
+  assert.ok(count <= 20, `${count} jobs compete for 20 runners`);
 });

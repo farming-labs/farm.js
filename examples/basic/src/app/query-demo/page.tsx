@@ -67,7 +67,7 @@ import { useQueryState, asString, asInteger } from '@farm.js/core/query/client';
 
 export default function Page() {
   const [search, setSearch] = useQueryState('search', asString);
-  const [page, setPage] = useQueryState('page', asInteger.withDefault!(1));
+  const [page, setPage] = useQueryState('page', asInteger.withDefault(1));
 
   return (
     <div>

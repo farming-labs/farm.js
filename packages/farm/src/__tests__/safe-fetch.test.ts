@@ -93,6 +93,43 @@ describe("createSafeFetch", () => {
     expect(seen.at(-1)!.headers["accept-encoding"]).toBe("identity");
   });
 
+  it.each([
+    ["GET", undefined],
+    ["POST", undefined],
+    ["POST", "body"],
+    ["PATCH", "body"],
+    // `node:http` leaves the length of these out, and the server then can't read them.
+    ["DELETE", "body"],
+    ["OPTIONS", "body"],
+  ])("sends %s with the body %s as fetch does", async (method, body) => {
+    handle = (_request, response) => response.end("ok");
+    const init: RequestInit = { method, ...(body && { body }) };
+    seen.length = 0;
+    await (await fetch(`http://127.0.0.1:${port}/`, init)).text();
+    await (await fetchSafely(at("a.test"), init)).text();
+    const [expected, actual] = seen;
+    expect(actual!.body).toBe(body ?? "");
+    for (const name of ["content-length", "content-type", "accept", "user-agent"]) {
+      expect(actual!.headers[name], name).toBe(expected!.headers[name]);
+    }
+  });
+
+  it("keeps the caller's headers, except for a wrong length", async () => {
+    handle = (_request, response) => response.end("ok");
+    const headers = { accept: "text/csv", "user-agent": "importer/1.0", "content-length": "99" };
+    await (await fetchSafely(at("a.test"), { method: "DELETE", headers, body: "body" })).text();
+    expect(seen.at(-1)!.headers).toMatchObject({
+      accept: "text/csv",
+      "user-agent": "importer/1.0",
+      "content-length": "4",
+    });
+  });
+
+  it("leaves the fragment out of the response's URL", async () => {
+    handle = (_request, response) => response.end("ok");
+    expect((await fetchSafely(at("a.test", "/page?a=1#part"))).url).toBe(at("a.test", "/page?a=1"));
+  });
+
   it("refuses a hostname that resolves to a private address, before connecting", async () => {
     const before = seen.length;
     const error = await refusal(fetchSafely("http://internal.test/"));
@@ -277,6 +314,16 @@ describe("createSafeFetch", () => {
     };
     const response = await fetchSafely(at("a.test"), { headers: { "accept-encoding": "gzip" } });
     expect(await response.text()).toBe("compressed");
+  });
+
+  it("reads an empty body that names an encoding as empty", async () => {
+    for (const encoding of ["gzip", "deflate", "br"]) {
+      handle = (_request, response) => {
+        response.writeHead(200, { "content-encoding": encoding });
+        response.end();
+      };
+      expect(await (await fetchSafely(at("a.test"))).text()).toBe("");
+    }
   });
 
   it("rejects with the signal's reason when aborted", async () => {

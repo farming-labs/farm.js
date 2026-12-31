@@ -108,17 +108,17 @@ Because Farm.js registers `ClerkProvider`, client components can use Clerk direc
 ```tsx
 "use client";
 
-import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/react";
+import { Show, SignInButton, UserButton } from "@clerk/react";
 
 export function AccountMenu() {
   return (
     <>
-      <SignedOut>
+      <Show when="signed-out">
         <SignInButton />
-      </SignedOut>
-      <SignedIn>
+      </Show>
+      <Show when="signed-in">
         <UserButton />
-      </SignedIn>
+      </Show>
     </>
   );
 }

@@ -39,8 +39,9 @@ export default function RootLayout({ children }: LayoutProps) {
 }
 ```
 
-A React page can use `useId()` under a server-only layout. For example, a label's
-`htmlFor` and its input's `id` keep the same value when the page becomes interactive.
+A React page can use `useId()` under a server-only layout, and so can a client component of an
+`async` page. For example, a label's `htmlFor` and its input's `id` keep the same value when the
+page becomes interactive.
 
 ## Sizing a page
 
@@ -106,6 +107,11 @@ team. A page beside a dynamic folder is not in it: `teams/[id]/[tab]/layout.tsx`
 A URL that matches no page belongs to no group, so the not-found page renders with the ungrouped
 layouts only (the root layout, when there is one). An app can skip the top-level `layout.tsx` and
 give each group its own layout instead.
+
+A refresh (`router.refresh()`, or a server action) renders every layout again. In a server layout that
+renders the `<html>` document, Farm.js changes only the parts of the body whose server output changed,
+such as a cart count. What the browser added stays: portals, widgets, class names and typed text. The
+attributes of `<html>` and `<body>` stay as they are.
 
 When a layout below the root renders the `<html>` document, such as a group's layout or
 `[lang]/layout.tsx`, a link to a page with another document loads that page instead of swapping it

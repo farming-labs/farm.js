@@ -1480,6 +1480,8 @@ function collectIgnoredRouteFileCheck(
     const appDirectory = path.join(source.root, source.srcDir, "app");
     return scanAppRouteFiles(appDirectory, componentExtensions, {
       notFoundComponent,
+      root: source.root,
+      middleware: config.middleware,
     }).ignoredFiles.map((file) => ({
       kind: file.kind,
       path: path

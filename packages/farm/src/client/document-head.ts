@@ -25,15 +25,59 @@ export const FARM_NAVIGATION_HEAD_SELECTOR = /* @__PURE__ */ [
   'script[type="application/ld+json"][data-farm-metadata]',
 ].join(",");
 
+/** The head, with the tags in it that Farm wrote. Set only where components write tags unmarked. */
+interface FarmDocumentHead extends HTMLHeadElement {
+  farmTags?: Set<Node>;
+}
+
 /**
- * Remove the head tags of the page a navigation leaves. The ones that React's components on screen
- * render stay: React updates them, removes them with the component, and fails to unmount it when
- * they are gone. React marks each with a property of its own.
+ * The nodes that components wrote into a head (`<svelte:head>`), which the server puts between two
+ * marks. They have a way of their own into the document (rendered-head.ts), but for the title.
+ */
+export function readFarmRenderedHead(head: ParentNode): ChildNode[] {
+  const nodes: ChildNode[] = [];
+  let rendered = false;
+  for (const node of Array.from(head.childNodes)) {
+    const mark = readFarmHeadMark(node);
+    if (mark) rendered = mark === "farm-head";
+    else if (rendered && node.nodeName.toLowerCase() !== "title") nodes.push(node);
+  }
+  return nodes;
+}
+
+export function readFarmHeadMark(node: Node): string | undefined {
+  return node.nodeType === 8 ? /^\/?farm-head$/.exec((node as Comment).data)?.[0] : undefined;
+}
+
+/**
+ * Remember which tags of the head Farm wrote, as the page loads: a navigation removes only those,
+ * and the ones it added. Any other tag is a component's, which removes it itself. Svelte finds the
+ * tags to remove by walking from its first one to its last: without the last one it goes on to the
+ * end of the head, and takes the app's stylesheets with it. React marks its tags, so it needs no list.
+ */
+export function trackFarmHeadTags(): void {
+  const rendered = new Set(readFarmRenderedHead(document.head));
+  (document.head as FarmDocumentHead).farmTags = new Set(
+    Array.from(document.head.childNodes).filter((node) => !rendered.has(node)),
+  );
+}
+
+/** A tag that a navigation adds to the head, and the next one may remove. */
+export function ownFarmHeadTag<T extends Node>(node: T): T {
+  (document.head as FarmDocumentHead).farmTags?.add(node);
+  return node;
+}
+
+/**
+ * Remove the head tags of the page a navigation leaves. The ones that components on screen render
+ * stay: React and Svelte update them, and remove them with the component. React fails to unmount it
+ * when they are gone. React marks each with a property of its own; see `trackFarmHeadTags`.
  */
 export function removeFarmHeadTags(tags: string | Element[]): void {
   const nodes = typeof tags === "string" ? Array.from(document.head.querySelectorAll(tags)) : tags;
+  const { farmTags } = document.head as FarmDocumentHead;
   for (const node of nodes) {
-    if (!isReactHeadTag(node)) node.remove();
+    if (farmTags ? farmTags.delete(node) : !isReactHeadTag(node)) node.remove();
   }
 }
 
@@ -59,7 +103,27 @@ export function reconcileFarmDocumentHead(nextDocument: Document): void {
   removeFarmHeadTags(FARM_NAVIGATION_HEAD_SELECTOR);
   nextDocument.head
     .querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR)
-    .forEach((node) => document.head.appendChild(document.importNode(node, true)));
+    .forEach((node) => document.head.appendChild(ownFarmHeadTag(document.importNode(node, true))));
+}
+
+/**
+ * Remember the head tags that `reconcileFarmDocumentHead` replaces. The function returned puts them
+ * back: a modal has metadata of its own, and the page below it is on screen again when it closes.
+ */
+export function saveFarmDocumentHead(): () => void {
+  const { farmTags } = document.head as FarmDocumentHead;
+  const owned = (node: Element) => (farmTags ? farmTags.has(node) : !isReactHeadTag(node));
+  const title = Array.from(document.head.querySelectorAll("title")).find(
+    (node) => !isReactHeadTag(node),
+  )?.textContent;
+  const tags = Array.from(document.head.querySelectorAll(FARM_NAVIGATION_HEAD_SELECTOR)).filter(
+    owned,
+  );
+  return () => {
+    setFarmDocumentTitle(title || "");
+    removeFarmHeadTags(FARM_NAVIGATION_HEAD_SELECTOR);
+    for (const node of tags) document.head.appendChild(ownFarmHeadTag(node));
+  };
 }
 
 /**

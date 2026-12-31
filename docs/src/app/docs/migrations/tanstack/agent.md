@@ -439,21 +439,21 @@ Include user, tenant, or locale in `data.key` when data depends on them. Docs: `
 
 ### Loader data, route hooks, search params, and router context
 
-| TanStack                                                 | Farm.js                                                                                              | Status      |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------- |
-| `Route.useLoaderData()`                                  | Awaited value in an async page, or `data` prop of a `createRoute` page                               | `different` |
-| `Route.useParams()` in the page                          | `params` prop (`PageProps<"/posts/[postId]">`)                                                       | `different` |
-| `useParams()` deep in a client component                 | Pass as props, or `useRouter({ routes: [...] }).params` (`@farm.js/core/client`)                     | `different` |
-| `Route.useSearch()`                                      | `searchParams` prop (a Promise), `search` prop, or `useQueryState`                                   | `different` |
-| `useLocation()`                                          | `usePathname()`, `useSearchParams()` (`@farm.js/core/navigation`)                                    | `rename`    |
-| `useRouterState({ select: s => s.isLoading })`           | `useNavigation()` (`@farm.js/core/client`): `pending`, `state`, `to`                                 | `different` |
-| `useMatch`, `useMatches`, `useChildMatches`              | No match tree API; use `usePathname()` or `createFarmRouter().match()`                               | `none`      |
-| `Route.useRouteContext()`                                | Server only: `createRoute` `context`; or middleware data in `props.middleware`                       | `different` |
-| `createRootRouteWithContext` + router `context`          | `context: async ({ request }) => ({ ... })` in `farm.config.ts`                                      | `different` |
-| `Route.useLoaderDeps()`                                  | No equivalent; use the `search` prop                                                                 | `none`      |
-| Search parsing in a file page                            | `loadSearchParams(searchParams, { q: asString.withDefault!("") })` from `@farm.js/core/query/server` | `different` |
-| `navigate({ search: (prev) => ({ ...prev, page: 2 }) })` | `useQueryState` / `useQueryStates` from `@farm.js/core/query/client`                                 | `different` |
-| Repeated keys                                            | `asArrayOf(parser)`                                                                                  | `different` |
+| TanStack                                                 | Farm.js                                                                                             | Status      |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------- |
+| `Route.useLoaderData()`                                  | Awaited value in an async page, or `data` prop of a `createRoute` page                              | `different` |
+| `Route.useParams()` in the page                          | `params` prop (`PageProps<"/posts/[postId]">`)                                                      | `different` |
+| `useParams()` deep in a client component                 | Pass as props, or `useRouter({ routes: [...] }).params` (`@farm.js/core/client`)                    | `different` |
+| `Route.useSearch()`                                      | `searchParams` prop (a Promise), `search` prop, or `useQueryState`                                  | `different` |
+| `useLocation()`                                          | `usePathname()`, `useSearchParams()` (`@farm.js/core/navigation`)                                   | `rename`    |
+| `useRouterState({ select: s => s.isLoading })`           | `useNavigation()` (`@farm.js/core/client`): `pending`, `state`, `to`                                | `different` |
+| `useMatch`, `useMatches`, `useChildMatches`              | No match tree API; use `usePathname()` or `createFarmRouter().match()`                              | `none`      |
+| `Route.useRouteContext()`                                | Server only: `createRoute` `context`; or middleware data in `props.middleware`                      | `different` |
+| `createRootRouteWithContext` + router `context`          | `context: async ({ request }) => ({ ... })` in `farm.config.ts`                                     | `different` |
+| `Route.useLoaderDeps()`                                  | No equivalent; use the `search` prop                                                                | `none`      |
+| Search parsing in a file page                            | `loadSearchParams(searchParams, { q: asString.withDefault("") })` from `@farm.js/core/query/server` | `different` |
+| `navigate({ search: (prev) => ({ ...prev, page: 2 }) })` | `useQueryState` / `useQueryStates` from `@farm.js/core/query/client`                                | `different` |
+| Repeated keys                                            | `asArrayOf(parser)`                                                                                 | `different` |
 
 Farm.js route context is server-only and never serialized to the browser. Type it with
 `declare module "@farm.js/core" { interface FarmAppContext { ... } }`. For client-visible

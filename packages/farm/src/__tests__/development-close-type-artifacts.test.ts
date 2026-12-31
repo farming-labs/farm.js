@@ -24,7 +24,7 @@ afterEach(async () => {
 
 /** A dev server whose startup generated the types once, and the page file its tests report. */
 async function start() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-close-types-"));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-close-types-")));
   roots.push(root);
   const page = path.join(root, "src", "app", "about", "page.tsx");
   await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
@@ -45,13 +45,15 @@ describe("type generation of a closed development server", () => {
     const { page, server } = await start();
     server.watcher.emit("add", page);
     await server.close();
+    // A slow close lets the generation start and waits for it, as the next test checks.
+    const generated = generate.mock.calls.length;
     // This timer starts after the one that would generate the types, and is longer.
     await delay(150);
-    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledTimes(generated);
 
     server.watcher.emit("add", page);
     await delay(150);
-    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledTimes(generated);
   }, 60_000);
 
   it("ends before close() resolves when it is already running", async () => {

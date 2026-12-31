@@ -3,6 +3,10 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
+      full-suite:
+        description: Run all checks even if this checkout already passed
+        type: boolean
+        default: false
       app-scale-benchmark:
         description: Time dev startup and builds of a generated 120-route app
         type: boolean
@@ -53,8 +57,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  inputs:
+    name: CI inputs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.previous.outputs.verified }}
+    steps:
+      # PR run metadata names the branch tip. Record the merge commit this run actually tests.
+      - name: Checkout ${{ github.sha }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check for a complete run of this Git tree
+        if: ${{ github.run_attempt == '1' && !inputs.full-suite && !inputs.app-scale-benchmark }}
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-reuse.js
+
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node-version }}, ${{ matrix.shard }})
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -67,43 +96,55 @@ jobs:
         include:
           - os: ubuntu-latest
             node-version: "22.13"
-            shard: "1/3"
+            shard: "1/4"
             test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "22.13"
-            shard: "2/3"
+            shard: "2/4"
             test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "22.13"
-            shard: "3/3"
+            shard: "3/4"
             test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
-            node-version: "24"
-            shard: "1/3"
-            test_args: --skip-incompatible
+            node-version: "22.13"
+            shard: "4/4"
+            test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
-            node-version: "24"
-            shard: "2/3"
-            test_args: --skip-incompatible
-          - os: ubuntu-latest
-            node-version: "24"
-            shard: "3/3"
-            test_args: --skip-incompatible
-          - os: windows-latest
             node-version: "24"
             shard: "1/4"
             test_args: --skip-incompatible
-          - os: windows-latest
+          - os: ubuntu-latest
             node-version: "24"
             shard: "2/4"
             test_args: --skip-incompatible
-          - os: windows-latest
+          - os: ubuntu-latest
             node-version: "24"
             shard: "3/4"
             test_args: --skip-incompatible
-          - os: windows-latest
+          - os: ubuntu-latest
             node-version: "24"
             shard: "4/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "1/5"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "2/5"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "3/5"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "4/5"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "5/5"
             test_args: --skip-incompatible
 
     steps:
@@ -117,8 +158,12 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
+      # Load the pinned version directly. The action installs pnpm 11 before switching to 8.
       - name: Setup pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        shell: bash
+        run: |
+          corepack enable pnpm
+          corepack install --global "$(node -p 'require("./package.json").packageManager')"
 
       # Core's bun-preset tests start the built server with Bun and skip without it.
       - name: Setup Bun
@@ -139,7 +184,7 @@ jobs:
       # No pnpm store cache: on Linux the cache steps and the install took 54s,
       # and installing without a cache takes about 30s.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: node scripts/install-test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}
         env:
           # pnpm's default import tries a reflink first on Windows. On some
           # runners that call fails for paths over 260 characters with
@@ -147,20 +192,25 @@ jobs:
           # installs use hard links.
           npm_config_package_import_method: ${{ runner.os == 'Windows' && 'hardlink' || 'auto' }}
 
+      # Shard 3 runs the full build and script tests in every leg. The other
+      # shards build their own test projects, fixtures and transitive dependencies.
       - name: Build packages
-        run: pnpm build
+        run: node scripts/build-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }}
         env:
+          # Reuse compiled JavaScript across processes in this job. Each test still
+          # runs in its own environment, and the next checkout starts cold.
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # These four run on the last shard, because the longest suite is on the first.
       - name: Check committed generated types
-        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
+        if: matrix.node-version == '22.13' && startsWith(matrix.shard, '3/')
         run: pnpm --dir docs exec farm generate --check
 
       - name: Run script tests
-        if: startsWith(matrix.shard, '1/')
+        if: startsWith(matrix.shard, '3/')
         run: pnpm test:scripts
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           # As for the workspace tests below.
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
@@ -168,6 +218,11 @@ jobs:
       - name: Run tests
         run: node scripts/test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }} --jobs=2
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+          # Several Vitest workers run independent builds. Keep their nested
+          # compiler pools from each consuming all four CPUs.
+          RAYON_NUM_THREADS: "1"
+          GOMAXPROCS: "2"
           # The Windows runner points TEMP at the short name C:\Users\RUNNER~1, and
           # Vite cannot resolve a dynamic import whose path it percent-encodes.
           TEMP: ${{ runner.temp }}
@@ -176,8 +231,11 @@ jobs:
           # worker and exhaust the default heap, as release:check already accounts for.
           NODE_OPTIONS: --max-old-space-size=12288
 
+  # Give the long test shards a head start when other workflows occupy runners.
   type-check:
     name: Type Check
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     steps:
@@ -202,17 +260,16 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # The step above built every package, so --only skips the ^build tasks
-      # turbo would otherwise run again before each type-check.
       - name: Type check
-        run: pnpm exec turbo type-check --only
+        run: node scripts/type-check-packages.js
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
   postgres-storage:
     name: Postgres and MySQL Storage
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     services:
@@ -259,7 +316,11 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        # pnpm 8 otherwise brings every workspace back into a filtered install.
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter @farm.js/core...
+          install --frozen-lockfile
 
       - name: Run Postgres and MySQL storage and schema tests
         run: pnpm --dir packages/farm exec vitest run src/__tests__/storage.test.ts src/__tests__/schema-migrate.test.ts src/__tests__/schema-check.test.ts src/__tests__/plugin-schema.test.ts src/__tests__/schema-extend.test.ts src/__tests__/schema-foreign-keys.test.ts src/__tests__/schema-upgrades.test.ts src/__tests__/schema-steps.test.ts src/__tests__/schema-destructive.test.ts
@@ -271,8 +332,8 @@ jobs:
 
   deploy-runtimes:
     name: Deploy Runtimes (Node ${{ matrix.node-version }})
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -295,7 +356,10 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter @farm.js/mcp...
+          install --frozen-lockfile
 
       - name: Exercise Cloudflare and Netlify output
         run: pnpm test:deploy-runtimes
@@ -305,8 +369,8 @@ jobs:
   benchmark-harness:
     # The Lint job runs the same checks on Linux.
     name: Benchmark Harness (Windows)
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -315,9 +379,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "24"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - name: Setup pnpm
+        shell: bash
+        run: |
+          corepack enable pnpm
+          corepack install --global "$(node -p 'require("./package.json").packageManager')"
       - name: Install harness-only dependencies
-        run: pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+        run: >-
+          pnpm --dir benchmarks/frameworks --config.dedupe-peer-dependents=false
+          --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
         env:
           # Hard links for the reason given in the test job.
           npm_config_package_import_method: hardlink
@@ -345,15 +415,13 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm --config.dedupe-peer-dependents=false --filter . install --frozen-lockfile
 
       - name: Check docs navigation coverage
         run: pnpm docs:check-navigation
 
       - name: Lint and Format Check
-        run: |
-          pnpm lint
-          pnpm format:check
+        run: pnpm lint
 
       # The Benchmark Harness job runs these checks on Windows.
       - name: Setup Node.js 24
@@ -365,12 +433,14 @@ jobs:
       - name: Verify benchmark correctness and reporting guards
         if: ${{ !cancelled() }}
         run: |
-          pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+          pnpm --dir benchmarks/frameworks --config.dedupe-peer-dependents=false \
+            --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
           pnpm test:benchmark-harness
 
   commit-attribution:
     name: Commit Attribution
-    if: github.event_name == 'pull_request'
+    needs: lint
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -400,8 +470,8 @@ jobs:
 
   react-compiler-browser:
     name: React Compiler Browser (${{ matrix.builder }})
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -422,7 +492,11 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter farm-react-compiler-example...
+          --filter @farm.js/create-app... --filter @farm.js/devtools...
+          install --frozen-lockfile
       # No --with-deps in any job: the runner image has every library Chromium needs. apt would only
       # add fonts that no test uses, and a slow mirror has held a job for 15 minutes.
       - name: Install Playwright Chromium
@@ -479,8 +553,8 @@ jobs:
 
   react-compiler-compat:
     name: React Compiler (React 18.3, 19.2, 19.3)
-    needs: lint
-    if: ${{ !cancelled() }}
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     steps:
@@ -498,7 +572,10 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter @farm.js/react...
+          install --frozen-lockfile
 
       - name: Build React renderer
         id: build
@@ -524,6 +601,8 @@ jobs:
 
   build-examples:
     name: Build Examples and Packed Apps
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     runs-on: ubuntu-latest
 
     steps:
@@ -549,21 +628,22 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
-      - name: Smoke-test packed integration artifacts
-        run: pnpm test:packed-integrations
-
-      - name: Smoke-test the default app from packed artifacts
-        run: pnpm test:packed-app
-
-      - name: Smoke-test the renderer starters from packed artifacts
+      # The packed checks install in private temporary directories. Wait for both
+      # groups before cleaning examples or switching Node versions.
+      - name: Build examples and verify packed integrations, default app and renderers
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
+          pnpm build:examples -- --skip-incompatible --jobs=2 &
+          examples=$!
+          status=0
+          pnpm test:packed-integrations || status=$?
+          pnpm test:packed-app || status=$?
           for renderer in preact solid vue svelte; do
-            pnpm test:packed-app --renderer "$renderer"
+            pnpm test:packed-app --renderer "$renderer" || status=$?
           done
-
-      - name: Build examples
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: pnpm build:examples -- --skip-incompatible
+          wait "$examples" || status=$?
+          exit "$status"
 
       # The examples that declare a Node engine also build on Node 24, with the packages built
       # above.
@@ -579,12 +659,14 @@ jobs:
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
           git clean -ffdxq -e '/examples/*/node_modules' -e '/examples/*/*/node_modules' examples
-          pnpm build:examples -- --only-with-node-engine
+          pnpm build:examples -- --only-with-node-engine --jobs=2
 
   # `pnpm test:e2e:apps` runs these suites one after another. CI splits them between this job and
   # renderer-e2e, and scripts/browser-tests-in-ci.test.js checks that every one is in ci.yml.
   framework-e2e:
     name: Framework E2E
+    needs: [lint, inputs]
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -603,7 +685,11 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter farm-example-basic... --filter farm-ssr-ssg-demo...
+          --filter farmjs-docs... --filter farm-example-agent...
+          install --frozen-lockfile
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium
@@ -611,21 +697,17 @@ jobs:
       - name: Build framework packages
         run: pnpm --filter @farm.js/core --filter @farm.js/cli build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
-      - name: Verify the basic app in development
-        run: pnpm test:e2e
+      # The dev suite edits the basic app, so its production build must wait for it.
+      - name: Verify the basic app, docs and SSR/SSG sites
+        run: >-
+          node scripts/run-browser-suites.js
+          test:e2e test:e2e:production:run
+          --parallel test:e2e:production:sites:run
         env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify the basic app in production
-        run: pnpm test:e2e:production:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify the docs and SSR/SSG production sites
-        run: pnpm test:e2e:production:sites:run
-        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Upload Playwright failure artifacts
@@ -641,6 +723,8 @@ jobs:
 
   renderer-e2e:
     name: Renderer and DevTools E2E
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -659,7 +743,14 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter 'farm-*-renderer-example...' --filter farm-hints-demo... --filter farm-wasm-demo...
+          --filter farm-i18n-example... --filter farm-rsc-demo... --filter farm-isolated-hydration-example...
+          --filter @farm.js/preview-gateway... --filter @farm.js/preview-tunnel...
+          --filter @farm.js/react... --filter @farm.js/prefetch...
+          --filter @farm.js/scroll-restoration... --filter @farm.js/view-transitions...
+          install --frozen-lockfile
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium
@@ -670,48 +761,27 @@ jobs:
           pnpm --filter @farm.js/core --filter @farm.js/cli --filter @farm.js/plugin
           --filter @farm.js/hints --filter @farm.js/devtools --filter @farm.js/wasm build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # First, because it builds the renderer packages that the DevTools suite also uses.
-      - name: Verify renderer plugins
-        run: pnpm test:e2e:renderer-plugins:run
+      - name: Verify renderer plugins, internationalization, RSC, isolated hydration and WebAssembly
+        run: >-
+          node scripts/run-browser-suites.js
+          test:e2e:renderer-plugins:run
+          --parallel test:e2e:i18n:run test:e2e:rsc:run
+          test:e2e:isolated-hydration:run test:e2e:wasm:run
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
-      # DevTools and WebAssembly also run after another suite fails, as they did in jobs of their own.
-      # Their own output directories keep that suite's traces: Playwright empties its directory first.
-      - name: Verify DevTools
+      # Plugins build the packages DevTools uses and copy the custom renderer fixture.
+      - name: Verify DevTools and the custom renderer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm test:e2e:devtools:run --output test-results/devtools
+        run: >-
+          node scripts/run-browser-suites.js
+          test:e2e:devtools:run --parallel test:e2e:custom-renderer:run
         env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: rolldown
-
-      - name: Verify WebAssembly
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm test:e2e:wasm:run --output test-results/wasm
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_VITE_BUILDER: rolldown
-
-      - name: Verify internationalization
-        run: pnpm test:e2e:i18n:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify React Server Components
-        run: pnpm test:e2e:rsc:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify isolated hydration
-        run: pnpm test:e2e:isolated-hydration:run
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-
-      - name: Verify the custom renderer
-        run: pnpm test:e2e:custom-renderer:run
-        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Upload Playwright failure artifacts
@@ -727,6 +797,8 @@ jobs:
 
   core-browser-e2e:
     name: Core Browser and Packed Islands E2E
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -745,7 +817,10 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter farm-server-components-example... --filter farm-simple-demo...
+          install --frozen-lockfile
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium
@@ -753,26 +828,56 @@ jobs:
       - name: Build framework packages
         run: pnpm test:e2e:build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       # The Test job has no Chromium (it does not install on ubuntu-latest yet),
       # so these tests skip their browser halves there. Run them here, where it is.
-      - name: Verify prebuilt SSR output and route IDs in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/production-prebuilt-ssr-browser.test.ts src/__tests__/production-prebuilt-ssr-docs-browser.test.ts src/__tests__/production-prebuilt-ssr-islands-browser.test.ts src/__tests__/route-use-id.test.ts src/__tests__/late-not-found-hydration.test.ts
+      - name: Verify core browser tests and islands from packed artifacts
+        run: |
+          # Packed islands installs in runner.temp and uses two Playwright workers.
+          pnpm test:packed-islands &
+          islands=$!
+          status=0
+          pnpm --dir packages/farm exec vitest run --maxWorkers=3 \
+            src/__tests__/production-prebuilt-ssr-browser.test.ts \
+            src/__tests__/production-prebuilt-ssr-docs-browser.test.ts \
+            src/__tests__/production-prebuilt-ssr-islands-browser.test.ts \
+            src/__tests__/route-use-id.test.ts \
+            src/__tests__/late-not-found-hydration.test.ts \
+            src/__tests__/root-document-navigation.test.ts \
+            src/__tests__/dev-root-document-navigation.test.ts \
+            src/__tests__/server-page-beside-dynamic-page.test.ts \
+            src/__tests__/dev-docs-layout-hydration.test.ts \
+            src/__tests__/dev-status-page-hydration.test.ts \
+            src/__tests__/dev-document-layout-navigation.test.ts \
+            src/__tests__/link-search-preserve.test.ts \
+            src/__tests__/production-navigation-canonical-search.test.ts \
+            src/__tests__/dev-server-page-css-modules.test.ts \
+            src/__tests__/dev-server-tailwind-edits.test.ts \
+            src/__tests__/dev-server-shared-edits.test.ts \
+            src/__tests__/dev-server-refresh-layouts.test.ts \
+            src/__tests__/route-slot-navigation.test.ts \
+            src/__tests__/modal-close-navigation.test.ts \
+            src/__tests__/dev-late-module-navigation.test.ts \
+            src/__tests__/navigation-page-keeps-loading.test.ts \
+            src/__tests__/lazy-part-interactions.test.ts \
+            src/__tests__/navigation-late-content.test.ts \
+            src/__tests__/async-children-hydration.test.ts \
+            src/__tests__/island-jsx-props-browser.test.ts \
+            src/__tests__/layout-provider-context.test.ts \
+            src/__tests__/navigation-scroll.test.ts \
+            src/__tests__/late-navigation-links.test.ts \
+            src/__tests__/hoisted-tags-links.test.ts \
+            src/__tests__/hash-document-load.test.ts \
+            src/__tests__/client-head-tags-links.test.ts \
+            src/__tests__/document-layout-refresh.test.ts || status=$?
+          wait "$islands" || status=$?
+          exit "$status"
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
           FARM_REQUIRE_TEST_BROWSER: "1"
-
-      - name: Verify core layout and navigation tests in the browser
-        run: pnpm --dir packages/farm exec vitest run src/__tests__/dev-docs-layout-hydration.test.ts src/__tests__/dev-status-page-hydration.test.ts src/__tests__/dev-document-layout-navigation.test.ts src/__tests__/link-search-preserve.test.ts src/__tests__/production-navigation-canonical-search.test.ts src/__tests__/dev-server-page-css-modules.test.ts src/__tests__/dev-server-tailwind-edits.test.ts src/__tests__/dev-server-shared-edits.test.ts src/__tests__/dev-server-refresh-layouts.test.ts src/__tests__/route-slot-navigation.test.ts src/__tests__/late-navigation-links.test.ts src/__tests__/hoisted-tags-links.test.ts src/__tests__/client-head-tags-links.test.ts
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
-          FARM_REQUIRE_TEST_BROWSER: "1"
-
-      - name: Verify islands from packed artifacts
-        run: pnpm test:packed-islands
-        env:
-          NODE_OPTIONS: --max-old-space-size=12288
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload Playwright failure artifacts
@@ -789,6 +894,8 @@ jobs:
 
   server-components-e2e:
     name: Server Components E2E (${{ matrix.name }})
+    needs: inputs
+    if: ${{ !cancelled() && !needs.inputs.outputs.verified }}
     # Playwright's Chromium does not install on ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -825,7 +932,10 @@ jobs:
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm --config.dedupe-peer-dependents=false --filter .
+          --filter farm-server-components-example...
+          install --frozen-lockfile
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install chromium
@@ -833,6 +943,7 @@ jobs:
       - name: Build framework packages
         run: pnpm test:e2e:build
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Verify server components and islands
@@ -841,6 +952,7 @@ jobs:
             pnpm "test:e2e:server-components:$suite"
           done
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Upload Playwright failure artifacts

@@ -215,12 +215,14 @@ const NESTED_PAGE_FILES = {
   "two/page.tsx": component('<h1 id="nested-title">Two</h1>'),
 };
 
-// A layout and pages that write their own head tags, for head-tags.spec.ts.
-const HEAD_PAGE_FILES = {
-  "layout.svelte": `<script>let { children } = $props();</script>
+// A layout and pages that write their own head tags, for head-tags.spec.ts. The layout is the
+// server's below head-page, and runs in the browser below head-layout.
+const LIVE = `<script module>export const hydrate = true;</script>
+`;
+const headPageFiles = (directory, layout = "") => ({
+  "layout.svelte": `${layout}<script>let { children } = $props();</script>
 <svelte:head><meta name="author" content="layout" /></svelte:head>
-<a id="head-one" href="/head-page/one">One</a>
-<a id="head-two" href="/head-page/two">Two</a>
+${["one", "two", "styled", "live"].map((page) => `<a id="head-${page}" href="/${directory}/${page}">${page}</a>`).join("\n")}
 {@render children()}
 `,
   "one/page.svelte": `<svelte:head><meta name="keywords" content="one" /></svelte:head>
@@ -229,13 +231,22 @@ const HEAD_PAGE_FILES = {
   "two/page.svelte": `<svelte:head><meta name="keywords" content="two" /></svelte:head>
 <h1 id="head-title">Two</h1>
 `,
-  // The app's globals.css sets this too.
+  // The app's globals.css sets the width too.
   "styled/page.svelte": `<svelte:head>
   <link rel="stylesheet" href="data:text/css,body%7Bmin-width:12px%7D" />
+  <script>window.headScripts = (window.headScripts || 0) + 1;</script>
 </svelte:head>
 <h1 id="head-title">Styled</h1>
 `,
-};
+  "live/page.svelte": `${LIVE}<script>let count = $state(0);</script>
+<svelte:head>
+  <link rel="stylesheet" href="data:text/css,body%7Bmin-width:34px%7D" />
+  <meta name="keywords" content="live {count}" />
+</svelte:head>
+<h1 id="head-title">Live</h1>
+<button id="head-count" onclick={() => count++}>{count}</button>
+`,
+});
 
 // A layout with slots, for route-slots.spec.ts: one that the server renders on one page and the browser
 // runs on the next, and one that shows the same page beside both. The layout hydrates in slot-live.
@@ -678,6 +689,12 @@ export default {
     ...config.vite,
     server: {
       ...config.vite?.server,
+      // A style can reach the browser before the watcher's 50 ms throttle ends.
+      // Report each completed save so the next edit and the restore both reach Vite.
+      watch: {
+        ...config.vite?.server?.watch,
+        awaitWriteFinish: { stabilityThreshold: 10, pollInterval: 10 },
+      },
       fs: { ...config.vite?.server?.fs, allow: [${JSON.stringify(root)}, ${JSON.stringify(workspace)}] },
     },
   },
@@ -715,7 +732,8 @@ export default {
         : {},
     ],
     ["nested-page", renderer === "preact" || renderer === "solid" ? NESTED_PAGE_FILES : {}],
-    ["head-page", renderer === "svelte" ? HEAD_PAGE_FILES : {}],
+    ["head-page", renderer === "svelte" ? headPageFiles("head-page") : {}],
+    ["head-layout", renderer === "svelte" ? headPageFiles("head-layout", LIVE) : {}],
   ]) {
     for (const [file, source] of Object.entries(files ?? {})) {
       const target = path.join(root, "src", "app", route, file);

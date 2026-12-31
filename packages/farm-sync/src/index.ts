@@ -16,13 +16,17 @@ import {
 } from "./server.js";
 import {
   resolveSyncModels,
+  type InferSyncContext,
   type ResolvedSyncModel,
+  type SyncMiddleware,
   type SyncModelSetting,
   type SyncRequestBody,
   type SyncWhere,
 } from "./types.js";
 
-export type SyncPluginOptions = {
+export type SyncPluginOptions<
+  TMiddleware extends readonly SyncMiddleware[] = readonly SyncMiddleware[],
+> = {
   /** Declarative data schema; see `defineSchema` from `@farm.js/core`. */
   schema: FarmSchema;
   /**
@@ -39,11 +43,11 @@ export type SyncPluginOptions = {
    */
   client?: unknown | (() => unknown | Promise<unknown>);
   /** Row filter applied to every read and write, server side. */
-  where?: SyncWhere | false;
+  where?: SyncWhere<InferSyncContext<TMiddleware>> | false;
   /** Which models the browser may read or write. Unlisted models are not exposed. */
-  models: Record<string, SyncModelSetting>;
+  models: Record<string, SyncModelSetting<InferSyncContext<TMiddleware>>>;
   /** Request middleware producing the context passed to `where`. */
-  middleware?: readonly SyncMiddleware[];
+  middleware?: TMiddleware;
   /** Endpoint the browser calls. */
   path?: string;
   /** Persist rows through the configured client cache adapter. */
@@ -62,18 +66,12 @@ export type SyncPluginOptions = {
   allowedOrigins?: readonly string[];
 };
 
-export type SyncMiddlewareContext = {
-  request: Request;
-  context: Record<string, unknown>;
-};
-
-export type SyncMiddleware = (
-  ctx: SyncMiddlewareContext,
-) => Record<string, unknown> | void | Promise<Record<string, unknown> | void>;
-
 export type { SyncOrmClient } from "./server.js";
 export type {
+  InferSyncContext,
   SyncAccess,
+  SyncMiddleware,
+  SyncMiddlewareContext,
   SyncModelConfig,
   SyncModelSetting,
   SyncOperation,
@@ -83,7 +81,11 @@ export type {
 
 const DEFAULT_PATH = "/_farm/sync";
 
-export function sync(options: SyncPluginOptions) {
+export function sync<const TMiddleware extends readonly SyncMiddleware[]>(
+  typedOptions: SyncPluginOptions<TMiddleware>,
+) {
+  // The type of `where` depends on the middleware only for the caller. The code below runs any list.
+  const options = typedOptions as unknown as SyncPluginOptions;
   if (!options?.schema?.models) {
     throw new TypeError("sync() requires a `schema` created with defineSchema().");
   }

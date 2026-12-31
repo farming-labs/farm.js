@@ -97,8 +97,10 @@ defineConfig({ plugins: [security(), withSetup({ apiKey: "key" }), plain] });
       ? ts.createSourceFile(name, source, languageVersion, true)
       : getSourceFile(name, languageVersion, onError, shouldCreateNewSourceFile);
   const program = ts.createProgram({ rootNames: [filename], options, host });
+  const file = program.getSourceFile(filename);
+  expect(file).toBeDefined();
   const diagnostics = ts
-    .getPreEmitDiagnostics(program)
+    .getPreEmitDiagnostics(program, file)
     .filter((diagnostic) => diagnostic.file?.fileName === filename);
   const formatted = ts.formatDiagnosticsWithColorAndContext(diagnostics, {
     getCanonicalFileName: (name) => name,

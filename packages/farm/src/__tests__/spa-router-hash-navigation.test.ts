@@ -49,7 +49,7 @@ describe("same-page hash navigation", () => {
   });
 
   it("still reloads route data when a fragment traversal changes interception context", async () => {
-    vi.mocked(fetch).mockResolvedValue(
+    vi.mocked(fetch).mockImplementation(async () =>
       Response.json({ props: {}, modulePath: "/src/app/page.tsx", metadata: {} }),
     );
     const router = new SPARouter({ scrollRestoration: false });
@@ -59,7 +59,11 @@ describe("same-page hash navigation", () => {
       window.history.pushState({ __farmInterceptFrom: "/feed" }, "", "/guide#new");
       window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
       await vi.waitFor(() => expect(render).toHaveBeenCalledOnce());
-      expect(fetch).toHaveBeenCalledOnce();
+      // The entry's page, and the one it was opened over, which is not on screen.
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+        "/__farm/page-data?path=%2Fguide",
+        "/__farm/page-data?path=%2Ffeed",
+      ]);
     } finally {
       router.destroy();
     }
@@ -74,7 +78,7 @@ describe("same-page hash navigation", () => {
 
     expect(window.location.hash).toBe("");
     expect(window.history.length).toBe(historyLength + 1);
-    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 0, behavior: "auto" });
     expect(fetch).not.toHaveBeenCalled();
     router.destroy();
   });
@@ -175,7 +179,7 @@ describe("same-page hash navigation", () => {
       await router.navigate("/guide");
       expect(scrollTo).not.toHaveBeenCalled();
       await router.navigate("#");
-      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: "auto" });
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       router.destroy();
@@ -198,7 +202,7 @@ describe("same-page hash navigation", () => {
     try {
       await router.navigate("/reference#missing");
       expect(window.location.hash).toBe("#missing");
-      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: "instant" });
     } finally {
       router.destroy();
     }

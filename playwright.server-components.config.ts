@@ -15,6 +15,7 @@ const target = dev ? undefined : process.env.FARM_SERVER_COMPONENTS_TARGET;
 const islandsPlugins =
   mode === "islands" && process.env.FARM_SERVER_COMPONENTS_CLIENT_PLUGINS === "1";
 const cspNonce = mode === "islands" && process.env.FARM_SERVER_COMPONENTS_CSP === "nonce";
+const cspOnly = cspNonce && !process.env.FARM_SERVER_COMPONENTS_CSP_ALL;
 const port =
   process.env.FARM_SERVER_COMPONENTS_PORT ||
   String(
@@ -22,15 +23,24 @@ const port =
   );
 const baseURL = `http://${dev ? "localhost" : "127.0.0.1"}:${port}`;
 const app = "examples/server-components";
+const project = {
+  name: `chromium-${mode}${islandsPlugins ? "-plugins" : ""}${cspNonce ? "-csp" : ""}${dev ? "-dev" : ""}${target ? `-${target}` : ""}`,
+  use: { ...devices["Desktop Chrome"], channel: "chrome" },
+};
+// Source edits reload every open page. Run them alone after the other files finish,
+// on the same dev server. The plugin and CSP variants select their own files.
+const separateEdits = process.env.CI && dev && !islandsPlugins && !cspOnly;
+const edits = /dev-edits(-islands)?\.spec\.ts$/;
+const editProject = `${project.name}-edits`;
 
 export default defineConfig({
   testDir: "./tests/e2e-server-components",
   ...(islandsPlugins ? { testMatch: "client-plugins.spec.ts" } : {}),
-  ...(cspNonce && !process.env.FARM_SERVER_COMPONENTS_CSP_ALL ? { testMatch: "csp.spec.ts" } : {}),
+  ...(cspOnly ? { testMatch: "csp.spec.ts" } : {}),
   timeout: 30_000,
   expect: { timeout: 5_000 },
   fullyParallel: false,
-  workers: 1,
+  workers: process.env.CI ? 4 : 1,
   retries: 0,
   use: {
     baseURL,
@@ -54,10 +64,10 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 240_000,
   },
-  projects: [
-    {
-      name: `chromium-${mode}${islandsPlugins ? "-plugins" : ""}${cspNonce ? "-csp" : ""}${dev ? "-dev" : ""}${target ? `-${target}` : ""}`,
-      use: { ...devices["Desktop Chrome"], channel: "chrome" },
-    },
-  ],
+  projects: separateEdits
+    ? [
+        { ...project, testIgnore: edits, teardown: editProject },
+        { ...project, name: editProject, testMatch: edits, workers: 1 },
+      ]
+    : [project],
 });

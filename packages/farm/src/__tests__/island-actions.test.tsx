@@ -7,7 +7,8 @@ import {
   createFarmIsolatedClientBoundary,
   createFarmIsolatedHydrationRuntime,
 } from "../client/isolated-boundary";
-import { createFarmServerTreeElement, renderFarmServerTreePage } from "../client/server-tree";
+import { createFarmServerTreeElement } from "../client/server-tree";
+import { renderFarmServerTreePage } from "../client/server-tree-render";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

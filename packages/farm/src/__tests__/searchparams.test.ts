@@ -249,7 +249,7 @@ describe("SearchParams in the production runtime", () => {
       /import \{[^}]*\bsearchParamsToObject\b[^}]*\} from "@farm\.js\/core\/internal\/client-runtime";/,
     );
     expect(source).toContain(
-      "const searchParams = searchParamsToObject(new URLSearchParams(window.location.search));",
+      "const searchParams = searchParamsToObject(new URLSearchParams(shownSearch));",
     );
     expect(source).not.toContain("Object.fromEntries(url.searchParams)");
     expect(source).not.toContain("Object.fromEntries(targetUrl.searchParams)");

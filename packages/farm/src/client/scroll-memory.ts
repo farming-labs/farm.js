@@ -8,6 +8,8 @@ export interface FarmScrollPosition {
 }
 
 export interface FarmScrollMemory {
+  /** Set while the current entry's page loads. The one on screen is another's: nothing is saved. */
+  waiting: boolean;
   /**
    * Call when `history` names another entry, while the last entry's page is still on screen. Saves
    * where that page is scrolled, unless the browser already scrolled for the new entry (`save:
@@ -64,6 +66,7 @@ export function createFarmScrollMemory(): FarmScrollMemory {
     }
   };
   const saveElements = () => {
+    if (memory.waiting) return;
     for (const [key, { scrollLeft, scrollTop }] of elements) {
       write(`${shown}:${key}`, scrollLeft, scrollTop);
     }
@@ -74,9 +77,10 @@ export function createFarmScrollMemory(): FarmScrollMemory {
     element.scrollLeft = saved.x;
     element.scrollTop = saved.y;
   };
-  return {
+  const memory: FarmScrollMemory = {
+    waiting: false,
     move({ save = true } = {}) {
-      if (save) {
+      if (save && !memory.waiting) {
         write(shown, window.scrollX, window.scrollY);
         saveElements();
       }
@@ -101,6 +105,7 @@ export function createFarmScrollMemory(): FarmScrollMemory {
       elements.forEach(restore);
     },
   };
+  return memory;
 }
 
 /** @internal Scrolls to where a page starts: the element its URL's hash names, or the top. */

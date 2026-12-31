@@ -7,6 +7,8 @@ export interface ViewTransitionsOptions {
    * `[...rest]` for the rest of the path, `[[...rest]]` for an optional
    * rest — plus the legacy `:param` and trailing `*` shapes:
    * `"/checkout"`, `"/admin/[section]"`, `"/docs/[...slug]"`, `"/print/*"`.
+   * A `*` in the middle of a pattern is exactly one segment, like
+   * `[param]`; only a trailing `*` is the rest of the path.
    * Defaults to no exclusions.
    *
    * Patterns match the app-relative path: the base path and any locale

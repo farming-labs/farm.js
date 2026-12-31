@@ -15,7 +15,8 @@ import { getFarmIslandValueStore } from "../client/island-value-store";
 import { installFarmIslandValues } from "../client/island-values";
 import { installFarmIslandsServer } from "../client/islands-server";
 import { Link } from "../client/link";
-import { createFarmServerTreeElement, renderFarmServerTreePage } from "../client/server-tree";
+import { createFarmServerTreeElement } from "../client/server-tree";
+import { renderFarmServerTreePage } from "../client/server-tree-render";
 import { _setCurrentRequestResolver } from "../server/request-bridge";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -340,6 +341,63 @@ describe("server tree pages", () => {
     expect(container.querySelector("#page")!.textContent).toBe("slow:open");
   });
 
+  it("reads late content that React has not moved into the page yet", async () => {
+    async function Slow() {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const Icon = () => <svg data-icon={useId()} />;
+      return (
+        <>
+          <PageButton label="slow" />
+          <Icon />
+        </>
+      );
+    }
+    async function Page() {
+      return (
+        <React.Suspense fallback={<p id="fallback">loading</p>}>
+          <Slow />
+        </React.Suspense>
+      );
+    }
+    const page = await renderFarmServerTreePage(React, <Page />, {
+      isolate: (node) => isolateFarmServerPageGraph(React, node),
+    });
+    const container = document.createElement("div");
+    // Its inline scripts do not run, so the content stays where the server sent it.
+    container.innerHTML = await new Response(await renderToReadableStream(routeTree(page))).text();
+    const source = container.querySelector("#__farm_page__")!;
+    expect(source.querySelector("#fallback")).not.toBeNull();
+    expect(source.querySelector("#page")).toBeNull();
+    expect(container.querySelector("[hidden] #page")).not.toBeNull();
+
+    const { ServerHtml } = createClientRuntime();
+    expect(await createFarmServerTreeElement(React, source, { load, ServerHtml })).not.toBeNull();
+  });
+
+  it("does not ask for keys in children that JSX wrote out", async () => {
+    function Titled({ title, children }: { title: string; children: ReactNode }) {
+      return (
+        <article>
+          {title}
+          {children}
+        </article>
+      );
+    }
+    async function Page() {
+      return (
+        <Titled title="title">
+          <em>one</em>
+          <PageButton label="two" />
+        </Titled>
+      );
+    }
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await hydratePage(await renderPage(<Page />));
+    const messages = logged.mock.calls.map(([message]) => String(message));
+    logged.mockRestore();
+    expect(messages.filter((message) => message.includes('unique "key"'))).toEqual([]);
+  });
+
   it("keeps a server component that calls hooks as server HTML whose client components are islands", async () => {
     function UsesHooks() {
       const id = useId();
@@ -394,6 +452,97 @@ describe("server tree pages", () => {
     expect(container.querySelector("#disclosure svg[data-icon]")).not.toBeNull();
   });
 
+  // A hook makes it server HTML, like a component of a library that reads a context.
+  function Skeleton() {
+    return <i data-skeleton={useId()}>skeleton</i>;
+  }
+  async function Late({ children }: { children: ReactNode }) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    return <em>{children}</em>;
+  }
+
+  it("hydrates when a client component does not render Suspense content until later", async () => {
+    async function Page() {
+      return (
+        <>
+          <Disclosure
+            icon={
+              <React.Suspense fallback={<Skeleton />}>
+                <Late>first </Late>
+                <Skeleton />
+                <React.Suspense fallback="loading">
+                  <Late> second</Late>
+                </React.Suspense>
+              </React.Suspense>
+            }
+          />
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    // The rest of the page works, and nothing of the content shows before the component opens.
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+    expect(container.querySelector("em")).toBeNull();
+
+    await click(container, "#disclosure");
+    const content = container.querySelector("#disclosure")!.cloneNode(true) as Element;
+    for (const script of content.querySelectorAll("script")) script.remove();
+    expect(content.textContent).toBe("first skeleton second");
+  });
+
+  it("hydrates when Suspense content that a client component does not render fails", async () => {
+    async function Broken(): Promise<never> {
+      throw new Error("broken");
+    }
+    async function Page() {
+      return (
+        <>
+          <Disclosure
+            icon={
+              <React.Suspense fallback="loading">
+                <Broken />
+              </React.Suspense>
+            }
+          />
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const html = await renderPage(<Page />);
+    expect(log.mock.calls).toEqual([[new Error("broken")]]);
+    // What failed on the server stays there.
+    expect(html).not.toContain("broken");
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+  });
+
+  it("hydrates when Suspense content is ready and its fallback never rendered", async () => {
+    async function Page() {
+      return (
+        <>
+          <React.Suspense fallback={<Skeleton />}>
+            <p id="ready">ready</p>
+          </React.Suspense>
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    expect(html).not.toContain("skeleton");
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+    expect(container.querySelector("#ready")!.textContent).toBe("ready");
+  });
+
   it("keeps a client component whose props do not serialize as server HTML", async () => {
     async function Page() {
       return (
@@ -410,6 +559,115 @@ describe("server tree pages", () => {
     expect(errors).toEqual([]);
     await click(container, "#header");
     expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+  });
+
+  it("gives client components the values the server passed", async () => {
+    const values = {
+      createdAt: new Date(0),
+      image: undefined,
+      roles: new Set(["admin"]),
+      prices: new Map([["a", 12n]]),
+      // Data of the app that looks like a part of the tree.
+      data: { $: "h", t: "script" },
+    };
+    const seen: unknown[] = [];
+    function SessionSource(props: typeof values) {
+      seen.push(props);
+      return <p>{props.createdAt.toISOString()}</p>;
+    }
+    const reference = "/src/session.tsx";
+    modules[reference] = { __farm_client_boundary_originals__: { Session: SessionSource } };
+    const Session = createFarmIsolatedClientBoundary(
+      React,
+      SessionSource,
+      reference,
+      "Session",
+      "load",
+    );
+    async function Page() {
+      return <Session {...values} />;
+    }
+    const html = await renderPage(<Page />);
+    seen.length = 0;
+    const { errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    expect(html).not.toContain("<f-html");
+    expect(seen[0]).toStrictEqual(values);
+  });
+
+  it("passes an object that a prop holds twice", async () => {
+    const user = { name: "Ada" };
+    type Users = { users: Record<"author" | "editor", typeof user> };
+    const Names = createFarmIsolatedClientBoundary(
+      React,
+      ({ users }: Users) => <p>{`${users.author.name} ${users.editor.name}`}</p>,
+      "/src/names.tsx",
+      "Names",
+      "load",
+    );
+    const html = await renderPage(<Names users={{ author: user, editor: user }} />);
+    expect(html).not.toContain("<f-html");
+    expect(html).toContain('{"author":{"name":"Ada"},"editor":{"name":"Ada"}}');
+  });
+
+  it("writes a promise in Suspense content once", async () => {
+    const later = (node: ReactNode) =>
+      new Promise<ReactNode>((resolve) => setTimeout(() => resolve(node), 1));
+    const html = await renderPage(
+      <React.Suspense fallback="loading">
+        <div>
+          {later(<b>first</b>)}
+          <i>second</i>
+        </div>
+      </React.Suspense>,
+    );
+    const page = html.replace(/<script.*?<\/script>/g, "").replace(/<!--.*?-->/g, "");
+    expect(page).toContain('<div id="__farm_page__"><div><b>first</b><i>second</i></div></div>');
+  });
+
+  it("keeps an error in Suspense content away from the page", async () => {
+    function Broken(): ReactNode {
+      throw new Error("broken");
+    }
+    const page = await renderFarmServerTreePage(
+      React,
+      <main>
+        <h1>title</h1>
+        <React.Suspense fallback={<p>loading</p>}>
+          <Broken />
+        </React.Suspense>
+      </main>,
+      { isolate: (node) => isolateFarmServerPageGraph(React, node) },
+    );
+    const errors: unknown[] = [];
+    const stream = await renderToReadableStream(routeTree(page), {
+      onError: (error) => void errors.push(error),
+    });
+    const html = await new Response(stream).text();
+    expect(html).toContain("<h1>title</h1>");
+    // The browser renders the content again.
+    expect(html).toMatch(/<!--\$!-->.*<p>loading<\/p>/s);
+    expect(errors).toEqual([new Error("broken")]);
+  });
+
+  it("reports only the error of the page when a part beside it fails later", async () => {
+    async function Later() {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      throw new Error("later");
+    }
+    function Now(): ReactNode {
+      throw new Error("now");
+    }
+    await expect(
+      renderPage(
+        <>
+          <Later />
+          <Now />
+        </>,
+      ),
+    ).rejects.toThrow("now");
+    // Vitest fails on a rejection that nothing handles.
+    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 
   it("holds a Link as its anchor, with no server HTML wrapper between it and its parent", async () => {

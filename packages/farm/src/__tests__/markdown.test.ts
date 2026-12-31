@@ -575,8 +575,115 @@ describe("htmlToMarkdown", () => {
     expect(convert('<ol start="3"><li>Deploy</li></ol><ul><li>Note</li></ul>')).toBe(
       "3. Deploy\n\n- Note\n",
     );
-    // A nested list keeps the bullet fallback rather than mixing up the numbering.
-    expect(convert("<ol><li>One<ul><li>a</li></ul></li></ol>")).toContain("- ");
+  });
+
+  it("keeps links, images, emphasis, and inline code outside paragraphs", () => {
+    const convert = (html: string) =>
+      htmlToMarkdown(`<main>${html}</main>`, { includeMetadata: false });
+
+    expect(convert('<div><a href="/docs">Docs</a> · <a href="/it\'s">Blog</a></div>')).toBe(
+      "[Docs](/docs) · [Blog](/it's)\n",
+    );
+    expect(convert('<div><img alt="A chart" src="/chart.png"></div>')).toBe(
+      "![A chart](/chart.png)\n",
+    );
+    expect(
+      convert("<div>Now<b> $5 </b>not <del>$9</del>, <em>run</em> <code>a`b</code></div>"),
+    ).toBe("Now **$5** not ~~$9~~, _run_ ``a`b``\n");
+    // An icon is named by its label, and one without any name is left out.
+    expect(
+      convert(
+        '<div><a href="https://github.com/x" aria-label="GitHub"><svg></svg></a><a href="#top"><svg></svg></a><i class="icon"></i></div>',
+      ),
+    ).toBe("[GitHub](https://github.com/x)\n");
+    // An element around whole paragraphs does not join them.
+    expect(convert("<b><p>One</p><p>Two</p></b><div><code>a\nb</code></div>")).toBe(
+      "One\n\nTwo\n\na\nb\n",
+    );
+  });
+
+  it("reads tags whose attributes contain angle brackets", () => {
+    const convert = (html: string) =>
+      htmlToMarkdown(`<body><main class="[&>h1]:mt-2">${html}</main></body>`, {
+        includeMetadata: false,
+      });
+
+    // As Svelte and Solid write them.
+    expect(
+      convert(
+        `<div class="[&amp;>p]:mt-2"><p title="a > b <c>">One</p><a title='x > y' href="/a?b=1>0">Two</a></div>`,
+      ),
+    ).toBe("One\n\n[Two](/a?b=1>0)\n");
+    expect(
+      convert('<img alt="1 < 2 > 0" src="/a.png"><p aria-hidden="true" title=">">No</p>'),
+    ).toBe("![1 < 2 > 0](/a.png)\n");
+    // Text that looks like an attribute stays text.
+    expect(convert('<p>if x="1 > 0" and y=\'2</p><p>it\'s > 3"</p>')).toBe(
+      `if x="1 > 0" and y='2\n\nit's > 3"\n`,
+    );
+  });
+
+  it("moves a link around a card to the text that names it", () => {
+    const convert = (html: string) =>
+      htmlToMarkdown(`<main>${html}</main>`, { includeMetadata: false });
+
+    expect(
+      convert('<a class="card" href="/one"><p>News</p><h3>First</h3><p>About it</p></a>'),
+    ).toBe("News\n\n### [First](/one)\n\nAbout it\n");
+    expect(convert('<a href="/two"><div>Second</div><div>About it</div></a>')).toBe(
+      "[Second](/two)\n\nAbout it\n",
+    );
+    expect(convert('<a href="/three"><div><img src="/a.png" alt="A"></div></a>')).toBe(
+      "[![A](/a.png)](/three)\n",
+    );
+  });
+
+  it("indents what belongs to a list item under it", () => {
+    const convert = (html: string) =>
+      htmlToMarkdown(`<main>${html}</main>`, { includeMetadata: false });
+
+    expect(
+      convert(
+        '<ol start="9"><li>One<ul><li>a &lt;b&gt;</li><li><a href="/b">b</a><ol><li>c</li></ol></li></ul></li><li>Two</li></ol>',
+      ),
+    ).toBe("9. One\n   - a <b>\n   - [b](/b)\n     1. c\n10. Two\n");
+    expect(
+      convert(
+        '<ol><li>Install:<pre><code class="language-sh">npm i\n\nnpm run $&amp;</code></pre></li><li>Done</li></ol>',
+      ),
+    ).toBe("1. Install:\n   ```sh\n   npm i\n\n   npm run $&\n   ```\n2. Done\n");
+    expect(
+      convert('<ul><li><a href="/p"><h2>Post</h2><p>About it</p></a></li><li>Next</li></ul>'),
+    ).toBe("- ## [Post](/p)\n\n  About it\n- Next\n");
+    expect(
+      convert(
+        "<ul><li>Sizes<table><tr><th>A</th></tr><tr><td>1</td></tr></table>End</li><li></li></ul>",
+      ),
+    ).toBe("- Sizes\n\n  | A |\n  | --- |\n  | 1 |\n\n  End\n");
+    // A large code block, whose lines are too many to pass as arguments.
+    expect(
+      convert(`<ul><li><pre>${"a\n".repeat(200_000)}b</pre></li></ul>`).endsWith("a\n  b\n  ```\n"),
+    ).toBe(true);
+    // Code in an element that joins its text, and a page with the character that marks code.
+    expect(convert("<ul><li><h3>a <pre>b</pre></h3></li><li>\u00000\u0000</li></ul>")).toBe(
+      "- ### a ```\nb\n```\n- 0\n",
+    );
+    // A list that doesn't balance keeps its text.
+    expect(convert("<ul><li>a<ol><li>b</ul></li></ol><p>c</p>")).toBe("- a b\n\nc\n");
+  });
+
+  it("keeps the lines of code whose highlighter wraps each one in an element", () => {
+    const convert = (html: string) =>
+      htmlToMarkdown(`<main>${html}</main>`, { includeMetadata: false });
+
+    expect(convert("<pre><code><div>a</div><div>\n</div><div>  b</div></code></pre>")).toBe(
+      "```\na\n\n  b\n```\n",
+    );
+    expect(convert("<pre>a<br>b</pre>")).toBe("```\na\nb\n```\n");
+    // Line breaks that are there already are not doubled.
+    expect(convert("<pre><code><div>a</div>\n<div>b\n</div><div>c</div></code></pre>")).toBe(
+      "```\na\nb\nc\n```\n",
+    );
   });
 
   it("keeps indentation inside code blocks while tidying spacing around them", () => {
@@ -816,7 +923,7 @@ describe("htmlToMarkdown", () => {
           '<span><span aria-hidden="true">/</span><a href="/gh"><span>GitHub</span></a></span></nav></main>',
         { includeMetadata: false },
       ),
-    ).toBe("00 FARMJS / Basic starter\n\n01 npm run dev\n\nDocs GitHub\n");
+    ).toBe("00 FARMJS / Basic starter\n\n01 `npm run dev`\n\n[Docs](/docs) [GitHub](/gh)\n");
   });
 
   it("keeps a letter-split word joined in a layout container", () => {

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Locator, Request } from "@playwright/test";
-import { expect, test, type Page } from "./fixtures";
+import { expect, hydrated, test, type Page } from "./fixtures";
+
+if (process.env.CI) test.describe.configure({ mode: "parallel" });
 
 // The server components contract. Every test runs against the same app built with
 // { mode: "rsc" } and with { mode: "islands" } (playwright.server-components.config.ts).
@@ -25,11 +27,6 @@ function collectErrors(page: Page): string[] {
     if (message.type() === "error") errors.push(message.text());
   });
   return errors;
-}
-
-/** Waits until React has attached handlers: a click on `locator` changes the page. */
-async function hydrated(page: Page) {
-  await page.waitForLoadState("networkidle");
 }
 
 test("links inherit the document target and can override it on the anchor", async ({ page }) => {
@@ -87,7 +84,7 @@ test("server components render on the server and their code stays there", async 
   });
   const errors = collectErrors(page);
   await page.goto("/");
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   expect(scripts.length).toBeGreaterThan(0);
   for (const source of scripts) expect(source).not.toContain("contract-server-only-7f3a9c");
   expect(errors).toEqual([]);
@@ -188,17 +185,17 @@ test("a server layout around a client provider keeps its code on the server", as
   const errors = collectErrors(page);
   // Into the provider's layout from a page whose layouts render on the server only, and back.
   await page.goto("/");
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   await page.evaluate(() => ((window as { __contract?: number }).__contract = 1));
   await page.getByRole("link", { name: "Context" }).click();
   await expect(page.getByRole("heading", { name: "Context" })).toBeVisible();
   await expect(page.getByText("Layout note: contract-layout-server-only-2b7e1d")).toBeVisible();
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
   await page.getByRole("link", { name: "Home" }).click();
   await page.getByRole("link", { name: "Context" }).click();
-  await hydrated(page);
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(page.getByTestId("theme-label")).not.toHaveText("Theme: none");
   expect(await page.evaluate(() => (window as { __contract?: number }).__contract)).toBe(1);
@@ -524,6 +521,23 @@ test("navigations and actions name the deployment that rendered the page", async
   const deploymentId = (await request.get("/action")).headers()[header];
   expect(deploymentId).toBeTruthy();
 
+  if (mode === "rsc") {
+    // The network can go idle between loading the document and loading the router.
+    // Its effect installs the document click listener after React commits the page.
+    await page.addInitScript(() => {
+      document.addEventListener = new Proxy(document.addEventListener, {
+        apply(add, target, args) {
+          const result = Reflect.apply(add, target, args);
+          if (args[0] === "click" && "__FARM_RSC_HYDRATED" in window) {
+            Reflect.deleteProperty(document, "addEventListener");
+            Object.assign(window, { contractRouterReady: true });
+          }
+          return result;
+        },
+      });
+    });
+  }
+
   // A page rendered on request, and one prerendered by the build.
   for (const start of ["/", "/static/a"]) {
     // Islands mode can fetch the page before the click, and RSC mode adds .rsc to its URL.
@@ -532,13 +546,12 @@ test("navigations and actions name the deployment that rendered the page", async
         sent.resourceType() === "fetch" && /^\/action(\.rsc)?$/.test(new URL(sent.url()).pathname),
     );
     await page.goto(start);
-    await hydrated(page);
+    if (mode === "rsc") await page.waitForFunction(() => "contractRouterReady" in window);
+    else await hydrated(page);
     await page.getByRole("link", { name: "Action", exact: true }).click();
     expect((await navigation).headers()[header], `navigation from ${start}`).toBe(deploymentId);
     await expect(page.getByRole("heading", { name: "Action" })).toBeVisible();
 
-    // In islands mode, an action is matched by the deployment cookie instead of the header.
-    if (mode === "islands") continue;
     const action = page.waitForRequest((sent) => sent.method() === "POST");
     await page.getByLabel("Title").fill(`Deployment ${randomUUID()}`);
     await page.getByRole("button", { name: "Add", exact: true }).click();
@@ -911,85 +924,92 @@ test("an error boundary reads the same props as the page that failed", async ({ 
   expect(html).toContain('<dd data-testid="reader">Ada</dd>');
 });
 
-test("a server action updates the server layout around its page and keeps the layout's client state", async ({
-  page,
-}) => {
-  const errors = collectErrors(page);
-  await page.goto("/action-layout");
-  await hydrated(page);
-  const count = async (id: string) =>
-    Number((await page.getByTestId(id).textContent())?.replace(/\D/g, ""));
-  const layout = await count("layout-count");
-  const button = page.getByRole("button", { name: /^Layout clicks/ });
-  await button.click();
-  await expect(button).toHaveText("Layout clicks: 1");
-  await page.getByRole("button", { name: "Bump layout" }).click();
-  await expect(page.getByTestId("layout-count")).toHaveText(`Layout count: ${layout + 1}`);
-  await expect(button).toHaveText("Layout clicks: 1");
-  expect(errors).toEqual([]);
-});
+// These four actions share the page and layout counters on the server.
+test.describe(() => {
+  test.describe.configure({ mode: "default" });
 
-test("a server action that leaves its layout unchanged keeps what was typed there", async ({
-  page,
-}) => {
-  await page.goto("/action-layout");
-  await hydrated(page);
-  const pageCount = Number(
-    (await page.getByTestId("page-count").textContent())?.replace(/\D/g, ""),
-  );
-  // A form posts natively until the client runtime runs, and this click loads it.
-  const button = page.getByRole("button", { name: /^Layout clicks/ });
-  await button.click();
-  await expect(button).toHaveText("Layout clicks: 1");
-  await expect(page.getByTestId("layout-streamed")).toBeVisible();
-  await page.getByLabel("Layout note").fill("still here");
-  await page.getByRole("button", { name: "Bump page" }).click();
-  await expect(page.getByTestId("page-count")).toHaveText(`Page count: ${pageCount + 1}`);
-  await expect(page.getByLabel("Layout note")).toHaveValue("still here");
-});
+  test("a server action updates the server layout around its page and keeps the layout's client state", async ({
+    page,
+  }) => {
+    const errors = collectErrors(page);
+    await page.goto("/action-layout");
+    await hydrated(page);
+    const count = async (id: string) =>
+      Number((await page.getByTestId(id).textContent())?.replace(/\D/g, ""));
+    const layout = await count("layout-count");
+    const button = page.getByRole("button", { name: /^Layout clicks/ });
+    await button.click();
+    await expect(button).toHaveText("Layout clicks: 1");
+    await page.getByRole("button", { name: "Bump layout" }).click();
+    await expect(page.getByTestId("layout-count")).toHaveText(`Layout count: ${layout + 1}`);
+    await expect(button).toHaveText("Layout clicks: 1");
+    expect(errors).toEqual([]);
+  });
 
-test("a server action that changes only a layout island's props gives the island its new props", async ({
-  page,
-}) => {
-  const errors = collectErrors(page);
-  await page.goto("/action-island-props");
-  await hydrated(page);
-  const pageCount = Number(
-    (await page.getByTestId("page-count").textContent())?.replace(/\D/g, ""),
-  );
-  const counter = page.getByRole("button", { name: /^Layout sees page/ });
-  await counter.click();
-  await expect(counter).toHaveText(`Layout sees page ${pageCount}: 1`);
-  await page.getByRole("button", { name: "Bump page" }).click();
-  await expect(page.getByTestId("page-count")).toHaveText(`Page count: ${pageCount + 1}`);
-  // The new label, with the state the island had.
-  await expect(counter).toHaveText(`Layout sees page ${pageCount + 1}: 1`);
-  expect(errors).toEqual([]);
-});
+  test("a server action that leaves its layout unchanged keeps what was typed there", async ({
+    page,
+  }) => {
+    await page.goto("/action-layout");
+    await hydrated(page);
+    const pageCount = Number(
+      (await page.getByTestId("page-count").textContent())?.replace(/\D/g, ""),
+    );
+    // A form posts natively until the client runtime runs, and this click loads it.
+    const button = page.getByRole("button", { name: /^Layout clicks/ });
+    await button.click();
+    await expect(button).toHaveText("Layout clicks: 1");
+    await expect(page.getByTestId("layout-streamed")).toBeVisible();
+    await page.getByLabel("Layout note").fill("still here");
+    await page.getByRole("button", { name: "Bump page" }).click();
+    await expect(page.getByTestId("page-count")).toHaveText(`Page count: ${pageCount + 1}`);
+    await expect(page.getByLabel("Layout note")).toHaveValue("still here");
+  });
 
-test("a server action that changes its layout keeps what was typed there, and the focus", async ({
-  page,
-}) => {
-  await page.goto("/action-layout");
-  await hydrated(page);
-  const layout = Number((await page.getByTestId("layout-count").textContent())?.replace(/\D/g, ""));
-  const button = page.getByRole("button", { name: /^Layout clicks/ });
-  await button.click();
-  await expect(button).toHaveText("Layout clicks: 1");
-  await expect(page.getByTestId("layout-streamed")).toBeVisible();
-  const note = page.getByLabel("Layout note");
-  await note.fill("still here");
-  await note.evaluate((input: HTMLInputElement) => input.setSelectionRange(2, 5));
-  // Clicked from script, so the note keeps the focus while the layout around it renders again.
-  await page
-    .getByRole("button", { name: "Bump layout" })
-    .evaluate((bump: HTMLElement) => bump.click());
-  await expect(page.getByTestId("layout-count")).toHaveText(`Layout count: ${layout + 1}`);
-  await expect(note).toHaveValue("still here");
-  await expect(note).toBeFocused();
-  expect(
-    await note.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]),
-  ).toEqual([2, 5]);
+  test("a server action that changes only a layout island's props gives the island its new props", async ({
+    page,
+  }) => {
+    const errors = collectErrors(page);
+    await page.goto("/action-island-props");
+    await hydrated(page);
+    const pageCount = Number(
+      (await page.getByTestId("page-count").textContent())?.replace(/\D/g, ""),
+    );
+    const counter = page.getByRole("button", { name: /^Layout sees page/ });
+    await counter.click();
+    await expect(counter).toHaveText(`Layout sees page ${pageCount}: 1`);
+    await page.getByRole("button", { name: "Bump page" }).click();
+    await expect(page.getByTestId("page-count")).toHaveText(`Page count: ${pageCount + 1}`);
+    // The new label, with the state the island had.
+    await expect(counter).toHaveText(`Layout sees page ${pageCount + 1}: 1`);
+    expect(errors).toEqual([]);
+  });
+
+  test("a server action that changes its layout keeps what was typed there, and the focus", async ({
+    page,
+  }) => {
+    await page.goto("/action-layout");
+    await hydrated(page);
+    const layout = Number(
+      (await page.getByTestId("layout-count").textContent())?.replace(/\D/g, ""),
+    );
+    const button = page.getByRole("button", { name: /^Layout clicks/ });
+    await button.click();
+    await expect(button).toHaveText("Layout clicks: 1");
+    await expect(page.getByTestId("layout-streamed")).toBeVisible();
+    const note = page.getByLabel("Layout note");
+    await note.fill("still here");
+    await note.evaluate((input: HTMLInputElement) => input.setSelectionRange(2, 5));
+    // Clicked from script, so the note keeps the focus while the layout around it renders again.
+    await page
+      .getByRole("button", { name: "Bump layout" })
+      .evaluate((bump: HTMLElement) => bump.click());
+    await expect(page.getByTestId("layout-count")).toHaveText(`Layout count: ${layout + 1}`);
+    await expect(note).toHaveValue("still here");
+    await expect(note).toBeFocused();
+    expect(
+      await note.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]),
+    ).toEqual([2, 5]);
+  });
 });
 
 test("a server route slot stays on the server, and its client component hydrates", async ({
@@ -1222,10 +1242,17 @@ test("after() runs once the response has finished", async ({ page, request }) =>
         written: { token: string; scheduledAt: number; completedAt: number } | null;
       }
     ).written;
-  const response = await page.goto(`/after?token=${token}`);
-  expect(response?.status()).toBe(200);
-  await expect(page.getByTestId("after-status")).toHaveText("scheduled");
   expect(await written()).toBeNull();
+  // If the response waits for after(), it cannot finish before we release the work.
+  try {
+    const response = await page.goto(`/after?token=${token}&hold=${token}`);
+    expect(response?.status()).toBe(200);
+    expect(await response?.finished()).toBeNull();
+    await expect(page.getByTestId("after-status")).toHaveText("scheduled");
+    expect(await written()).toBeNull();
+  } finally {
+    expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
+  }
   await expect.poll(async () => (await written())?.token).toBe(token);
   const record = (await written())!;
   expect(record.completedAt - record.scheduledAt).toBeGreaterThanOrEqual(500);

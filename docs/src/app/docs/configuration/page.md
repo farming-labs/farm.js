@@ -462,6 +462,13 @@ In `farm dev`, the default engine and islands mode name the classes of a CSS mod
 path, so an edit to its rules updates the page in place. If you set `css.modules.generateScopedName`,
 leave the file's content out of the name, or each edit reloads the page.
 
+If file edits go missing in development, try `CHOKIDAR_USEPOLLING=1 farm dev`. The default server
+and the RSC plugin pass `usePolling: true` to Vite before it picks a watcher. The value
+`true` also enables polling. Farm.js preserves an explicit `vite.server.watch.usePolling`
+setting and leaves `vite.server.watch: null` disabled. If a config change prevents a restart,
+Farm.js keeps polling for a fix until the server restarts or you close it. Polling reads the
+filesystem more often. Unset the variable and restart to return to the default.
+
 Farm.js keeps the options it needs to produce its production output:
 
 - `root`, `base`, `mode`, `appType`, and `publicDir`
@@ -1403,7 +1410,8 @@ React root.
 - Client components imported by another client component stay in their parent's root, so Farm.js
   never creates overlapping roots for one client graph.
 - Props travel in an HTML-safe, non-executable JSON payload. Plain objects, arrays, strings,
-  booleans, finite numbers, and `null` are supported.
+  booleans, numbers, `null`, `undefined`, `BigInt`, `Date`, `Map`, `Set`, `URL`, `RegExp`,
+  `ArrayBuffer` and typed arrays arrive as the server passed them.
 
 ### When a route stays route-wide
 
@@ -1482,15 +1490,20 @@ module instead of the barrel:
   server environments. That pipeline runs every package that depends on React through Vite, where
   the barrel otherwise costs seconds on the first request.
 
-`farm dev` keeps imports as written otherwise. Islands and classic apps load these packages with
-Node on the server, where a deep import would load a second copy of the package, and Vite
-pre-bundles them for the browser.
+Islands and classic apps keep these imports as written in development. Node loads these packages
+on the server, where a deep import would load a second copy, and Vite pre-bundles them for the
+browser.
 
 Farm.js optimizes the packages Next.js optimizes by default (`lucide-react`, `date-fns`,
 `lodash-es`, `ramda`, `@mui/material`, `@mui/icons-material`, `@headlessui/react`,
 `@heroicons/react/*`, `@tabler/icons-react`, `react-icons/*`, `recharts`, `rxjs`, `effect`, ...).
 It also optimizes the docs engine, `@farming-labs/docs`, whose `defineDocs` every `docs.config.ts`
 imports from an entry of more than 300 exports.
+
+Farm.js also follows named imports from `@farm.js/core` in the production server bundle and
+when Vite loads a linked workspace copy of the framework as source in `farm dev`. A route can
+import `createRoute` without loading the database and docs modules. Browser imports, aliases and
+packages loaded directly by Node keep their original imports.
 
 Add your own with `experimental.optimizePackageImports`, or set it to `false` to keep every import
 as written:

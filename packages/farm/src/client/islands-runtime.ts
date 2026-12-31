@@ -17,7 +17,6 @@ import {
 import {
   createHydrationRuntime,
   createServerHtml,
-  endStreamedContent,
   type createServerTreeElement,
   type createServerTreeLayout,
 } from "@farm.js/islx/react/client";
@@ -113,8 +112,6 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
       }
     },
     rootCount: runtime.rootCount,
-    // A streamed navigation ended: boundaries it never completed render in the browser.
-    endStream: endStreamedContent,
   };
 }
 
@@ -200,9 +197,15 @@ export function renderFarmServerTreeLayout(
   outlets: Record<string, React.ReactNode>,
   scope: string,
 ): ReturnType<typeof renderServerTree> {
+  // The tree records an outlet. In a part that a tree cannot describe (a server component that
+  // calls a hook), React renders it instead, and the page still shows there as server HTML.
+  const LayoutOutlet = Object.assign(
+    ({ name = "children" }: { name?: string }) => outlets[name],
+    Outlet,
+  );
   const outletProps: Record<string, React.ReactNode> = {};
   for (const name of Object.keys(outlets)) {
-    outletProps[name] = React.createElement(Outlet, name === "children" ? {} : { name });
+    outletProps[name] = React.createElement(LayoutOutlet, name === "children" ? {} : { name });
   }
   return renderServerTree(React.createElement(Layout, { ...props, ...outletProps }), {
     isolate: isolateIslands,

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig, type Options } from "tsup";
+import { buildNodeAdapter } from "./scripts/build-node-adapter";
 import { restoreDynamicImportsInDirectory } from "./scripts/restore-cjs-dynamic-imports";
 import { collectBundledPackages, writeThirdPartyLicenses } from "./scripts/third-party-licenses";
 import { writeReactServerClientEntry } from "./scripts/write-react-server-client";
@@ -86,6 +87,8 @@ const entry = {
   "internal/spa-router": "src/client/spa-router.ts",
   "internal/viewport-prefetch": "src/client/viewport-prefetch.ts",
   "internal/hoisted-tags": "src/client/hoisted-tags.ts",
+  "internal/rendered-head": "src/client/rendered-head.ts",
+  "internal/document-shell": "src/client/document-shell.ts",
   "internal/root-neutral": "src/root-neutral.ts",
   "internal/client-neutral": "src/client-neutral.ts",
   "internal/navigation-neutral": "src/navigation-neutral.ts",
@@ -94,7 +97,10 @@ const entry = {
   "internal/isolated-boundary": "src/client/isolated-boundary.ts",
   "internal/island-value-store": "src/client/island-value-store.ts",
   "internal/island-codec": "src/client/island-codec.ts",
+  // The browser's half only: production imports it with a page's first island that got JSX. What it
+  // shares with the islands runtime is a file of its own, or each page with an island loads both.
   "internal/server-tree": "src/client/server-tree.ts",
+  "internal/client-reference": "src/client/client-reference.ts",
   "internal/islands-runtime": "src/client/islands-runtime.ts",
   // Its own file, so the islands runtime's import of it and the preload manifest name the same one.
   "internal/islands-action-client": "src/islands-action-client.ts",
@@ -131,6 +137,8 @@ const entry = {
   "internal/cli-runtime": "src/cli-runtime.ts",
   "internal/request-cookies": "src/request-cookies.ts",
   config: "src/config-entry.ts",
+  prerender: "src/prerender.ts",
+  "prerender/cache": "src/build/prerender-cache.ts",
   renderer: "src/renderer-entry.ts",
   "renderer/react/server": "src/renderer/react/server.ts",
   "renderer/react/client": "src/renderer/react/client.ts",
@@ -190,6 +198,9 @@ export const farmPackageBuildOptions = {
   async onSuccess() {
     await restoreDynamicImportsInDirectory(path.join(process.cwd(), "dist"));
     await writeReactServerClientEntry(path.join(process.cwd(), "dist"));
+    // `farm build` in a watched package bundles its server with Nitro, as it does without this.
+    const watching = process.argv.includes("--watch");
+    if (!watching) bundledPackages.set("node-adapter", await buildNodeAdapter(process.cwd()));
     await writeThirdPartyLicenses(path.join(process.cwd(), "dist"), bundledPackages);
   },
 } satisfies Options;

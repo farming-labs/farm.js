@@ -109,6 +109,8 @@ function createInjector(
       'const renderFarmDeferredDataScript = () => "";\n' +
       // The pre-hydration hold has its own production test.
       'const renderFarmPreHydrationHoldScript = () => "";\n' +
+      // The copy of the root layout for a refresh has its own production test.
+      'const shouldHydrateLayout = false;\nconst FARM_DOCUMENT_SHELL_SCRIPT = "";\nconst stampFarmCspNonce = (html) => html;\n' +
       // The client stylesheet's link, or nothing for an app without CSS.
       `const renderFarmClientStylesheet = () => ${JSON.stringify(stylesheetTag)};\n` +
       "const farmEntryScript = farmBootsClient ? " +

@@ -37,6 +37,7 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
   // app that installs Farm from the registry, Vite found them on the first page request, bundled
   // again, and reloaded the page while it loaded.
   "@farm.js/core/internal/client-runtime",
+  "@farm.js/core/internal/document-shell",
   "@farm.js/core/internal/spa-router",
   "@farm.js/core/router",
   // The typed API client. The development server excludes the server-only `@farm.js/core/api`,
@@ -54,12 +55,13 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
 ] as const;
 
 /**
- * React's island runtimes, which only Farm's browser entry imports: the first two once a page
- * hydrates in parts (an `async` page is enough), the others in islands mode. Vite's scan sees no
- * import of them, so it found them on the first page request, bundled again, and reloaded the page
- * while it loaded.
+ * What only Farm's browser entry imports for React: the code for the head tags React hoists, and the
+ * island runtimes, the first two once a page hydrates in parts (an `async` page is enough), the
+ * others in islands mode. Vite's scan sees no import of them, so it found them on the first page
+ * request, bundled again, and reloaded the page while it loaded.
  */
-const FARM_REACT_ISLAND_RUNTIMES = [
+const FARM_REACT_RUNTIMES = [
+  "@farm.js/core/internal/hoisted-tags",
   "@farm.js/core/internal/isolated-boundary",
   "@farm.js/core/internal/server-tree",
   "@farm.js/core/internal/islands-boot",
@@ -82,7 +84,10 @@ export function getFarmClientOptimizeDepsInclude(renderer?: FarmRenderer, root?:
   return Array.from(
     new Set([
       ...FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE,
-      ...(isReactRenderer(renderer) ? FARM_REACT_ISLAND_RUNTIMES : []),
+      ...(isReactRenderer(renderer)
+        ? FARM_REACT_RUNTIMES
+        : // The head tags that another renderer's components write.
+          ["@farm.js/core/internal/rendered-head"]),
       ...(renderer?.optimizeDeps || []),
       // Farm's browser entry imports a renderer's client module, and no app file does, so Vite's
       // scan never sees it and finds it only on the first page request, then bundles again. The

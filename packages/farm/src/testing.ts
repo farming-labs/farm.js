@@ -1,7 +1,9 @@
 // Type only: `page()` loads React when called, so API tests run in apps without React
 // (`renderer: false`).
 import type { ReactElement } from "react";
+import { _runWithAfterRequest } from "./after";
 import { invokeAPIRouteEndpoint, matchAPIRoute, type APIRouteParams } from "./api/route-manager";
+import { getAllowedAPIRouteMethods, resolveAPIRouteEndpoint } from "./api/runtime";
 import { getFarmDataCache } from "./cache";
 import {
   PluginManager,
@@ -26,6 +28,7 @@ import {
   type FarmRouterPathParams,
   type FarmRouterQueryValue,
 } from "./router";
+import { _runWithCurrentRequest } from "./server/request";
 import { runWithServerActionRequest } from "./server-action-security";
 import type { ServerFn } from "./server-fn";
 import { createFarmSearchParams, searchParamsToObject } from "./search-params";
@@ -252,36 +255,38 @@ export function createFarmTestHarness<TContext = unknown>(
       const url = new URL(routeRequest.url);
       const params = resolvePageParams(route.path, url.pathname, routeOptions.params);
       const search = searchParamsToObject(url.searchParams);
-      const routeContext = Object.prototype.hasOwnProperty.call(routeOptions, "context")
-        ? routeOptions.context
-        : await resolveFarmRouteContext(
-            { context: options.context },
-            {
-              request: routeRequest,
-              params,
-              search,
-              path: url.pathname,
-            },
-          );
-      const rawProps = withFarmRouteContext(
-        {
-          params,
-          searchParams: createFarmSearchParams(search),
-          path: url.pathname,
-          middleware: routeOptions.middleware,
-          context: routeOptions.pluginContext,
-        },
-        routeContext,
-      );
       const routeModule = createRouteModuleFromProgrammaticPage(route);
-      const resolveProps = (
-        routeModule as RouteModule & {
-          __farmResolveRouteProps?: (props: typeof rawProps) => Promise<Record<string, unknown>>;
-        }
-      ).__farmResolveRouteProps;
-      const resolvedProps = resolveProps
-        ? await resolveProps(rawProps)
-        : { ...rawProps, search, searchParams: createFarmSearchParams(search) };
+      const resolvedProps = await runInRequest(routeRequest, async () => {
+        const routeContext = Object.prototype.hasOwnProperty.call(routeOptions, "context")
+          ? routeOptions.context
+          : await resolveFarmRouteContext(
+              { context: options.context },
+              {
+                request: routeRequest,
+                params,
+                search,
+                path: url.pathname,
+              },
+            );
+        const rawProps = withFarmRouteContext(
+          {
+            params,
+            searchParams: createFarmSearchParams(search),
+            path: url.pathname,
+            middleware: routeOptions.middleware,
+            context: routeOptions.pluginContext,
+          },
+          routeContext,
+        );
+        const resolveProps = (
+          routeModule as RouteModule & {
+            __farmResolveRouteProps?: (props: typeof rawProps) => Promise<Record<string, unknown>>;
+          }
+        ).__farmResolveRouteProps;
+        return resolveProps
+          ? await resolveProps(rawProps)
+          : { ...rawProps, search, searchParams: createFarmSearchParams(search) };
+      });
       const canonicalPath = readCanonicalPath(resolvedProps);
       const componentProps = stripInternalRouteProps(resolvedProps) as FarmTestRouteProps<TRoute>;
       const { createElement } = await import("react");
@@ -307,9 +312,13 @@ export function createFarmTestHarness<TContext = unknown>(
         return jsonErrorResponse("Not Found", 404);
       }
 
-      const endpoint = match.route.methods[apiRequest.method as ProgrammaticRouteMethod];
+      const endpoints = match.route.methods;
+      const methodTable = { methods: Object.keys(endpoints), endpoints };
+      const endpoint = resolveAPIRouteEndpoint(methodTable, apiRequest.method);
       if (!endpoint) {
-        return jsonErrorResponse("Method Not Allowed", 405);
+        const response = jsonErrorResponse("Method Not Allowed", 405);
+        response.headers.set("allow", getAllowedAPIRouteMethods(methodTable).join(", "));
+        return response;
       }
 
       return invokeTestEndpoint(endpoint, apiRequest, match.params, apiOptions.throwOnError);
@@ -349,7 +358,9 @@ export function createFarmTestHarness<TContext = unknown>(
           method: "POST",
         });
 
-      return await runWithServerActionRequest(actionRequest, () => serverFn(input as TInput));
+      return await runInRequest(actionRequest, () =>
+        runWithServerActionRequest(actionRequest, () => serverFn(input as TInput)),
+      );
     },
 
     clearCache() {
@@ -383,7 +394,16 @@ export function createPluginTestHarness(
       const request = input instanceof Request ? input : createTestRequest(input, init);
       const { handler = () => new Response(null, { status: 200 }), ...runtimeOptions } =
         fetchOptions;
-      return manager.runRuntimeRequest(request, handler, runtimeOptions);
+      return _runWithCurrentRequest(request, () =>
+        _runWithAfterRequest(request, () =>
+          manager.runRuntimeRequest(
+            request,
+            (runtimeRequest, scope) =>
+              _runWithCurrentRequest(runtimeRequest, () => handler(runtimeRequest, scope)),
+            runtimeOptions,
+          ),
+        ),
+      );
     },
 
     async html(html, render = {}) {
@@ -580,6 +600,19 @@ function omitEndpointControlOptions(options: FarmTestEndpointOptions): FarmTestR
   return requestOptions;
 }
 
+/** Run `fn` as part of a request, so `cookies()`, `headers()`, and `after()` work as in the app. */
+async function runInRequest<T>(request: Request, fn: () => Promise<T>): Promise<T> {
+  let result!: T;
+  await _runWithCurrentRequest(request, () =>
+    _runWithAfterRequest(request, async () => {
+      result = await fn();
+      // Without a body the response has finished, so after() callbacks start.
+      return new Response(null);
+    }),
+  );
+  return result;
+}
+
 async function invokeTestEndpoint(
   endpoint: unknown,
   request: Request,
@@ -587,7 +620,9 @@ async function invokeTestEndpoint(
   throwOnError = false,
 ): Promise<Response> {
   try {
-    return await invokeAPIRouteEndpoint(endpoint, request, params);
+    return await _runWithCurrentRequest(request, () =>
+      _runWithAfterRequest(request, () => invokeAPIRouteEndpoint(endpoint, request, params)),
+    );
   } catch (error) {
     if (throwOnError) throw error;
     return jsonErrorResponse(error instanceof Error ? error.message : "Internal Server Error", 500);

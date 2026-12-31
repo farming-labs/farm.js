@@ -1,3 +1,4 @@
+import { farmLinkedCoreImportsPlugin } from "../package-imports";
 import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
@@ -175,6 +176,15 @@ function withHostFlag(
   host: string | boolean | undefined,
 ): FarmConfig["vite"] {
   return host === undefined ? vite : { ...vite, server: { ...vite?.server, host } };
+}
+
+function withPolling(vite: FarmConfig["vite"]): FarmConfig["vite"] {
+  // Chokidar can select FSEvents before reading the polling environment variable.
+  const watch = vite?.server?.watch;
+  const polling = process.env.CHOKIDAR_USEPOLLING?.toLowerCase();
+  if ((polling !== "1" && polling !== "true") || watch === null || watch?.usePolling !== undefined)
+    return vite;
+  return { ...vite, server: { ...vite?.server, watch: { ...watch, usePolling: true } } };
 }
 
 function inlineEnvScope(scope: Record<string, unknown> | undefined) {
@@ -573,6 +583,7 @@ export async function createServer(
                   : read(file),
             }),
             farmRendererNeutralEntriesPlugin(finalConfig.renderer),
+            farmLinkedCoreImportsPlugin(finalConfig.experimental?.optimizePackageImports),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,
@@ -649,7 +660,7 @@ export async function createServer(
             hasWarned: false,
           },
         },
-        withHostFlag(withPortFlag(finalConfig.vite, options.port), options.host),
+        withHostFlag(withPortFlag(withPolling(finalConfig.vite), options.port), options.host),
       ),
     );
 
@@ -816,6 +827,7 @@ export async function startDevServer(
     FARM_CONFIG_FILE_NAME.test(name) || envFileNames.includes(name);
   // The running server; null after a restart closed it and the next one did not start.
   let current: FarmDevServer | null = null;
+  let restartPollIntervalMs: number | undefined;
   // The port a caller asked for, kept across a failed restart (an ephemeral `0` included).
   // Without one, each server takes the port its config names, so an edit can move it.
   let listenPort = port;
@@ -945,6 +957,8 @@ export async function startDevServer(
       response.once("close", () => responses.delete(response));
     });
     sending = responses;
+    const watch = server.config.server.watch;
+    restartPollIntervalMs = watch?.usePolling ? (watch.interval ?? 100) : undefined;
     const address = server.httpServer?.address();
     if (port !== undefined && typeof address === "object" && address) listenPort = address.port;
     // An app with `serverComponents` runs without Farm's resolved config: keep the loaded one's.
@@ -979,6 +993,7 @@ export async function startDevServer(
   const waitForEdit = (seen: ConfigSnapshot, timeoutMs?: number) =>
     new Promise<boolean>((resolve) => {
       const watchers: fs.FSWatcher[] = [];
+      let poll: ReturnType<typeof setTimeout> | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let done = false;
       const finish = (edited = true) => {
@@ -986,6 +1001,7 @@ export async function startDevServer(
         done = true;
         wake = null;
         clearTimeout(timer);
+        clearTimeout(poll);
         for (const watcher of watchers) watcher.close();
         resolve(edited);
       };
@@ -1011,9 +1027,15 @@ export async function startDevServer(
           // A layer directory that is gone: the others still report an edit.
         }
       }
-      void snapshot().then((now) => {
-        if (!sameConfigSnapshot(now, seen)) finish();
-      });
+      // A failed restart closed Vite's watcher. Keep polling until a fix or a close.
+      const check = async () => {
+        const now = await snapshot();
+        if (done) return;
+        if (!sameConfigSnapshot(now, seen)) return finish();
+        if (!current && restartPollIntervalMs !== undefined)
+          poll = setTimeout(check, restartPollIntervalMs);
+      };
+      void check();
       if (timeoutMs !== undefined) timer = setTimeout(() => finish(false), timeoutMs);
     }).then((edited) => {
       if (edited) dirty = true;

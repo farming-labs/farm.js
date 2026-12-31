@@ -12,10 +12,9 @@ const SPLIT_BY_FILE = new Set(["@farm.js/core", "@farm.js/react test:unit"]);
 // Seconds each suite over 5s takes on a CI runner. They balance the shards and keep these suites
 // from running next to another one. An outdated number makes a shard slower, it never skips a suite.
 const SUITE_SECONDS = {
-  // One of its eight files is most of it, so splitting it by file would not even out the shards.
-  "@farm.js/react test:stress": 100,
   "@farm.js/plugin": 65,
   "@farm.js/cli": 50,
+  "@farm.js/react test:stress": 50,
   "@farm.js/mobile": 15,
   "@farm.js/create-app": 12,
   "@farm.js/agent": 10,
@@ -136,7 +135,9 @@ function selectShard(projects, { index, count }) {
   const seconds = (suite) => SUITE_SECONDS[suite.name] ?? DEFAULT_SUITE_SECONDS;
   const isSplit = (suite) => SPLIT_BY_FILE.has(suite.name);
   const suites = projects.flatMap(listSuites);
-  const loads = Array.from({ length: count }, () => 0);
+  // In Actions run 52913451787 the full build and script tests on shard 3
+  // took about 40s more than a scoped build. Include that work in the balance.
+  const loads = Array.from({ length: count }, (_, i) => (i === 2 ? 40 : 0));
   const selected = suites
     .filter(isSplit)
     .map((suite) => ({ ...suite, testArgs: [`--shard=${index}/${count}`] }));
@@ -265,5 +266,6 @@ module.exports = {
   listWorkspaceProjectDirs,
   parseOptions,
   runProjectTests,
+  selectCompatible,
   selectShard,
 };

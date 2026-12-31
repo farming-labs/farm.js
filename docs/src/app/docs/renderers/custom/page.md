@@ -220,6 +220,8 @@ browser blocks a script without it.
   during render, like Svelte's `<svelte:head>`. Return `{ html, head }`: `html` exactly as
   `renderToString()` renders it, and `head` for the document's `<head>`. A `<title>` in `head`
   replaces Farm.js's fallback title, and a route's metadata title still wins over it.
+  When a link opens another page, your browser runtime removes the tags of the components it runs, and
+  Farm.js removes the others.
 - **`generateHydrationScript()`**: markup your browser runtime needs before it hydrates, such as
   Solid's hydration bootstrap. Farm.js puts it in the document head. It must return the same string on
   every call.

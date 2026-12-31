@@ -6,6 +6,7 @@ import {
   type FarmIslandReplayKind,
   type FarmIslandStrategy,
 } from "../island";
+import { isFarmDehydrated, whenFarmHydrated } from "./dehydrated-boundary";
 import { observeIslandVisibility } from "./island-triggers";
 
 // Only a box can intersect. A page can contain further boxless layout or island markers.
@@ -320,6 +321,58 @@ export function watchFarmIslandTriggers(
   return stop;
 }
 
+let holdsDehydrated = false;
+let replaysDehydrated = false;
+
+/**
+ * A root that hydrated can hold parts that have not (`<Suspense>` around a `lazy()` component), on
+ * screen as server HTML. Holds their clicks and submits until they do, as the scheduler does for a
+ * root. The press before a click already asks React to hydrate the part it is in.
+ */
+function holdDehydratedInteractions(): void {
+  if (holdsDehydrated) return;
+  holdsDehydrated = true;
+  const submits = new Set<Element>();
+  const hold = (event: Event, target: Element, kind: FarmIslandReplayKind) => {
+    if (replaysDehydrated || event.defaultPrevented || !isFarmDehydrated(target)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const interaction = { target, kind };
+    // A form is submitted once, as the scheduler does.
+    if (submitsForm(interaction)) {
+      if (submits.has(target)) return;
+      submits.add(target);
+    }
+    whenFarmHydrated(target, () => {
+      submits.delete(target);
+      // One that never hydrated acts as it would without the client.
+      replaysDehydrated = true;
+      try {
+        replayInteraction(interaction);
+      } finally {
+        replaysDehydrated = false;
+      }
+    });
+  };
+  document.addEventListener(
+    "click",
+    (event) => {
+      const { button, metaKey, altKey, ctrlKey, shiftKey } = event;
+      if (button !== 0 || metaKey || altKey || ctrlKey || shiftKey) return;
+      const target = event.target instanceof Element ? heldClickTarget(event.target) : null;
+      if (target) hold(event, target, "click");
+    },
+    true,
+  );
+  document.addEventListener(
+    "submit",
+    (event) => {
+      if (event.target instanceof Element) hold(event, event.target, "submit");
+    },
+    true,
+  );
+}
+
 function finishIslandHydration(
   container: Element,
   held: readonly FarmQueuedInteraction[] = [],
@@ -332,6 +385,7 @@ function finishIslandHydration(
 
   if (!container.isConnected) return;
   container.setAttribute("data-farm-island-hydrated", "true");
+  holdDehydratedInteractions();
 
   for (const interaction of interactions) {
     window.setTimeout(() => {

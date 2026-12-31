@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFarmBasePath, stripFarmBasePath } from "../base-path";
+import { applyFarmBasePath, normalizeFarmConfigBasePath, stripFarmBasePath } from "../base-path";
 import { FarmApp } from "../app";
 import { localizeFarmPathname } from "../i18n/routing";
 import { resolveConfigRedirectDestination } from "../plugins/route-pattern";
@@ -66,6 +66,19 @@ describe("Farm base paths", () => {
     expect(stripFarmBasePath("/console/reports", "/console")).toBe("/reports");
     expect(stripFarmBasePath("/console", "/console")).toBe("/");
     expect(stripFarmBasePath("/reports", "/console")).toBe("/reports");
+  });
+
+  it("percent-encodes a base path the way parsed request URLs spell it", () => {
+    expect(normalizeFarmConfigBasePath("/my docs")).toBe("/my%20docs");
+    expect(normalizeFarmConfigBasePath("/文档")).toBe("/%E6%96%87%E6%A1%A3");
+    expect(normalizeFarmConfigBasePath("/my%20docs")).toBe("/my%20docs");
+    expect(normalizeFarmConfigBasePath(" my docs//guides/ ")).toBe("/my%20docs/guides");
+
+    expect(applyFarmBasePath("/my docs/x", "/my docs", false)).toBe("/my%20docs/x");
+    expect(applyFarmBasePath("/x", "/文档", false)).toBe("/%E6%96%87%E6%A1%A3/x");
+    expect(stripFarmBasePath("/my%20docs/x", "/my docs")).toBe("/x");
+    expect(stripFarmBasePath("/%E6%96%87%E6%A1%A3/x", "/文档")).toBe("/x");
+    expect(stripFarmBasePath(new URL("http://a/my docs/x").pathname, "/my docs")).toBe("/x");
   });
 
   it("uses the canonical base path for direct FarmApp theme cookies", () => {

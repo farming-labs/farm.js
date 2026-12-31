@@ -194,6 +194,13 @@ export function buildFarmRoutePath(
             `Route param "${segment.name}" for ${pattern} cannot contain an empty path segment.`,
           );
         }
+        // encodeURIComponent leaves "." and ".." unchanged, and browsers resolve them as
+        // navigation to the current or parent path, so the link would reach a different route.
+        if (value === "." || value === "..") {
+          throw new Error(
+            `Route param "${segment.name}" for ${pattern} cannot be a dot-only path segment.`,
+          );
+        }
         return encodePathSegment(value);
       });
       parts.push(...encodedValues);

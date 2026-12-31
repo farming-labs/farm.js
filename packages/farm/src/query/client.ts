@@ -33,7 +33,9 @@ export {
   asIsoDateTime,
   createParser,
   type ArrayParserOptions,
+  type DefaultableParser,
   type Parser,
+  type ParserWithDefault,
   type inferParserType,
 } from "./parsers";
 
@@ -292,7 +294,7 @@ export function useQueryState<TParser extends Parser<any>>(
   parser: TParser,
   options?: Options,
 ): [
-  NonNullable<ReturnType<TParser["parse"]>> | null,
+  ReturnType<TParser["parse"]>,
   (value: NonNullable<ReturnType<TParser["parse"]>> | null) => void,
 ];
 export function useQueryState<T>(
@@ -305,7 +307,7 @@ export function useQueryState<TParser extends Parser<any>>(
   parser: TParser,
   options?: Options,
 ): [
-  NonNullable<ReturnType<TParser["parse"]>> | null,
+  ReturnType<TParser["parse"]>,
   (value: NonNullable<ReturnType<TParser["parse"]>> | null) => void,
 ] {
   type T = NonNullable<ReturnType<TParser["parse"]>>;
@@ -323,12 +325,14 @@ export function useQueryState<TParser extends Parser<any>>(
 
   const setValue = useCallback(
     (value: T | null) => {
-      setState(value);
-      stateRef.current = value;
+      // Removing a value leaves the parser's default, if it has one, as reading the URL does.
+      const next = value === null ? parseQueryParameter(parser, []) : value;
+      setState(next);
+      stateRef.current = next;
 
       const serialized = value === null ? null : parser.serialize(value);
 
-      emitter.emitKey(key, { state: value, query: serialized, source: stateRef });
+      emitter.emitKey(key, { state: next, query: serialized, source: stateRef });
 
       cancelPendingUpdateRef.current?.();
       cancelPendingUpdateRef.current = updateURL({ [key]: serialized }, options, true);
@@ -404,7 +408,7 @@ export function useQueryState<TParser extends Parser<any>>(
     [key],
   );
 
-  return [state, setValue];
+  return [state as ReturnType<TParser["parse"]>, setValue];
 }
 
 export function useQueryStates<T extends Record<string, Parser<any>>>(
@@ -436,6 +440,12 @@ export function useQueryStates<T extends Record<string, Parser<any>>>(
   const setValues = useCallback(
     (updates: Partial<{ [K in keyof T]: ReturnType<T[K]["parse"]> | null }>) => {
       const newState = { ...stateRef.current, ...updates };
+      for (const key of Object.keys(updates)) {
+        // As in useQueryState, removing a value leaves the parser's default.
+        if (updates[key] === null && parsers[key]) {
+          newState[key as keyof T] = parseQueryParameter(parsers[key], []);
+        }
+      }
       setState(newState);
       stateRef.current = newState;
 
@@ -560,19 +570,22 @@ export function usePagination(options?: {
     limitKey = "limit",
   } = options || {};
 
-  const [page, setPage] = useQueryState(pageKey, asIntegerClient.withDefault!(defaultPage));
-  const [limit, setLimit] = useQueryState(limitKey, asIntegerClient.withDefault!(defaultLimit));
+  const [page, setPage] = useQueryState(pageKey, asIntegerClient.withDefault(defaultPage));
+  const [limit, setLimit] = useQueryState(limitKey, asIntegerClient.withDefault(defaultLimit));
 
-  const currentPage = page ?? defaultPage;
-  const currentLimit = limit ?? defaultLimit;
-  const offset = ((currentPage as number) - 1) * (currentLimit as number);
+  // Match createPaginationMeta: a zero, negative, or unsafe URL value must not reach a data call.
+  const safeLimit = Number.isSafeInteger(limit) && limit >= 1 ? limit : defaultLimit;
+  const safePage =
+    Number.isSafeInteger(page) && page >= 1 && Number.isSafeInteger((page - 1) * safeLimit)
+      ? page
+      : 1;
 
   return {
-    page: currentPage,
+    page: safePage,
     setPage,
-    limit: currentLimit,
+    limit: safeLimit,
     setLimit,
-    offset,
+    offset: (safePage - 1) * safeLimit,
     resetPagination: () => {
       setPage(defaultPage);
       setLimit(defaultLimit);

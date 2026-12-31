@@ -472,8 +472,8 @@ export function applyMarkdownNegotiationHeaders(
   });
 }
 
-// Wraps the index of a code block set aside during conversion. NUL is not
-// valid in HTML text, so rendered pages do not produce this placeholder.
+// Wraps the index of a block set aside during conversion. NUL is not valid in
+// HTML text, and a page that has one anyway loses it first.
 const CODE_BLOCK_MARK = "\u0000";
 const CODE_BLOCK_PLACEHOLDER = /\u0000(\d+)\u0000/g;
 
@@ -573,23 +573,53 @@ function convertHtmlToMarkdown(
   region?: string,
 ): string {
   const title = options.title ?? extractHtmlTitle(html);
-  let source = region ?? readHtmlContentRegion(html);
+  const content = (region ?? readHtmlContentRegion(html)).split(CODE_BLOCK_MARK).join("");
+  const blocks: string[] = [];
+  // A block can hold the placeholder of one that was set aside before it.
+  const restoreBlocks = (text: string): string =>
+    text.replace(CODE_BLOCK_PLACEHOLDER, (_, index: string) =>
+      restoreBlocks(blocks[Number(index)] ?? ""),
+    );
+  let markdown = restoreBlocks(convertHtmlBlocks(content, blocks));
+
+  if (options.includeMetadata !== false) {
+    const metadata: string[] = [];
+    if (title && !markdown.startsWith("# ")) {
+      metadata.push(`# ${title}`);
+    }
+    if (options.sourcePath) {
+      metadata.push(`Source: ${options.sourcePath}`);
+    }
+    if (options.actionsPath) {
+      metadata.push(`Actions: ${options.actionsPath}`);
+    }
+    if (metadata.length) {
+      markdown = `${metadata.join("\n\n")}${markdown ? `\n\n${markdown}` : ""}`;
+    }
+  }
+
+  return `${markdown}\n`;
+}
+
+/**
+ * Converts HTML to Markdown text. What the final tidying must not touch, such as code, is added to
+ * `blocks` in its final form, and the text holds a placeholder for it.
+ */
+function convertHtmlBlocks(html: string, blocks: string[]): string {
+  let source = html;
+  const setAside = (block: string) => {
+    blocks.push(block);
+    return `\n\n${CODE_BLOCK_MARK}${blocks.length - 1}${CODE_BLOCK_MARK}\n\n`;
+  };
 
   // Code blocks are set aside behind placeholders so the tidying below never
   // touches them, and each gets a fence longer than any backtick run inside it,
   // so code that itself shows ``` fences cannot close the block early.
-  const codeBlocks: string[] = [];
   const setAsideCodeBlock = (code: string, attributes: string[]) => {
-    const content = decodeHtml(stripTags(code)).trim();
-    // A reduce, not Math.max(...runs): a large block can exceed the argument limit.
-    const longestRun = (content.match(/`+/g) ?? []).reduce(
-      (longest, run) => Math.max(longest, run.length),
-      0,
-    );
-    const fence = "`".repeat(Math.max(3, longestRun + 1));
+    const content = decodeHtml(stripTags(separateCodeLines(code))).trim();
+    const fence = "`".repeat(Math.max(3, readLongestBacktickRun(content) + 1));
     const language = readCodeLanguage(attributes) ?? "";
-    codeBlocks.push(`${fence}${language}\n${content}\n${fence}`);
-    return `\n\n${CODE_BLOCK_MARK}${codeBlocks.length - 1}${CODE_BLOCK_MARK}\n\n`;
+    return setAside(`${fence}${language}\n${content}\n${fence}`);
   };
   source = source.replace(
     /<pre\b([^>]*)><code\b([^>]*)>([\s\S]*?)<\/code><\/pre>/gi,
@@ -609,11 +639,10 @@ function convertHtmlToMarkdown(
       if (/<table\b/i.test(content) || content.includes(CODE_BLOCK_MARK)) return table;
       const rows = toMarkdownTableRows(content);
       if (!rows) return table;
-      codeBlocks.push(rows);
-      return `\n\n${CODE_BLOCK_MARK}${codeBlocks.length - 1}${CODE_BLOCK_MARK}\n\n`;
+      return setAside(rows);
     },
   );
-  source = separateLayoutRowItems(source);
+  source = separateLayoutRowItems(moveBlockLinks(source));
   source = source.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, level, content) => {
     return `\n\n${"#".repeat(Number(level))} ${toInlineMarkdown(content).trim()}\n\n`;
   });
@@ -621,49 +650,25 @@ function convertHtmlToMarkdown(
     return `\n\n${toInlineMarkdown(content).trim()}\n\n`;
   });
   source = source.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, content) => {
-    // The nested call returns decoded text, so it is escaped again before
-    // rejoining this pass, which decodes once at the end. Code blocks inside
-    // were already set aside by this call and the nested call leaves their
-    // placeholders alone; each is quoted line by line, blank lines included,
-    // and set aside again so the rest of this pass leaves it untouched.
-    const quote = htmlToMarkdown(content, { includeMetadata: false })
+    const quote = convertHtmlBlocks(content, blocks)
       .split("\n")
       .filter((line) => line.trim().length > 0)
-      .map((line) => {
-        const code =
-          line.startsWith(CODE_BLOCK_MARK) && line.endsWith(CODE_BLOCK_MARK)
-            ? codeBlocks[Number(line.slice(1, -1))]
-            : undefined;
-        if (code === undefined) return `> ${escapeHtmlText(line)}`;
-        codeBlocks.push(
-          code
-            .split("\n")
-            .map((codeLine) => (codeLine ? `> ${codeLine}` : ">"))
-            .join("\n"),
-        );
-        return `${CODE_BLOCK_MARK}${codeBlocks.length - 1}${CODE_BLOCK_MARK}`;
-      })
+      // Every line of a block is quoted, blank lines included.
+      .flatMap((line) => readBlock(line, blocks)?.split("\n") ?? [line])
+      .map((line) => (line ? `> ${line}` : ">"))
       .join("\n");
-    return `\n\n${quote}\n\n`;
+    return setAside(quote);
   });
-  // Ordered lists keep their numbers. A list holding another list is left to the
-  // bullet pass below, which cannot tell which items belong to which list.
-  source = source.replace(
-    /<ol\b([^>]*)>([\s\S]*?)<\/ol>/gi,
-    (list: string, attributes: string, content: string) => {
-      if (/<[ou]l\b/i.test(content)) return list;
-      const start = Number.parseInt(readHtmlAttribute(attributes, "start") ?? "1", 10);
-      let number = Number.isFinite(start) ? start : 1;
-      const items = content.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, item: string) => {
-        return `\n${number++}. ${toInlineMarkdown(item).trim()}`;
-      });
-      return `\n${items}\n`;
-    },
-  );
+  source = replaceLists(source, (list) => {
+    const lines = renderMarkdownList(list, blocks);
+    return lines.length > 0 ? setAside(lines.join("\n")) : "\n\n";
+  });
+  // Items without a list around them, or in one that doesn't balance.
   source = source.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, content) => {
     return `\n- ${toInlineMarkdown(content).trim()}`;
   });
-  source = source
+  // What is left is text in no paragraph, heading, or list, such as a row of links.
+  source = convertInlineElements(source, true)
     .replace(BLOCK_TAGS, "\n")
     .replace(BOX_TAGS, " ")
     .replace(/<br\s*\/?>/gi, "\n")
@@ -674,32 +679,14 @@ function convertHtmlToMarkdown(
   // after the last tags are gone. Then collapse the spacing that tag separators
   // and indented source HTML leave behind (four leading spaces would read as a
   // code block), and restore the code blocks set aside above, untouched.
-  let markdown = decodeHtml(stripTags(source))
+  const markdown = decodeHtml(stripTags(source))
     .split("\n")
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    // Placeholders this call did not create belong to an outer call (a blockquote).
-    .replace(CODE_BLOCK_PLACEHOLDER, (match, index: string) => codeBlocks[Number(index)] ?? match);
+    .trim();
 
-  if (options.includeMetadata !== false) {
-    const metadata: string[] = [];
-    if (title && !markdown.startsWith("# ")) {
-      metadata.push(`# ${title}`);
-    }
-    if (options.sourcePath) {
-      metadata.push(`Source: ${options.sourcePath}`);
-    }
-    if (options.actionsPath) {
-      metadata.push(`Actions: ${options.actionsPath}`);
-    }
-    if (metadata.length) {
-      markdown = `${metadata.join("\n\n")}${markdown ? `\n\n${markdown}` : ""}`;
-    }
-  }
-
-  return `${markdown}\n`;
+  return markdown;
 }
 
 function normalizeMarkdownRouteInput(input: FarmMarkdownRouteInput): FarmMarkdownResolvedRoute {
@@ -937,7 +924,21 @@ function extractHtmlTitle(html: string): string | undefined {
  * first, while its hidden segments and boundary comments are still there.
  */
 function readHtmlContentRegion(html: string): string {
-  return extractHtmlBody(_readFarmRenderedHtml(html));
+  return extractHtmlBody(escapeAttributeBrackets(_readFarmRenderedHtml(html)));
+}
+
+const BRACKET_IN_ATTRIBUTE = /=\s*(?:"[^"]*[<>]|'[^']*[<>])/;
+const WHOLE_TAG = /<[a-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+
+/**
+ * Svelte and Solid write `<` and `>` into attribute values as they are, such as in the class name
+ * `[&>p]:mt-2`. As entities, they no longer end the tag for the expressions that read the page.
+ */
+function escapeAttributeBrackets(html: string): string {
+  if (!BRACKET_IN_ATTRIBUTE.test(html)) return html;
+  return html.replace(WHOLE_TAG, (tag) =>
+    tag.replace(/"[^"]*"|'[^']*'/g, (value) => value.replace(/</g, "&lt;").replace(/>/g, "&gt;")),
+  );
 }
 
 /**
@@ -1365,10 +1366,41 @@ function toMarkdownTableRows(content: string): string | undefined {
 }
 
 function toInlineMarkdown(html: string): string {
+  const source = convertInlineElements(html)
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(BLOCK_TAGS, " ")
+    .replace(BOX_TAGS, " ");
+
+  return stripTags(source).replace(/\s+/g, " ");
+}
+
+const INLINE_MARKS = [
+  [/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, "**"],
+  [/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, "_"],
+  [/<(del|s)\b[^>]*>([\s\S]*?)<\/\1>/gi, "~~"],
+] as const;
+
+/**
+ * Links, images, emphasis, and code as Markdown. Every other tag stays as it is. With `keepBlocks`,
+ * so does an element around text that is already split into blocks or lines, which it would join.
+ */
+function convertInlineElements(html: string, keepBlocks = false): string {
+  const holdsBlocks = (content: string) => keepBlocks && /\n\s*\n/.test(content);
+  // The space at an element's edges separates it from the text around it.
+  const wrap = (content: string, convert: (text: string) => string) => {
+    const text = toInlineMarkdown(content);
+    const inner = text.trim();
+    return inner ? text.replace(inner, () => convert(inner)) : text;
+  };
   let source = html
-    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, text) => {
-      const label: string = toInlineMarkdown(text).trim() || href;
-      return `[${label}](${href})`;
+    .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (link, attributes: string, content: string) => {
+      const href = readHtmlAttribute(attributes, "href");
+      if (!href || holdsBlocks(content)) return link;
+      const label = wrap(content, (text) => `[${text}](${href})`);
+      if (label.trim()) return label;
+      // An icon. Without a name, a link to a place on the page says nothing.
+      const name = readHtmlAttribute(attributes, "aria-label")?.trim();
+      return name || !href.startsWith("#") ? `[${name || href}](${href})` : label;
     })
     .replace(/<img\b([^>]*)>/gi, (_, attributes: string) => {
       // Attributes can come in any order: Farm's <Image> renders alt before src.
@@ -1378,27 +1410,154 @@ function toInlineMarkdown(html: string): string {
       // An inline data URL would flood the mirror; keep only its description.
       if (/^data:/i.test(src.trim())) return alt;
       return `![${alt}](${src})`;
-    })
-    .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, (_, content) => {
-      return `**${toInlineMarkdown(content).trim()}**`;
-    })
-    .replace(/<b\b[^>]*>([\s\S]*?)<\/b>/gi, (_, content) => {
-      return `**${toInlineMarkdown(content).trim()}**`;
-    })
-    .replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, (_, content) => {
-      return `_${toInlineMarkdown(content).trim()}_`;
-    })
-    .replace(/<i\b[^>]*>([\s\S]*?)<\/i>/gi, (_, content) => {
-      return `_${toInlineMarkdown(content).trim()}_`;
-    })
-    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, content) => {
-      return `\`${stripTags(content).trim()}\``;
-    })
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(BLOCK_TAGS, " ")
-    .replace(BOX_TAGS, " ");
+    });
+  for (const [element, mark] of INLINE_MARKS) {
+    source = source.replace(element, (match, _, content: string) =>
+      holdsBlocks(content) ? match : wrap(content, (text) => mark + text + mark),
+    );
+  }
+  return source.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (match, content: string) => {
+    if (keepBlocks && /\n|<br\b/i.test(content.trim())) return match;
+    const code = stripTags(content).trim();
+    if (!code) return "";
+    const fence = "`".repeat(readLongestBacktickRun(code) + 1);
+    const space = code.startsWith("`") || code.endsWith("`") ? " " : "";
+    return fence + space + code + space + fence;
+  });
+}
 
-  return stripTags(source).replace(/\s+/g, " ");
+function readLongestBacktickRun(code: string): number {
+  // A reduce, not Math.max(...runs): a large block can exceed the argument limit.
+  return (code.match(/`+/g) ?? []).reduce((longest, run) => Math.max(longest, run.length), 0);
+}
+
+/** The block a line stands for, when the line is only its placeholder. */
+function readBlock(line: string, blocks: readonly string[]): string | undefined {
+  if (!line.startsWith(CODE_BLOCK_MARK) || !line.endsWith(CODE_BLOCK_MARK)) return undefined;
+  return blocks[Number(line.slice(1, -1))];
+}
+
+/**
+ * Some highlighters wrap each line of code in an element and write no line break between them. A
+ * break that is there stays the only one.
+ */
+function separateCodeLines(code: string): string {
+  return code
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/(\n?)<\/(?:div|p|li|tr)>(?!\n)/gi, (_, lineBreak: string) => lineBreak || "\n");
+}
+
+const BLOCK_CONTENT =
+  /<(?:h[1-6]|p|div|ul|ol|dl|section|article|header|footer|figure|blockquote|table)\b/i;
+
+/**
+ * A link around whole blocks, such as a card, has no Markdown form. It moves to the text that names
+ * it: the first heading inside, or else the first text.
+ */
+function moveBlockLinks(source: string): string {
+  return source.replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (link, attributes: string, content: string) => {
+      if (!BLOCK_CONTENT.test(content)) return link;
+      const wrap = (text: string) => `<a${attributes}>${text}</a>`;
+      const heading = /(<h([1-6])\b[^>]*>)([\s\S]*?)<\/h\2>/i.exec(content);
+      if (heading && stripTags(heading[3]!).trim()) {
+        const start = heading.index + heading[1]!.length;
+        const end = start + heading[3]!.length;
+        return content.slice(0, start) + wrap(heading[3]!) + content.slice(end);
+      }
+      const text = /(^|>)([^<]*[^<\s][^<]*)/.exec(content);
+      if (!text) return link;
+      const start = text.index + text[1]!.length;
+      const end = start + text[2]!.length;
+      return content.slice(0, start) + wrap(text[2]!) + content.slice(end);
+    },
+  );
+}
+
+interface HtmlList {
+  ordered: boolean;
+  start: number;
+  /** Each item's HTML and nested lists, in order. */
+  items: Array<Array<string | HtmlList>>;
+}
+
+/** Replaces each list with what `render` returns for it. One that doesn't balance stays as it is. */
+function replaceLists(source: string, render: (list: HtmlList) => string): string {
+  let output = "";
+  let copied = 0;
+  let position = 0;
+  let start = 0;
+  const open: HtmlList[] = [];
+  const addPart = (part: string | HtmlList) => {
+    const items = open.at(-1)!.items;
+    if (typeof part === "string" && !part.trim()) return;
+    if (items.length === 0) items.push([]);
+    items.at(-1)!.push(part);
+  };
+
+  for (const tag of source.matchAll(/<(\/?)(ul|ol|li)\b([^>]*)>/gi)) {
+    const name = tag[2]!.toLowerCase();
+    if (open.length > 0) addPart(source.slice(position, tag.index));
+    position = tag.index + tag[0].length;
+
+    if (name === "li") {
+      if (!tag[1]) open.at(-1)?.items.push([]);
+    } else if (!tag[1]) {
+      const number = Number.parseInt(readHtmlAttribute(tag[3]!, "start") ?? "1", 10);
+      const list = {
+        ordered: name === "ol",
+        start: Number.isFinite(number) ? number : 1,
+        items: [],
+      };
+      if (open.length > 0) addPart(list);
+      else start = tag.index;
+      open.push(list);
+    } else {
+      const list = open.pop();
+      if (list && list.ordered !== (name === "ol")) break;
+      if (!list || open.length > 0) continue;
+      output += source.slice(copied, start) + render(list);
+      copied = position;
+    }
+  }
+  return output + source.slice(copied);
+}
+
+/** The lines of a list, with everything that belongs to an item indented under it. */
+function renderMarkdownList(list: HtmlList, blocks: readonly string[]): string[] {
+  const lines: string[] = [];
+  let number = list.start;
+  for (const item of list.items) {
+    const marker = list.ordered ? `${number++}. ` : "- ";
+    const body: string[] = [];
+    for (const part of item) {
+      if (typeof part !== "string") {
+        for (const line of renderMarkdownList(part, blocks)) body.push(line);
+        continue;
+      }
+      // What was converted above, such as a heading or a paragraph, has blank lines around it.
+      for (const piece of part.split(/\n\s*\n/)) {
+        const block = readBlock(piece.trim(), blocks);
+        if (block !== undefined) {
+          // A table takes the line before it as its header.
+          if (body.length > 0 && block.startsWith("|")) body.push("");
+          for (const line of block.split("\n")) body.push(line);
+          continue;
+        }
+        const text = decodeHtml(toInlineMarkdown(piece)).trim();
+        if (!text) continue;
+        // Without a blank line this would continue the paragraph or list above it.
+        if (body.length > 0) body.push("");
+        body.push(text);
+      }
+    }
+    // A loop, not a spread: the lines of a large code block can exceed the argument limit.
+    for (const [index, line] of body.entries()) {
+      lines.push(index === 0 ? marker + line : line && " ".repeat(marker.length) + line);
+    }
+  }
+  return lines;
 }
 
 // Elements with no closing tag, which an attribute can hide on their own.
@@ -1593,10 +1752,6 @@ function resolveStreamedBoundaries(
 
 function stripTags(input: string): string {
   return input.replace(/<[^>]+>/g, "");
-}
-
-function escapeHtmlText(input: string): string {
-  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function decodeHtml(input: string): string {

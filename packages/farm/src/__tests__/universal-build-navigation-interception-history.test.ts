@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFarmNavigationScroll } from "../client/hash-target";
 import { runFarmNavigationDelegates } from "../client/navigation-delegate";
 import {
   generateUniversalRouterStateProperties,
@@ -125,12 +126,14 @@ function setup(
     "renderSlot",
     "clearInterception",
     "tracksInterception",
+    "createFarmNavigationScroll",
     `
       const isFarmExternalNavigationURL = (url, origin) => url.origin !== origin;
       const isFarmBlockedNavigationURL = () => false;
       const isFarmDocsPath = () => false;
       const isFarmLocaleChange = () => false;
       const addFarmHoistedTags = async (html) => html;
+      const requireFarmSameDocumentHTML = () => {};
       const hasHydratableLayout = () => false;
       const toFarmPageNavigationURL = (url) => url;
       const matchRoute = () => null;
@@ -176,6 +179,7 @@ function setup(
     renderRouteInterception,
     clearRouteInterception,
     tracksInterception === true,
+    createFarmNavigationScroll,
   );
   router.fetchPage = fetchPage;
   router.currentPath = start;

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFarmNavigationScroll } from "../client/hash-target";
 import { runFarmNavigationDelegates } from "../client/navigation-delegate";
 import {
   generateUniversalRouterStateProperties,
@@ -65,12 +66,14 @@ function setup() {
     "document",
     "farmClientRuntime",
     "runFarmNavigationDelegates",
+    "createFarmNavigationScroll",
     `
       const isFarmExternalNavigationURL = (url, origin) => url.origin !== origin;
       const isFarmBlockedNavigationURL = () => false;
       const isFarmDocsPath = () => false;
       const isFarmLocaleChange = () => false;
       const addFarmHoistedTags = async (html) => html;
+      const requireFarmSameDocumentHTML = () => {};
       const hasHydratableLayout = () => false;
       const toFarmPageNavigationURL = (url) => url;
       const matchRoute = () => null;
@@ -89,7 +92,7 @@ function setup() {
         restoreScrollPosition() {},
       });
     `,
-  )(window, {}, runtime, runFarmNavigationDelegates);
+  )(window, {}, runtime, runFarmNavigationDelegates, createFarmNavigationScroll);
   router.currentPath = "/meta";
   // The browser's Back: the previous entry becomes current, as before popstate fires.
   const back = () => {
@@ -148,6 +151,9 @@ describe("react production navigation history", () => {
       "/meta",
       expect.anything(),
       expect.anything(),
+      expect.anything(),
+      // The page has arrived whole.
+      null,
     );
     expect(router.currentPath).toBe("/meta");
     expect(window.history.pushState).toHaveBeenCalledTimes(1);
@@ -173,7 +179,7 @@ describe("react production navigation history", () => {
       popState: null,
     });
     expect(router.saveScrollPosition).toHaveBeenLastCalledWith(serverQueryKey);
-    expect(router.restoreScrollPosition).toHaveBeenCalledWith("/meta");
+    expect(router.restoreScrollPosition).toHaveBeenCalledWith("/meta", "loaded");
   });
 
   it("keeps a scroll position per history entry when the same URL is in history twice", async () => {
@@ -196,7 +202,7 @@ describe("react production navigation history", () => {
       popState: entries.at(-1)!.state,
     });
     expect(router.saveScrollPosition).toHaveBeenLastCalledWith(secondMetaKey);
-    expect(router.restoreScrollPosition).toHaveBeenLastCalledWith(serverQueryKey);
+    expect(router.restoreScrollPosition).toHaveBeenLastCalledWith(serverQueryKey, "loaded");
 
     back();
     await router.navigate("https://example.test/meta", {
@@ -206,6 +212,6 @@ describe("react production navigation history", () => {
     });
     // The first /meta keeps its own position; the second visit saved under its own key.
     expect(router.saveScrollPosition).toHaveBeenLastCalledWith(serverQueryKey);
-    expect(router.restoreScrollPosition).toHaveBeenLastCalledWith("/meta");
+    expect(router.restoreScrollPosition).toHaveBeenLastCalledWith("/meta", "loaded");
   });
 });

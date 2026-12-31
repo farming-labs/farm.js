@@ -21,7 +21,9 @@ export {
   asIsoDateTime,
   createParser,
   type ArrayParserOptions,
+  type DefaultableParser,
   type Parser,
+  type ParserWithDefault,
   type inferParserType,
 } from "./parsers";
 export { parseRouteParams, loadRouteParams, type RouteParamsInput } from "./params";

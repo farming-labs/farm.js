@@ -69,13 +69,31 @@ function reportLateErrors(onError: ((error: unknown) => void) | undefined): void
   };
 }
 
+/**
+ * Farm adds its own content after the `<html>` and `<body>` tags of a layout, and takes the first
+ * `>` for their end. Solid writes one in an attribute as it is, such as in the class name
+ * `[&>main]:p-4`, so it becomes an entity here, as the other renderers write it.
+ */
+function escapeDocumentTags(html: string): string {
+  let escaped = html;
+  for (const tag of [
+    /<html\b(?:[^"'>]|"[^"]*"|'[^']*')*>/i,
+    /<body\b(?:[^"'>]|"[^"]*"|'[^']*')*>/i,
+  ]) {
+    escaped = escaped.replace(tag, (open) => open.slice(0, -1).replace(/>/g, "&gt;") + ">");
+  }
+  return escaped;
+}
+
 export async function renderToString(
   element: unknown,
   options?: FarmSolidRenderOptions,
 ): Promise<string> {
-  return renderToStringAsync(
-    () => materializeSolidDocument(element),
-    options?.nonce ? { nonce: options.nonce } : undefined,
+  return escapeDocumentTags(
+    await renderToStringAsync(
+      () => materializeSolidDocument(element),
+      options?.nonce ? { nonce: options.nonce } : undefined,
+    ),
   );
 }
 
@@ -90,10 +108,26 @@ function createSolidStream(
   >[1] & {
     onError(error: unknown): void;
   };
-  return renderSolidToStream(() => {
+  const stream = renderSolidToStream(() => {
     reportLateErrors(onLateError);
     return materializeSolidDocument(element);
   }, options);
+  return {
+    pipe(destination: { write(chunk: string): void; end(): void }) {
+      // The first chunk is the whole shell. The late content after it has no document tags.
+      let shell = true;
+      const writable = {
+        write(chunk: string) {
+          destination.write(shell ? escapeDocumentTags(chunk) : chunk);
+          shell = false;
+        },
+        end() {
+          destination.end();
+        },
+      };
+      stream.pipe(writable);
+    },
+  };
 }
 
 export function renderToReadableStream(

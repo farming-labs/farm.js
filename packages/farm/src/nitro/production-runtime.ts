@@ -83,6 +83,9 @@ export { _setFarmSearchPreserveRoutes } from "../client/search-preserve-routes";
 export { createFarmNativeTreeResponse } from "../mobile/native-tree";
 export { fetchFarmExternalRewrite } from "../server/response";
 export { _runWithAPIRequestRuntime } from "../api/server-context";
+export { resolveFarmAPIConfig } from "../api/config";
+export { FARM_INTERNAL_SERVER_ERROR_BODY, isFarmAPIPathname } from "../api/runtime";
+export { resolveFarmAPIServerBasePath } from "../api/server-path";
 export {
   configureFarmCache,
   createFarmCacheKey,
@@ -114,7 +117,12 @@ export {
   resolveFarmNotFoundMetadata,
   resolveMetadataTitle,
 } from "../metadata";
-export { pendingFarmDocumentPrefix, ensureFarmDocumentMeta } from "../server/full-document";
+export {
+  pendingFarmDocumentPrefix,
+  ensureFarmDocumentMeta,
+  markFarmRenderedHead,
+} from "../server/full-document";
+export { FARM_DOCUMENT_SHELL_SCRIPT } from "../client/document-shell-script";
 export { createFarmMetadataRouteResponse } from "../metadata-route";
 export { generateNativeMCPPluginSource } from "./native-mcp-source";
 export {
@@ -197,6 +205,10 @@ export {
   getDefaultErrorStatusText,
   resolveDefaultErrorStatus,
 } from "../components/error-page";
+export {
+  createDefaultNotFoundElement,
+  DEFAULT_NOT_FOUND_STYLE_TAG,
+} from "../components/default-not-found-element";
 export { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
 export {
   hasFarmHtmlPreloadToken,

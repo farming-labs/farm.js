@@ -8,6 +8,7 @@ import { build as viteBuild, createServer, type InlineConfig, type ViteDevServer
 import {
   FARM_OPTIMIZED_PACKAGE_IMPORTS,
   farmPackageImportsPlugin,
+  farmLinkedCoreImportsPlugin,
   readFarmPackageBarrel,
   resolveFarmOptimizedPackageImports,
   rewriteFarmPackageImports,
@@ -309,6 +310,7 @@ describe("resolveFarmOptimizedPackageImports", () => {
     });
     const names = (config.plugins as Array<{ name?: string }>).flat(Infinity).map((p) => p?.name);
     expect(names).toContain("farm:server-only-entries");
+    expect(names).toContain("farm:linked-core-imports");
     expect(names).not.toContain("farm:package-imports");
   });
 });
@@ -473,6 +475,68 @@ describe("farmPackageImportsPlugin in a production build", () => {
 });
 
 describe("farmPackageImportsPlugin in a Vite dev server", () => {
+  async function serveCore(mode?: "disabled" | "alias" | "external") {
+    const root = tempRoot();
+    const linked = path.join(root, "linked");
+    const entry = path.join(linked, "dist/index.mjs");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "src/entry.js": 'import { route } from "@farm.js/core"; export { route };',
+      "src/alias.js": 'export const route = "alias";',
+      "linked/package.json":
+        '{"name":"@farm.js/core","type":"module","exports":"./dist/index.mjs","sideEffects":false}',
+      "linked/dist/index.mjs": 'export { route } from "./before.mjs"; export * from "./other.mjs";',
+      "linked/dist/before.mjs": 'export const route = "before";',
+      "linked/dist/after.mjs": 'export const route = "after";',
+      "linked/dist/other.mjs": 'export const other = "other";',
+    });
+    mkdirSync(path.join(root, "node_modules/@farm.js"), { recursive: true });
+    fs.symlinkSync(linked, path.join(root, "node_modules/@farm.js/core"), "junction");
+    const server = await createServer({
+      root,
+      logLevel: "silent",
+      configFile: false,
+      server: { middlewareMode: true, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      plugins: [farmLinkedCoreImportsPlugin(mode === "disabled" ? false : undefined)],
+      resolve:
+        mode === "alias" ? { alias: { "@farm.js/core": path.join(root, "src/alias.js") } } : {},
+      ssr: mode === "external" ? { external: ["@farm.js/core"] } : {},
+    });
+    servers.push(server);
+    return { server, entry };
+  }
+
+  it("follows linked core imports only in SSR and follows a rebuilt entry", async () => {
+    const { server, entry } = await serveCore();
+    const load = async () => (await server.ssrLoadModule("/src/entry.js")).route;
+    expect(await load()).toBe("before");
+    const graph = server.environments.ssr.moduleGraph;
+    expect(graph.getModuleById(entry.split(path.sep).join("/"))?.transformResult).toBeFalsy();
+    const browser = await server.environments.client.transformRequest("/src/entry.js");
+    expect(browser?.code).toContain("index.mjs");
+    expect(browser?.code).not.toContain("before.mjs");
+    writeFileSync(entry, 'export { route } from "./after.mjs";');
+    server.watcher.emit("change", entry);
+    await expect.poll(load).toBe("after");
+  });
+
+  it("honors the package import opt-out and keeps external and aliased core imports", async () => {
+    const { server, entry } = await serveCore("disabled");
+    expect((await server.ssrLoadModule("/src/entry.js")).route).toBe("before");
+    expect(
+      server.environments.ssr.moduleGraph.getModuleById(entry.split(path.sep).join("/"))
+        ?.transformResult,
+    ).toBeTruthy();
+
+    const alias = await serveCore("alias");
+    expect((await alias.server.ssrLoadModule("/src/entry.js")).route).toBe("alias");
+    const external = await serveCore("external");
+    const result = await external.server.environments.ssr.transformRequest("/src/entry.js");
+    expect(result?.code).toContain("@farm.js/core");
+    expect(result?.code).not.toContain("before.mjs");
+  });
+
   it("loads only the icon a module imports, not the package's barrel", async () => {
     const root = tempRoot();
     const dir = iconPackage(root);

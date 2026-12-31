@@ -763,36 +763,132 @@ describe("isolated client boundary", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("function values"));
   });
 
-  it("rejects undefined values instead of changing their client semantics to null", () => {
-    function Value({ value }: { value?: string }) {
-      return <span>{String(value)}</span>;
+  it.each([18, 19])("keeps the ids of the server HTML with React %s", async (version) => {
+    const ReactRuntime = version === 18 ? (requireReact18("react") as typeof React) : React;
+    const render =
+      version === 18 ? requireReact18("react-dom/server").renderToString : renderToString;
+    const h = ReactRuntime.createElement;
+    const used: string[] = [];
+    function Label() {
+      const id = ReactRuntime.useId();
+      used.push(id);
+      return h("label", { htmlFor: id }, id);
     }
-    const Boundary = createFarmIsolatedClientBoundary(
-      React,
-      Value,
-      "/src/value.tsx",
-      "default",
+    const reference = "/src/field.tsx";
+    const LabelBoundary = createFarmIsolatedClientBoundary(
+      ReactRuntime,
+      Label,
+      reference,
+      "Label",
       "load",
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    vi.stubGlobal("window", undefined);
+    function Field() {
+      const id = ReactRuntime.useId();
+      const [open, setOpen] = ReactRuntime.useState(false);
+      used.push(id);
+      return h(
+        "p",
+        null,
+        h("button", { "aria-controls": id, onClick: () => setOpen(true) }, String(open)),
+        // A client component that another one renders is not an island.
+        h(LabelBoundary),
+      );
+    }
+    const Boundary = createFarmIsolatedClientBoundary(
+      ReactRuntime,
+      Field,
+      reference,
+      "Field",
+      "load",
+    );
+    // React moves the ids of a deep page into a string of their own.
+    let page = h("div", null, h(Boundary), null, h(Boundary));
+    for (let depth = 0; depth < 20; depth++) page = h("div", null, null, page, null, null);
+    document.body.innerHTML = render(page);
+    const runtime = createFarmIsolatedHydrationRuntime({
+      ReactRuntime,
+      hydrateRoot: version === 18 ? requireReact18("react-dom/client").hydrateRoot : hydrateRoot,
+      load: async () => ({ __farm_client_boundary_originals__: { Field, Label } }),
+      schedule: async ({ hydrate }) => hydrate(),
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const inHtml = () => [
+      ...Array.from(document.querySelectorAll("button"), (e) => e.getAttribute("aria-controls")),
+      ...Array.from(document.querySelectorAll("label"), (e) => e.getAttribute("for")),
+    ];
+    const ids = inHtml();
+    expect(new Set(ids).size).toBe(4);
 
-    const html = renderToString(<Boundary value={undefined} />);
-    expect(html).toBe("<span>undefined</span>");
-    expect(html).not.toContain("f-island");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("undefined values"));
+    used.length = 0;
+    await ReactRuntime.act(async () => runtime.hydrate(document));
+    expect(new Set(used)).toEqual(new Set(ids));
+
+    // An edit renders the island again, at the same place.
+    await ReactRuntime.act(async () => document.querySelector("button")!.click());
+    await ReactRuntime.act(async () => {
+      runtime.updateModule(reference, { __farm_client_boundary_originals__: { Field, Label } });
+    });
+    expect(document.querySelector("button")!.textContent).toBe("true");
+    expect(inHtml()).toEqual(ids);
+    expect(errors).not.toHaveBeenCalled();
   });
+
+  it.each([18, 19])(
+    "gives the browser the values the server passed with React %s",
+    async (version) => {
+      const ReactRuntime = version === 18 ? (requireReact18("react") as typeof React) : React;
+      const render =
+        version === 18 ? requireReact18("react-dom/server").renderToString : renderToString;
+      const values = {
+        missing: undefined,
+        numbers: [Number.NaN, Number.POSITIVE_INFINITY, -0, 12n],
+        user: { createdAt: new Date(0), image: undefined, roles: new Set(["admin"]) },
+        prices: new Map([["a", { until: new Date(1) }]]),
+        link: new URL("https://example.com/a?b=</script>"),
+        bytes: new Uint8Array([1, 2, 255]),
+        // Data of the app that looks like a tag.
+        data: { $: "D", v: "text" },
+      };
+      const seen: unknown[] = [];
+      function Values(props: typeof values) {
+        seen.push(props);
+        return ReactRuntime.createElement("p", null, props.user.createdAt.toISOString());
+      }
+      const Boundary = createFarmIsolatedClientBoundary(
+        ReactRuntime,
+        Values,
+        "/src/values.tsx",
+        "default",
+        "load",
+      );
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      document.body.innerHTML = render(ReactRuntime.createElement(Boundary, values));
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      seen.length = 0;
+      await ReactRuntime.act(async () =>
+        createFarmIsolatedHydrationRuntime({
+          ReactRuntime,
+          hydrateRoot:
+            version === 18 ? requireReact18("react-dom/client").hydrateRoot : hydrateRoot,
+          load: async () => ({ __farm_client_boundary_originals__: { default: Values } }),
+          schedule: async ({ hydrate }) => hydrate(),
+        }).hydrate(document),
+      );
+
+      expect(seen[0]).toStrictEqual(values);
+      expect(document.querySelector("p")!.textContent).toBe("1970-01-01T00:00:00.000Z");
+      expect(warn).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    },
+  );
 
   const circularValue: Record<string, unknown> = {};
   circularValue.self = circularValue;
 
   it.each([
-    ["React elements", { children: <strong>child</strong> }],
-    ["class instances", { value: new Date(0) }],
+    ["class instances", { value: new (class Point {})() }],
     ["circular values", { value: circularValue }],
     ["symbol values", { value: Symbol("unsafe") }],
-    ["bigint values", { value: 1n }],
-    ["non-finite numbers", { value: Number.POSITIVE_INFINITY }],
   ])("preserves SSR without a marker for unsupported %s", (_label, props) => {
     function Value(input: Record<string, unknown>) {
       return <span>{String(input.value ?? "content")}</span>;

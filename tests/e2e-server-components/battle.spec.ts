@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures";
+import { expect, hydrated, test, type Page } from "./fixtures";
 
 // Cases real apps hit that the contract does not name: ids, failing islands, portals,
 // keyboard input before hydration, element props, nested client trees, long lists,
@@ -25,7 +25,7 @@ test("useId gives each field its own id, matching the server's, in every island"
 
   const errors = collectErrors(page);
   await page.goto("/battle/ids");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByLabel("First").fill("one");
   await page.getByLabel("Second").fill("two");
   await expect(page.getByTestId("echo-First")).toHaveText("one");
@@ -68,7 +68,7 @@ test("a page without error.tsx that fails while hydrating shows Farm.js's error 
 test("a portal opens into the body and closes again", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/portal");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "Open dialog" }).click();
   const dialog = page.getByRole("dialog", { name: "Battle dialog" });
   await expect(dialog).toContainText("Portal content");
@@ -101,7 +101,7 @@ test("server elements passed in named and array props render and switch", async 
   expect(html).toContain("panel a rendered on the server");
   const errors = collectErrors(page);
   await page.goto("/battle/slots");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.getByTestId("server-header")).toHaveText("server header");
   await page.getByRole("button", { name: "Tab 2" }).click();
   await expect(page.getByTestId("tabs-panel")).toHaveText("panel b rendered on the server");
@@ -115,7 +115,7 @@ test("a client component nested in a client component, and an island in its chil
 }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/nested");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "outer 0" }).click();
   await expect(page.getByRole("button", { name: "outer 1" })).toBeVisible();
   await page.getByRole("button", { name: "inner off" }).click();
@@ -182,7 +182,7 @@ test("rapid navigations land on the last link clicked", async ({ page }) => {
 test("an action that throws rejects the call in the client component", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/action-error");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "Run failing action" }).click();
   await expect(page.getByTestId("action-error-result")).toHaveText("rejected");
   await page.getByRole("button", { name: "Run failing action" }).click();
@@ -200,7 +200,7 @@ test("a CSS module in a client component styles its server HTML before hydration
   await expect(toggle).toHaveCSS("border-left-width", "7px");
   await page.unroute(/\.m?js(\?|$)/);
   await page.goto("/battle/css");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await toggle.click();
   await expect(toggle).toHaveText("styled on");
   await expect(toggle).toHaveCSS("color", "rgb(1, 2, 3)");
@@ -211,7 +211,7 @@ test("useOptimistic shows the update at once and settles on the action's result"
 }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/optimistic");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByRole("button", { name: "Like" }).click();
   await expect(page.getByTestId("likes")).toHaveText("1 pending");
   await expect(page.getByTestId("likes")).toHaveText("1");
@@ -223,7 +223,7 @@ test("useOptimistic shows the update at once and settles on the action's result"
 test("useFormStatus in a client button shows a server form's pending state", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/form-status");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   const note = `note-${Date.now()}`;
   await page.getByLabel("Note").fill(note);
   await page.getByRole("button", { name: "Save" }).click();
@@ -240,7 +240,7 @@ test("a client provider in a page gives context to client components in its serv
   expect(await (await request.get("/battle/page-context")).text()).toContain("Theme: light");
   const errors = collectErrors(page);
   await page.goto("/battle/page-context");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.getByTestId("theme-label")).toHaveText("Theme: light");
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
@@ -250,7 +250,7 @@ test("a client provider in a page gives context to client components in its serv
 test("memo, forwardRef and class client components hydrate and keep working", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByTestId("memo").click();
   await expect(page.getByTestId("memo")).toHaveText("memo: 1");
   await page.getByPlaceholder("type here").fill("typed");
@@ -267,7 +267,7 @@ test("a lazy component inside a client component renders on the server and hydra
   expect(await (await request.get("/battle/shapes")).text()).toContain("lazy: 0");
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByTestId("lazy").click();
   await expect(page.getByTestId("lazy")).toHaveText("lazy: 1");
   expect(errors).toEqual([]);
@@ -276,7 +276,7 @@ test("a lazy component inside a client component renders on the server and hydra
 test("client components that render nothing, a fragment or a string hydrate", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.getByTestId("appears")).toHaveText("hydrated");
   await page.getByTestId("fragment").click();
   await expect(page.getByTestId("fragment-text")).toHaveText("fragment 1");
@@ -289,7 +289,7 @@ test("a prop holding </script> and line separators reaches the client unchanged 
 }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   const tricky = page.getByTestId("tricky");
   await expect(tricky).toHaveAttribute("data-hydrated", "true");
   expect(await tricky.textContent()).toBe(
@@ -311,7 +311,7 @@ test("a meta tag a client component renders is hoisted into the head and follows
   expect(html.indexOf('name="battle-island"')).toBe(html.lastIndexOf('name="battle-island"'));
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   const meta = page.locator('head meta[name="battle-island"]');
   await expect(meta).toHaveAttribute("content", "count 0");
   await page.getByTestId("meta").click();
@@ -329,7 +329,7 @@ test("useSyncExternalStore shows the server snapshot in HTML and the client's af
   );
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.getByTestId("store")).toHaveText("client");
   expect(errors).toEqual([]);
 });
@@ -337,7 +337,7 @@ test("useSyncExternalStore shows the server snapshot in HTML and the client's af
 test("an action called in a transition shows pending, then its result", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/shapes");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByTestId("transition").click();
   await expect(page.getByTestId("transition-state")).toHaveText("pending");
   await expect(page.getByTestId("transition-state")).toHaveText("done call 1");
@@ -349,7 +349,7 @@ test("an action called in a transition shows pending, then its result", async ({
 test("a client component that renders a list item hydrates inside the list", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/structure");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await page.getByTestId("item-first").click();
   await expect(page.getByTestId("item-first")).toHaveText("first done");
   await expect(page.locator("[data-testid=list] li")).toHaveCount(1);
@@ -361,7 +361,7 @@ test("a client component's list item is a direct child of the server's list, as 
 }) => {
   const errors = collectErrors(page);
   await page.goto("/battle/structure");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.locator("[data-testid=list] > li")).toHaveCount(1);
   await page.getByTestId("item-first").click();
   await expect(page.getByTestId("item-first")).toHaveText("first done");
@@ -382,7 +382,7 @@ test("client components render table rows, select options and svg shapes where t
 
   const errors = collectErrors(page);
   await page.goto("/battle/structure");
-  await page.waitForLoadState("networkidle");
+  await hydrated(page);
   await expect(page.locator("[data-testid=table] > tbody > tr")).toHaveCount(2);
   await page.getByTestId("row-beta").click();
   await page.getByTestId("row-beta").click();

@@ -175,10 +175,12 @@ describe("production request signal on node-server", () => {
   });
 
   it.each([
+    // srvx refuses this one as well, but it is a valid name.
+    ["a Host that ends with a dot", { headers: { host: "example.com." } }, 200],
     ["a TRACE request", { method: "TRACE" }, 501],
     ["a Host with an impossible port", { headers: { host: "example.com:99999" } }, 400],
     ["a Host with an impossible address", { headers: { host: "999.1.1.1" } }, 400],
-  ])("answers %s, which no Web Request can hold", async (_name, options, status) => {
+  ])("answers %s", async (_name, options, status) => {
     const answered = await new Promise<number | undefined>((resolve, reject) => {
       const req = httpRequest(`${base}/api/watch/odd`, options, (response) => {
         response.resume();

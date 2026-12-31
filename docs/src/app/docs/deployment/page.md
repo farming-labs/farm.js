@@ -414,7 +414,7 @@ Applications can observe recovery and report it without replacing Farm.js's defa
 ```ts
 window.addEventListener("farm:deployment-mismatch", (event) => {
   const error = (event as CustomEvent).detail;
-  reportError(error.code, {
+  sendToMonitoring(error.code, {
     clientDeploymentId: error.clientDeploymentId,
     serverDeploymentId: error.serverDeploymentId,
   });

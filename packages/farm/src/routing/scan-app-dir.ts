@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { FarmMiddlewareConfig } from "../middleware/types";
 import { readFarmDirectoryEntries } from "../utils/source-snapshot";
 
 export interface ScannedAppRouteFiles {
@@ -15,10 +16,15 @@ export interface ScannedAppRouteFiles {
 }
 
 /** A Next.js App Router file kind that Farm.js does not read. */
-export type IgnoredAppRouteFileKind = "not-found" | "global-error" | "template" | "route";
+export type IgnoredAppRouteFileKind =
+  | "not-found"
+  | "global-error"
+  | "template"
+  | "route"
+  | "middleware";
 
 export interface IgnoredAppRouteFile {
-  /** POSIX path relative to the app directory. */
+  /** POSIX path relative to the app directory (`../middleware.ts` for one next to it). */
   path: string;
   kind: IgnoredAppRouteFileKind;
 }
@@ -54,6 +60,11 @@ export function describeIgnoredAppRouteFile(
       return {
         reason: `Farm.js only discovers route handlers under ${srcDir}/app/api/.`,
         action: `Move it out of ${srcDir}/app and register it with defineRoutes in ${srcDir}/routes.ts.`,
+      };
+    case "middleware":
+      return {
+        reason: `Farm.js runs only middleware files inside ${srcDir}/app, so no request reaches it.`,
+        action: `Move it to ${srcDir}/app/middleware.ts and export it as middleware(request).`,
       };
   }
 }
@@ -150,6 +161,10 @@ export function scanAppRouteFiles(
     rendererOwnedCoreRoutes?: boolean;
     /** Absolute path of the configured `notFound.component`, which is never reported. */
     notFoundComponent?: string;
+    /** The source root, to report a middleware file that is not in the app directory. */
+    root?: string;
+    /** The config's middleware, which may import such a file: then none is reported. */
+    middleware?: FarmMiddlewareConfig;
   },
 ): ScannedAppRouteFiles {
   const componentExts = new Set(componentExtensions);
@@ -168,6 +183,7 @@ export function scanAppRouteFiles(
   // folders have a page or layout.
   const templateFiles: string[] = [];
   const routeDirs = new Set<string>();
+  let hasMiddleware = false;
   const notFoundComponent = options?.notFoundComponent
     ? path.resolve(options.notFoundComponent)
     : undefined;
@@ -177,6 +193,7 @@ export function scanAppRouteFiles(
     if (dot <= 0) return;
     const base = name.slice(0, dot);
     const ext = name.slice(dot + 1);
+    if (base === "middleware" && ROUTE_HANDLER_EXTS.has(ext)) hasMiddleware = true;
 
     if (!rendererOwned) {
       if ((base === "page" && pageExts.has(ext)) || (base === "layout" && componentExts.has(ext))) {
@@ -247,6 +264,14 @@ export function scanAppRouteFiles(
   for (const relPath of templateFiles) {
     if (routeDirs.has(parentDir(relPath))) ignoredFiles.push({ path: relPath, kind: "template" });
   }
+  const hasConfigMiddleware = [options?.middleware ?? []]
+    .flat()
+    .some((entry) => "handler" in entry || "handlers" in entry);
+  if (options?.root && !rendererOwned && !hasMiddleware && !hasConfigMiddleware) {
+    for (const file of findOuterMiddlewareFiles(appDir, options.root)) {
+      ignoredFiles.push({ path: file, kind: "middleware" });
+    }
+  }
   ignoredFiles.sort((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   );
@@ -261,6 +286,34 @@ export function scanAppRouteFiles(
     metadataRouteFiles,
     ignoredFiles,
   };
+}
+
+/**
+ * Next.js runs the `middleware.ts` next to the app directory (`proxy.ts` since Next.js 16). Such a
+ * file never runs here, which leaves out a sign-in check without a word. Only a file that exports
+ * what Next.js calls counts, since any module can have this name.
+ */
+function findOuterMiddlewareFiles(appDir: string, root: string): string[] {
+  const files: string[] = [];
+  for (const dir of new Set([path.dirname(path.resolve(appDir)), path.resolve(root)])) {
+    for (const entry of readFarmDirectoryEntries(dir) ?? []) {
+      const name = /^(middleware|proxy)\.[jt]sx?$/.exec(entry.name)?.[1];
+      if (!name || !entry.isFile()) continue;
+      const file = path.join(dir, entry.name);
+      const source = fs.readFileSync(file, "utf8");
+      const isCalled = new RegExp(
+        String.raw`^\s*export\s+(?:default\b|(?:async\s+)?function\s+${name}\b|(?:const|let|var)\s+${name}\b|\{[^}]*\b${name}\b[^}]*\})`,
+        "m",
+      ).test(source);
+      // A module about proxying is common, so this one also needs a sign of Next.js.
+      const isNext =
+        name === "middleware" ||
+        /^\s*export\s+const\s+config\b/m.test(source) ||
+        /from\s+["']next\/server["']/.test(source);
+      if (isCalled && isNext) files.push(path.relative(appDir, file).split(path.sep).join("/"));
+    }
+  }
+  return files;
 }
 
 /**

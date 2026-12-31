@@ -1,9 +1,11 @@
 // @vitest-environment node
+import { createFarmNavigationScroll } from "../client/hash-target";
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClientCancellation } from "../client-cancellation";
 import { runFarmNavigationDelegates } from "../client/navigation-delegate";
+import { FARM_NAVIGATION_SCRIPT_SOURCE } from "../client/navigation-scripts";
 import {
   createFarmDeploymentMismatchError,
   createFarmDeploymentRequestHeaders,
@@ -68,6 +70,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         "getFarmIslandValueHeaders",
         "runFarmNavigationDelegates",
         "toFarmPageNavigationURL",
+        "createFarmNavigationScroll",
         `
           const isFarmExternalNavigationURL = () => false;
           const isFarmBlockedNavigationURL = () => false;
@@ -78,6 +81,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
           const cancelPendingPageHydration = () => {};
           const activeRouteInterception = null;
           const matchInterceptedRouteSlot = () => null;
+          ${FARM_NAVIGATION_SCRIPT_SOURCE}
           ${generateUniversalRouterStateRuntime()}
           return ({
             ${generateUniversalRouterStateProperties()}
@@ -97,6 +101,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         getFarmIslandValueHeaders,
         runFarmNavigationDelegates,
         toFarmPageNavigationURL,
+        createFarmNavigationScroll,
       );
       const fetch = vi.fn().mockResolvedValue(redirectedResponse());
       vi.stubGlobal("fetch", fetch);

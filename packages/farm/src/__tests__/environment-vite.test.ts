@@ -148,6 +148,28 @@ describe("client-only reached from islands server code", () => {
 });
 
 describe("environment function Vite transform", () => {
+  // A call into JavaScript for each module of a server bundle, with its code, adds up.
+  it("sees only modules that name an environment function in a build, and all of them otherwise", () => {
+    const configure = (command: "build" | "serve", options = {}) => {
+      const plugin = farmEnvironmentFunctionsPlugin(options);
+      (plugin.configResolved as (config: unknown) => void)({
+        command,
+        root: process.cwd(),
+        plugins: [],
+      });
+      return plugin.transform as { filter?: { code: RegExp } };
+    };
+    const { filter } = configure("build");
+    for (const name of ["createServerOnlyFn", "createClientOnlyFn", "createIsomorphicFn"]) {
+      expect(filter!.code.test(`import { ${name} } from "@farm.js/core/environment";`)).toBe(true);
+    }
+    expect(filter!.code.test("export const createServerFn = 1;")).toBe(false);
+    // They also check route definitions in development, and server imports in islands mode.
+    expect(configure("serve").filter).toBeUndefined();
+    const islands = { experimental: { serverComponents: { mode: "islands" } } };
+    expect(configure("build", islands).filter).toBeUndefined();
+  });
+
   it("removes server implementations from client chunks", async () => {
     const output = await buildFixture(false);
 

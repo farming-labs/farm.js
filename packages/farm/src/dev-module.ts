@@ -285,7 +285,23 @@ export function invalidateFarmDevDependents(
   const graph = environment?.moduleGraph;
   if (!graph || targets.size === 0) return [];
   const reached = findFarmDevDependents(graph, file, targets);
-  if (reached.length === 0) return [];
+  if (reached.length > 0) invalidateFarmDevImporters(server, file, environmentName);
+  return reached;
+}
+
+/**
+ * @internal Invalidates `file` and the SSR modules that import it, up to an importer that accepts
+ * its updates. The module runner evaluates them again on their next import: Vite can compile a
+ * module ahead of that import, and the runner then takes the copy it holds for current.
+ */
+export function invalidateFarmDevImporters(
+  server: FarmDevModuleServer,
+  file: string,
+  environmentName: "ssr" | "rsc" = "ssr",
+): void {
+  const environment = server.environments[environmentName] as RunnableDevEnvironment | undefined;
+  const graph = environment?.moduleGraph;
+  if (!graph) return;
   // Stop where Vite's own invalidation stops: an importer that accepts the module's updates (an
   // HMR boundary) keeps its state, so a content index that only loads pages stays evaluated.
   const stale = new Set<EnvironmentModuleNode>();
@@ -304,7 +320,6 @@ export function invalidateFarmDevDependents(
     const evaluated = node.id ? evaluatedModules?.getModuleById(node.id) : undefined;
     if (evaluated) evaluatedModules!.invalidateModule(evaluated);
   }
-  return reached;
 }
 
 /**

@@ -34,11 +34,14 @@ import {
   markFarmDocumentLayouts,
   readFarmRenderedHead,
   takeFarmHoistedHead,
+  takeFarmDocumentShell,
   takeFarmNavigationOutlet,
   appendFarmHead,
+  markFarmRenderedHead,
   openFarmStreamedDocument,
   removeFarmDocumentTitles,
 } from "./full-document";
+import { FARM_DOCUMENT_SHELL_SCRIPT } from "../client/document-shell-script";
 import {
   createFarmDocsLayoutTree,
   farmDocsLayoutsWrapPage,
@@ -196,7 +199,10 @@ import {
   setFarmTrailingSlashPreference,
 } from "../trailing-slash";
 import { applyFarmBasePath, setFarmBasePath } from "../base-path";
-import { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
+import {
+  createDefaultNotFoundElement,
+  DEFAULT_NOT_FOUND_STYLE_TAG,
+} from "../components/default-not-found-element";
 import {
   createDefaultErrorMarkup,
   getDefaultErrorStatusText,
@@ -477,6 +483,8 @@ export interface FarmNavigationFragmentInput {
   islandStrategy?: FarmIslandStrategy | null;
   /** The page renders as a server tree inside its hydrating layout's root. */
   serverTree?: boolean;
+  /** A refresh: also return the document that a kept layout renders (`documentShell`). */
+  refresh?: boolean;
 }
 
 const warnedSuppressedAsyncHydrationModules = new Set<string>();
@@ -1229,6 +1237,22 @@ export class ServerRenderer {
       : this.rendererRuntime.isolateServerPageGraph!(element);
   }
 
+  /** A layout that the browser rebuilds from its server tree, around its outlets. */
+  private async renderLayoutTree(
+    Layout: unknown,
+    props: Record<string, unknown>,
+    outlets: Record<string, unknown>,
+    pattern: string,
+  ): Promise<unknown> {
+    if (islands && this.islandValues()) {
+      const elements = outlets as Record<string, ReactNode>;
+      return islands.renderFarmServerTreeLayout(Layout as never, props, elements, pattern);
+    }
+    return this.rendererRuntime.renderServerTreeLayout
+      ? this.rendererRuntime.renderServerTreeLayout(Layout, props, outlets, pattern)
+      : this.rendererRuntime.createElement(Layout, { ...props, ...outlets });
+  }
+
   private async renderElementToCompleteHTML(
     element: unknown,
     options: {
@@ -1327,7 +1351,7 @@ export class ServerRenderer {
         element,
         rendererRenderOptions(),
       );
-      return { html: rendered.html, head: rendered.head || "" };
+      return { html: rendered.html, head: markFarmRenderedHead(rendered.head || "") };
     }
     // Render to completion through the streaming renderer where there is one, so a
     // component that suspends (data hooks, lazy imports) resolves instead of failing
@@ -1378,7 +1402,7 @@ export class ServerRenderer {
   /** The fragment and the head tags that the page and all its layouts render themselves. */
   async renderNavigationFragmentWithHead(
     input: FarmNavigationFragmentInput,
-  ): Promise<{ html: string; head: string }> {
+  ): Promise<{ html: string; head: string; documentShell?: string }> {
     await this.initialize();
     if (this.viteServer) await this.applyRendererAppSetup();
     setFarmBasePath(this.config.basePath);
@@ -1424,7 +1448,7 @@ export class ServerRenderer {
     // Render the changed subtree under its actual providers, then keep only its markup.
     // A per-render tag cannot collide with markup from a layout or the page.
     const rendersEveryLayout = Boolean(
-      this.reactRenderer || this.rendererRuntime.renderToStringWithHead,
+      this.reactRenderer || this.rendererRuntime.renderToStringWithHead || input.refresh,
     );
     const fragmentTag =
       rendersEveryLayout && layoutStartIndex > 0 ? "farm-fragment-" + createFarmFlushToken() : null;
@@ -1473,15 +1497,11 @@ export class ServerRenderer {
       }
       const outlets = { children: element, ...slotProps };
       element =
-        index >= layoutStartIndex &&
-        input.layoutShouldHydrate &&
-        layout.serverTree &&
-        islands &&
-        this.islandValues()
-          ? await islands.renderFarmServerTreeLayout(
+        index >= layoutStartIndex && input.layoutShouldHydrate && layout.serverTree
+          ? await this.renderLayoutTree(
               LayoutComponent,
               { params: input.params },
-              outlets as Record<string, ReactNode>,
+              outlets,
               layout.pattern,
             )
           : this.rendererRuntime.createElement(LayoutComponent, {
@@ -1514,7 +1534,13 @@ export class ServerRenderer {
       head = readFarmRenderedHead(html);
     }
     if (fragmentTag) {
-      return { html: takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags), head };
+      return {
+        html: takeFarmNavigationOutlet(html, fragmentTag, keptSlotTags),
+        head,
+        documentShell: input.refresh
+          ? takeFarmDocumentShell(html, fragmentTag, keptSlotTags)
+          : undefined,
+      };
     }
     // Other renderers render no layout above the outlet, so its slots render by themselves.
     let slots = "";
@@ -1569,7 +1595,7 @@ export class ServerRenderer {
       shouldHydrate: layout.shouldHydrate,
       islandStrategy: layout.islandStrategy,
       ...(layout.islands ? { hasIsolatedClientBoundaries: true } : {}),
-      // Islands mode: the browser rebuilds this layout from its tree, not its module.
+      // The browser rebuilds this layout from its tree, not its module.
       ...(shouldHydrateLayout && layout.serverTree ? { serverTree: true } : {}),
     }));
     const globalHref = this.devGlobalStylesheetHref();
@@ -1677,15 +1703,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         route,
         params,
         layouts: treeLayouts,
-        renderServerTreeLayout: islandsMode
-          ? (Layout, props, outlets, pattern) =>
-              islands!.renderFarmServerTreeLayout(
-                Layout as never,
-                props,
-                outlets as Record<string, unknown> as Record<string, never>,
-                pattern,
-              )
-          : undefined,
+        renderServerTreeLayout: (Layout, props, outlets, pattern) =>
+          this.renderLayoutTree(Layout, props, outlets, pattern),
         layoutKey: (pattern) =>
           (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, params),
       },
@@ -1759,15 +1778,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       pageHtml: bodyMatch[2]!,
       layouts: treeLayouts,
       params: matched.params,
-      renderServerTreeLayout: islandsMode
-        ? (Layout, props, outlets, pattern) =>
-            islands!.renderFarmServerTreeLayout(
-              Layout as never,
-              props,
-              outlets as Record<string, unknown> as Record<string, never>,
-              pattern,
-            )
-        : undefined,
+      renderServerTreeLayout: (Layout, props, outlets, pattern) =>
+        this.renderLayoutTree(Layout, props, outlets, pattern),
       layoutKey: (pattern) =>
         (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, matched.params),
     });
@@ -2793,7 +2805,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         ...(layoutHydrationMetadata[index]?.hasIsolatedClientBoundaries === true
           ? { hasIsolatedClientBoundaries: true }
           : {}),
-        // Islands mode: the browser rebuilds this layout from its tree, not its module.
+        // The browser rebuilds this layout from its tree, not its module.
         ...(shouldHydrateLayout && layoutHydrationMetadata[index]?.serverTree === true
           ? { serverTree: true }
           : {}),
@@ -3075,11 +3087,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                 slotProps[slot.name] = slotElement;
               }
               wrappedElement =
-                shouldHydrateLayout &&
-                layoutHydrationMetadata[i]?.serverTree === true &&
-                islands &&
-                this.islandValues()
-                  ? await islands.renderFarmServerTreeLayout(
+                shouldHydrateLayout && layoutHydrationMetadata[i]?.serverTree === true
+                  ? await this.renderLayoutTree(
                       LayoutComponent,
                       { params },
                       { children: wrappedElement, ...slotProps },
@@ -4396,6 +4405,7 @@ window.__FARM_I18N__ = ${serializedI18n};
             rendererHydrationScript,
             bootstrapScript,
             holdScript,
+            (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ ? "" : FARM_DOCUMENT_SHELL_SCRIPT,
           ]
             .filter(Boolean)
             .join("\n  "),
@@ -4858,6 +4868,9 @@ window.__FARM_I18N__ = ${serializedI18n};
                           rendererHydrationScript,
                           propsScript,
                           hydrationClickQueueScript,
+                          (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__
+                            ? ""
+                            : FARM_DOCUMENT_SHELL_SCRIPT,
                         ]
                           .filter(Boolean)
                           .join("\n  "),
@@ -5206,9 +5219,11 @@ window.__FARM_I18N__ = ${serializedI18n};
     };
   }
 
-  private defaultNotFoundContent(): string {
-    const homeHref = escapeHtmlAttribute(applyFarmBasePath("/", this.config.basePath));
-    return `<style>${DEFAULT_NOT_FOUND_STYLES}</style><main class="farm-default-not-found" aria-labelledby="farm-default-not-found-title" aria-describedby="farm-default-not-found-description"><div class="farm-default-not-found__content"><h1 id="farm-default-not-found-title" class="farm-default-not-found__code">404</h1><p id="farm-default-not-found-description" class="farm-default-not-found__description">Not found</p><a class="farm-default-not-found__home" href="${homeHref}">GO HOME</a></div></main>`;
+  private createDefaultNotFoundElement(): unknown {
+    return createDefaultNotFoundElement(
+      this.rendererRuntime,
+      applyFarmBasePath("/", this.config.basePath),
+    );
   }
 
   /**
@@ -5233,7 +5248,7 @@ window.__FARM_I18N__ = ${serializedI18n};
     // The layouts are already in the streamed shell, so only the page area is
     // replaced. A not-found page that needs context from its layout cannot
     // render on its own; recover with the built-in page instead.
-    let content = this.defaultNotFoundContent();
+    let content: string | undefined;
     const NotFoundComponent = await this.loadNotFoundComponent();
     if (NotFoundComponent) {
       try {
@@ -5246,6 +5261,9 @@ window.__FARM_I18N__ = ${serializedI18n};
         logger.warn(`not-found page could not render outside its layout, using Farm's: ${error}`);
       }
     }
+    content ??=
+      DEFAULT_NOT_FOUND_STYLE_TAG +
+      (await this.renderElementToCompleteHTML(this.createDefaultNotFoundElement()));
     return createLateNotFoundRecovery(content, this.getCspNonce(req) || "");
   }
 
@@ -5340,58 +5358,47 @@ window.__FARM_I18N__ = ${serializedI18n};
         }
       }
 
-      // Look for custom not-found page
+      // The app's not-found page, or the built-in one.
       const notFoundPath = resolveFarmNotFoundComponentPath(
         this.config,
         getFarmAppDirectories(this.config),
         this.getRendererNotFoundPath(),
       );
 
-      if (notFoundPath) {
-        const notFoundModule = await this.loadNotFoundModule();
-        const NotFoundComponent = notFoundModule?.default ?? null;
+      const notFoundModule = notFoundPath ? await this.loadNotFoundModule() : null;
+      const NotFoundComponent = notFoundModule?.default ?? null;
+      const page = await this.renderStatusPage(
+        NotFoundComponent
+          ? this.rendererRuntime.createElement(NotFoundComponent, { pathname })
+          : this.createDefaultNotFoundElement(),
+        { key: "not-found", modulePath: (NotFoundComponent && notFoundPath) || "" },
+        layoutModulePath ? [{ pattern: "/", modulePath: layoutModulePath }] : [],
+        {},
+      );
 
-        if (NotFoundComponent) {
-          const page = await this.renderStatusPage(
-            this.rendererRuntime.createElement(NotFoundComponent, { pathname }),
-            { key: "not-found", modulePath: notFoundPath },
-            layoutModulePath ? [{ pattern: "/", modulePath: layoutModulePath }] : [],
-            {},
-          );
+      // The not-found document goes out whole, with its 404: renderToString would throw
+      // on a layout that suspends (a lazy component or a use() read), so wait for every
+      // Suspense boundary as a buffered page render does.
+      const content = await this.renderElementToCompleteHTML(page.element);
 
-          // The not-found document goes out whole, with its 404: renderToString would throw
-          // on a layout that suspends (a lazy component or a use() read), so wait for every
-          // Suspense boundary as a buffered page render does.
-          const content = await this.renderElementToCompleteHTML(page.element);
-
-          const { head, metadata } = await this.notFoundMetadataHead(
-            req,
-            layoutModule,
-            notFoundModule,
-          );
-          const html = this.createFullHTML(content, page.bootstrap !== null, pathname, head, {
-            req,
-            metadata,
-            bootstrapScript: page.bootstrap?.(pathname, { params: {}, path: pathname, pathname }),
-          });
-          res.setHeader("Content-Type", "text/html; charset=utf-8");
-          res.write(this.secureDocumentHTML(req, html));
-          res.end();
-          return;
-        }
-      }
+      const { head, metadata } = await this.notFoundMetadataHead(req, layoutModule, notFoundModule);
+      const html = this.createFullHTML(
+        content,
+        page.bootstrap !== null,
+        pathname,
+        NotFoundComponent ? head : head + DEFAULT_NOT_FOUND_STYLE_TAG,
+        {
+          req,
+          metadata,
+          bootstrapScript: page.bootstrap?.(pathname, { params: {}, path: pathname, pathname }),
+        },
+      );
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.write(this.secureDocumentHTML(req, html));
+      res.end();
     } catch (error) {
-      throw new Error(`Failed to render custom 404 page: ${error}`);
+      throw new Error(`Failed to render the 404 page: ${error}`);
     }
-
-    // Render the shared adaptive fallback when the app does not provide its own page.
-    const defaultContent = this.defaultNotFoundContent();
-
-    const { head, metadata } = await this.notFoundMetadataHead(req, layoutModule, null);
-    const html = this.createFullHTML(defaultContent, false, pathname, head, { req, metadata });
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.write(this.secureDocumentHTML(req, html));
-    res.end();
   }
 
   /** Farm's own error page, with the error's details in development. */

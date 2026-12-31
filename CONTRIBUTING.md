@@ -117,6 +117,58 @@ settings. Filters may scope a diagnosis, but a filtered result does not establis
 that disabling isolation or changing pools is safe for the whole package. Validate
 any recommendation against the full suite before changing shared defaults.
 
+### Running fresh CI checks
+
+CI divides each Linux test run into four shards and Windows into five.
+Every leg runs the full set of compatible packages for that environment. The
+third shard on every leg installs the entire workspace, builds all packages and
+checks their published entries. The shard testing Convex also installs the full
+workspace so the SDK and provider use compatible React types. Other installs
+include the workspace packages, the apps under test and the fixtures imported
+directly from other apps. Outside shard three, each shard builds the packages
+it tests, including fixture and transitive dependencies. To prepare
+shard 1 of 5 on Windows from a clean checkout, run these commands.
+
+```sh
+node scripts/install-test-packages.js --skip-incompatible --shard=1/5
+node scripts/build-packages.js --skip-incompatible --shard=1/5
+```
+
+Lint uses the root tools. The benchmark harness installs its own dependencies
+without the apps it measures. Browser, storage and deployment jobs install
+the root and the packages needed by their fixtures. To reproduce a job, copy
+its install command from `.github/workflows/ci.yml` into a clean checkout.
+Keep `--config.dedupe-peer-dependents=false` so pnpm 8 honors the filters.
+When a test loads another app by path, include that app and its dependencies
+with `--filter <app-name>...`.
+
+Core and React unit tests share the file scheduler in `vitest.shard.ts`.
+To refresh its weights, take the median duration for each file across the
+three platform and Node combinations in several fresh runs. Record files that
+take at least six seconds. Files without a timing still run. Use the same
+weights on every shard so they agree on the split.
+The default not-found fixture runs on the full build because it links the
+Preact, Svelte and Vue renderers from their package directories.
+
+`pnpm build:examples -- --skip-incompatible --jobs=2` runs two example builds
+at a time. The two Prisma examples share a generated client and always build
+one at a time. Omitting `--jobs` keeps local builds serial.
+
+### How CI reuses a result
+
+The **CI inputs** job looks at the ten most recent successful CI runs from the last
+24 hours. It can reuse a full run on `main` or a pull request from this repository
+only when the entire Git tree matches, including file modes, tests, dependencies
+and workflows. For a pull request it checks the merge commit GitHub tested.
+
+On a hit, the job summary links to the original run. GitHub marks the reused jobs
+as skipped. Lint, the Linux benchmark harness and pull request attribution still run.
+Reused results cannot extend the 24-hour window. A changed file, incomplete proof
+or unavailable GitHub API sends CI through the full suite.
+
+To force fresh checks, choose **Run workflow** in CI and select **Run all checks
+even if this checkout already passed**, or use **Re-run all jobs**.
+
 ### Documentation
 
 - Update relevant documentation in `/docs`

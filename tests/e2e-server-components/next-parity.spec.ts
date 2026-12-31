@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures";
+import { expect, hydrated, test, type Page } from "./fixtures";
 
 // Behaviors Next.js's App Router tests check (vercel/next.js, test/e2e/app-dir), ported to Farm's
 // API. Like the contract, they run against { mode: "rsc" } and { mode: "islands" }, in `farm dev`
@@ -11,10 +11,6 @@ function collectErrors(page: Page): string[] {
     if (message.type() === "error") errors.push(message.text());
   });
   return errors;
-}
-
-async function hydrated(page: Page) {
-  await page.waitForLoadState("networkidle");
 }
 
 const mode = process.env.FARM_SERVER_COMPONENTS_MODE === "islands" ? "islands" : "rsc";

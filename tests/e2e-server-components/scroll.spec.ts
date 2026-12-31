@@ -52,6 +52,39 @@ test("a link opens the next page at its top, and Back returns to where the last 
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
 });
 
+test("the page on screen stays where it is while Back loads the last one", async ({ page }) => {
+  // No link prefetches the first page, so Back has to load it.
+  await open(page, "/next/hash");
+  await scrollTo(page, 900);
+  await follow(page, "/async", "Async");
+  await scrollTo(page, 1500);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "fetch") await held;
+    await route.continue();
+  });
+  await page.evaluate(() => history.back());
+  await page.waitForURL((url) => url.pathname === "/next/hash");
+  // The browser scrolls for the entry before the next frame.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await expect(page.locator("h1")).toHaveText("Async");
+  expect(await page.evaluate(() => window.scrollY)).toBe(1500);
+
+  // Nor does a second Back save this place for the entry in between.
+  await page.evaluate(() => history.forward());
+  await page.waitForURL("**/async");
+  release();
+  await expect(page.locator("h1")).toHaveText("Async");
+  await expectScroll(page, 1500);
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("Hash");
+  await expectScroll(page, 900);
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+});
+
 test("a link can name an element on the next page, or keep the scroll position", async ({
   page,
 }) => {

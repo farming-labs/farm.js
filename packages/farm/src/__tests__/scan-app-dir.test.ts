@@ -110,6 +110,54 @@ describe("scanAppRouteFiles", () => {
     expect(result.pageFiles).toEqual(["blog/page.tsx", "page.tsx"]);
   });
 
+  describe("a middleware file outside the app directory", () => {
+    const guard = "export function middleware(request) {}";
+    const scan = (
+      files: Record<string, string>,
+      options: Parameters<typeof scanAppRouteFiles>[2] = {},
+    ) => {
+      const root = createTempAppDir({ "src/app/page.tsx": "", ...files });
+      return scanAppRouteFiles(path.join(root, "src/app"), exts, { root, ...options }).ignoredFiles;
+    };
+
+    it.each([
+      ["src/middleware.ts", guard, "../middleware.ts"],
+      ["middleware.ts", guard, "../../middleware.ts"],
+      ["src/middleware.js", "export default async (request) => {};", "../middleware.js"],
+      ["src/middleware.ts", 'export { auth as middleware } from "./auth";', "../middleware.ts"],
+      ["src/middleware.ts", "export const middleware = withAuth();", "../middleware.ts"],
+      [
+        "src/proxy.ts",
+        'import { NextResponse } from "next/server";\nexport async function proxy(request) {}',
+        "../proxy.ts",
+      ],
+      [
+        "src/proxy.ts",
+        'export function proxy(request) {}\nexport const config = { matcher: "/admin" };',
+        "../proxy.ts",
+      ],
+    ])("reports %s with %j", (file, source, reported) => {
+      expect(scan({ [file]: source })).toEqual([{ path: reported, kind: "middleware" }]);
+    });
+
+    it("does not report a module that only has the name", () => {
+      const helper = "export const withUser = (handler) => handler;";
+      expect(scan({ "src/middleware.ts": helper, "src/proxy.ts": helper })).toEqual([]);
+      expect(scan({ "src/proxy.ts": "export function proxy(request) {}" })).toEqual([]);
+      expect(scan({ "src/lib/middleware.ts": guard })).toEqual([]);
+    });
+
+    it("does not report a file the app's middleware can import", () => {
+      const files = { "src/middleware.ts": guard };
+      expect(scan({ ...files, "src/app/middleware.ts": 'export * from "../middleware";' })).toEqual(
+        [],
+      );
+      expect(scan({ ...files, "src/app/admin/middleware.ts": guard })).toEqual([]);
+      expect(scan(files, { middleware: [{ handler: async () => {} }] })).toEqual([]);
+      expect(scan(files, { middleware: { matcher: "/admin" } })).toHaveLength(1);
+    });
+  });
+
   it("does not report the configured not-found component or renderer-owned routes", () => {
     const appDir = createTempAppDir({
       "page.tsx": "",
