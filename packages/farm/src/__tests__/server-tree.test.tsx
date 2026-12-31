@@ -503,6 +503,81 @@ describe("server tree pages", () => {
     expect(seen[0]).toStrictEqual(values);
   });
 
+  it("passes an object that a prop holds twice", async () => {
+    const user = { name: "Ada" };
+    type Users = { users: Record<"author" | "editor", typeof user> };
+    const Names = createFarmIsolatedClientBoundary(
+      React,
+      ({ users }: Users) => <p>{`${users.author.name} ${users.editor.name}`}</p>,
+      "/src/names.tsx",
+      "Names",
+      "load",
+    );
+    const html = await renderPage(<Names users={{ author: user, editor: user }} />);
+    expect(html).not.toContain("<f-html");
+    expect(html).toContain('{"author":{"name":"Ada"},"editor":{"name":"Ada"}}');
+  });
+
+  it("writes a promise in Suspense content once", async () => {
+    const later = (node: ReactNode) =>
+      new Promise<ReactNode>((resolve) => setTimeout(() => resolve(node), 1));
+    const html = await renderPage(
+      <React.Suspense fallback="loading">
+        <div>
+          {later(<b>first</b>)}
+          <i>second</i>
+        </div>
+      </React.Suspense>,
+    );
+    const page = html.replace(/<script.*?<\/script>/g, "").replace(/<!--.*?-->/g, "");
+    expect(page).toContain('<div id="__farm_page__"><div><b>first</b><i>second</i></div></div>');
+  });
+
+  it("keeps an error in Suspense content away from the page", async () => {
+    function Broken(): ReactNode {
+      throw new Error("broken");
+    }
+    const page = await renderFarmServerTreePage(
+      React,
+      <main>
+        <h1>title</h1>
+        <React.Suspense fallback={<p>loading</p>}>
+          <Broken />
+        </React.Suspense>
+      </main>,
+      { isolate: (node) => isolateFarmServerPageGraph(React, node) },
+    );
+    const errors: unknown[] = [];
+    const stream = await renderToReadableStream(routeTree(page), {
+      onError: (error) => void errors.push(error),
+    });
+    const html = await new Response(stream).text();
+    expect(html).toContain("<h1>title</h1>");
+    // The browser renders the content again.
+    expect(html).toMatch(/<!--\$!-->.*<p>loading<\/p>/s);
+    expect(errors).toEqual([new Error("broken")]);
+  });
+
+  it("reports only the error of the page when a part beside it fails later", async () => {
+    async function Later() {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      throw new Error("later");
+    }
+    function Now(): ReactNode {
+      throw new Error("now");
+    }
+    await expect(
+      renderPage(
+        <>
+          <Later />
+          <Now />
+        </>,
+      ),
+    ).rejects.toThrow("now");
+    // Vitest fails on a rejection that nothing handles.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
   it("holds a Link as its anchor, with no server HTML wrapper between it and its parent", async () => {
     async function Page() {
       return (
