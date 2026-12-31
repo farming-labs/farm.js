@@ -189,6 +189,9 @@ export function createSafeFetch(options: SafeFetchOptions = {}): typeof globalTh
     let body = request.body ? new Uint8Array(await request.arrayBuffer()) : undefined;
     // The body is passed through as it arrives, so ask for it unencoded unless the caller chose.
     if (!headers.has("accept-encoding")) headers.set("accept-encoding", "identity");
+    // Sent by fetch too. Some servers, such as GitHub's API, refuse a request without a user agent.
+    if (!headers.has("accept")) headers.set("accept", "*/*");
+    if (!headers.has("user-agent")) headers.set("user-agent", "node");
 
     for (let redirects = 0; ; redirects += 1) {
       const response = await send(node, url, method, headers, body, request, {
@@ -240,7 +243,9 @@ export function createSafeFetch(options: SafeFetchOptions = {}): typeof globalTh
 export const safeFetch: typeof globalThis.fetch = createSafeFetch();
 
 function withUrl(response: Response, url: URL, redirected: boolean): Response {
-  Object.defineProperty(response, "url", { value: url.href });
+  const withoutFragment = new URL(url);
+  withoutFragment.hash = "";
+  Object.defineProperty(response, "url", { value: withoutFragment.href });
   Object.defineProperty(response, "redirected", { value: redirected });
   return response;
 }
@@ -261,12 +266,18 @@ function send(
     return Promise.reject(blocked(url, hostname, hostname));
   }
 
+  // `node:http` sends the body of a DELETE or OPTIONS request without its length, and a server
+  // takes such a body for the start of another request.
+  const requestHeaders: Record<string, string> = Object.fromEntries(headers);
+  delete requestHeaders["content-length"];
+  if (body) requestHeaders["content-length"] = String(body.byteLength);
+
   return new Promise<Response>((resolve, reject) => {
     const nodeRequest = (url.protocol === "https:" ? node.https : node.http).request(
       url,
       {
         method,
-        headers: Object.fromEntries(headers),
+        headers: requestHeaders,
         // A fresh connection every time. A pooled socket skips `lookup`, and Node's shared pool
         // holds sockets that other code opened to addresses nobody checked.
         agent: false,
@@ -381,13 +392,19 @@ function toResponse(
 
   let stream: import("node:stream").Readable = nodeResponse;
   const encoding = headers.get("content-encoding")?.trim().toLowerCase();
+  // As fetch does, read what there is of a body that ends early. An empty one is common.
+  const { Z_SYNC_FLUSH, BROTLI_OPERATION_FLUSH } = node.zlib.constants;
+  const zlibOptions = { flush: Z_SYNC_FLUSH, finishFlush: Z_SYNC_FLUSH };
   const decoder =
     encoding === "gzip" || encoding === "x-gzip"
-      ? node.zlib.createGunzip()
+      ? node.zlib.createGunzip(zlibOptions)
       : encoding === "deflate"
-        ? node.zlib.createInflate()
+        ? node.zlib.createInflate(zlibOptions)
         : encoding === "br"
-          ? node.zlib.createBrotliDecompress()
+          ? node.zlib.createBrotliDecompress({
+              flush: BROTLI_OPERATION_FLUSH,
+              finishFlush: BROTLI_OPERATION_FLUSH,
+            })
           : undefined;
   if (decoder) {
     nodeResponse.once("error", (error) => decoder.destroy(error));
