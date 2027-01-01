@@ -1,4 +1,15 @@
-import React, { act, createContext, use, useContext, useId, useState, type ReactNode } from "react";
+import React, {
+  act,
+  createContext,
+  use,
+  useCallback,
+  useContext,
+  useDebugValue,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToReadableStream } from "react-dom/server";
 import * as islands from "../client/islands-runtime";
@@ -22,6 +33,9 @@ import { _setCurrentRequestResolver } from "../server/request-bridge";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // --- client modules ("use client"), compiled the way the isolated-boundary transform does ------
+
+/** Read by server components, which a tree cannot describe then. */
+const IconSize = createContext("16");
 
 const Panel = createContext<{ open: boolean; toggle(): void } | null>(null);
 function PanelProvider({ children }: { children: ReactNode }) {
@@ -344,7 +358,7 @@ describe("server tree pages", () => {
   it("reads late content that React has not moved into the page yet", async () => {
     async function Slow() {
       await new Promise((resolve) => setTimeout(resolve, 20));
-      const Icon = () => <svg data-icon={useId()} />;
+      const Icon = () => <svg data-icon={useContext(IconSize)} />;
       return (
         <>
           <PageButton label="slow" />
@@ -392,7 +406,8 @@ describe("server tree pages", () => {
     });
     const html = await new Response(await renderToReadableStream(routeTree(page))).text();
     const at = html.indexOf('<div hidden id="S:0">');
-    expect(at).toBeGreaterThan(html.indexOf("<!--$?-->"));
+    expect(at).toBeGreaterThan(0);
+    expect(html.slice(0, at)).toContain("<!--$?-->");
     const container = document.createElement("div");
     // As React's script for the content, which does not run here, leaves it.
     container.innerHTML = html.slice(0, at).replace("<!--$?-->", "<!--$~-->");
@@ -467,11 +482,86 @@ describe("server tree pages", () => {
     expect(messages.filter((message) => message.includes('unique "key"'))).toEqual([]);
   });
 
-  it("keeps a server component that calls hooks as server HTML whose client components are islands", async () => {
-    function UsesHooks() {
-      const id = useId();
+  it("describes a server component that calls the hooks of React Server Components", async () => {
+    const calls: string[] = [];
+    const load = async (name: string) => {
+      calls.push(name);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return name;
+    };
+    // The React Compiler gives every component a memo cache.
+    const { c } = (React as unknown as Record<string, { c(size: number): unknown[] }>)[
+      "__COMPILER_RUNTIME"
+    ]!;
+    function Field({ label, children }: { label: Promise<string>; children: ReactNode }) {
+      const [id, hint] = [useId(), useId()];
+      const cache = c(1);
+      if (cache[0] !== Symbol.for("react.memo_cache_sentinel")) throw new Error("a used cache");
+      // Another call makes another promise. React reads the first one.
+      const unit = use(load("unit"));
+      const text = useMemo(() => `${use(label)} (${unit})`, [label, unit]);
+      const same = useCallback(() => text, [text]);
+      useDebugValue(text);
       return (
-        <div data-id={id}>
+        <p>
+          <label htmlFor={id}>{same()}</label>
+          <input id={id} aria-describedby={hint} />
+          <span id={hint}>{children}</span>
+        </p>
+      );
+    }
+    // As `searchParams` of "?status=open".
+    const query = Object.defineProperty(Promise.resolve("open"), "status", { value: "open" });
+    const Query = () => <u>{use(query)}</u>;
+    async function Name({ label }: { label: Promise<string> }) {
+      const text = use(label);
+      await Promise.resolve();
+      return <b>{text}</b>;
+    }
+    async function Page() {
+      const label = load("size");
+      return (
+        <>
+          <Field label={label}>
+            <PageButton label="one" />
+          </Field>
+          <Field label={label}>
+            <PageButton label="two" />
+          </Field>
+          <Name label={label} />
+          <Query />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    expect(html).not.toContain("<f-html");
+    expect(calls).toEqual(["size", "unit", "unit", "unit", "unit"]);
+
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    expect([...container.querySelectorAll("label")].map((label) => label.textContent)).toEqual([
+      "size (unit)",
+      "size (unit)",
+    ]);
+    expect(container.querySelector("b")!.textContent).toBe("size");
+    expect(container.querySelector("u")!.textContent).toBe("open");
+    const ids = Array.from(container.querySelectorAll('[id^="_S_"]'), ({ id }) => id);
+    expect(ids).toEqual(["_S_1_", "_S_2_", "_S_3_", "_S_4_"]);
+    expect(container.querySelector("label")!.control!.id).toBe("_S_1_");
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("one:open");
+  });
+
+  it("fails where a server component reads a promise that rejects", async () => {
+    const Broken = ({ data }: { data: Promise<string> }) => <p>{use(data)}</p>;
+    const Page = async () => <Broken data={Promise.reject(new Error("no data"))} />;
+    await expect(renderPage(<Page />)).rejects.toThrow("no data");
+  });
+
+  it("keeps a server component that reads a context as server HTML whose client components are islands", async () => {
+    function UsesHooks() {
+      return (
+        <div data-size={useContext(IconSize)}>
           <Counter />
         </div>
       );
@@ -498,10 +588,9 @@ describe("server tree pages", () => {
   });
 
   it("hydrates when a client component does not render a server HTML prop until later", async () => {
-    // A hook makes the icon server HTML, like an icon library that reads a context.
+    // Its context makes the icon server HTML, like one of an icon library.
     function Icon() {
-      const id = useId();
-      return <svg data-icon={id} />;
+      return <svg data-icon={useContext(IconSize)} />;
     }
     async function Page() {
       return (
@@ -521,9 +610,9 @@ describe("server tree pages", () => {
     expect(container.querySelector("#disclosure svg[data-icon]")).not.toBeNull();
   });
 
-  // A hook makes it server HTML, like a component of a library that reads a context.
+  // Its context makes it server HTML, like a component of a library.
   function Skeleton() {
-    return <i data-skeleton={useId()}>skeleton</i>;
+    return <i data-skeleton={useContext(IconSize)}>skeleton</i>;
   }
   async function Late({ children }: { children: ReactNode }) {
     await new Promise((resolve) => setTimeout(resolve, 1));

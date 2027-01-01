@@ -224,7 +224,88 @@ export function Theme({ children }) { return <div>{children}</div>; }`,
   }, 120_000);
 });
 
-// A server tree cannot describe a server component that calls a hook, nor the pages inside it.
+describe.each(modes)("server components that call hooks (%s)", (_, mode) => {
+  keepBrowserApps();
+
+  it("keep a layout and its pages in one tree", async () => {
+    const app = await startBrowserApp(
+      {
+        "src/app/layout.tsx": `import { Theme } from "../components/client";
+import { Section } from "../components/section";
+export default async function RootLayout({ children }) {
+  return <html lang="en"><body>
+    <a href="/second?q=two">second</a>
+    <Theme><Section title="layout">{children}</Section></Theme>
+  </body></html>;
+}`,
+        "src/components/section.tsx": `import { use, useCallback, useId, useMemo } from "react";
+const load = async (name) => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return "about " + name;
+};
+export function Section({ title, children }) {
+  const id = useId();
+  const about = use(load(title));
+  const upper = useCallback((text) => text.toUpperCase(), []);
+  const text = useMemo(() => upper(about), [about, upper]);
+  return <section aria-labelledby={id}><h2 id={id}>{text}</h2>{children}</section>;
+}`,
+        "src/components/client.tsx": `"use client";
+import { createContext, useContext, useState } from "react";
+const Context = createContext(null);
+export function Theme({ children }) {
+  const [theme, setTheme] = useState("light");
+  return <Context value={{ theme, toggle: () => setTheme("dark") }}>{children}</Context>;
+}
+export function Toggle() {
+  const context = useContext(Context);
+  return <button onClick={context?.toggle}>{context?.theme ?? "no theme"}</button>;
+}`,
+        ...Object.fromEntries(
+          ["first", "second"].map((name) => [
+            `src/app/${name}/page.tsx`,
+            `import { use } from "react";
+import { Toggle } from "../../components/client";
+import { Section } from "../../components/section";
+export const dynamic = "force-dynamic";
+function Query({ searchParams }) { return <output>{use(searchParams).q}</output>; }
+export default async function Page({ searchParams }) {
+  return <Section title="${name}"><Query searchParams={searchParams} /><Toggle /></Section>;
+}`,
+          ]),
+        ),
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    tab.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    const check = async (name: string, query: string, theme: string) => {
+      const regions = [name, "layout"].map((title) =>
+        tab.getByRole("region", { name: `ABOUT ${title.toUpperCase()}`, exact: true }),
+      );
+      for (const region of regions) await region.waitFor({ timeout: 10_000 });
+      expect(await tab.locator("output").innerText()).toBe(query);
+      expect(await tab.locator("button").innerText()).toBe(theme);
+      // Every one has an id of its own.
+      const ids = await tab.locator("h2").evaluateAll((all) => all.map(({ id }) => id));
+      expect(new Set(ids).size).toBe(2);
+    };
+    await tab.goto(`${origin}/first?q=one`, { waitUntil: "networkidle" });
+    await check("first", "one", "light");
+    await tab.locator("button").click();
+    await expect.poll(() => tab.locator("button").innerText(), { timeout: 10_000 }).toBe("dark");
+    await tab.getByRole("link").click();
+    await check("second", "two", "dark");
+    expect(errors).toEqual([]);
+  }, 120_000);
+});
+
+// islx cannot describe a server component that calls a hook, nor the pages inside it.
 describe.each(["development", "production"] as const)("islands mode: a hook (%s)", (mode) => {
   keepBrowserApps();
 

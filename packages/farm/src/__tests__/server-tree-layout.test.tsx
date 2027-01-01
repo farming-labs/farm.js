@@ -1,4 +1,4 @@
-import React, { act, createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import React, { act, createContext, useContext, useId, useState, type ReactNode } from "react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToReadableStream } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,9 @@ import { createFarmServerTreeLayout } from "../client/server-tree";
 import { renderFarmServerTreeLayout } from "../client/server-tree-render";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** Read by server components, which a tree cannot describe then. */
+const Time = createContext("noon");
 
 const Session = createContext<{ name: string; visits: number; visit(): void } | null>(null);
 
@@ -124,7 +127,7 @@ describe("server tree layouts", () => {
 
   it("keeps the rest of a document's tree when the browser cannot rebuild a part of it", async () => {
     function Clock() {
-      return <time>{useMemo(() => "noon", [])}</time>;
+      return <time>{useContext(Time)}</time>;
     }
     const Layout = ({ children }: { children: ReactNode }) => (
       <html lang="en">
@@ -175,8 +178,22 @@ describe("server tree layouts", () => {
     expect(await toHtml(document)).toBe(html);
   });
 
+  it("gives the trees of a page ids of their own", async () => {
+    const Field = ({ name }: { name: string }) => <input id={useId()} name={name} />;
+    const Layout = ({ children }: { children: ReactNode }) => (
+      <form>
+        <Field name="layout" />
+        {children}
+      </form>
+    );
+    const inner = await renderLayout(Layout, <i />, "/shop-a");
+    const html = await toHtml(await renderLayout(Layout, inner, "/shop/a"));
+    const ids = Array.from(html.matchAll(/<input id="([^"]+)"/g), ([, id]) => id);
+    expect(ids).toEqual(["__2fshop_2faS_1_", "__2fshop_2daS_1_"]);
+  });
+
   it("reads its own payload and parts from a page with several trees", async () => {
-    const Part = ({ of }: { of: string }) => <b>{useMemo(() => of, [of])}</b>;
+    const Part = ({ of }: { of: string }) => <b>{useContext(Time) && of}</b>;
     const Outer = ({ children }: { children: ReactNode }) => (
       <div>
         <Part of="outer" />

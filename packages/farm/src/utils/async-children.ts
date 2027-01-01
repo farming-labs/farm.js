@@ -58,8 +58,10 @@ export interface ComponentSource {
   references: Set<string>;
   /** Its own code needs the browser: an event handler, a ref, a form action or a hook. */
   interactive: boolean;
-  /** The hooks it calls: a binding, or the object of `React.useId()`. */
+  /** The hooks it calls, as written: `useId`, or `React.useId`. */
   hooks: Set<string>;
+  /** It calls `use` with a value that may be a context: the source does not show a promise. */
+  readsContext: boolean;
 }
 
 export interface ModuleComponents {
@@ -102,6 +104,8 @@ const FUNCTION_TYPES = new Set([
   "FunctionExpression",
   "FunctionDeclaration",
 ]);
+/** What makes a new value, such as a promise. */
+const CALL_TYPES = new Set(["AwaitExpression", "CallExpression", "NewExpression"]);
 /** What may not run, or run more than once, in a render. */
 const CONDITIONAL_TYPES = new Set([
   ...FUNCTION_TYPES,
@@ -299,6 +303,7 @@ export function describeFarmModuleComponents(code: string, file: string): unknow
       component.interactive,
       component.opaque,
       [...component.hooks],
+      component.readsContext,
       uses(component),
       [...component.references],
     ]),
@@ -397,6 +402,8 @@ class ComponentScan {
   private props: ReadonlySet<string> = new Set();
   /** The names in that component that hold its props, or something made of them. */
   private held: HeldProps = new Map();
+  /** The names in that component that a call gave a value to, such as `const user = getUser()`. */
+  private called: ReadonlySet<string> = new Set();
 
   constructor(
     private readonly module: ModuleComponents,
@@ -432,12 +439,14 @@ class ComponentScan {
       references: new Set(),
       interactive: false,
       hooks: new Set(),
+      readsContext: false,
     };
     this.module.components.set(name, component);
     this.noteFunctions(source);
     this.pending.push(() => {
       this.props = isFunction ? boundNames(source.params) : new Set();
       this.held = isFunction ? readHeldProps(source) : new Map();
+      this.called = isFunction ? readCalled(source) : new Set();
       const body = isFunction ? (source.body as AstNode) : null;
       if (body?.type !== "BlockStatement") {
         this.visit(body ?? source, component, isFunction);
@@ -492,8 +501,10 @@ class ComponentScan {
       if (typeof name === "string" && HOOK_NAME.test(name)) component.interactive = true;
       if (ELEMENT_CALLS.has(name)) component.opaque = true;
       if (name === "use" || HOOK_NAME.test(name)) {
-        component.hooks.add(isMember ? String(unwrap(callee.object).name) : name);
+        component.hooks.add(isMember ? `${unwrap(callee.object).name}.${name}` : name);
       }
+      const hook = isMember ? name : (this.module.imports.get(name)?.name ?? name);
+      if (hook === "use" && !this.isPromise(node.arguments[0])) component.readsContext = true;
     }
     const childCertain = certain && !CONDITIONAL_TYPES.has(node.type);
     for (const [key, child] of Object.entries(node)) {
@@ -501,6 +512,21 @@ class ComponentScan {
         this.visit(child, component, childCertain);
       }
     }
+  }
+
+  /**
+   * Whether the source shows that `use` gets a promise: it is made in the component, or comes from
+   * its props. A module's own binding or an import can be a context.
+   */
+  private isPromise(node: AstNode | undefined): boolean {
+    let value = node && unwrap(node);
+    while (value?.type === "MemberExpression") value = unwrap(value.object);
+    if (!value) return false;
+    if (value.type !== "Identifier") return CALL_TYPES.has(value.type);
+    const { name } = value;
+    // A name that the module has too may be its own here, and another one in a function inside.
+    const isOfModule = this.module.components.has(name) || this.module.imports.has(name);
+    return this.props.has(name) || this.held.has(name) || (this.called.has(name) && !isOfModule);
   }
 
   private visitElement(node: AstNode, component: ComponentSource, certain: boolean): void {
@@ -748,6 +774,17 @@ function readHeldProps(source: AstNode): HeldProps {
     if (props.size > 0) for (const name of boundNames([node.id])) held.set(name, props);
   });
   return held;
+}
+
+/** The names in a function that a call gave a value to. */
+function readCalled(source: AstNode): Set<string> {
+  const called = new Set<string>();
+  walk(source.body, (node) => {
+    if (node.type !== "VariableDeclarator" || !node.init) return;
+    if (!CALL_TYPES.has(unwrap(node.init).type)) return;
+    for (const name of boundNames([node.id])) called.add(name);
+  });
+  return called;
 }
 
 /** The props that an expression reads. */
