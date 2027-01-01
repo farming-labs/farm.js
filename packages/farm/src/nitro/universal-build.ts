@@ -395,10 +395,9 @@ import type { FarmPlatform } from "../platform";
 import {
   createFarmBunServerEntry,
   createFarmNodeServerEntry,
+  createFarmDesktopEnvPlugin,
   FARM_DESKTOP_ENV_MODULE_FILE,
   FARM_DESKTOP_ENV_MODULE_SOURCE,
-  FARM_NODE_ENV_MODULE_FILE,
-  FARM_NODE_ENV_MODULE_SOURCE,
 } from "./node-server-entry";
 import { resolveFarmNotFoundComponentPath } from "../not-found";
 import { readFarmI18nCatalogs } from "../i18n/catalog";
@@ -19221,10 +19220,6 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     preset === "node-server" ? path.join(ssrOutputDir, "farm-node-server-entry.mjs") : null;
   if (farmNodeServerEntryPath && nodeAdapterModule) {
     await fs.writeFile(
-      path.join(ssrOutputDir, FARM_NODE_ENV_MODULE_FILE),
-      FARM_NODE_ENV_MODULE_SOURCE,
-    );
-    await fs.writeFile(
       farmNodeServerEntryPath,
       createFarmNodeServerEntry({
         nitroEntryFile: path.basename(nitroEntryPath),
@@ -19665,6 +19660,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
           ? [configuredRollupPlugins]
           : []),
       ...(ssrRollupPlugin ? [ssrRollupPlugin] : []),
+      ...(desktopServerEntry ? [createFarmDesktopEnvPlugin()] : []),
       // Added after the checks above: it changes no SSR output, only how public files answer
       // `Range` and how a prerendered page's other slash spelling redirects. Nitro's static
       // handler answers both spellings, and a route rule cannot redirect one of them: Nitro's

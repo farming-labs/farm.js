@@ -1,3 +1,4 @@
+import type { Rollup } from "vite";
 import type { ResolvedFarmServerConfig } from "../server-http";
 
 /**
@@ -32,7 +33,7 @@ export interface FarmBunServerEntryOptions {
   desktop?: FarmDesktopServerEntryOptions;
 }
 
-/** Written next to the Node entry and imported first, so it runs before any app module. */
+/** The module that sets NODE_ENV in a server components build, whose entry keeps it external. */
 export const FARM_NODE_ENV_MODULE_FILE = "farm-node-env.mjs";
 
 /**
@@ -45,6 +46,21 @@ export const FARM_NODE_ENV_MODULE_SOURCE = `if (!process.env.NODE_ENV) process.e
 /** Imported first by a desktop entry: `platform()` reads it from any module, the app's included. */
 export const FARM_DESKTOP_ENV_MODULE_FILE = "farm-desktop-env.mjs";
 export const FARM_DESKTOP_ENV_MODULE_SOURCE = `process.env.FARM_PLATFORM = "desktop";\n${FARM_NODE_ENV_MODULE_SOURCE}`;
+
+/**
+ * Keeps the desktop environment module in the server. The entry only imports it to run it, and it
+ * is written in the app's folder, where a `sideEffects` field in the app's `package.json` tells the
+ * bundler to drop it.
+ */
+export function createFarmDesktopEnvPlugin(): Rollup.Plugin {
+  return {
+    name: "farm-desktop-env",
+    transform: {
+      filter: { id: /[\\/]farm-desktop-env\.mjs$/ },
+      handler: (code: string) => ({ code, map: null, moduleSideEffects: true }),
+    },
+  };
+}
 
 /**
  * The built server that Nitro emits, moved aside so `index.mjs` can be the launcher below.
@@ -72,6 +88,9 @@ export const FARM_COMPILE_CACHE_DIR = ".compile-cache";
  * in this module runs, so a cache enabled beside one is never consulted -- it writes no
  * entries at all.
  *
+ * NODE_ENV is set here for the same reason. Packages read it while they load, and the bundled
+ * server evaluates the app's chunks before any statement of its own entry.
+ *
  * Nothing here can fail the server: Node validates each entry against the source and its
  * own version, and a stale, corrupt, unwritable or missing cache just compiles as before.
  *
@@ -84,6 +103,7 @@ export function createFarmCompileCacheLauncher(serverModuleFile: string): string
   return `import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+${FARM_NODE_ENV_MODULE_SOURCE}
 // A deployment that set NODE_COMPILE_CACHE itself already chose a location.
 if (!process.env.NODE_COMPILE_CACHE) {
   try {
@@ -424,11 +444,8 @@ function createFarmServerEntry(options: {
   const desktop = options.desktop;
   const directFetch = node && !desktop && options.directFetch === true;
   const basePathLiteral = JSON.stringify(options.basePath || "/");
-  const envModule = desktop
-    ? `import "./${FARM_DESKTOP_ENV_MODULE_FILE}";\n`
-    : node
-      ? `import "./${FARM_NODE_ENV_MODULE_FILE}";\n`
-      : "";
+  // The launcher sets NODE_ENV for a Node server. A desktop shell loads this entry without one.
+  const envModule = desktop ? `import "./${FARM_DESKTOP_ENV_MODULE_FILE}";\n` : "";
 
   return `
 ${envModule}import "#nitro/virtual/polyfills";
