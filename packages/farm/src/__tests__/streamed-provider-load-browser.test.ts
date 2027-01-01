@@ -194,3 +194,25 @@ it.each(["development", "production"] as const)(
   },
   120_000,
 );
+
+// Without an effect, such a page hydrates with the first click on it, which has to wait for the rest.
+it.each(["development", "production"] as const)(
+  "keeps the clicks on a page in islands mode that still streams, in %s",
+  async (mode) => {
+    const app = await startBrowserApp(providerApp, mode, true);
+    if (!app) return;
+    const { tab, origin } = app;
+    const { errors, text, finish } = usePage(app);
+
+    await tab.goto(origin, { waitUntil: "commit" });
+    await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+    for (const name of ["before", "before", "provider"]) {
+      await tab.locator(`button[name="${name}"]`).click(until);
+    }
+    for (const name of ["late", "menu", "inner"]) await finish(name);
+    await text('button[name="before"]', "2");
+    await text('button[name="provider"]', "1");
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);
