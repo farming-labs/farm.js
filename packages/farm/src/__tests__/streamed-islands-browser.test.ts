@@ -63,16 +63,24 @@ export default async function Page() {
   "src/app/other/page.tsx": `import { Counter } from "../../components/client";
 export const dynamic = "force-dynamic";
 export default async function Page() {
-  return <main><h1>other</h1><Counter name="other" /></main>;
+  return (
+    <main>
+      <h1>other</h1>
+      <Counter name="other" />
+      <form action="/other"><button name="sent" value="yes">send</button></form>
+    </main>
+  );
 }`,
 };
 
-it.each([
+const engines = [
   ["the default engine", "development", undefined],
   ["the default engine", "production", undefined],
   ["islands mode", "development", true],
   ["islands mode", "production", true],
-] as const)(
+] as const;
+
+it.each(engines)(
   "hydrates islands while the page still streams, with %s in %s",
   async (_, mode, serverComponents) => {
     const app = await startBrowserApp(files, mode, serverComponents);
@@ -112,11 +120,48 @@ it.each([
     await fetch(`${origin}/api/finish`);
     await tab.waitForLoadState("networkidle");
     expect(await tab.locator("h1").innerText()).toBe("other");
-    expect(await tab.locator("button").allInnerTexts()).toEqual(["1"]);
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["1", "send"]);
     expect(documents.map((url) => new URL(url).pathname)).toEqual(
       serverComponents ? [] : ["/other"],
     );
     expect(errors).toEqual([]);
+  },
+  120_000,
+);
+
+it.each(engines)(
+  "keeps what a visitor does before the client has loaded, with %s in %s",
+  async (_, mode, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
+    if (!app) return;
+    const { tab, origin } = app;
+    const held: (() => Promise<void>)[] = [];
+    let holds = true;
+    await tab.route(/farm-client-|@farm\/client\.js/, async (route) => {
+      if (holds) held.push(() => route.continue());
+      else await route.continue();
+    });
+    const release = async () => {
+      holds = false;
+      for (const go of held.splice(0)) await go();
+    };
+    const other = tab.locator('button[name="other"]');
+
+    await tab.goto(`${origin}/other`, { waitUntil: "commit" });
+    // Set by the script that holds clicks. In islands mode that can be a small module of its own.
+    await tab.waitForFunction(() => "__FARM_PREHYDRATION_CLICK_QUEUE__" in window);
+    await other.click();
+    await other.click();
+    expect(await other.innerText()).toBe("0");
+    await release();
+    await expect.poll(() => other.innerText(), { timeout: 10_000 }).toBe("2");
+
+    // A form outside of them needs no client.
+    holds = true;
+    await tab.goto(`${origin}/other`, { waitUntil: "commit" });
+    await tab.locator('button[name="sent"]').click();
+    await expect.poll(() => tab.url(), { timeout: 10_000 }).toBe(`${origin}/other?sent=yes`);
+    await release();
   },
   120_000,
 );

@@ -16086,7 +16086,13 @@ ${
         // holds its own.
         const farmHydratesRoot = route.shouldHydrate || shouldHydrateLayout;
         const farmHoldsInteractions =
-          farmHydratesRoot || renderedRouteSlots.some(function(slot) { return slot.hydrates; });
+          farmHydratesRoot || renderedRouteSlots.some(function(slot) { return slot.hydrates; });${
+            startsPagesEarly
+              ? `
+        const farmShowsIslands =
+          route.islands || applicableLayouts.some((layout) => layout.islands);`
+              : ""
+          }
         // A client navigation swaps this document in without running its scripts. A route a
         // shared cache stores renders the same for every request.
         const farmNavigationRequest = ${
@@ -16111,7 +16117,9 @@ ${
             farmIslandsMode
               ? `!farmNavigationRequest && !farmDeferRenderer &&
             (renderedPage.stream || html?.includes("<f-island "))`
-              : "false"
+              : startsPagesEarly
+                ? `farmShowsIslands && (renderedPage.stream || html?.includes("<f-island "))`
+                : "false"
           };
           if (!farmHoldsInteractions && !holdIslands) return "";
           return stampFarmCspNonce(createPreHydrationClickQueueScript(
@@ -16234,8 +16242,7 @@ ${
             farmIslandsMode
               ? "farmClientScripts(true)"
               : startsPagesEarly
-                ? `!farmHydratesRoot && routeSlotPayload.length === 0 &&
-            (route.islands || applicableLayouts.some((layout) => layout.islands))
+                ? `farmShowsIslands && !farmHydratesRoot && routeSlotPayload.length === 0
             ? farmClientScripts(true)
             : ""`
                 : '""'
