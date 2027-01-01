@@ -18,8 +18,11 @@ export interface StartProductionServerOptions {
   env?: NodeJS.ProcessEnv;
   /** The runtime that runs the entry. Defaults to the current Node binary. */
   command?: string;
-  /** Arguments the runtime takes before the entry, such as `["run", "--allow-net"]` for Deno. */
-  args?: string[];
+  /**
+   * Arguments the runtime takes before the entry, such as `["run", "--allow-net"]` for Deno. A
+   * function gets the port, for a runtime that has to be told it, such as Ruld.
+   */
+  args?: string[] | ((port: number) => string[]);
   /** Picks a candidate port. Only tests of this helper replace it. */
   getPort?: () => Promise<number>;
 }
@@ -62,9 +65,10 @@ function spawnOnPort(
 ): Promise<{ server: ProductionServer } | { error: Error; portInUse: boolean }> {
   const chunks: string[] = [];
   const output = () => chunks.join("");
+  const args = typeof options.args === "function" ? options.args(port) : (options.args ?? []);
   const child = spawn(
     options.command ?? process.execPath,
-    [...(options.args ?? []), path.join(serverDirectory, "index.mjs")],
+    [...args, path.join(serverDirectory, "index.mjs")],
     {
       cwd: serverDirectory,
       env: { ...process.env, ...options.env, HOST: "127.0.0.1", PORT: String(port) },

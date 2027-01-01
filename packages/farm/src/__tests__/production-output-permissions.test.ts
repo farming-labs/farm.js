@@ -1,6 +1,9 @@
 // @vitest-environment node
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +12,7 @@ import { loadConfig, resolveConfig } from "../config";
 import { startProductionServer, type StartProductionServerOptions } from "./production-server";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const hasRuld = spawnSync("ruld", ["--version"], { stdio: "ignore" }).status === 0;
 
 const config = {
   srcDir: "src",
@@ -25,13 +29,19 @@ const files = (root: string): Record<string, string> => ({
   "src/app/page.tsx": `export default function Page() { return <h1>Rendered from the output</h1>; }\n`,
   "src/app/docs/page.md": "# Guide\n",
   "src/app/api/access/route.ts": `
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
 
 const attempt = (operation) => operation.then(() => "allowed", (error) => error.code);
 
-export async function GET() {
+export async function GET(request) {
+  const service = new URL(request.url).searchParams.get("service");
   return Response.json({
     token: process.env.FARM_TEST_TOKEN ?? null,
+    tokenListed: Object.keys(process.env).includes("FARM_TEST_TOKEN"),
+    connect: await attempt(fetch(service)),
+    runProgram: await attempt((async () => promisify(execFile)(process.execPath, ["--version"]))()),
     readSource: await attempt(readFile(${JSON.stringify(path.join(root, "package.json"))})),
     writeOutput: await attempt(writeFile(new URL("./written.txt", import.meta.url), "x")),
   });
@@ -39,8 +49,8 @@ export async function GET() {
 `,
 });
 
-// The server used to look for the app's favicon in its source folder. A runtime that refuses the
-// read stopped it before it listened.
+// The server used to look for the app's favicon in its source folder, and to write a variable of
+// its own to the environment. A runtime that refuses either stopped it before it listened.
 describe("a node-server build that may read only its own output", () => {
   let root = "";
   let output = "";
@@ -64,7 +74,15 @@ describe("a node-server build that may read only its own output", () => {
     if (root) await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  async function expectServes(options: StartProductionServerOptions, token: string | null) {
+  /** Checks the app works, and that everything but `allowed` is refused. Returns the process. */
+  async function expectServes(
+    options: StartProductionServerOptions,
+    allowed: { token: string | null; tokenListed: boolean; connect: string },
+  ) {
+    // A service the server has no reason to reach.
+    const service = createServer((_request, response) => response.end("private"));
+    await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+    const { port } = service.address() as AddressInfo;
     const server = await startProductionServer(path.join(output, "server"), {
       ...options,
       env: { FARM_TEST_TOKEN: "secret" },
@@ -83,14 +101,18 @@ describe("a node-server build that may read only its own output", () => {
       const docs = await fetch(`${server.origin}/docs`, { headers: { accept: "text/html" } });
       expect(await docs.text()).toContain('<link rel="icon" href="/favicon.svg"');
 
-      const access = await fetch(`${server.origin}/api/access`);
+      const access = await fetch(
+        `${server.origin}/api/access?service=${encodeURIComponent(`http://127.0.0.1:${port}/`)}`,
+      );
       expect(await access.json()).toEqual({
-        token,
+        ...allowed,
+        runProgram: "ERR_ACCESS_DENIED",
         readSource: "ERR_ACCESS_DENIED",
         writeOutput: "ERR_ACCESS_DENIED",
       });
     } finally {
       await server.stop();
+      service.close();
     }
     return server.process;
   }
@@ -105,7 +127,31 @@ describe("a node-server build that may read only its own output", () => {
           ...(process.allowedNodeEnvironmentFlags.has("--allow-net") ? ["--allow-net"] : []),
         ],
       },
-      "secret",
+      // Node's model covers neither variables nor, before Node 25, connections.
+      { token: "secret", tokenListed: true, connect: "allowed" },
     );
   }, 60_000);
+
+  // CI runs this on the Ruld version the deployment docs name.
+  it.skipIf(!hasRuld)(
+    "serves on Ruld with the grant the deployment docs give",
+    async () => {
+      const child = await expectServes(
+        {
+          command: "ruld",
+          args: (port) => [
+            "start",
+            ...["--allow-fs-read", output],
+            ...["--listen", String(port)],
+            ...["--env", "HOST", "--env", "PORT", "--env", "NODE_ENV"],
+          ],
+        },
+        // No flag grants the variable or the service.
+        { token: null, tokenListed: false, connect: "ERR_ACCESS_DENIED" },
+      );
+      // SIGTERM drains and ends the server as on Node.
+      expect(child.exitCode).toBe(0);
+    },
+    60_000,
+  );
 });

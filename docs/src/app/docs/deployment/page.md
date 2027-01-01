@@ -697,6 +697,60 @@ a stale, corrupt or missing cache compiles as before.
 - **Location.** Set `NODE_COMPILE_CACHE` at runtime to put the cache elsewhere, such as a writable
   volume shared by restarts.
 
+### Run on Ruld
+
+[Ruld](https://ruld.farming-labs.dev) is a JavaScript runtime that runs Node.js programs and refuses
+every file, environment variable, and connection you don't grant. It runs the same `node` build, so
+only the start command changes:
+
+```bash
+HOST=0.0.0.0 PORT=3000 ruld start \
+  --allow-fs-read .output \
+  --listen 3000 \
+  --env HOST --env PORT --env NODE_ENV \
+  .output/server/index.mjs
+```
+
+- **`--allow-fs-read .output`** lets the server read its code and the public files beside it, and
+  write nothing. Without it, Ruld grants only `.output/server`, and the server stops at startup
+  because it can't read `.output/public`. In an app that doesn't set `deploy.output`, both paths
+  start with `.farm/.output`.
+- **`--listen`** takes the port in `PORT`.
+- **`--env`** names each variable the server may read. One you don't name reads as unset, and Ruld
+  prints its name.
+
+Use `ruld start`, which enforces the grant in every release. Plain `ruld` only reports in
+`0.1.0-beta.6` and earlier.
+
+Your app's own access needs flags too:
+
+| The app                                 | Add                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| Reads a secret or a database URL        | `--env DATABASE_URL`                                                |
+| Calls an API or connects to a service   | `--net https://api.example.com`                                     |
+| Writes files                            | `--grant ./data`                                                    |
+| Serves optimized [images](/docs/images) | `--net http://127.0.0.1:3000 --allow-addons --allow-sys`, for Sharp |
+| Uses the built-in docs renderer         | `--allow-fs-read src/app/docs`, or your `docs.contentDir`           |
+
+The grant is a second line of defense behind the checks in your code. A bug or a dependency in the
+server can't:
+
+- read a secret you didn't name, or find it by listing `process.env`
+- connect to an origin you didn't grant, or to a private address through a hostname you did
+- read a file outside the folders you granted, including through a symlink
+- change the server's own code, or start another program
+
+Farm.js bundles dependencies into the server, so they all share one grant. Code that can read a
+secret can also send it to any origin you granted.
+
+Versions:
+
+- **Farm.js:** `0.2.20` and earlier also need `--env NITRO_SHUTDOWN_TIMEOUT`, and an app with
+  built-in docs needs `--allow-fs-read public`.
+- **Ruld:** Farm.js is tested on `0.1.0-beta.6`. Ruld is in beta, runs on macOS and glibc-based
+  Linux, and has had no independent security review yet. On this version, [`safeFetch`](/docs/safe-fetch)
+  refuses every URL with `UNSUPPORTED_RUNTIME`.
+
 ### Hosting platforms
 
 Any platform that builds from a Git repository and runs a long-lived Node.js process can host a
