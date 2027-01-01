@@ -58,19 +58,28 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** How many characters at the end of the text are the start of `value`, which the text cuts off. */
+function unfinishedLength(text: string, value: string): number {
+  let length = Math.min(text.length, value.length - 1);
+  while (length > 0 && !text.endsWith(value.slice(0, length))) length--;
+  return length;
+}
+
 /** How far back an unfinished tag is held for the next chunk; longer tags are passed through. */
 const MAX_HELD_TAG = 4096;
 
 /**
  * Rewrites a streamed HTML document for the mobile client: the web entry's URL (and the islands
- * boot entry's) becomes the mobile entry's, and modulepreload links of web-only chunks are removed. Both live inside tags, so an
- * unfinished tag at the end of a chunk waits for the next one.
+ * boot entry's) becomes the mobile entry's, and modulepreload links of web-only chunks are removed.
+ * An unfinished tag at the end of a chunk waits for the next one, and so does an unfinished URL: an
+ * RSC document imports its entry from an inline script.
  */
 export function createFarmMobileShellRewriter(
   client: FarmMobileShellClient,
 ): (text: string, final?: boolean) => string {
   const entries = [client.webEntry, ...(client.webBoot ? [client.webBoot] : [])];
   const entry = new RegExp(`(["'])(?:${entries.map(escapeRegExp).join("|")})\\1`, "g");
+  const quotedEntries = entries.flatMap((url) => [`"${url}"`, `'${url}'`]);
   const webOnly = new Set(client.webOnly);
   const preload = /<link rel="modulepreload" href="\/([^"]+)"[^>]*>/g;
   let held = "";
@@ -84,9 +93,13 @@ export function createFarmMobileShellRewriter(
         input = input.slice(0, open);
       }
     }
-    return input
+    const output = input
       .replace(entry, (_match, quote: string) => `${quote}${client.entry}${quote}`)
       .replace(preload, (tag, file: string) => (webOnly.has(file) ? "" : tag));
+    if (final) return output;
+    const unfinished = Math.max(...quotedEntries.map((url) => unfinishedLength(output, url)));
+    held = output.slice(output.length - unfinished) + held;
+    return output.slice(0, output.length - unfinished);
   };
 }
 

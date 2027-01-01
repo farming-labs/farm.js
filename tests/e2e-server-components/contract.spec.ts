@@ -247,7 +247,14 @@ async function clickStreamCounter(page: Page, button: Locator, expected: string)
       await expect(island).toHaveAttribute("data-farm-island-hydrated", "true");
     }
   } else {
-    await hydrated(page);
+    // React leaves its props on an element that it has hydrated.
+    await expect
+      .poll(() =>
+        button.evaluate((element) =>
+          Object.keys(element).some((key) => key.startsWith("__reactProps$")),
+        ),
+      )
+      .toBe(true);
   }
   await button.click();
   await expect(button).toHaveText(expected);
@@ -263,17 +270,14 @@ test("client components before and inside slow Suspense content both hydrate", a
     expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
   await page.goto(`/stream?hold=${token}`, { waitUntil: "commit" });
   const early = page.getByRole("button", { name: /^Early: / });
-  // Islands mode starts the client while the body streams, in development too: the Early counter
-  // works before the slow content is released. The RSC client starts once the stream ends.
-  if (mode !== "islands") await release();
+  // The client starts while the body streams, in development too: the Early counter works before
+  // the slow content is released.
   try {
     await clickStreamCounter(page, early, "Early: 1");
-    if (mode === "islands") {
-      expect(await page.evaluate(() => document.readyState)).toBe("loading");
-      expect(await page.getByTestId("slow-content").count()).toBe(0);
-    }
+    expect(await page.evaluate(() => document.readyState)).toBe("loading");
+    expect(await page.getByTestId("slow-content").count()).toBe(0);
   } finally {
-    if (mode === "islands") await release();
+    await release();
   }
 
   const late = page.getByRole("button", { name: /^Late: / });

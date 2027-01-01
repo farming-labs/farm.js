@@ -129,8 +129,12 @@ it("emits a chunk before EOF and propagates cancellation", async () => {
   await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith("navigation cancelled"));
 });
 
-it("uses the same byte-safe injector for streaming and legacy client scripts", () => {
-  expect(entry.match(/injectBeforeStream\('<\/body><\/html>', clientScriptTag\)/g)).toHaveLength(2);
+it("writes the script that starts the browser entry with the shell, not at the end", () => {
+  // The build replaces this call, and only the call.
+  expect(entry).toContain("= await import.meta.viteRsc.loadBootstrapScriptContent('index');");
+  expect(entry.match(/bootstrapScriptContent: bootstrap/g)).toHaveLength(1);
+  expect(entry).not.toContain("</body></html>");
+  // The head's tags still go in as the shell passes.
   expect(entry).toContain("injectBeforeStream('</head>', tag)");
 });
 
