@@ -1,5 +1,6 @@
 import { withEdit, withSource } from "./edit-source";
 import { expect, test, type Page } from "./fixtures";
+import { press } from "./navigation-helpers";
 
 test.skip(
   process.env.FARM_SERVER_COMPONENTS_SERVER !== "dev" ||
@@ -11,7 +12,7 @@ test.skip(
 async function hydrated(page: Page) {
   const counter = page.getByRole("button");
   await expect(async () => {
-    if ((await counter.innerText()) === "Count: 5") await counter.click();
+    if ((await counter.innerText()) === "Count: 5") await press(counter);
     await expect(counter).toHaveText("Count: 6", { timeout: 250 });
   }).toPass();
   return counter;
@@ -123,10 +124,8 @@ for (const { when, crash } of [
     await withEdit("components/counter.tsx", line, throws, async () => {
       const failed = page.waitForEvent("pageerror");
       await page.goto("/");
-      await expect(async () => {
-        if (when === "after a click") await page.getByRole("button", { name: "Count: 5" }).click();
-        await expect(page.getByRole("alertdialog")).toBeVisible({ timeout: 250 });
-      }).toPass();
+      if (when === "after a click") await page.getByRole("button", { name: "Count: 5" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible({ timeout: 15_000 });
       expect((await failed).message).toBe("browser only");
     });
     await hydrated(page);

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { press } from "./navigation-helpers";
 
 test("a page reads searchParams with and without await, on either engine", async ({ page }) => {
   await page.goto("/search?token=abc&then=x");
@@ -24,7 +25,7 @@ for (const routerLoaded of [false, true]) {
       await page.waitForLoadState("networkidle");
     }
     await expect(async () => {
-      await filter.click();
+      await press(filter);
       await expect(filter).toHaveText("Filter: wheat", { timeout: 250 });
     }).toPass();
     await expect(page).toHaveURL("/search?token=wheat");
@@ -42,7 +43,7 @@ test("a query write that is not shallow renders the page on the server", async (
   await page.goto("/search");
   const filter = page.getByRole("button", { name: /^Server filter/ });
   await expect(async () => {
-    await filter.click();
+    await press(filter);
     await expect(filter).toHaveText("Server filter: rye", { timeout: 250 });
   }).toPass();
   await expect(page).toHaveURL("/search?token=rye");

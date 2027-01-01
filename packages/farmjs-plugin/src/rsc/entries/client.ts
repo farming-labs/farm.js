@@ -420,6 +420,40 @@ const farmEditedRef = { current: false };
 `
     : ""
 }
+// Whether a click on an element gets to React, once the page around its Suspense boundaries has
+// hydrated. React leaves its props on each element it hydrates, and does not look into HTML that a
+// component wrote as a string. What is outside of the page is not React's.
+function isFarmHydrated(element) {
+  for (let node = element; node; node = node.parentElement) {
+    const key = Object.keys(node).find((name) => name.startsWith('__reactProps$'));
+    if (key) return node === element || node[key].dangerouslySetInnerHTML != null;
+  }
+  return true;
+}
+// The clicks a visitor made on buttons before the page hydrated, which the document kept
+// (createDocumentClickHoldScript). One in slow content waits for that, and holds up no other.
+async function replayFarmEarlyClicks() {
+  let clicks = window.__FARM_EARLY_CLICKS__?.() ?? [];
+  let loadedAt = 0;
+  while (clicks.length > 0) {
+    if (!loadedAt && document.readyState === 'complete') loadedAt = Date.now();
+    // An element that a script added to the page never hydrates, and has listeners of its own.
+    const last = loadedAt > 0 && Date.now() - loadedAt > 5000;
+    const waiting = [];
+    for (const target of clicks) {
+      if (!target.isConnected) continue;
+      if (!last && !isFarmHydrated(target)) {
+        waiting.push(target);
+        continue;
+      }
+      target.click();
+      // The next click meets what this one changed, as two clicks of a visitor do.
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    clicks = waiting;
+    if (clicks.length > 0) await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+}
 async function main() {
   // Prevent double execution (e.g. script loaded twice)
   if (globalThis.__FARM_RSC_HYDRATED) return;
@@ -492,6 +526,8 @@ ${
           : ""
       }
     }, []);
+
+    React.useEffect(() => void replayFarmEarlyClicks(), []);
 
     // Keep the document head in sync when an RSC navigation swaps only #root: the title, and the
     // tags the server renders from the route's metadata (description, canonical, alternates,

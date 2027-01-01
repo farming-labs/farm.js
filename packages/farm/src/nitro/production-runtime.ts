@@ -80,6 +80,7 @@ export {
 } from "../server/request-bridge";
 export {
   createBootClickHoldScript,
+  createDocumentClickHoldScript,
   createPreHydrationClickQueueScript,
 } from "../server/prehydration-hold-script";
 export { _setFarmSearchPreserveRoutes } from "../client/search-preserve-routes";

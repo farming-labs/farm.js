@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createBootClickHoldScript } from "../server/prehydration-hold-script";
+import {
+  createBootClickHoldScript,
+  createDocumentClickHoldScript,
+} from "../server/prehydration-hold-script";
 import { createPreHydrationClickQueueScript } from "../server/renderer";
 
 type HoldWindow = typeof window & {
@@ -92,6 +95,12 @@ it("keeps clicks for the boot script until it takes them", () => {
   expect(click("#page")).toBe(false);
   expect(click("#post")).toBe(false);
   expect(takeRoot()).toEqual(["page", "post"]);
+
+  // An RSC document hydrates as a whole. Its forms post without the client.
+  const takeDocument = run(createDocumentClickHoldScript());
+  for (const native of ["a span", "#post", "#save"]) expect(click(native)).toBe(true);
+  for (const held of ["#outside", "#page", "#count", "#add"]) expect(click(held)).toBe(false);
+  expect(takeDocument()).toEqual(["outside", "page", "count", "add"]);
 });
 
 describe("inline pre-hydration hold script", () => {
