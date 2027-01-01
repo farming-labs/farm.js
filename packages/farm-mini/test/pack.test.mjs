@@ -49,7 +49,7 @@ test("a host that only calls createApp never loads the public docs code", (t) =>
     const page = { metadata: { title: "Live" }, default: () => "Now" };
     assert.match((await createApp().renderDocument(page)).toString(), /<body>Now</);
     for (const load of [createHandler, renderFiles]) {
-      await assert.rejects(load({ metadata: { metadataBase: "https://example.org" }, pages: { "/": page } }), {
+      await assert.rejects(load({ metadata: { url: "https://example.org" }, pages: { "/": page } }), {
         code: "ERR_MODULE_NOT_FOUND",
       });
     }

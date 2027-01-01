@@ -8,6 +8,7 @@ export type {
   Metadata,
   MiniRenderer,
   RouteModule,
+  SiteMetadata,
 } from "./app.js";
 
 export const createApp = appFactory(loadJsWriter);

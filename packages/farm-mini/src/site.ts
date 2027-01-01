@@ -5,14 +5,15 @@ import {
   type Metadata,
   type MiniRenderer,
   type RouteModule,
+  type SiteMetadata,
 } from "./app.js";
 import { linkText, oneLine, withoutFrontMatter, type Markdown } from "./markdown.js";
 import { describeMcp, MCP_DESCRIPTION } from "./mcp.js";
 import {
   list,
   nest,
-  readBase,
   readDate,
+  readOrigin,
   readRobots,
   readTitle,
   type Placement,
@@ -40,10 +41,10 @@ type NotFoundPage<T = string> = RouteModule<
 
 export type SiteOptions<T = unknown> = Omit<FarmConfig, "metadata" | "renderer"> & {
   /**
-   * The site's metadata with a `metadataBase`, as a root layout exports it. Every page's own goes
-   * over it. Its name and description also open llms.txt, structured data and MCP.
+   * The site's metadata with its `url`. Every page's own goes over it. Its name and description
+   * also open llms.txt, structured data and MCP.
    */
-  metadata: Metadata;
+  metadata: SiteMetadata;
   /** Serve an existing public index instead of generating one. */
   llmsTxt?: string;
   /** Replace the generated rules. They allow every crawler and link the sitemap. */
@@ -141,7 +142,7 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
   }
   const { pages, notFound, llmsTxt, robotsTxt, ...config } = options;
   const { metadata, lang = "en" } = config;
-  const base = readBase(metadata?.metadataBase, "INVALID_OPTIONS");
+  const base = readOrigin(metadata ?? {});
   if (llmsTxt !== undefined) text(llmsTxt, "llmsTxt", "INVALID_OPTIONS");
   if (robotsTxt !== undefined) text(robotsTxt, "robotsTxt", "INVALID_OPTIONS");
   const render = createDocumentRenderer<unknown, Buffer<ArrayBuffer>>(config, loadNodeWriter);

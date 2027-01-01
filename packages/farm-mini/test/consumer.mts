@@ -28,7 +28,7 @@ if (html !== (await (await app.renderPage(page, { name: "A & B" })).text())) {
 const branded = createApp(
   defineConfig({
     metadata: {
-      metadataBase: new URL("https://example.org"),
+      url: new URL("https://example.org"),
       title: { default: "Posts", template: "%s | Posts" },
       keywords: ["posts", "notes"],
       icons: [{ url: "/icon.svg", sizes: "any" }],

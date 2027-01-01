@@ -1075,8 +1075,8 @@ export default function Page() {
 For a fixed set of public docs, let Node.js serve the pages. Mini renders each one
 at startup. The same metadata supplies the canonical URL, Open Graph tags, WebPage
 JSON-LD, `/sitemap.xml`, `/robots.txt`, `/llms.txt` and `/llms-full.txt`. Mini has no
-layouts, so pass the `metadata` your root layout would export. It takes the same fields,
-and each page's own go over it. Use your public origin for `metadataBase`.
+layouts, so describe the site in `metadata`. It takes your public origin as `url` and the
+fields a root layout exports. Each page's own fields go over them.
 
 ```ts
 // server.ts
@@ -1086,7 +1086,7 @@ import * as start from "./src/app/docs/start/page";
 
 const docs = await createHandler({
   metadata: {
-    metadataBase: new URL("https://example.org"),
+    url: "https://example.org",
     title: { default: "Example docs", template: "%s | Example docs" },
     openGraph: { images: "/og.png" },
   },

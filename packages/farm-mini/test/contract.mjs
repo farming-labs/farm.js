@@ -57,7 +57,7 @@ export function checkPages(createApp) {
     );
 
     const metadata = {
-      metadataBase: new URL("https://example.org"),
+      url: new URL("https://example.org"),
       title: { default: "Docs", template: "%s & Docs" },
       description: "Hi",
       openGraph: { images: image },
@@ -83,7 +83,7 @@ export function checkPages(createApp) {
 
     await assert.rejects(write(plain, { title: "A", icons: "/icon.svg" }), {
       code: "INVALID_INPUT",
-      message: "Set `metadata.icons` to a full URL or set `metadata.metadataBase`.",
+      message: "Set `metadata.icons` to a full URL, or set `metadata.url` for the site.",
     });
     const bare = "{{farm:title}}{{farm:bodyHtml}}";
     assert.throws(() => createApp({ shell: bare, metadata }), { message: /headHtml/ });

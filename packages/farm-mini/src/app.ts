@@ -3,7 +3,7 @@ import { createHead, readMetaNames, type Metadata, type Placement } from "./meta
 import { MiniError, record, text } from "./text.js";
 
 export { defineConfig, type FarmConfig, type FarmRenderer, type MiniRenderer } from "./config.js";
-export type { Metadata } from "./metadata.js";
+export type { Metadata, SiteMetadata } from "./metadata.js";
 export { escapeHtml, MiniError } from "./text.js";
 
 export type RouteModule<

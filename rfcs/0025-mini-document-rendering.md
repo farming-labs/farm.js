@@ -135,8 +135,8 @@ leave stale links or inconsistent metadata. Make the Node example the primary ho
 Keep the Rust listeners as separate experiments. The Node path uses no addons.
 
 Add `createHandler({ metadata, pages, ...config })` under `@farm.js/mini/node`.
-The host supplies a trusted origin as `metadata.metadataBase` and an explicit map of
-public page modules.
+The host supplies a trusted origin as `metadata.url` and an explicit map of public page
+modules.
 Render them once before listening. Derive a canonical URL, WebPage JSON-LD,
 sitemap and Markdown index from the same validated metadata. Require a head slot
 in custom shells. Keep authored Markdown optional and preserve existing Markdown
@@ -279,11 +279,17 @@ description. Icons, a share image and a title template had to go into the shell 
 Take one `metadata` object with core's fields and merging rules. A page's field replaces
 the site's. `openGraph`, `twitter`, `alternates`, `icons`, `verification` and `other`
 merge one level deep, a title goes into the site's template, and JSON-LD adds up. Write
-the tags core writes. Require `metadataBase` in `createHandler` and `renderFiles`, and
+the tags core writes. Require the site's `url` in `createHandler` and `renderFiles`, and
 keep filling in each page's canonical link, `og:url`, `og:site_name` and WebPage JSON-LD.
 Take the same object in `createApp`, where a page has no known address to fill in.
 
-Refuse a wrong value, an unknown field and a relative URL without `metadataBase`, and name
+Call the site's address `url`. Core's `metadataBase` names what the address does to relative
+links. In Mini it also starts every canonical link, sitemap entry and MCP address, and `url`
+says that to somebody who has never used core. Accept `metadataBase` in its place, so a root
+layout's object works unchanged, and refuse both at once. Only the site has an address. A
+page's comes from its path, and a page that lives elsewhere sets `alternates.canonical`.
+
+Refuse a wrong value, an unknown field and a relative URL without a site `url`, and name
 the field. Core drops the first two. Check the site's object at startup. Keep a 404 out of
 every index whatever the site says. Leave out core's generated images and its player page
 for `openGraph.videos`, because Mini serves neither.

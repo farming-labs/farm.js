@@ -6,7 +6,7 @@ import * as notFound from "./src/app/not-found.mjs";
 export const site = {
   ...config,
   metadata: {
-    metadataBase: new URL("https://example.org"),
+    url: "https://example.org",
     title: { default: "Example docs", template: "%s | Example docs" },
     description: "Build and run a Farm.js app.",
     twitter: { card: "summary" },

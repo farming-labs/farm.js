@@ -102,7 +102,7 @@ import * as start from "./pages/start.ts";
 
 const docs = await createHandler({
   metadata: {
-    metadataBase: "https://docs.example.com",
+    url: "https://docs.example.com",
     title: { default: "Example docs", template: "%s · Example docs" },
     openGraph: { images: "https://cdn.example.com/docs.png" },
     twitter: { card: "summary_large_image" },
@@ -120,7 +120,7 @@ The default export returns whatever your renderer takes. Here that's Markdown, a
 
 `createHandler` renders every page before the server starts. After that, a request is a lookup in memory.
 
-`metadata` is the object a Farm.js app exports from its root layout: a title template, Open Graph, Twitter cards, icons, robots, verification, JSON-LD. Set it once for the site, and each page's own fields go over it. Here is part of the head `/docs/start` gets:
+`metadata` describes the whole site. `url` is its address. The rest are the fields a Farm.js app exports from its root layout: a title template, Open Graph, Twitter cards, icons, robots, verification, JSON-LD. Each page's own fields go over it. Here is part of the head `/docs/start` gets:
 
 ```html
 <title>Start a blog · Example docs</title>

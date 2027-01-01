@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { request } from "node:http";
 import { test } from "node:test";
 import { createHandler } from "@farm.js/mini/node";
-import { listen, metadataBase, serve } from "./serve.mjs";
+import { listen, serve, siteUrl } from "./serve.mjs";
 
 const pages = {
   "/docs/start": {
@@ -44,7 +44,7 @@ function client(get) {
 }
 
 test("an MCP client can list, search and read the public Markdown", async (t) => {
-  const docs = await createHandler({ metadata: { metadataBase, title: "Example docs" }, pages });
+  const docs = await createHandler({ metadata: { url: siteUrl, title: "Example docs" }, pages });
   const { send, call, tool } = client(await listen(t, docs));
   const { result } = await call("initialize", {
     protocolVersion: "2025-06-18",
@@ -82,10 +82,10 @@ test("an MCP client can list, search and read the public Markdown", async (t) =>
     {
       path: "/docs/start",
       title: "Start here",
-      url: metadataBase + "/docs/start",
+      url: siteUrl + "/docs/start",
       description: "Create a project.",
     },
-    { path: "/docs/keys", title: "Keys", url: metadataBase + "/docs/keys" },
+    { path: "/docs/keys", title: "Keys", url: siteUrl + "/docs/keys" },
   ]);
   assert.deepEqual(JSON.parse(list.content[0].text), list.structuredContent);
 
@@ -101,7 +101,7 @@ test("an MCP client can list, search and read the public Markdown", async (t) =>
     "/files/keys.md",
     "/docs/keys/",
     "docs/keys",
-    metadataBase + "/docs/keys?x#y",
+    siteUrl + "/docs/keys?x#y",
   ])
     assert.equal(
       (await tool("read_page", { path })).content[0].text,
@@ -153,7 +153,7 @@ test("the MCP endpoint follows the transport rules", async (t) => {
   }
   assert.equal((await send(ping, { origin: "https://evil.example" })).status, 403);
   assert.equal((await send(ping, { origin: "null" })).status, 403);
-  assert.equal((await send(ping, { origin: metadataBase })).status, 200);
+  assert.equal((await send(ping, { origin: siteUrl })).status, 200);
   const { origin } = new URL((await get("/docs/start")).url);
   assert.equal((await send(ping, { origin })).status, 200);
   // What a browser sends through a proxy that ends TLS and passes the request on over HTTP.
@@ -208,7 +208,7 @@ test("an oversized or abandoned MCP body does not hold the server", async (t) =>
 
 test("agents can discover the MCP server, and nothing mentions it when it is off", async (t) => {
   const get = await serve(t, pages, { metadata: { title: "Example docs" } });
-  const endpoint = metadataBase + "/mcp";
+  const endpoint = siteUrl + "/mcp";
   assert.ok((await (await get("/llms.txt")).text()).includes("## MCP\n\n- [Example docs]"));
   assert.ok((await (await get("/llms.txt")).text()).includes("](" + endpoint + "): "));
   const res = await get("/mcp/server-card");
@@ -227,7 +227,7 @@ test("agents can discover the MCP server, and nothing mentions it when it is off
   assert.deepEqual(await ard.json(), catalog);
 
   const local = await serve(t, pages, {
-    metadata: { metadataBase: "http://[::1]:3000" },
+    metadata: { url: "http://[::1]:3000" },
   });
   const { entries } = await (await local("/.well-known/ai-catalog.json")).json();
   assert.equal(entries[0].identifier, "urn:air:%5B%3A%3A1%5D:mcp:docs");
@@ -247,10 +247,10 @@ test("agents can discover the MCP server, and nothing mentions it when it is off
   const own = { metadata: { title: "MCP" }, default: () => "Connect an agent." };
   const guide = await serve(t, { "/mcp": own }, { mcp: false });
   assert.match(await (await guide("/mcp")).text(), /Connect an agent/);
-  await assert.rejects(createHandler({ metadata: { metadataBase }, pages: { "/mcp": own } }), {
+  await assert.rejects(createHandler({ metadata: { url: siteUrl }, pages: { "/mcp": own } }), {
     code: "INVALID_INPUT",
   });
-  await assert.rejects(createHandler({ metadata: { metadataBase }, pages, mcp: "yes" }), {
+  await assert.rejects(createHandler({ metadata: { url: siteUrl }, pages, mcp: "yes" }), {
     code: "INVALID_OPTIONS",
   });
 });

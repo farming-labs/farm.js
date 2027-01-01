@@ -4,11 +4,11 @@ import {
   createHandler,
   defineConfig,
   renderFiles,
-  type Metadata,
   type PublicPage,
+  type SiteMetadata,
 } from "@farm.js/mini/node";
 
-const site = { metadataBase: "https://example.org" };
+const site = { url: "https://example.org" };
 const metadata = { title: "Guide" };
 const page: PublicPage = { metadata, default: () => "Hello", markdown: "# Guide" };
 const app = createApp(defineConfig({ shell: "<main>{{farm:bodyHtml}}</main>" }));
@@ -24,7 +24,7 @@ const result: Buffer = await live.renderDocument(
 if (!result.includes("<p>7</p>")) throw new Error("Expected the custom renderer output.");
 const handler = await createHandler({
   metadata: {
-    metadataBase: new URL("https://example.org"),
+    url: new URL("https://example.org"),
     title: { default: "Example docs", template: "%s | Example docs" },
     description: "Guides.",
     openGraph: { siteName: "Example", images: [{ url: "/og.png", width: 1200, height: 630 }] },
@@ -84,8 +84,13 @@ export async function checkTypes() {
   });
   // @ts-expect-error Public pages need a trusted origin.
   await createHandler({ pages: { "/": page } });
-  const layout: Metadata = { ...site, title: "Docs" };
+  const layout: SiteMetadata = { ...site, title: "Docs" };
   await createHandler({ metadata: layout, pages: { "/": page } });
+  await createHandler({
+    metadata: site,
+    // @ts-expect-error A page's address comes from its path.
+    pages: { "/": { metadata: { title: "Guide", url: "https://example.org" }, default: () => "" } },
+  });
   await createHandler({
     // @ts-expect-error Each field has the type it has in @farm.js/core.
     metadata: { ...site, openGraph: { sitename: "Example" } },
