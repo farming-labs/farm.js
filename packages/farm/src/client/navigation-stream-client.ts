@@ -206,14 +206,61 @@ ${
 
 /**
  * Adds the rest of a streamed navigation to a page that React renders in the root of its layouts, as
- * source, included by both client entries of an app with server trees. The page's HTML never goes on
- * screen: each flush goes into the parsed page, where the trees find what they wait for
- * (`FarmServerTreeRest`).
+ * source, included by both client entries of an app with a layout that hydrates. Each flush goes into
+ * the parsed page, where the trees find what they wait for (`FarmServerTreeRest`). A page without a
+ * tree is HTML in that root, and gets its content from the parsed page. With `isolatedHydration`, the
+ * islands in that content hydrate, and the ones it takes the place of are released.
  */
-export const FARM_ROOT_PAGE_STREAM_SOURCE = `// What the trees of a page wait for, while the rest of it arrives. \`shown\` runs when some of it shows.
-function createFarmPageRest(shown) {
+export function createFarmRootPageStreamSource(isolatedHydration: boolean): string {
+  const hydrate = (scope: string) =>
+    isolatedHydration
+      ? `
+  hydrateFarmIsolatedClientBoundaries(${scope}).catch(function(error) {
+    console.error("[Farm.js] Hydrating streamed islands failed:", error);
+  });`
+      : "";
+  return `// What the trees of a page wait for, while the rest of it arrives. \`id\` is the name of the
+// response's late content (nameFarmLateContent), and \`shown\` runs when some of it shows.
+function createFarmPageRest(id, shown) {
   const readers = [];
-  return { readers: readers, shown: shown, follow: function(read) { readers.push(read); } };
+  return { id: id, readers: readers, shown: shown, follow: function(read) { readers.push(read); } };
+}
+
+// A page that its layouts hold as HTML, while the rest of it arrives: \`rest.source\` is the parsed page,
+// which gets everything first. One that mounts later, or again, starts with all that has arrived.
+function FarmArrivingPage({ rest, as, ...props }) {
+  const [html] = React.useState(() => rest.source.innerHTML);
+  React.useLayoutEffect(() => {
+    // By its own name: a layout can keep the page before this one for an animation.
+    const page = document.querySelector('[data-farm-arriving="' + rest.id + '"]');
+    if (rest.source.innerHTML !== html) {
+      page.innerHTML = rest.source.innerHTML;${hydrate("page")}
+    }
+    rest.container = page;
+    return () => { if (rest.container === page) rest.container = null; };
+  }, []);
+  return React.createElement(as, {
+    ...props,
+    "data-farm-arriving": rest.id,
+    dangerouslySetInnerHTML: { __html: html },
+  });
+}
+
+// Puts content that arrived for such a page into its places on screen. \`places\` has the start of each in
+// the parsed page.
+function showFarmLateContent(rest, places) {
+  let shows = false;
+  for (const [id, start] of places) {
+    if (!rest.source.contains(start) || rest.source.querySelector('[id="' + id + '"]')) continue;
+    const place = rest.container.querySelector('[id="' + id + '"]');
+    if (!place) continue;
+    const content = document.createElement("div");
+    for (const node of readFarmBoundaryNodes(start.nextSibling)) content.append(document.importNode(node, true));
+    ${isolatedHydration ? "for (const node of fillFarmLatePlace(place, content)) disposeFarmIsolatedClientBoundaries(node);" : "fillFarmLatePlace(place, content);"}
+    shows = true;
+  }
+  if (!shows) return;${hydrate("rest.container")}
+  rest.shown();
 }
 
 // Reads the rest of a page into \`page\`, the parsed shell. \`leave\` opens the target of a late redirect(),
@@ -248,7 +295,13 @@ async function followFarmRootPage(stream, page, rest, isCurrent, waits, leave, s
       marker.remove();
       nameFarmLateContent(added, stream.lateContent);
       page.append(...added.childNodes);
+      const places = Array.from(
+        rest.source ? rest.source.querySelectorAll('template[id^="B:"]') : [],
+        function(place) { return [place.id, place.previousSibling]; },
+      );
       revealFarmStreamedContent(page);
+      // A page that is not on screen yet, or again, starts with all that has arrived by then.
+      if (rest.container) showFarmLateContent(rest, places);
       read(false);
     }
     read(true);
@@ -258,6 +311,7 @@ async function followFarmRootPage(stream, page, rest, isCurrent, waits, leave, s
     console.error("[Farm.js] A streamed navigation failed:", error);
   }
 }`;
+}
 
 /**
  * The routers' half of the boot script's early request (islands-boot.ts, `FarmEarlyNavigation`),

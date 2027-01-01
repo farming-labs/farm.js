@@ -192,7 +192,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
-  FARM_ROOT_PAGE_STREAM_SOURCE,
+  createFarmRootPageStreamSource,
   FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "./client/navigation-stream-client";
@@ -5715,14 +5715,12 @@ export function farmPlugin(
                 const serverTree =
                   "serverTree" in moduleMetadata && moduleMetadata.serverTree === true;
                 // As the production server: a navigation shows a page before its slow content,
-                // unless a root hydrates it without a tree, or it comes with route slots or defer()
-                // data.
+                // unless a root hydrates it, or it comes with route slots or defer() data.
                 const streamsPage =
                   request.headers.get("f-stream") === "flush" &&
                   isReactRenderer(farmConfig.renderer) &&
                   !isClientComponent &&
                   !shouldHydrate &&
-                  (!shouldHydrateLayout || serverTree) &&
                   routeSlots.length === 0 &&
                   prepareDeferredData(routeProps).records.length === 0;
                 const fragment = await _runWithMiddlewareData(middlewareMap, () =>
@@ -8166,7 +8164,7 @@ function generateClientCode(
   // Whether a navigation shows its page as soon as the shell arrives (followFarmNavigationStream).
   const streamsNavigations = islandValues || isReactRenderer(renderer);
   // Whether a page shows before its late content under layouts that hydrate (followFarmRootPage).
-  const rootPagesStream = streamsNavigations && isolatedHydrationEnabled && !islandValues;
+  const rootPagesStream = streamsNavigations && !islandValues;
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   const isolatedHydrationImport = rendererIslands
     ? "import { createFarmRendererIslandRuntime } from '@farm.js/core/internal/renderer-islands'"
@@ -8209,6 +8207,7 @@ async function hydrateFarmLayoutPageIslands(container) {
 
 async function createFarmServerTreePageElement() { return null; }
 async function buildFarmTreeLayouts() { return true; }
+function farmTreeLayoutsWait() { return false; }
 function getFarmTreeLayoutComponent() { return null; }
 let farmLastRouteState = null;
 function rerenderFarmTreeLayouts() {}`
@@ -8268,6 +8267,7 @@ function rerenderFarmTreeLayouts() {
 }`
       : `async function createFarmServerTreePageElement() { return null; }
 async function buildFarmTreeLayouts() { return true; }
+function farmTreeLayoutsWait() { return false; }
 function getFarmTreeLayoutComponent() { return null; }
 let farmLastRouteState = null;
 function rerenderFarmTreeLayouts() {}`;
@@ -9323,6 +9323,7 @@ function createLayoutPageBoundary(
   islandStrategy,
   pageElement,
   serverHtml,
+  rest,
 ) {
   const props = {
     id: '__farm_page__',
@@ -9337,7 +9338,8 @@ function createLayoutPageBoundary(
   if (typeof serverHtml === 'string') {
     props.suppressHydrationWarning = true;
     props.dangerouslySetInnerHTML = { __html: serverHtml };
-    return React.createElement(${isolatedHydrationEnabled ? "FarmServerPage" : "'div'"}, props);
+    const as = ${isolatedHydrationEnabled ? "FarmServerPage" : "'div'"};${rootPagesStream ? "\n    if (rest) return React.createElement(FarmArrivingPage, { ...props, key: rest.id, rest, as });" : ""}
+    return React.createElement(as, props);
   }
   return React.createElement('div', props, pageElement);
 }
@@ -9430,8 +9432,12 @@ async function tryHydrateImportedPage(
       ? await createFarmServerTreePageElement(pageSource, address.pathname, hydrationOptions.rest)
       : null;
     if (signal?.aborted || !container?.isConnected) return false;
-    // Only a tree can wait for content that is still to come.
-    if (hydrationOptions.rest && !serverTree) return false;
+    if (hydrationOptions.rest && !serverTree) {
+      // A page without a tree is HTML, which gets the rest of it on screen. One whose tree cannot wait
+      // for content comes whole.
+      if (!pageSource || pageSource.querySelector('script[type="f/tree"]')) return false;
+      hydrationOptions.rest.source = pageSource;
+    }
     pageElement = serverTree
       ? // The tree names no component, so its page is the key: another page starts with its own state.
         createLayoutPageBoundary(
@@ -9444,6 +9450,7 @@ async function tryHydrateImportedPage(
           islandStrategy,
           null,
           pageSource ? pageSource.innerHTML : '',
+          hydrationOptions.rest,
         );
   }
   if (signal?.aborted || !container?.isConnected || !pageElement) return false;
@@ -9982,7 +9989,7 @@ ${createFarmNavigationStreamSource(isolatedHydrationEnabled)}
 ${
   rootPagesStream
     ? `
-${FARM_ROOT_PAGE_STREAM_SOURCE}
+${createFarmRootPageStreamSource(isolatedHydrationEnabled)}
 
 // The rest of a page that cannot show without it. Null when it leads to another page.
 async function readWholeFarmPage(stream) {
@@ -10273,7 +10280,7 @@ async function renderPage(pageData, info) {
       ${
         rootPagesStream
           ? `const streams = () => farmStreamGeneration === farmNavigationStreamGeneration && container.isConnected;
-      const rest = pageStream ? createFarmPageRest(() => { if (streams()) info?.onArrived?.(); }) : undefined;
+      const rest = pageStream ? createFarmPageRest(lateContent, () => { if (streams()) info?.onArrived?.(); }) : undefined;
       if (!(await renderPage(nextPage, rest)) && pageStream && !renderController.signal.aborted) {
         // Without a tree that can wait for it, the page shows once its late content is there.
         const whole = await readWholeFarmPage(pageStream);

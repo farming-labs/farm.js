@@ -49,7 +49,7 @@ export default async function RootLayout({ children }) {
       <body>
         <Providers>
           <header><Suspense fallback="menu loads"><Menu /></Suspense></header>
-          {["/", "/other", "/item/1", "/item/2", "/parts", "/moves", "/missing"].map((href) => (
+          {["/", "/other", "/item/1", "/item/2", "/plain/1", "/plain/2", "/text", "/parts", "/moves", "/missing"].map((href) => (
             <Link key={href} href={href} prefetch={false}>{href}</Link>
           ))}
           {children}
@@ -94,6 +94,34 @@ async function Late({ id }) {
 export default async function Page({ params }) {
   const { id } = await params;
   return <main><h1>{id}</h1><Suspense fallback={<p>loads {id}</p>}><Late id={id} /></Suspense></main>;
+}`,
+  // Pages without a client component: the layout holds them as HTML.
+  "src/app/text/page.tsx": `export const dynamic = "force-dynamic";
+export default async function Page() { return <main><h1>text</h1></main>; }`,
+  "src/app/plain/[id]/page.tsx": `import { Suspense } from "react";
+import { slow } from "../../../lib/slow";
+export const dynamic = "force-dynamic";
+async function Inner() {
+  await slow("plain inner");
+  return <i>inner</i>;
+}
+async function Late({ id }) {
+  await slow("plain" + id);
+  return <><em>plain {id}</em><Suspense fallback={<u>inner loads</u>}><Inner /></Suspense></>;
+}
+export default async function Page({ params }) {
+  const { id } = await params;
+  return (
+    <main>
+      <h1>plain</h1><input name="note" />
+      <table><tbody><Suspense fallback={<tr><td>row loads</td></tr>}><Row /></Suspense></tbody></table>
+      <Suspense fallback={<p>loads</p>}><Late id={id} /></Suspense>
+    </main>
+  );
+}
+async function Row() {
+  await slow("row");
+  return <tr><td>row</td></tr>;
 }`,
   // A tree has no place inside HTML that it cannot describe, such as that of a component with a hook.
   "src/app/parts/page.tsx": `import { Suspense, useId } from "react";
@@ -211,11 +239,37 @@ it.each(["development", "production"] as const)(
     expect(await tab.locator('button[name="provider"]').innerText()).toBe("2");
     expect(await tab.evaluate(() => (window as any).seen.join())).not.toContain("menu loads");
 
+    // A page without a client component. The header still loads, and holds up neither of them.
+    await open("/text");
+    await text("h1").toBe("text");
+    await open("/plain/1");
+    await text("p").toBe("loads");
+    expect(await tab.locator("td").innerText()).toBe("row loads");
+    await tab.locator('input[name="note"]').fill("mine");
+    await finish("plain1");
+    await text("em").toBe("plain 1");
+    await text("u").toBe("inner loads");
+    await finish("plain inner");
+    await text("i").toBe("inner");
+    await finish("row");
+    await text("td").toBe("row");
+    expect(await tab.locator("p, u, template").count()).toBe(0);
+    expect(await tab.locator('input[name="note"]').inputValue()).toBe("mine");
+    await open("/plain/2");
+    await text("p").toBe("loads");
+    await finish("plain2");
+    await text("em").toBe("plain 2");
+    await click("provider", "3");
+    expect(await tab.locator("em").innerText()).toBe("plain 2");
+
     // This one shows when it is whole.
     await open("/parts");
-    await finish("menu");
-    await finish("part");
-    await text("em").toBe("part");
+    await expect
+      .poll(async () => {
+        for (const name of ["menu", "part"]) await fetch(`${origin}/api/finish?name=${name}`);
+        return tab.locator("em").innerText();
+      }, until)
+      .toBe("part");
     await click("parts", "1");
     expect(await tab.locator("p").count()).toBe(0);
     expect(await tab.locator("h1").innerText()).toBe("parts");
@@ -226,7 +280,7 @@ it.each(["development", "production"] as const)(
     await finish("menu");
     await finish("missing");
     await text("h1").toBe("not found");
-    await click("provider", "3");
+    await click("provider", "4");
     expect(documents).toEqual([]);
     await open("/moves");
     await click("moves", "1");
