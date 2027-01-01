@@ -81,6 +81,10 @@ describe("partytown Farm plugin", () => {
     expect(next).toHaveBeenCalledWith();
   });
 
+  it("lets static pages stay files", () => {
+    expect(partytown().render?.static).toBe(true);
+  });
+
   it("copies assets once at the correct Nitro build boundary", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "farm-partytown-plugin-"));
     const outputDir = path.join(root, ".farm", ".output");

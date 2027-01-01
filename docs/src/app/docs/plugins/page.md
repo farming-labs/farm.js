@@ -389,6 +389,26 @@ Render hooks do not run when a `runtime.before` hook answers the request, and `r
 only HTML responses. The React Server Components pipeline does not run render hooks yet; see
 [Server rendering](/docs/server-rendering#react-server-components).
 
+#### Keep static pages static
+
+A render hook may do something else for each visitor, so a plugin with one makes the server render
+every page per request, also a page with `ssg = true`. When the hooks use nothing but the page's URL
+and its HTML, declare `static: true`:
+
+```ts
+definePlugin({
+  name: "acme:badge",
+  render: {
+    static: true,
+    html: (html) => html.replace("</body>", '<script src="/badge.js" async></script></body>'),
+  },
+});
+```
+
+Static pages then stay files: the hooks run once, while the build renders the page. They still run
+for each request of a dynamic page. Any other hook of the plugin that runs per request, such as
+`runtime.before` or a `router` hook, keeps the pages on the server.
+
 #### What render hooks see
 
 - **The response may not be a page.** `render.before` runs before Farm.js resolves the request, so

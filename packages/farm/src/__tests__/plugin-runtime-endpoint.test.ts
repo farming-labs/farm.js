@@ -35,6 +35,21 @@ describe("plugin runtime endpoints", () => {
     expect(farmPluginMayAffectRuntimePath(plugin, "/products")).toBe(true);
   });
 
+  it("keeps pages static when a render hook does the same for every request", () => {
+    const html = (document: string) => document;
+    const plugin = definePlugin({ name: "snippet", render: { static: true, html } });
+    const perRequest = definePlugin({ name: "per-request", render: { html } });
+    const guarded = definePlugin({
+      name: "guarded",
+      render: { static: true, html },
+      runtime: { before() {} },
+    });
+
+    expect(farmPluginMayAffectRuntimePath(plugin, "/products")).toBe(false);
+    expect(farmPluginMayAffectRuntimePath(perRequest, "/products")).toBe(true);
+    expect(farmPluginMayAffectRuntimePath(guarded, "/products")).toBe(true);
+  });
+
   it("preserves legacy request hooks when an endpoint is also registered", () => {
     const beforeRequest = definePlugin({
       name: "legacy-before",

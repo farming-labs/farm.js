@@ -525,6 +525,13 @@ export interface FarmPluginRenderHooks<
     render: RenderLifecyclePayload,
     context: FarmPluginStateContextFor<TState, TIntegrationInstance, TIntegrationBound>,
   ): MaybePromise<void>;
+  /**
+   * Whether these hooks do the same for every request of a page, whoever sends it. By default the
+   * server renders each page per request, so that they run each time. With `true`, a static page
+   * stays a file: the hooks run once, while the build renders it. Set it when they use nothing but
+   * the page's own URL and HTML.
+   */
+  static?: boolean;
   /** Transforms the HTML document a page request answers with; see `before`. */
   html?(
     html: string,
