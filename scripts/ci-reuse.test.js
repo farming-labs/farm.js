@@ -160,7 +160,7 @@ test("every existing job stays reachable on a miss, even if the lookup fails", (
   }
 });
 
-test("CI runs only on schedule or manual dispatch and keeps PR attribution separate", () => {
+test("CI is scheduled/manual and no workflow runs automatically on a PR", () => {
   const workflows = path.join(__dirname, "../.github/workflows");
   const ci = parse(fs.readFileSync(path.join(workflows, "ci.yml"), "utf8"));
   assert.deepEqual(Object.keys(ci.on).sort(), ["schedule", "workflow_dispatch"]);
@@ -170,11 +170,33 @@ test("CI runs only on schedule or manual dispatch and keeps PR attribution separ
   const attribution = parse(
     fs.readFileSync(path.join(workflows, "commit-attribution.yml"), "utf8"),
   );
-  assert.deepEqual(attribution.on, { pull_request: { branches: ["main"] } });
+  assert.deepEqual(Object.keys(attribution.on), ["workflow_dispatch"]);
+  assert.equal(attribution.on.workflow_dispatch.inputs["pull-request"].required, true);
   const job = attribution.jobs["commit-attribution"];
   assert.equal(job.needs, undefined);
   assert.equal(job.name, "Commit Attribution");
   assert.ok(job.steps.some((step) => step.run?.includes("scripts/check-commit-attribution.js")));
+  for (const name of fs.readdirSync(workflows).filter((file) => /\.ya?ml$/.test(file))) {
+    const workflow = parse(fs.readFileSync(path.join(workflows, name), "utf8"));
+    const triggers =
+      typeof workflow.on === "string"
+        ? [workflow.on]
+        : Array.isArray(workflow.on)
+          ? workflow.on
+          : Object.keys(workflow.on);
+    assert.ok(
+      !triggers.includes("pull_request") && !triggers.includes("pull_request_target"),
+      name,
+    );
+  }
+  for (const [name, cron] of [
+    ["mobile-android.yml", "37 4 * * *"],
+    ["mobile-ios.yml", "47 4 * * *"],
+  ]) {
+    const workflow = parse(fs.readFileSync(path.join(workflows, name), "utf8"));
+    assert.deepEqual(Object.keys(workflow.on).sort(), ["schedule", "workflow_dispatch"]);
+    assert.deepEqual(workflow.on.schedule, [{ cron }]);
+  }
 });
 
 test("a scheduled full run may be reused, but a skipped scheduled run never certifies a tree", async () => {
