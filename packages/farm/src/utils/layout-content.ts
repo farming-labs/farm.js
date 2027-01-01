@@ -19,8 +19,8 @@ export interface FarmLayoutContent {
   toClient: boolean;
   /**
    * A server component around it, or the layout itself, calls one of React's hooks, itself or
-   * through a hook of the app. A server tree cannot describe such a component, nor what is inside
-   * it. `"maybe"` for a hook of a package, or one that this cannot follow.
+   * through a hook of the app, that a server tree cannot describe, nor what is inside it. `"maybe"`
+   * for a hook of a package, or one that this cannot follow.
    */
   inHooks: boolean | "maybe";
 }
@@ -33,6 +33,8 @@ export interface FarmLayoutContentResolver {
   resolve(importer: string, specifier: string): string | null;
   /** Whether a package's export (`"*"` for the whole package) is a client component. */
   isClientPackage(importer: string, specifier: string, name: string): boolean;
+  /** Whether a tree describes a component that calls this hook of React's; `use` with a promise. */
+  describesHook?(name: string): boolean;
 }
 
 type FoundComponent =
@@ -84,14 +86,19 @@ export function followFarmLayoutContent(
 
   const noteHooks = (found: Exclude<FoundComponent, "client" | null>, seenHooks: Set<string>) => {
     const { file, module, source } = found;
-    for (const name of source.hooks) {
-      const isReact = module.imports.get(name)?.specifier === "react";
+    for (const called of source.hooks) {
+      const [name, member] = called.split(".") as [string, string?];
+      const imported = module.imports.get(name);
+      const isReact = imported?.specifier === "react";
+      const hook = member ?? imported?.name ?? name;
+      const readsContext = hook === "use" && source.readsContext;
+      if (isReact && !readsContext && resolver.describesHook?.(hook)) continue;
       const key = `${file}\0${name}`;
       if (seenHooks.has(key)) continue;
       seenHooks.add(key);
-      const hook = isReact ? null : findBinding(file, module, name, 0);
+      const own = isReact ? null : findBinding(file, module, name, 0);
       if (isReact) content.inHooks = true;
-      else if (hook && hook !== "client") noteHooks(hook, seenHooks);
+      else if (own && own !== "client") noteHooks(own, seenHooks);
       else content.inHooks ||= "maybe";
     }
   };

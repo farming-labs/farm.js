@@ -535,10 +535,12 @@ references, and embeds that tree in the HTML. The browser rebuilds it in the Rea
 layouts, so the client components read their context and share their state. In that tree:
 
 - Server JSX passed to a client component, as `children` or any other prop, stays server output.
+- A server component can call the hooks that React Server Components support: `use()` with a
+  promise, such as `searchParams`, `useId`, `useMemo`, `useCallback` and `useDebugValue`. The React
+  Compiler can compile it.
 - Suspense content streams in. The layouts and the rest of the page hydrate before slow content
   arrives, so a menu in the header works while part of the page still loads. Route slots, `defer()`
-  data and slow content inside a server component that calls a hook make them wait for all of the
-  page.
+  data and slow content inside a part that stays server HTML make them wait for all of the page.
 - A link shows the page before its slow content arrives, with the fallbacks in its place. A layout
   that stays keeps what it shows until its own slow content has arrived. A page without client
   components, which those layouts keep as HTML, shows the same way.
@@ -554,11 +556,12 @@ package, and only strings, numbers, arrays, plain objects and JSX as the props o
 written out in the source. In any other layout, the `async` component shows its fallback after a
 client navigation. Move such code into a local `"use client"` component, or make the layout `async`.
 
-A part the server cannot describe this way, such as a server component that calls hooks or a client
-component whose props do not serialize, stays server HTML whose own client components hydrate as
-islands. So does a component from a package that calls hooks: render a provider from a package in a
-local `"use client"` module (a `providers.tsx`). When such a part is around the pages of a layout,
-the pages do not read its context, and Farm.js logs the component and the reason.
+A part the server cannot describe this way stays server HTML whose own client components hydrate as
+islands. Such a part is a server component that reads a context or calls another hook, or a client
+component whose props do not serialize. So is a component from a package that calls such a hook:
+render a provider from a package in a local `"use client"` module (a `providers.tsx`). When such a
+part is around the pages of a layout, the pages do not read its context, and Farm.js logs the
+component and the reason.
 
 That HTML sits in an `<f-html>` element with `display: contents`, so it lays out as if the wrapper
 were not there. Child selectors on its parent (`> *`, `:first-child`, Tailwind's `divide-x`,

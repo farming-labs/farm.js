@@ -1214,7 +1214,7 @@ function sharedIslandStrategy(
 function followLayoutContent(
   layoutPath: string,
   root: string | undefined,
-  /** Whether the browser can load a package's client components on their own. */
+  /** Islands mode. The browser can load a package's client components on their own. */
   packageReferences: boolean,
 ): FarmLayoutContent {
   const isClientModule = (file: string) =>
@@ -1236,6 +1236,10 @@ function followLayoutContent(
         entry !== null && inspectPackageClientBoundary(entry, root, undefined, names).shouldHydrate
       );
     },
+    // islx describes none (islands mode).
+    describesHook: (name) =>
+      !packageReferences &&
+      ["use", "useCallback", "useDebugValue", "useId", "useMemo"].includes(name),
   });
 }
 

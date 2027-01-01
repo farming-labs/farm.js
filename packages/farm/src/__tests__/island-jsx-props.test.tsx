@@ -64,7 +64,8 @@ describe.each([18, 19])("an island that gets JSX, with React %s", (version) => {
   }
   // Only React can run it, so it crosses as HTML.
   function WithHook({ children }: { children: React19.ReactNode }) {
-    return <b>{React.useMemo(() => children, [children])}</b>;
+    React.useState(0);
+    return <b>{children}</b>;
   }
 
   async function renderPage(page: React19.ReactElement) {

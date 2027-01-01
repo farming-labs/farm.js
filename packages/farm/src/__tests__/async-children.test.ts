@@ -310,6 +310,7 @@ export default ${how}function Layout({ children }) { return <main>${jsx}</main>;
         layout("<Suspense><List /></Suspense><Providers>{children}</Providers>", suspended, ""),
         layout("<Providers><Suspense><List /></Suspense>{children}</Providers>", suspended, ""),
         layout("<Button><b /></Button><Suspense><List /></Suspense>{children}", suspended, ""),
+        layout("<Providers id={useId()}>{children}</Providers>", 'import { useId } from "react";'),
       ]) {
         const metadata = planLayout(source);
         expect(metadata, source).toMatchObject({
@@ -325,11 +326,13 @@ export default ${how}function Layout({ children }) { return <main>${jsx}</main>;
     });
 
     it("keeps its client components as islands beside the pages, or in a component with a hook", () => {
-      const useId = 'import { useId } from "react";';
+      const useLocale =
+        'import { use, useContext } from "react"; import { Locale } from "./locale";';
       for (const source of [
         layout("<Button />{children}"),
         layout("<Button /><Suspense><List /></Suspense>{children}", suspended, ""),
-        layout("<Providers id={useId()}>{children}</Providers>", useId),
+        layout("<Providers lang={useContext(Locale)}>{children}</Providers>", useLocale),
+        layout("<Providers lang={use(Locale)}>{children}</Providers>", useLocale),
       ]) {
         expect(planLayout(source), source).toMatchObject({
           runsOnServer: true,

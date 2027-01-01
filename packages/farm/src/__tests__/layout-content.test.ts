@@ -2,7 +2,7 @@
 
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { followFarmLayoutContent } from "../utils/layout-content";
+import { followFarmLayoutContent, type FarmLayoutContentResolver } from "../utils/layout-content";
 
 const modules: Record<string, string> = {
   "providers.tsx": `"use client"; export function Providers({ children }) { return children; }`,
@@ -22,7 +22,13 @@ export function useLocale() { return locale.getStore(); }`,
   "index.ts": `export * from "./nav";\nexport { Frame as Outer } from "./frame";\nexport * from "./providers";`,
 };
 
-function follow(body: string, imports = "", props = "{ children, modal, params }", before = "") {
+function follow(
+  body: string,
+  imports = "",
+  props = "{ children, modal, params }",
+  before = "",
+  resolver: Partial<FarmLayoutContentResolver> = {},
+) {
   const files: Record<string, string> = {
     ...modules,
     "layout.tsx": `import { Providers } from "./providers";
@@ -41,6 +47,7 @@ export default async function Layout(${props}) { ${before} return ${body}; }`,
             .find((file) => files[file]) ?? "index.ts")
         : null,
     isClientPackage: (_importer, specifier, name) => specifier === "theme" && name !== "version",
+    ...resolver,
   });
 }
 
@@ -115,5 +122,55 @@ describe("a layout that gives its pages to a client component", () => {
     // A package's server build may have another one.
     const intl = 'import { useLocale } from "intl";';
     expect(inHooks(localized, intl, "props", locale)).toBe("maybe");
+  });
+
+  it("leaves out the hooks that a tree describes", () => {
+    const inHooks = (body: string, imports: string, id: string) =>
+      follow(body, imports, "props", id, { describesHook: (name) => name === "useId" }).inHooks;
+    const body = "<Providers id={id}>{children}</Providers>";
+    const named = 'import { useId, useId as useKey, useState } from "react";';
+    expect(inHooks(body, named, "const id = useId();")).toBe(false);
+    expect(inHooks(body, named, "const id = useKey();")).toBe(false);
+    expect(inHooks(body, named, "const [id] = useState(useId());")).toBe(true);
+    const react = 'import * as React from "react";';
+    expect(inHooks(body, react, "const id = React.useId();")).toBe(false);
+    expect(inHooks(body, react, "const [id] = React.useState(React.useId());")).toBe(true);
+    const own = 'import { useTitle } from "./hooks";';
+    expect(inHooks(body, own, "const id = useTitle();")).toBe(false);
+  });
+
+  it.each([
+    ["a promise of its props", "use(props.title)", false],
+    ["a prop's own promise", "use(props.query.title)", false],
+    ["a promise that it makes", "use(loadTitle())", false],
+    ["a promise that it holds", "use(title)", false],
+    ["React.use(), with a promise", "React.use(loadTitle())", false],
+    ["an imported context", "use(Heading)", true],
+    ["a context of its module", "use(Locale)", true],
+    ["a context of a namespace", "use(contexts.Heading)", true],
+    ["one of two values", "use(props.title ?? Heading)", true],
+    ["React.use(), with a context", "React.use(Heading)", true],
+    ["use() under another name", "useValue(Heading)", true],
+    ["a promise, then a context", "use(title) + use(Heading)", true],
+    [
+      "a context, beside a local of that name",
+      "use(Heading) + own(() => { const Heading = load(); })",
+      true,
+    ],
+  ])("tells a promise from a context: %s", (_, read, expected) => {
+    const imports = `import * as React from "react";
+import { createContext, use, use as useValue } from "react";
+import * as contexts from "./contexts";
+import { Heading } from "./contexts";
+import { loadTitle } from "./data";
+const Locale = createContext("en");`;
+    const content = follow(
+      "<Providers id={id}>{children}</Providers>",
+      imports,
+      "props",
+      `const title = loadTitle(); const id = ${read};`,
+      { describesHook: (name) => name === "use" },
+    );
+    expect(content.inHooks).toBe(expected);
   });
 });
