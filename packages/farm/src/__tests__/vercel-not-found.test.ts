@@ -5,6 +5,7 @@ import {
   getFarmMatcherSourceAlternative,
   getFarmStaticNotFoundHandlerSources,
 } from "../nitro/vercel-not-found";
+import { FARM_FORM_ACTION_HEADER } from "../form-actions";
 import type { FarmVercelRoute } from "../nitro/vercel-assets";
 
 // Vercel matches a route's `src` against the whole path, without regard to case.
@@ -86,6 +87,33 @@ describe("createFarmVercelStaticNotFoundRoutes", () => {
   it("keeps the server's Markdown 404 for a request asking for Markdown", () => {
     expect(routeFor(routes, "/wp-login.php", "text/markdown")?.dest).toBe("/__nitro");
     expect(routeFor(routes, "/wp-login.php", "text/plain, */*")?.dest).toBe("/__nitro");
+  });
+
+  it("sends the server actions of the not-found page to the server, and no other post", () => {
+    const input = { routePatterns: ["/"], prefixPatterns: [], paths: [], matcherSources: [] };
+    const answers = (serverActions: boolean, method: string, headers: Record<string, string>) =>
+      createFarmVercelStaticNotFoundRoutes({ ...input, serverActions }).find(
+        (route) =>
+          new RegExp(`^${route.src}$`, "i").test("/no/such/page") &&
+          (route.methods ?? [method]).includes(method) &&
+          (route.has ?? []).every(({ key, value }) => {
+            const header = headers[key];
+            return header !== undefined && (!value || new RegExp(`^${value}$`, "i").test(header));
+          }),
+      )?.dest;
+    const called = {
+      [FARM_FORM_ACTION_HEADER.toLowerCase()]: "save",
+      "content-type": "text/plain",
+    };
+    const posted = { "content-type": "multipart/form-data; boundary=x" };
+    expect(answers(true, "POST", called)).toBe("/__nitro");
+    expect(answers(true, "POST", posted)).toBe("/__nitro");
+    expect(answers(true, "GET", {})).toBe(FARM_STATIC_NOT_FOUND_PATH);
+    expect(answers(true, "POST", { "content-type": "application/x-www-form-urlencoded" })).toBe(
+      FARM_STATIC_NOT_FOUND_PATH,
+    );
+    // An app without server actions has none to send.
+    expect(answers(false, "POST", posted)).toBe(FARM_STATIC_NOT_FOUND_PATH);
   });
 
   it("sends both spellings of a path to the server under a base path", () => {

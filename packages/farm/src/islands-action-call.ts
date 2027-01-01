@@ -10,6 +10,7 @@ import {
   setActionNavigator,
   type ActionInterceptor,
 } from "@farm.js/islx/client";
+import { isFarmStatusPageShown } from "./client/rendered-url";
 import { getFarmIslandsActionRequest } from "./islands-action-request";
 import { beginFarmServerQueryAction } from "./server-query-call";
 
@@ -68,8 +69,12 @@ export function installFarmIslandsActions(): void {
   const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
   setActionInterceptor(farmIslandsLazyActionInterceptor);
   setActionNavigator({
-    // A server query only reads, so it gives the page nothing new to show.
-    refresh: () => (madeByQuery[0] ? undefined : router()?.refresh?.({ scroll: false })),
+    // A server query only reads, so it gives the page nothing new to show. An error or not-found
+    // page would load again as a document, and the component that made the call lose its result.
+    refresh: () =>
+      madeByQuery[0] || isFarmStatusPageShown()
+        ? undefined
+        : router()?.refresh?.({ scroll: false }),
     navigate: (href) => {
       const current = router();
       return current?.navigate ? current.navigate(href) : location.assign(href);

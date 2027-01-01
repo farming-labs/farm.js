@@ -30,13 +30,17 @@ export interface FarmVercelStaticNotFoundInput {
    * could match reaches the server; see {@link getFarmMatcherSourceAlternative}.
    */
   matcherSources: readonly string[];
+  /** The app runs server actions, which the not-found page posts to the missing URL. */
+  serverActions?: boolean;
 }
 
 /**
  * The routes that replace "send everything else to the server" on Vercel. Requests for a path
  * the server could answer still go to it; every other path gets the not-found page the build
- * wrote, as Next.js serves its 404 page. Two kinds of request keep the server's answer at any
- * path: a Markdown URL (`.md`) and a request asking for Markdown, which get a Markdown 404.
+ * wrote, as Next.js serves its 404 page. Some requests keep the server's answer at any path: a
+ * Markdown URL (`.md`) and a request asking for Markdown, which get a Markdown 404, and the server
+ * actions of the not-found page, called by JavaScript (a header) or posted by a form React rendered
+ * (multipart). Other posts, such as a probe's, get the built page.
  *
  * The server answers an app path both below the base path and without it, so with a base path
  * each path reaches the server in both spellings. Vercel matches routes without regard to case,
@@ -81,6 +85,13 @@ export function createFarmVercelStaticNotFoundRoutes(
       has: [{ type: "header", key: "accept", value: FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN }],
       dest: "/__nitro",
     },
+    ...(input.serverActions
+      ? [
+          // FARM_FORM_ACTION_HEADER
+          { type: "header" as const, key: "f-action" },
+          { type: "header" as const, key: "content-type", value: "multipart/form-data.*" },
+        ].map((header) => ({ src: "/.*", methods: ["POST"], has: [header], dest: "/__nitro" }))
+      : []),
     { src: "/.*", dest: withBasePath(FARM_STATIC_NOT_FOUND_PATH, basePath), status: 404 },
   ];
 }

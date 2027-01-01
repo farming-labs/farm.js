@@ -234,6 +234,9 @@ The build lists every path the server may answer, and those still reach it:
 - Whatever middleware folders and matchers, redirects, rewrites, integration routes, plugin
   endpoints, Nitro handlers that plugins add, and the docs runtime may match.
 - Any `.md` URL, and any request asking for Markdown, so agents still get a Markdown `404`.
+- The server actions of the not-found page and the root layout, which their forms and client
+  components post to the missing URL. Vercel tells them by their `F-Action` header or their
+  `multipart/form-data` body, so any other form posted with such a body reaches the server too.
 
 When something may answer any path, the build keeps sending every URL to the server and logs why:
 

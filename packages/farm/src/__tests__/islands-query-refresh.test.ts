@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { rememberFarmRenderedPage } from "../client/rendered-url";
 import { getFarmClientDataCache } from "../client-cache";
 import { FARM_FORM_ACTION_HEADER } from "../form-actions";
 import { createServerReference } from "../islx/client";
@@ -42,6 +43,21 @@ it("refreshes the page after a server function, not after a server query", async
 it("refreshes the page after a query called as a function", async () => {
   expect(await (orders as () => Promise<unknown>)()).toBe("orders");
   expect(events).toEqual(["orders", "refresh"]);
+});
+
+it("leaves a not-found page on screen, which a refresh would load as a document", async () => {
+  vi.stubGlobal("__FARM_STATUS_PAGE__", undefined);
+  // The props of the document stay as they are when another page shows in it.
+  const props = { __farmStatus: { key: "not-found" } };
+  vi.stubGlobal("__FARM_PROPS__", props);
+  expect(await save()).toBe("save");
+  rememberFarmRenderedPage(props);
+  await save();
+  expect(events).toEqual(["save", "save"]);
+  // An app page shows at the same URL now: it was created since, or an error is over.
+  rememberFarmRenderedPage({});
+  await save();
+  expect(events).toEqual(["save", "save", "save", "refresh"]);
 });
 
 it("tells calls that wait for each other apart", async () => {
