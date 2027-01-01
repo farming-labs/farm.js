@@ -109,19 +109,19 @@ export class FarmClientDataCache {
         this.unsubscribeInvalidation = unsubscribe;
       } else {
         // Keep invalidation working on older runtimes without weak references.
-        this.unsubscribeInvalidation = subscribeFarmCacheInvalidation((key) =>
-          this.applyInvalidation(key, Date.now(), false),
-        );
+        this.unsubscribeInvalidation = subscribeFarmCacheInvalidation((key, _source, appliedBy) => {
+          if (appliedBy !== this) this.applyInvalidation(key, Date.now(), false);
+        });
       }
     }
   }
 
   // This closure must only capture a weak reference, never the cache itself.
   private static subscribeWeakCache(reference: WeakRef<FarmClientDataCache>): () => void {
-    const unsubscribe = subscribeFarmCacheInvalidation((key) => {
+    const unsubscribe = subscribeFarmCacheInvalidation((key, _source, appliedBy) => {
       const cache = reference.deref();
-      if (cache) cache.applyInvalidation(key, Date.now(), false);
-      else dispose();
+      if (!cache) dispose();
+      else if (appliedBy !== cache) cache.applyInvalidation(key, Date.now(), false);
     });
     function dispose() {
       unsubscribe();

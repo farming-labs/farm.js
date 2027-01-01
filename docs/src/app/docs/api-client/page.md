@@ -842,7 +842,8 @@ cache: {
 
 Requests with `credentials: "omit"` and no custom headers may share by default because they carry
 no browser identity. `scope: "client"` can keep those requests private as well. Credentialed or
-header-carrying requests remain client-scoped even if `scope: "shared"` is supplied.
+header-carrying requests, and those of a caller with its own `fetch`, remain client-scoped even if
+`scope: "shared"` is supplied.
 
 ### Deduplication and ownership
 
@@ -941,7 +942,9 @@ generated route directly with `[apiClient.products.get, { query: { category } },
 ### Rollback and invalidation
 
 - **Success.** Invalidation marks the key stale so mounted consumers or the next read can load the
-  canonical server result.
+  canonical server result. It reaches every cache of the page that holds the key: this caller's,
+  those of other callers, and the one of `useServerQuery`. Other tabs follow when
+  [cross-tab invalidation](#cross-tab-invalidation) is enabled.
 - **Failure with `rollbackOnError: true`.** Farm.js restores the exact previous cache entry.
 - **Failure with rollback disabled.** Only cache entries changed optimistically are marked stale so
   the next read loads canonical data.

@@ -17,6 +17,7 @@ import {
   applyFarmCacheInvalidations,
   decodeFarmCacheInvalidations,
   FARM_CACHE_INVALIDATION_HEADER,
+  notifyFarmCacheInvalidation,
 } from "../cache-invalidation";
 import type { DefinedCacheKey, InferCacheKeyData, RouteDataCacheKey } from "../cache";
 import { getFarmAPIBaseURL, resolveFarmAPIRequestURL } from "./config";
@@ -1318,6 +1319,12 @@ function createAPIClientRuntime<
               stack.invalidatedAt = invalidatedAt;
               stack.renderedEntry = cacheState.get(targetKey);
             }
+          }
+
+          // Server queries, other callers and other tabs keep this key in caches of their own. On
+          // the server, a call and what it invalidates belong to one request.
+          if (!transport && typeof window !== "undefined") {
+            notifyFarmCacheInvalidation(targetKey, "local", cacheState);
           }
 
           emitStatus("invalidated", { key: targetKey });

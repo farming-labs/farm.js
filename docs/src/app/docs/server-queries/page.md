@@ -275,16 +275,22 @@ const result = await api.products.get(
 );
 ```
 
-The route, API caller, and server query now read and invalidate the same canonical key. Default
-API keys remain isolated by request origin; only an explicit structured key opts into
-cross-feature sharing.
+The route, API caller, and server query now invalidate the same canonical key. Default API keys
+remain isolated by request origin; only an explicit structured key opts into cross-feature sharing.
+
+They share the cached value too when the API caller is public: created with `credentials: "omit"`,
+without custom headers or a `fetch` of its own, and not set to `cache.scope: "client"`. Any other
+caller, such as one that sends cookies, keeps its responses in
+[a cache of its own](/docs/api-client#private-and-shared-scope).
 
 ### Share optimistic updates
 
-API mutations can optimistically update data watched by `useServerQuery` when both features use the
-same structured key and the same data shape:
+A public API caller can optimistically update data watched by `useServerQuery` when both features use
+the same structured key and the same data shape:
 
 ```ts
+const { apiClient: api } = createApiClients<APIRouter>({ credentials: "omit" });
+
 const products = await api.products.get(
   { query: { category } },
   {
@@ -320,8 +326,9 @@ This works through the shared Farm.js client cache; `useServerQuery` does not ex
 optimistic option. Keep the API response and server-query result contracts identical whenever they
 share a key.
 
-Server-function mutations reach the same shared cache through `useMutation`: pass
-key-targeted `request.optimistic` updates and `request.invalidate` targets, as described in
+Use a server function when the data belongs to the signed-in user. Its mutations reach the same
+shared cache through `useMutation`: pass key-targeted `request.optimistic` updates and
+`request.invalidate` targets, as described in
 [Track mutations in React](/docs/api-client#track-mutations-in-react).
 
 ### Overlapping requests and expired entries
