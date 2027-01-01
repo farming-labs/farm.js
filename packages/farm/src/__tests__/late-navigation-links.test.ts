@@ -73,19 +73,36 @@ export default function Page() {
 }`,
 };
 
-async function serve(root: string, mode: "development" | "production") {
+// A client component in the layout, which every page keeps.
+const ISLAND_FILES = {
+  ...SERVER_FILES,
+  "src/components/counter.tsx": `"use client";
+import { useState } from "react";
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+  "src/app/layout.tsx": SERVER_FILES["src/app/layout.tsx"]
+    .replace("export", 'import { Counter } from "../components/counter";\nexport')
+    .replace("<div>", "<div><Counter />"),
+};
+
+async function serve(root: string, mode: "development" | "production", serverComponents?: true) {
+  const options = {
+    root,
+    images: { provider: "none" as const },
+    telemetry: false,
+    serverComponents,
+  };
   if (mode === "development") {
-    const server = await createServer({ root, images: { provider: "none" }, telemetry: false });
+    const server = await createServer(options);
     closers.push(() => server.close());
     await server.listen(await getAvailablePort());
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("Missing dev server address");
     return `http://localhost:${address.port}`;
   }
-  const config = await resolveConfig(
-    { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
-    "production",
-  );
+  const config = await resolveConfig({ ...options, srcDir: "src" }, "production");
   await build(config, { root, preset: "node-server" });
   const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
   closers.push(() => server.stop());
@@ -97,9 +114,12 @@ it.each([
   ["development", "an app with a page that hydrates", CLIENT_FILES],
   ["production", "an app without client components", SERVER_FILES],
   ["production", "an app with a page that hydrates", CLIENT_FILES],
+  // The page shows before its late content arrives.
+  ["development", "islands mode", ISLAND_FILES, true],
+  ["production", "islands mode", ISLAND_FILES, true],
 ] as const)(
   "follows a late redirect or not-found after a link, in %s in %s",
-  async (mode, _, files) => {
+  async (mode, _, files, serverComponents?: true) => {
     const executablePath = await resolveInstalledChromiumExecutable();
     if (!executablePath) return;
     const root = await createProductionFixture("late-navigation-links");
@@ -115,7 +135,7 @@ it.each([
       const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
       await fs.symlink(target, path.join(root, "node_modules", name), "junction");
     }
-    const origin = await serve(root, mode);
+    const origin = await serve(root, mode, serverComponents);
     const browser = await chromium.launch({ headless: true, executablePath });
     closers.push(() => browser.close());
     const tab = await browser.newPage();
@@ -173,22 +193,13 @@ it.each([
   async (mode, kind) => {
     const slow = (name: string, call: string) => latePage(name, call).replace("150", "2_500");
     const files: Record<string, string> = {
-      ...SERVER_FILES,
+      ...(kind === "with client components" ? ISLAND_FILES : SERVER_FILES),
       "src/app/gone/page.tsx": slow("gone", "notFound()"),
       "src/app/moved/page.tsx": slow("moved", 'redirect("/target")'),
     };
     const pages = ["gone", "moved"];
     if (kind === "with client components") {
-      // In a layout that stays, and in a page that waits for its end to hydrate.
-      files["src/components/counter.tsx"] = `"use client";
-import { useState } from "react";
-export function Counter() {
-  const [count, setCount] = useState(0);
-  return <button onClick={() => setCount(count + 1)}>{count}</button>;
-}`;
-      files["src/app/layout.tsx"] = SERVER_FILES["src/app/layout.tsx"]
-        .replace("export", 'import { Counter } from "../components/counter";\nexport')
-        .replace("<div>", "<div><Counter />");
+      // Also in a page that waits for its end to hydrate.
       files["src/app/late/page.tsx"] = CLIENT_FILES["src/app/lost/page.tsx"]
         .replaceAll("lost", "late")
         .replace("150", "2_500")
