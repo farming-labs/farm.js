@@ -40,7 +40,7 @@ export const POST_ART: Record<string, PostArt> = {
   [miniPost.href]: {
     heading: (
       <>
-        Farm.js Mini. <span>Lightweight SSR, the fastest we&apos;ve measured.</span>
+        Farm.js Mini. <span>Lightweight SSR, the fastest.</span>
       </>
     ),
     header: (

@@ -11,9 +11,9 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
-## [Farm.js Mini. Lightweight SSR, the fastest we've measured.](/blog/farmjs-mini)
+## [Farm.js Mini. Lightweight SSR, the fastest.](/blog/farmjs-mini)
 
-A 38 KB server renderer for docs, blogs, and live pages. It used less CPU than the seven frameworks I measured it against, and it serves your sitemap, Markdown, `llms.txt`, and MCP from the same files.
+A 38 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, `llms.txt`, and MCP server, with no app build.
 
 ## [Infra, from your agent. Deploy, debug, and preview from any MCP client.](/blog/infra-from-your-agent)
 
