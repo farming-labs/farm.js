@@ -451,6 +451,41 @@ describe("client cache persistence engine", () => {
     expect(store.size).toBe(0);
   });
 
+  it("moves an entry stored under an array of one string to the string", async () => {
+    const { adapter, store } = memoryAdapter({
+      '["products"]': persisted({ count: 1 }),
+      '["both"]': persisted("array"),
+      both: persisted("string"),
+      '["product","1"]': persisted("structured"),
+    });
+    initPersistedClientCache(adapter);
+    const cache = getFarmClientDataCache();
+    await vi.waitFor(() => expect(cache.get("products")?.data).toEqual({ count: 1 }));
+    await flushPersistedClientCache();
+
+    expect(Array.from(store, ([key, entry]) => [key, entry.data]).sort()).toEqual([
+      ['["product","1"]', "structured"],
+      ["both", "string"],
+      ["products", { count: 1 }],
+    ]);
+    expect(cache.get("both")?.data).toBe("string");
+  });
+
+  it("keeps the array form of an entry whose string form has expired", async () => {
+    const { adapter, store } = memoryAdapter({
+      '["products"]': persisted({ count: 1 }),
+      products: persisted({ count: 0 }, { gcAt: Date.now() - 1 }),
+    });
+    initPersistedClientCache(adapter);
+    const cache = getFarmClientDataCache();
+    await vi.waitFor(() => expect(cache.get("products")?.data).toEqual({ count: 1 }));
+    await flushPersistedClientCache();
+
+    expect(Array.from(store, ([key, entry]) => [key, entry.data])).toEqual([
+      ["products", { count: 1 }],
+    ]);
+  });
+
   it("disables persistence for the session when the adapter fails", async () => {
     const report = vi.fn();
     vi.stubGlobal("reportError", report);

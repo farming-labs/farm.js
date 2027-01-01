@@ -932,7 +932,7 @@ function createAPIClientRuntime<
             update.length === 2
               ? [update[0], undefined, update[1]]
               : [update[0], update[1], update[2]];
-          const targetKey = resolveTargetKey(
+          const requestedKey = resolveTargetKey(
             routeMeta,
             target,
             targetInput,
@@ -940,7 +940,9 @@ function createAPIClientRuntime<
             defaultHeaders,
             transport ? baseURL : undefined,
           );
-          if (!targetKey) continue;
+          if (!requestedKey) continue;
+          // One stack per entry, however the update names it.
+          const targetKey = cacheState.resolveKey(requestedKey);
 
           const targetEntry = getValidCacheEntry(cacheState, targetKey, now);
           const currentEntry = cacheState.get(targetKey);
@@ -1021,7 +1023,7 @@ function createAPIClientRuntime<
         const resolvedCacheKey = cacheState.resolveKey(cacheKey);
         try {
           const dedupeMs = cacheOptions?.dedupeMs ?? 0;
-          const inflight = inflightState.get(cacheKey);
+          const inflight = inflightState.get(resolvedCacheKey);
           const allowDedupe =
             isCacheEnabled && dedupeMs > 0 && !cancellation.signal && !requestContextError;
           let joined = false;
@@ -1209,13 +1211,13 @@ function createAPIClientRuntime<
             startedAt: now,
             cancellable: !!cancellation.signal || !!requestContextError,
           };
-          inflightState.set(cacheKey, inflightEntry);
+          inflightState.set(resolvedCacheKey, inflightEntry);
 
           try {
             const result = await promise;
 
             if (
-              inflightState.get(cacheKey) === inflightEntry &&
+              inflightState.get(resolvedCacheKey) === inflightEntry &&
               readOwners?.get(resolvedCacheKey) === readOwner &&
               !invalidatedDuringRequest &&
               !result.error &&
@@ -1263,8 +1265,8 @@ function createAPIClientRuntime<
 
             return result;
           } finally {
-            if (inflightState.get(cacheKey) === inflightEntry) {
-              inflightState.delete(cacheKey);
+            if (inflightState.get(resolvedCacheKey) === inflightEntry) {
+              inflightState.delete(resolvedCacheKey);
             }
             if (requestContextError && requestScopedState) {
               requestScopedState.retired = true;
@@ -1311,7 +1313,7 @@ function createAPIClientRuntime<
           // Notify its invalidation listener before it can cache an old result.
           cacheState.invalidate(targetKey, invalidatedAt);
           if (existing) {
-            const stack = optimisticState.get(targetKey);
+            const stack = optimisticState.get(cacheState.resolveKey(targetKey));
             if (stack?.renderedEntry === existing) {
               stack.invalidatedAt = invalidatedAt;
               stack.renderedEntry = cacheState.get(targetKey);
@@ -1933,7 +1935,7 @@ export function applyServerFnOptimisticUpdates(
     if (typeof updater !== "function") continue;
     const targetKey =
       typeof target === "string" || Array.isArray(target)
-        ? normalizeFarmClientCacheKey(target as FarmClientCacheKey)
+        ? cacheState.resolveKey(normalizeFarmClientCacheKey(target as FarmClientCacheKey))
         : null;
     if (!targetKey) continue;
 

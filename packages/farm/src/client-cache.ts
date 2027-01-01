@@ -69,6 +69,21 @@ function getCacheFinalizer(): FinalizationRegistry<() => void> | undefined {
 
 const DEFAULT_GC_SWEEP_INTERVAL_MS = 30_000;
 
+// `["products"]`, the form in which the server sends the string key `"products"`. A string that
+// starts with `[` stays in it: alone, it would read as a serialized array.
+const STRING_KEY = /^\["(?!\[)(?:[^"\\]|\\.)+"\]$/;
+
+/** A string and an array of it alone are one key, as on the server. Both are stored as the string. */
+function toStoredKey(key: string): string {
+  if (!STRING_KEY.test(key)) return key;
+  try {
+    return (JSON.parse(key) as [string])[0];
+  } catch {
+    // Not a serialized key after all, but a string of the app's own.
+    return key;
+  }
+}
+
 export class FarmClientDataCache {
   private entries = new Map<string, FarmClientCacheEntry>();
   private aliases = new Map<string, string>();
@@ -125,7 +140,7 @@ export class FarmClientDataCache {
   }
 
   resolveKey(key: string): string {
-    let resolved = key;
+    let resolved = toStoredKey(key);
     const seen = new Set<string>();
 
     while (this.aliases.has(resolved) && !seen.has(resolved)) {
@@ -253,7 +268,8 @@ export class FarmClientDataCache {
     return false;
   }
 
-  alias(alias: string, key: string): void {
+  alias(aliasKey: string, key: string): void {
+    const alias = toStoredKey(aliasKey);
     const resolved = this.resolveKey(key);
     if (alias === resolved) return;
 
@@ -318,7 +334,8 @@ export class FarmClientDataCache {
     this.emit(resolved, this.invalidatedAt.has(resolved) ? "invalidate" : undefined);
   }
 
-  subscribe(key: string, listener: FarmClientCacheListener): () => void {
+  subscribe(subscribedKey: string, listener: FarmClientCacheListener): () => void {
+    const key = toStoredKey(subscribedKey);
     let listeners = this.listeners.get(key);
     if (!listeners) {
       listeners = new Set();
