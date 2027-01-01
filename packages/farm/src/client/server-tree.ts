@@ -439,7 +439,21 @@ export interface FarmServerTreeElementOptions {
   values?: Pick<FarmIslandValueStore, "ingest" | "resolve">;
   /** Islands mode: the function a server action reference stands for. */
   actions?(id: string): (...args: unknown[]) => unknown;
+  /** Content of the page that is still to come (followFarmRootPage). */
+  rest?: FarmServerTreeRest;
 }
+
+/** Tells the trees of a page when the HTML they came from has more of it. */
+export interface FarmServerTreeRest {
+  /** Runs `read` after each part that arrives, and once more when there are no others. */
+  follow(read: (ended: boolean) => void): void;
+  /** Runs when content that came later shows. */
+  shown?(): void;
+}
+
+/** The place of content in a streamed page that is not there yet, and content without its place. */
+const LATE_CONTENT_PLACE = 'template[id^="B:"], template[id^="P:"]';
+const LATE_CONTENT = '[id^="S:"]';
 
 function parseHtml(html: string): DocumentFragment {
   const template = document.createElement("template");
@@ -459,6 +473,8 @@ function originalExport(module: Record<string, unknown>, exportName: string) {
 
 interface LoadedServerTree {
   resolver: TreeResolver;
+  /** Resolves once all of the tree's content is there. Without it, the content already is. */
+  whole?: Promise<void>;
   /** Runs `onChange` after a hot update to one of the tree's client modules. */
   follow(onChange: () => void): () => void;
 }
@@ -493,7 +509,8 @@ async function prepareServerTree(
     const parsed = JSON.parse(text);
     if (!text.includes(`"${FARM_TAG}":"${FARM_REFERENCE_TAG}"`)) return parsed;
     if (!options.values) throw new Error("island values need islands mode");
-    if (!ingested) {
+    // What arrives later can bring values of its own.
+    if (!ingested || options.rest) {
       options.values.ingest(root);
       ingested = true;
     }
@@ -533,54 +550,82 @@ async function loadServerTree(
     json: string;
     values: TreeValueScripts;
   }
+  const { rest } = options;
   const chunks = new Map<number, ReadChunk>();
   const lateChunks = new Set<number>();
-  for (const element of root.querySelectorAll<HTMLScriptElement>(
-    `script[type="${SERVER_TREE_CHUNK_SCRIPT_TYPE}"]`,
-  )) {
-    const id = readId(element);
-    if (id === null) continue;
-    if (element.hasAttribute(LATE_CHUNK_ATTRIBUTE)) lateChunks.add(id);
-    const chunkJson = element.textContent ?? "";
-    const { t: chunkTree, e: failed } = parsePayload(chunkJson) as { t?: TreeValue; e?: number };
-    chunks.set(id, {
-      tree: chunkTree ?? null,
-      failed: Boolean(failed),
-      json: chunkJson,
-      values: readTreeValueScripts(element),
-    });
-  }
-
   const serverHtml = new Map<number, string>();
+  /** The HTML parts with content inside that is still to come. */
+  const unfinished = new Set<number>();
   const readParts = (parts: Iterable<Element>) => {
     for (const container of parts) {
       const id = container.localName === SERVER_HTML_TAG ? readId(container) : null;
-      if (id !== null) serverHtml.set(id, container.innerHTML);
+      if (id === null) continue;
+      serverHtml.set(id, container.innerHTML);
+      if (rest && container.querySelector(LATE_CONTENT_PLACE)) unfinished.add(id);
+      else unfinished.delete(id);
     }
   };
-  readParts(root.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`));
   // The parts client components did not render, by the first part's id.
   const templates = new Map<number, string>();
-  for (const template of root.querySelectorAll<HTMLTemplateElement>(
-    `${SERVER_HTML_TEMPLATE_TAG}[${SERVER_HTML_ATTRIBUTE}]`,
-  )) {
-    const id = readId(template);
-    if (id === null) continue;
-    templates.set(id, template.innerHTML);
-    readParts(template.content.children);
-  }
-
-  const references = new Set<string>();
-  collectReferences(tree, references);
-  for (const chunk of chunks.values()) collectReferences(chunk.tree, references);
+  /** Reads what the page has by now. Returns the chunks that are new. */
+  const readPage = (ended: boolean): Map<number, ReadChunk> => {
+    const isLate = (element: Element) =>
+      rest !== undefined && element.closest(LATE_CONTENT) !== null;
+    for (const container of root.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`)) {
+      if (!isLate(container)) readParts([container]);
+    }
+    for (const template of root.querySelectorAll<HTMLTemplateElement>(
+      `${SERVER_HTML_TEMPLATE_TAG}[${SERVER_HTML_ATTRIBUTE}]`,
+    )) {
+      const id = readId(template);
+      if (id === null || isLate(template)) continue;
+      templates.set(id, template.innerHTML);
+      readParts(template.content.children);
+    }
+    const arrived = new Map<number, ReadChunk>();
+    for (const element of root.querySelectorAll<HTMLScriptElement>(
+      `script[type="${SERVER_TREE_CHUNK_SCRIPT_TYPE}"]`,
+    )) {
+      const id = readId(element);
+      if (id === null || chunks.has(id) || isLate(element)) continue;
+      const chunkJson = element.textContent ?? "";
+      const { t: chunkTree = null, e: failed } = parsePayload(chunkJson) as {
+        t?: TreeValue;
+        e?: number;
+      };
+      if (!ended && collectParts(chunkTree).html.some((part) => unfinished.has(part))) continue;
+      if (element.hasAttribute(LATE_CHUNK_ATTRIBUTE)) lateChunks.add(id);
+      arrived.set(id, {
+        tree: chunkTree,
+        failed: Boolean(failed),
+        json: chunkJson,
+        values: readTreeValueScripts(element),
+      });
+    }
+    return arrived;
+  };
   const components = new Map<string, React.ComponentType<any>>();
-  await Promise.all(
-    Array.from(references, async (key) => {
-      const separator = key.lastIndexOf("#");
-      const reference = key.slice(0, separator);
-      components.set(key, originalExport(await options.load(reference), key.slice(separator + 1)));
-    }),
-  );
+  const loadComponents = async (trees: TreeValue[]): Promise<void> => {
+    const references = new Set<string>();
+    for (const value of trees) collectReferences(value, references);
+    await Promise.all(
+      Array.from(references, async (key) => {
+        if (components.has(key)) return;
+        const separator = key.lastIndexOf("#");
+        const reference = key.slice(0, separator);
+        components.set(
+          key,
+          originalExport(await options.load(reference), key.slice(separator + 1)),
+        );
+      }),
+    );
+  };
+  const first = readPage(false);
+  if (collectParts(tree).html.some((part) => unfinished.has(part))) {
+    throw new Error("server HTML in the page waits for content of its own");
+  }
+  await loadComponents([tree, ...Array.from(first.values(), (chunk) => chunk.tree)]);
+  for (const [id, chunk] of first) chunks.set(id, chunk);
 
   const chunkScript = (id: number, attributes?: Record<string, string>) => {
     const { json, values } = chunks.get(id)!;
@@ -594,6 +639,28 @@ async function loadServerTree(
       attributes,
     );
   };
+  /** The chunks that the page shows a fallback for, until they arrive. */
+  const awaited = new Map<
+    number,
+    { chunk: SettledPromise<React.ReactNode>; settle(chunk: Promise<React.ReactNode>): void }
+  >();
+  const awaitChunk = (id: number): SettledPromise<React.ReactNode> => {
+    let entry = awaited.get(id);
+    if (!entry) {
+      let settle!: (chunk: Promise<React.ReactNode>) => void;
+      const chunk = new Promise<React.ReactNode>((resolve) => (settle = resolve));
+      awaited.set(id, (entry = { chunk: followPromise(chunk), settle }));
+    }
+    return entry.chunk;
+  };
+  const createChunk = (id: number, tree: TreeValue, ...after: React.ReactNode[]) =>
+    ReactRuntime.createElement(
+      ReactRuntime.Fragment,
+      null,
+      createTreeValue(ReactRuntime, tree, resolver) as React.ReactNode,
+      chunkScript(id),
+      ...after,
+    );
   const resolver: TreeResolver = {
     component(reference, exportName) {
       const Component = components.get(`${reference}#${exportName}`);
@@ -602,19 +669,16 @@ async function loadServerTree(
     },
     chunk(id) {
       const chunk = chunks.get(id);
-      if (!chunk) throw new Error(`server tree chunk ${id} was not found`);
+      if (!chunk) {
+        if (rest) return awaitChunk(id);
+        throw new Error(`server tree chunk ${id} was not found`);
+      }
       if (chunk.failed) {
         return followPromise(
           Promise.reject(new Error("A server component failed. The server log has its error.")),
         );
       }
-      const value = ReactRuntime.createElement(
-        ReactRuntime.Fragment,
-        null,
-        createTreeValue(ReactRuntime, chunk.tree, resolver) as React.ReactNode,
-        chunkScript(id),
-      );
-      return fulfilledPromise(value);
+      return fulfilledPromise(createChunk(id, chunk.tree));
     },
     serverHtml(id, key) {
       const html = serverHtml.get(id);
@@ -664,12 +728,55 @@ async function loadServerTree(
       serverHtml.has(id)
         ? resolver.serverHtml(id, key)
         : ReactRuntime.createElement(ReactRuntime.Fragment, key === null ? null : { key }),
-    chunk: (id) => (chunks.has(id) ? resolver.chunk(id) : fulfilledPromise(null)),
+    chunk: (id) => (rest || chunks.has(id) ? resolver.chunk(id) : fulfilledPromise(null)),
   };
   resolver.fallback = fallback;
 
+  const isWhole = (value: TreeValue): boolean => {
+    if (value === null || typeof value !== "object") return true;
+    if (Array.isArray(value)) return value.every(isWhole);
+    if (value.$ !== "p") return Object.values(value).every(isWhole);
+    const chunk = chunks.get(value.i as number);
+    return chunk !== undefined && isWhole(chunk.tree);
+  };
+  // Beside the content, which keeps its state when a later page renders it again without this.
+  function Arrived(): React.ReactNode {
+    ReactRuntime.useEffect(() => rest?.shown?.(), []);
+    return null;
+  }
+  let whole: Promise<void> | undefined;
+  if (rest && !isWhole(tree)) {
+    let finish!: () => void;
+    whole = new Promise((resolve) => (finish = resolve));
+    const reading = new Set<number>();
+    const add = async (arrived: Map<number, ReadChunk>): Promise<void> => {
+      await loadComponents(Array.from(arrived.values(), (chunk) => chunk.tree));
+      for (const [id, chunk] of arrived) chunks.set(id, chunk);
+      for (const [id, chunk] of arrived) {
+        const waiting = awaited.get(id);
+        if (!waiting) continue;
+        const arrival = ReactRuntime.createElement(Arrived);
+        waiting.settle(
+          chunk.failed ? resolver.chunk(id) : Promise.resolve(createChunk(id, chunk.tree, arrival)),
+        );
+      }
+      if (isWhole(tree)) finish();
+    };
+    rest.follow((ended) => {
+      const arrived = readPage(ended);
+      for (const id of reading) arrived.delete(id);
+      for (const id of arrived.keys()) reading.add(id);
+      if (arrived.size === 0) return;
+      // Its fallback stays, as it does for content that fails on the server.
+      add(arrived).catch((error: unknown) => {
+        console.error("[Farm.js] Streamed content could not show:", error);
+      });
+    });
+  }
+
   return {
     resolver,
+    whole,
     follow(onChange) {
       const listener: TreeUpdateListener = (reference, module) => {
         let changed = false;
@@ -764,6 +871,8 @@ export interface FarmServerTreeLayout {
   render(outlets: Record<string, React.ReactNode>): React.ReactNode;
   /** Stops following hot updates. */
   dispose(): void;
+  /** Resolves once all of its content is there. Without it, the content already is. */
+  whole?: Promise<void>;
 }
 
 /**
@@ -774,7 +883,7 @@ export async function createFarmServerTreeLayout(
   ReactRuntime: typeof React,
   source: ParentNode | string,
   scope: string,
-  options: Pick<FarmServerTreeElementOptions, "load" | "ServerHtml"> & {
+  options: Pick<FarmServerTreeElementOptions, "load" | "ServerHtml" | "rest"> & {
     /** Runs after a hot update to one of the layout's client modules: render the route again. */
     onUpdate?(): void;
   },
@@ -783,7 +892,7 @@ export async function createFarmServerTreeLayout(
   const outlet = (name: string) => outlets[name];
   const prepared = await prepareServerTree(ReactRuntime, source, options, scope, outlet);
   if (!prepared) return null;
-  const { tree, json, values, resolver, follow } = prepared;
+  const { tree, json, values, resolver, follow, whole } = prepared;
   const script = createTreeScript(ReactRuntime, FARM_SERVER_TREE_SCRIPT_TYPE, scope, json, values);
   const render = (next: Record<string, React.ReactNode>): React.ReactNode => {
     outlets = next;
@@ -791,5 +900,5 @@ export async function createFarmServerTreeLayout(
   };
   // As in createFarmServerTreeElement.
   render({});
-  return { render, dispose: follow(() => options.onUpdate?.()) };
+  return { render, dispose: follow(() => options.onUpdate?.()), whole };
 }
