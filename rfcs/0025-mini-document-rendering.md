@@ -301,6 +301,30 @@ byte the same.
 Accept this when Mini and core write the same tags for the same objects in every field,
 core's `Metadata` type fits Mini's, and every writer puts the tags in the same place.
 
+### Answer Web Requests and questions
+
+The docs handler spoke only `node:http`. Cloudflare can run that through `httpServerHandler`, but
+the bridge compresses a body that Mini has already compressed, so a browser gets Brotli inside
+gzip. Give the handler a `fetch(request)` that shares one answer function with the listener.
+Leave compression and the content length to the platform. Keep the closures that only MCP
+needs out of the listener, so a page on Node costs what it did.
+
+Serve the 2026-07-28 revision of MCP next to the versions with a handshake. A request that
+names the new version gets its rules: matching headers, one message per request, a 404 for an
+unknown method and cacheable lists. Name the supported versions in the error for any other.
+
+`search_pages` required every word of the query, so a question found nothing. Rank pages with
+BM25 over their words, with more weight for titles, headings and descriptions. Keep a page that
+has only some of the words, below those that have more. Return the best section of the first ten and a line
+from it, and let `read_page` take that section. Cap the words, related words and excerpts of one
+query, because the endpoint is public. Add no dependency, model or network call.
+
+Accept this when every response of the previous handler keeps its status, headers and bytes on
+the 88 public pages, `fetch` agrees with the listener on all of them, an official MCP client
+connects in each negotiation mode, and a fixed set of questions written before the change
+finds its pages more often. Score a second set once, after the ranking is final. Serve the
+same site from Bun, Deno and `workerd` in the package's tests, and read the bytes on the wire.
+
 ## Alternatives and limits
 
 A core switch would keep the app build dependency. A new JSX runtime would bind the API to a

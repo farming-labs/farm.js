@@ -55,8 +55,11 @@ test("an MCP client can list, search and read the public Markdown", async (t) =>
   assert.deepEqual(result.capabilities, { tools: {} });
   assert.equal(result.serverInfo.title, "Example docs");
   assert.equal(result.serverInfo.name, "example.public/docs");
-  const newest = await call("initialize", { protocolVersion: "1999-01-01" });
-  assert.equal(newest.result.protocolVersion, "2025-11-25");
+  // An object with its own toString used to end the connection without a reply.
+  for (const protocolVersion of ["1999-01-01", "2026-07-28", { toString: 1, valueOf: 1 }]) {
+    const newest = await call("initialize", { protocolVersion });
+    assert.equal(newest.result.protocolVersion, "2025-11-25");
+  }
   const ready = await send({ jsonrpc: "2.0", method: "notifications/initialized" });
   assert.equal(ready.status, 202);
   assert.equal(await ready.text(), "");
@@ -92,7 +95,7 @@ test("an MCP client can list, search and read the public Markdown", async (t) =>
   const search = async (args) =>
     (await tool("search_pages", args)).structuredContent.pages.map(({ path }) => path);
   assert.deepEqual(await search({ query: "KEYS" }), ["/docs/keys", "/docs/start"]);
-  assert.deepEqual(await search({ query: "rotate monthly" }), ["/docs/keys"]);
+  assert.deepEqual(await search({ query: "rotate monthly" }), ["/docs/keys", "/docs/start"]);
   assert.deepEqual(await search({ query: "keys", limit: 1 }), ["/docs/keys"]);
   assert.deepEqual(await search({ query: "draft" }), []);
 
@@ -131,6 +134,9 @@ test("bad tool calls explain themselves, and unknown methods are protocol errors
     ["search_pages", { query: "keys", limit: 51 }],
     ["list_pages", { path: "/" }],
     ["list_pages", []],
+    ["read_page", { path: "/docs/keys", section: "" }],
+    ["read_page", { path: "/docs/keys", section: 1 }],
+    ["read_page", { path: "/docs/keys", outline: "yes" }],
   ]) {
     const result = await tool(name, args);
     assert.equal(result.isError, true, name + JSON.stringify(args));
@@ -140,6 +146,185 @@ test("bad tool calls explain themselves, and unknown methods are protocol errors
   assert.equal(await code("resources/list"), -32601);
   assert.equal(await code("tools/call", { name: "delete_page" }), -32602);
   assert.equal(await code("tools/call"), -32602);
+});
+
+test("search answers a question and says which section to read", async (t) => {
+  const guide = (title, description, markdown) => ({
+    metadata: { title, description },
+    markdown,
+    default: () => title,
+  });
+  const site = {
+    "/docs/share": guide(
+      "Share a file",
+      "Invite someone.",
+      "# Share a file\n\nChoose who can read it.\n\n## Stop sharing\n\nRemove the person, or see [limits](/docs/tokens).\n",
+    ),
+    "/docs/tokens": guide(
+      "Tokens",
+      "Sign requests.",
+      "---\ntitle: Tokens\n---\n# Tokens\n\nEvery request needs one.\n\n## What’s in a token?\n\n" +
+        "A token names the **account** and its `scopes`. ".repeat(9) +
+        "\n\n## Permissions\n\nAsk before you use the camera. 共有する方法\n",
+    ),
+    "/docs/email": guide(
+      "Email",
+      "Send mail.",
+      "# Email\n\nHow do I do it? Send the email again.\n",
+    ),
+  };
+  const { tool } = client(await serve(t, site));
+  const search = async (query) => (await tool("search_pages", { query })).structuredContent.pages;
+  const first = async (query) => (await search(query))[0];
+
+  assert.equal((await first("How do I share a file?")).path, "/docs/share");
+  // The whole page is about it, so there is no single section to read.
+  assert.equal((await first("share a file")).section, undefined);
+  const stop = await first("how can I stop sharing?");
+  assert.deepEqual([stop.path, stop.section], ["/docs/share", "stop-sharing"]);
+  assert.equal(stop.excerpt, "Remove the person, or see limits.");
+  const token = await first("what's in the token's scopes");
+  assert.equal(token.section, "whats-in-a-token");
+  assert.match(token.excerpt, /^A token names the \S+ and its scopes\. .{100,}…$/);
+  assert.ok(token.excerpt.length <= 201);
+  // Another form of a word, and a word in a script that has no spaces.
+  assert.equal((await first("camera permission")).section, "permissions");
+  assert.equal((await first("方法")).path, "/docs/tokens");
+  // A link's address says nothing about the page that links, and "ai" is not in "email".
+  assert.deepEqual(
+    (await search("tokens")).map(({ path }) => path),
+    ["/docs/tokens"],
+  );
+  assert.deepEqual(await search("ai"), []);
+  // Filler still works when a query has nothing else.
+  assert.equal((await first("how do I")).path, "/docs/email");
+  assert.deepEqual(await search("?!"), []);
+
+  const read = async (args) =>
+    (await tool("read_page", { path: "/docs/tokens", ...args })).content[0].text;
+  assert.equal(
+    await read({ section: "stop" }).then((text) => text.split("\n")[0]),
+    "# Section not found",
+  );
+  assert.equal(
+    await read({ section: "permissions" }),
+    "## Permissions\n\nAsk before you use the camera. 共有する方法\n",
+  );
+  const outline = await read({ outline: true });
+  assert.match(outline, /^# Outline of \/docs\/tokens\.md\n/);
+  assert.match(outline, /\n {2}- `whats-in-a-token` What’s in a token\? ~\d+ tokens\n/);
+  assert.equal(await read({ outline: false }), site["/docs/tokens"].markdown);
+});
+
+test("no query or page can stall the server", async (t) => {
+  // Every three letters of the query are inside many different words of every section.
+  const letters = (n) => String(n).replace(/\d/g, (digit) => "abcdefghij"[digit]);
+  const section = (i) =>
+    `## ${letters(i)}\n\n` +
+    Array.from({ length: 200 }, (_, n) => letters(10_000 + ((i * 200 + n * 7) % 20_000))).join(" ");
+  const dense = Object.fromEntries(
+    Array.from({ length: 60 }, (_, i) => {
+      const markdown = Array.from({ length: 20 }, (_, n) => section(i * 20 + n)).join("\n\n");
+      return ["/dense/" + i, { ...pages["/docs/start"], markdown }];
+    }),
+  );
+  const huge = { ...pages["/docs/start"], markdown: "# A word\n".repeat(100_000) };
+  const { tool } = client(await serve(t, { ...pages, ...dense, "/huge": huge }));
+  const query = Array.from({ length: 50 }, (_, i) => letters(100 + i * 18))
+    .join(" ")
+    .slice(0, 200);
+  const { structuredContent } = await tool("search_pages", { query, limit: 50 });
+  assert.equal(structuredContent.pages.length, 50);
+  async function cost(args) {
+    const start = process.cpuUsage();
+    for (let i = 0; i < 10; i++) await tool("search_pages", args);
+    return process.cpuUsage(start).user;
+  }
+  // Compare with one ordinary word, so that a slow machine changes both.
+  const word = { query: query.slice(0, 3), limit: 1 };
+  await cost(word);
+  const ratio = (await cost({ query, limit: 50 })) / (await cost(word));
+  t.diagnostic(`The worst query costs ${ratio.toFixed(1)} times as much as one word.`);
+  assert.ok(ratio < 25);
+  assert.ok((await tool("search_pages", { query: "a word" })).structuredContent.pages.length);
+});
+
+test("a client of the 2026-07-28 revision needs no handshake", async (t) => {
+  const current = "2026-07-28";
+  const meta = (version = current) => ({
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  });
+  const { send } = client(await serve(t, pages, { metadata: { title: "Example docs" } }));
+  async function ask(method, params, headers, more) {
+    const res = await send(
+      { jsonrpc: "2.0", id: "a", method, params: { _meta: meta(), ...params }, ...more },
+      {
+        "mcp-protocol-version": current,
+        "mcp-method": method,
+        ...(params?.name && { "mcp-name": params.name }),
+        ...headers,
+      },
+    );
+    const text = await res.text();
+    const reply = text && JSON.parse(text);
+    return { status: res.status, reply, result: reply.result, code: reply.error?.code };
+  }
+
+  const { status, result } = await ask("server/discover");
+  assert.equal(status, 200);
+  assert.equal(result.resultType, "complete");
+  assert.deepEqual(result.supportedVersions.slice(0, 2), [current, "2025-11-25"]);
+  assert.deepEqual(result.capabilities, { tools: {} });
+  assert.equal(result._meta["io.modelcontextprotocol/serverInfo"].title, "Example docs");
+  const list = (await ask("tools/list")).result;
+  assert.equal(list.tools.length, 3);
+  for (const { ttlMs, cacheScope } of [result, list]) {
+    assert.ok(Number.isInteger(ttlMs) && ttlMs > 0);
+    assert.equal(cacheScope, "public");
+  }
+  const call = { name: "read_page", arguments: { path: "/docs/keys" } };
+  const read = (await ask("tools/call", call)).result;
+  assert.equal(read.resultType, "complete");
+  assert.equal(read.content[0].text, pages["/docs/keys"].markdown.content);
+  const encoded = { "mcp-name": `=?base64?${Buffer.from("read_page").toString("base64")}?=` };
+  assert.equal((await ask("tools/call", call, encoded)).status, 200);
+
+  const refused = async (...args) => {
+    const { status, code } = await ask(...args);
+    return [status, code];
+  };
+  // Nothing between the client and Mini may read one thing in the headers and another in the body.
+  assert.deepEqual(await refused("tools/call", call, { "mcp-name": "list_pages" }), [400, -32020]);
+  assert.deepEqual(await refused("tools/list", {}, { "mcp-method": "ping" }), [400, -32020]);
+  assert.deepEqual(await refused("tools/list", { _meta: meta("2025-11-25") }), [400, -32020]);
+  const envelope = { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta() } };
+  for (const headers of [{}, { "mcp-protocol-version": current }]) {
+    const res = await send(envelope, headers);
+    assert.deepEqual([res.status, (await res.json()).error.code], [400, -32020]);
+  }
+  for (const key of Object.keys(meta())) {
+    const partial = { _meta: { ...meta(), [key]: undefined } };
+    assert.deepEqual(await refused("tools/list", partial), [400, -32602]);
+  }
+  for (const method of ["ping", "initialize", "resources/list"])
+    assert.deepEqual(await refused(method), [404, -32601]);
+  assert.deepEqual(await refused("tools/call", { name: "delete_page" }), [200, -32602]);
+  assert.deepEqual(await refused("tools/list", {}, {}, { id: null }), [400, -32600]);
+  assert.deepEqual(await refused("tools/list", {}, {}, { id: undefined }), [202, undefined]);
+  const batch = await send([envelope], { "mcp-protocol-version": current });
+  assert.deepEqual([batch.status, (await batch.json()).error.code], [400, -32600]);
+
+  const later = "2099-01-01";
+  const { reply } = await ask(
+    "tools/list",
+    { _meta: meta(later) },
+    { "mcp-protocol-version": later },
+  );
+  assert.equal(reply.error.code, -32022);
+  assert.equal(reply.id, "a");
+  assert.equal(reply.error.data.requested, later);
+  assert.deepEqual(reply.error.data.supported, result.supportedVersions);
 });
 
 test("the MCP endpoint follows the transport rules", async (t) => {
@@ -217,6 +402,7 @@ test("agents can discover the MCP server, and nothing mentions it when it is off
   const card = await res.json();
   assert.equal(card.name, "example.public/docs");
   assert.equal(card.remotes[0].url, endpoint);
+  assert.equal(card.remotes[0].supportedProtocolVersions[0], "2026-07-28");
   assert.ok(card.description.length <= 100);
   const catalog = await (await get("/.well-known/ai-catalog.json")).json();
   assert.equal(catalog.specVersion, "1.0");

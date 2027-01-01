@@ -451,6 +451,21 @@ test("every heading outside a code block can be read by its own id", async (t) =
   assert.equal((await get("/huge.md?section=b")).status, 404);
 });
 
+test("a site's own heading ids find the same sections", async (t) => {
+  const guide = "# Guide\n\n## What’s new?\n\nIt.\n\n## v1.1\n\nOld.\n\n## V 11\n\nNew.";
+  const get = await serve(t, { "/guide": { ...page, markdown: guide } });
+  const read = async (id) => {
+    const res = await get("/guide.md?section=" + encodeURIComponent(id));
+    return [res.status, (await res.text()).split("\n")[0]];
+  };
+  for (const id of ["whats-new", "what-s-new", "What’s new?", "whats_new"])
+    assert.deepEqual(await read(id), [200, "## What’s new?"], id);
+  assert.deepEqual(await read("v11"), [200, "## v1.1"]);
+  assert.deepEqual(await read("v-11"), [200, "## V 11"]);
+  // This fits both headings, and the wrong one would look right.
+  assert.deepEqual(await read("v1-1"), [404, "# Section not found"]);
+});
+
 test("a missing page answers in the format the reader asked for", async (t) => {
   const get = await serve(t, { "/a": { ...page, markdown } });
   const plain = await get("/missing");

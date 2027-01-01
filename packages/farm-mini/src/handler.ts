@@ -1,7 +1,14 @@
-import type { RequestListener } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, RequestListener } from "node:http";
 import { readPart } from "./markdown.js";
 import { createMcp } from "./mcp.js";
-import { CACHE_CONTROL, encode, matches, prefersMarkdown, publicFile } from "./response.js";
+import {
+  CACHE_CONTROL,
+  encode,
+  matches,
+  prefersMarkdown,
+  publicFile,
+  type Answer,
+} from "./response.js";
 import {
   createSite,
   GENERATED,
@@ -20,6 +27,11 @@ export type HandlerOptions<T = unknown> = SiteOptions<T> & {
 };
 
 export interface PublicHandler<T = string> extends RequestListener {
+  /**
+   * Answer a Web Request with the same pages, such as `export default { fetch: docs.fetch }` in a
+   * Cloudflare Worker. Bodies are not compressed, because the platform does it.
+   */
+  fetch(request: Request): Promise<Response>;
   /** Refresh one registered HTML path. A successful replacement becomes its new page module. */
   revalidatePath(path: string, page?: PublicPage<T>): Promise<void>;
 }
@@ -51,27 +63,29 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
   const moved = readRedirects(redirects, site);
   const answerMcp = createMcp(site);
 
-  const handler: RequestListener = (req, res) => {
-    const { method, headers } = req;
-    const target = req.url ?? "";
+  function isMcp(target: string) {
+    if (!mcp || !target.startsWith("/mcp")) return false;
+    return (target.length === 4 || target[4] === "?") && readable().length > 0;
+  }
+
+  function answer(
+    method: string | undefined,
+    target: string,
+    headers: Pick<IncomingHttpHeaders, "accept" | "accept-encoding" | "if-none-match">,
+  ): Answer {
+    if (method !== "GET" && method !== "HEAD") {
+      return { status: 405, headers: { Allow: "GET, HEAD" } };
+    }
     const query = target.indexOf("?");
     const path = query === -1 ? target : target.slice(0, query);
-    if (mcp && path === "/mcp" && readable().length) {
-      answerMcp(req, res).catch(() => res.destroy());
-      return;
-    }
-    if (method !== "GET" && method !== "HEAD") {
-      res.writeHead(405, { Allow: "GET, HEAD" }).end();
-      return;
-    }
     const entry = find(path);
     if (!entry) {
       const bare = path.endsWith("/") ? path.slice(0, -1) : "";
       const location = moved.get(path) ?? (find(bare) ? bare : undefined);
       if (location) {
         const search = query === -1 ? "" : target.slice(query);
-        res.writeHead(301, { Location: location + search, "Cache-Control": CACHE_CONTROL }).end();
-        return;
+        const headers = { Location: location + search, "Cache-Control": CACHE_CONTROL };
+        return { status: 301, headers };
       }
     }
     const { file, alternate } = entry ?? missing;
@@ -86,12 +100,87 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
     const status = entry ? (part?.status ?? 200) : 404;
     const condition = headers["if-none-match"];
     if (status === 200 && condition && matches(condition, selected.tag)) {
-      res.writeHead(304, selected.headers).end();
-      return;
+      return { status: 304, headers: selected.headers };
     }
-    res.writeHead(status, selected.headers).end(method === "HEAD" ? undefined : selected.body);
+    return {
+      status,
+      headers: selected.headers,
+      body: method === "HEAD" ? undefined : selected.body,
+    };
+  }
+
+  // Apart from the listener, which would otherwise allocate these closures for every page.
+  const serveMcp: RequestListener = (req, res) => {
+    const { method, headers } = req;
+    const header = (name: string) => headers[name]?.toString();
+    const read = (limit: number) => readBody(req, limit);
+    answerMcp({ method, host: headers.host, header, read }).then(
+      ({ status, headers, body }) => res.writeHead(status, headers).end(body),
+      () => res.destroy(),
+    );
   };
-  return Object.assign(handler, { revalidatePath });
+
+  const handler: RequestListener = (req, res) => {
+    const { url = "" } = req;
+    // A proxy may send the whole URL, and Node passes it on as is.
+    const target = url.startsWith("/") ? url : readTarget(url);
+    if (isMcp(target)) return serveMcp(req, res);
+    const { status, headers, body } = answer(req.method, target, req.headers);
+    res.writeHead(status, headers).end(body);
+  };
+
+  async function fetch(request: Request) {
+    const { method } = request;
+    const { host, pathname, search } = new URL(request.url);
+    const target = pathname + search;
+    const header = (name: string) => request.headers.get(name) ?? undefined;
+    const { status, headers, body } = isMcp(target)
+      ? await answerMcp({ method, host, header, read: (limit) => readStream(request, limit) })
+      : answer(method, target, {
+          accept: header("accept"),
+          "if-none-match": header("if-none-match"),
+        });
+    const sent = new Headers();
+    for (const [name, value] of Object.entries(headers)) sent.set(name, String(value));
+    if (method === "HEAD") return new Response(undefined, { status, headers: sent });
+    // The platform measures what it sends, which it may compress first.
+    sent.delete("Content-Length");
+    return new Response(body as Buffer<ArrayBuffer> | undefined, { status, headers: sent });
+  }
+  return Object.assign(handler, { fetch, revalidatePath });
+}
+
+/** The path and query of a whole URL. */
+function readTarget(target: string) {
+  const url = /^https?:\/\//i.test(target) ? URL.parse(target) : null;
+  return url ? url.pathname + url.search : target;
+}
+
+/** The body as text, or undefined past the limit. The rest is read and dropped. */
+function readBody(req: IncomingMessage, limit: number) {
+  return new Promise<string | undefined>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= limit) chunks.push(chunk);
+      else resolve(undefined);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString()));
+    req.on("error", reject);
+  });
+}
+
+async function readStream({ body }: Request, limit: number) {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (!body) return "";
+  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > limit) return;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString();
 }
 
 export async function renderFiles(options: SiteOptions): Promise<Map<string, Buffer>> {

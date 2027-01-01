@@ -22,13 +22,31 @@ export function linkText(value: string) {
   return oneLine(value).replace(/[\\[\]()<>*_~`]/g, "\\$&");
 }
 
-interface Section {
+export interface Section {
   id: string;
   level: number;
   title: string;
   /** The heading's line, and the line of the next heading at the same or a higher level. */
   start: number;
   end: number;
+}
+
+interface Outline {
+  lines: string[];
+  sections: Section[];
+}
+
+// A page is read many times between edits. An edit brings a new object.
+const outlines = new WeakMap<Markdown, Outline>();
+
+export function outlineOf(markdown: Markdown): Outline {
+  let outline = outlines.get(markdown);
+  if (!outline) {
+    const lines = withoutFrontMatter(markdown.content).split(/\r\n?|\n/);
+    outline = { lines, sections: readSections(lines) };
+    outlines.set(markdown, outline);
+  }
+  return outline;
 }
 
 function readSections(lines: string[]) {
@@ -66,33 +84,65 @@ function readSections(lines: string[]) {
 }
 
 const tokens = (text: string) => Math.ceil(text.length / 4);
+const loosen = (id: string) => id.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * The section with this id. A site can make its own heading ids, so `what-s-new` and `What's new`
+ * also find `whats-new`, unless they fit more than one heading.
+ */
+function findSection(sections: Section[], wanted: string) {
+  const exact = sections.find(({ id }) => id === wanted);
+  const loose = loosen(wanted);
+  if (exact || !loose) return exact;
+  const close = sections.filter(({ id }) => loosen(id) === loose);
+  return close.length === 1 ? close[0] : undefined;
+}
+
+/** How a reader asks for a part: in a URL's query, or as an argument of the MCP tool. */
+interface Style {
+  ask: string;
+  item(section: Section): string;
+}
+
+const inTool: Style = {
+  ask: "Set `section` to one of these ids to read that part.",
+  item: ({ id, title }) => `\`${id}\` ${oneLine(title)}`,
+};
+
+/** The headings with their sizes, or the text under the one that `wanted` names. */
+export function readSection(markdown: Markdown, wanted: string | null, style = inTool) {
+  const { lines, sections } = outlineOf(markdown);
+  const read = ({ start, end }: Section) => lines.slice(start, end).join("\n").trim();
+  const found = wanted === null ? undefined : findSection(sections, wanted);
+  if (found) return { status: 200, text: read(found) + "\n" };
+  const top = sections.reduce((top, { level }) => Math.min(top, level), 6);
+  const list = sections.map((section) =>
+    wanted === null
+      ? `${"  ".repeat(section.level - top)}- ${style.item(section)} ~${tokens(read(section))} tokens`
+      : `- \`${section.id}\``,
+  );
+  const { path, content } = markdown;
+  const intro =
+    wanted === null
+      ? `# Outline of ${path}\n\nAbout ${tokens(content)} tokens in total. ${style.ask}`
+      : `# Section not found\n\nRequest one of these from ${path}${style === inTool ? "" : " with `?section=<id>`"}.`;
+  return {
+    status: wanted === null ? 200 : 404,
+    text: `${intro}\n\n${list.join("\n") || "This page has no headings."}\n`,
+  };
+}
 
 /**
  * Answer `?outline` with the headings and `?section=<id>` with the text under one of them, like
  * the Markdown in @farm.js/core. Any other query reads the whole page.
  */
-export function readPart({ path, content }: Markdown, query: string) {
+export function readPart(markdown: Markdown, query: string) {
   const params = new URLSearchParams(query);
   const wanted = params.get("section");
   if (wanted === null && !params.has("outline")) return;
-  const lines = withoutFrontMatter(content).split(/\r\n?|\n/);
-  const sections = readSections(lines);
-  const read = ({ start, end }: Section) => lines.slice(start, end).join("\n").trim();
-  const found = sections.find(({ id }) => id === wanted);
-  if (found) return { status: 200, text: read(found) + "\n" };
-  const top = sections.reduce((top, { level }) => Math.min(top, level), 6);
-  const list = sections.map((section) => {
-    const { id, level, title } = section;
-    if (wanted !== null) return `- \`${id}\``;
-    const link = `[${linkText(title)}](${path}?section=${encodeURIComponent(id)})`;
-    return `${"  ".repeat(level - top)}- ${link} ~${tokens(read(section))} tokens`;
+  return readSection(markdown, wanted, {
+    ask: "Request one section with `?section=<id>`.",
+    item: ({ id, title }) =>
+      `[${linkText(title)}](${markdown.path}?section=${encodeURIComponent(id)})`,
   });
-  const intro =
-    wanted === null
-      ? `# Outline of ${path}\n\nAbout ${tokens(content)} tokens in total. Request one section with \`?section=<id>\`.`
-      : `# Section not found\n\nRequest one of these from ${path} with \`?section=<id>\`.`;
-  return {
-    status: wanted === null ? 200 : 404,
-    text: `${intro}\n\n${list.join("\n") || "This page has no headings."}\n`,
-  };
 }

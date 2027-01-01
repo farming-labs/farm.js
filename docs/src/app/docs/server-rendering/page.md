@@ -1107,9 +1107,15 @@ createServer(docs).listen(3000, "127.0.0.1");
 An exported `markdown` string adds a discoverable `/docs/start.md` alternate. A reader
 can request the same text from `/docs/start` with `Accept: text/markdown`, or through
 the read-only MCP server at `/mcp`. `/docs/start.md?outline` lists the headings, and
-`?section=<id>` returns one section. Omit `markdown` to serve HTML alone. To preserve
+`?section=<id>` returns one section. Agents can ask the MCP server a question and read
+only the section that answers it. Omit `markdown` to serve HTML alone. To preserve
 existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the text
 of an existing index in `llmsTxt` to keep it.
+
+In a Cloudflare Worker, `export default { fetch: docs.fetch }` serves the same site. Use it
+instead of Cloudflare's `httpServerHandler` bridge, which compresses each page a second time.
+With a compatibility date before 2026-12-01, set the `nodejs_compat` flag.
+The same handler runs on Bun and Deno.
 
 Add `notFound` for the page behind every 404 and `redirects` for paths that moved.
 `robotsTxt` serves your own rules, and `mcp: false` removes the MCP server. A page's

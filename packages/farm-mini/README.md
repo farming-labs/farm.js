@@ -66,6 +66,19 @@ Farm.js app, so a site can move to the full framework later and keep its URLs.
 `farm agent check https://example.org --path /docs/start` from `@farm.js/cli` tests
 them on a running site.
 
+An agent can ask the MCP server a question. `search_pages` takes keywords or a sentence such
+as "How do I deploy?" and ranks pages by the words they share with it. A rare word counts for
+more, and words such as "how" and "the" count only when the query has nothing else. The first
+ten results have an excerpt, unless only the title, description or path matches. They have a
+`section` too, unless the whole page is about the query.
+`read_page` takes that section, or `outline: true` for the headings with their sizes, so an
+agent can read one part of a long page. Mini builds the search index on the first search and
+after an edit reads only the changed page again. It knows words, not their meaning: "cancel"
+does not find "stop".
+
+A section's id is the one GitHub gives the heading. If your site makes its own, such as
+`what-s-new` for "What's new", Mini finds that section too.
+
 Each page controls its own entry.
 
 - **`markdown`** is served verbatim, so include only text you want to publish. The
@@ -142,13 +155,68 @@ With your own [shell](#use-your-own-html-shell), include `{{farm:headHtml}}` onc
 the head. Mini leaves out a meta tag that the shell already names. It does not look for a
 second icon, canonical link, Markdown alternate or JSON-LD script, so keep each in one place.
 
-The MCP server is public, stateless and has no rate limit. It accepts bodies up to
-64 KiB and refuses requests from pages on another host. Handle authentication, limits,
+The MCP server is public, stateless and has no rate limit. It speaks the 2026-07-28 revision,
+which needs no handshake, and the four before it. It accepts bodies up to 64 KiB and refuses
+requests from pages on another host. Handle authentication, limits,
 live rendering and any other path in your host before you pass a request on.
 
 Mini leaves out Markdown split by token budget, per-crawler policies, generated social
 images, localized routes and a base path. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
 when you need those, route discovery or Markdown generated from HTML.
+
+### Serve the docs from Cloudflare, Bun or Deno
+
+The handler also answers Web Requests. `docs.fetch` gives the same pages, redirects, Markdown
+and MCP server as the Node listener.
+
+```ts
+// worker.ts
+import { createHandler } from "@farm.js/mini/node";
+import { metadata, pages } from "./site";
+
+const docs = await createHandler({ metadata, pages });
+export default { fetch: docs.fetch };
+```
+
+Mini renders the pages when the Worker starts, so bundle their content and load nothing over
+the network there. This was tested in `workerd` with the compatibility date `2026-12-01` and no
+flags. An earlier date can need the `nodejs_compat` flag for `node:crypto` and `node:zlib`.
+
+`docs.fetch` never compresses a body, because Cloudflare does. **Don't pass the listener to
+`httpServerHandler` from `cloudflare:node`.** That bridge compresses an already compressed page
+again, and browsers show garbage.
+
+Bun and Deno run the Node example unchanged, and its listener compresses there too.
+`Bun.serve({ fetch: docs.fetch })` and `Deno.serve(docs.fetch)` also work, as does any Node.js
+function that receives a Web Request. Compress in front of those if the host doesn't. The
+package's tests serve a site from Bun, Deno and a Worker. The oldest versions tested are Bun
+1.4.4 and Deno 2.4.0. Runtimes without `node:crypto` and `node:zlib`, such as Vercel's
+deprecated Edge runtime, can't load the handler. Use [the static export](#export-for-a-static-host)
+there.
+
+To add the docs to a Worker that serves other pages, send Mini only its own paths. Leave out any
+file below that the site already has. `revalidatePath` reaches one running copy of the Worker, so
+deploy again to change a page.
+
+```ts
+const files = new Set([
+  "/llms.txt",
+  "/llms-full.txt",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/.well-known/ai-catalog.json",
+  "/.well-known/ard.json",
+]);
+
+export default {
+  fetch(request: Request, env: Env) {
+    const { pathname } = new URL(request.url);
+    return files.has(pathname) || /^\/(?:docs|mcp)(?:\/|$)/.test(pathname)
+      ? docs.fetch(request)
+      : env.ASSETS.fetch(request);
+  },
+};
+```
 
 ### Export for a static host
 

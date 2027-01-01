@@ -52,6 +52,10 @@ const handler = await createHandler({
 });
 const server = createServer(handler);
 if (server.listening) throw new Error("The host owns the socket.");
+const worker: { fetch(request: Request): Promise<Response> } = { fetch: handler.fetch };
+if ((await worker.fetch(new Request("https://example.org/"))).status !== 200) {
+  throw new Error("Expected the page for a Web Request.");
+}
 await handler.revalidatePath("/", { metadata, default: () => "Updated" });
 await handler.revalidatePath("/");
 
