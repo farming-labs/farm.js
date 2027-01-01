@@ -52,7 +52,7 @@ function fixture(event = "pull_request") {
 }
 
 test("reuses a complete green main run or the tested PR merge, including when its branch differs", async () => {
-  for (const event of ["push", "pull_request", "workflow_dispatch"]) {
+  for (const event of ["push", "pull_request", "workflow_dispatch", "schedule"]) {
     const { options } = fixture(event);
     assert.equal(await findVerifiedRun(options), 100, event);
   }
@@ -146,17 +146,43 @@ test("every existing job stays reachable on a miss, even if the lookup fails", (
   assert.equal(jobs.inputs.steps[0].name, "Checkout ${{ github.sha }}");
   assert.equal(jobs.inputs.outputs.verified, "${{ steps.previous.outputs.verified }}");
   const check = jobs.inputs.steps.find((step) => step.id === "previous");
-  assert.equal(check.env.PR_HEAD, "${{ github.event.pull_request.head.sha }}");
   assert.equal(check.run, "node scripts/ci-reuse.js");
   assert.match(
     check.if,
     /github\.run_attempt == '1' && !inputs\.full-suite && !inputs\.app-scale-benchmark/,
   );
   assert.equal(jobs.lint.needs, undefined);
-  assert.equal(jobs["commit-attribution"].needs, "lint");
+  assert.equal(jobs["commit-attribution"], undefined);
   for (const [id, job] of Object.entries(jobs)) {
-    if (["app-scale-benchmark", "inputs", "lint", "commit-attribution"].includes(id)) continue;
+    if (["app-scale-benchmark", "inputs", "lint"].includes(id)) continue;
     assert.ok([job.needs].flat().includes("inputs"), id);
     assert.equal(job.if, "${{ !cancelled() && !needs.inputs.outputs.verified }}", id);
   }
+});
+
+test("CI runs only on schedule or manual dispatch and keeps PR attribution separate", () => {
+  const workflows = path.join(__dirname, "../.github/workflows");
+  const ci = parse(fs.readFileSync(path.join(workflows, "ci.yml"), "utf8"));
+  assert.deepEqual(Object.keys(ci.on).sort(), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual(ci.on.schedule, [{ cron: "17 */4 * * *" }]);
+  assert.equal(ci.concurrency["cancel-in-progress"], false);
+  assert.equal(ci.on.workflow_dispatch.inputs["full-suite"].type, "boolean");
+  const attribution = parse(
+    fs.readFileSync(path.join(workflows, "commit-attribution.yml"), "utf8"),
+  );
+  assert.deepEqual(attribution.on, { pull_request: { branches: ["main"] } });
+  const job = attribution.jobs["commit-attribution"];
+  assert.equal(job.needs, undefined);
+  assert.equal(job.name, "Commit Attribution");
+  assert.ok(job.steps.some((step) => step.run?.includes("scripts/check-commit-attribution.js")));
+});
+
+test("a scheduled full run may be reused, but a skipped scheduled run never certifies a tree", async () => {
+  const f = fixture("schedule");
+  // Scheduled runs no longer have a PR attribution job.
+  f.jobs.splice(f.jobs.findIndex((job) => job.name === "Commit Attribution"), 1);
+  f.listing.total_count = f.jobs.length;
+  assert.equal(await findVerifiedRun(f.options), 100);
+  f.jobs.find((job) => job.name === "Type Check").conclusion = "skipped";
+  assert.equal(await findVerifiedRun(f.options), undefined);
 });
