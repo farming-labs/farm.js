@@ -140,7 +140,12 @@ async function followFarmNavigationStream(stream, root, isCurrent, activate) {
       const fragment = document.createDocumentFragment();
       for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
       activate(fragment);
+      // The scripts of a late redirect() or notFound() leave a page alone that a link opened over
+      // theirs (late-navigation-recovery.ts). These belong to the page this stream opened.
+      const left = window.__FARM_PAGE_LEFT__;
+      window.__FARM_PAGE_LEFT__ = !isCurrent();
       root.appendChild(fragment);
+      window.__FARM_PAGE_LEFT__ = left;
     }
     // A cancelled stream ends early: keep its partial document out of the cache.
     if (!open) return;
