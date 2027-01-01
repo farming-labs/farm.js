@@ -126,6 +126,25 @@ async function Late() {
 export default async function Page() {
   return <main><h1>first</h1><Held /><Suspense fallback={<p>loads</p>}><Late /></Suspense></main>;
 }`,
+  // A client component that shows its slow content once it is open.
+  "src/components/dialog.tsx": `"use client";
+import { useState } from "react";
+export function Dialog({ children }) {
+  const [open, setOpen] = useState(false);
+  return <><button name="dialog" onClick={() => setOpen(!open)}>{String(open)}</button>{open ? children : null}</>;
+}`,
+  "src/app/hidden/page.tsx": `import { Suspense } from "react";
+import { Counter } from "../../components/client";
+import { Dialog } from "../../components/dialog";
+import { slow } from "../../lib/slow";
+export const dynamic = "force-dynamic";
+async function Late() {
+  await slow("hidden");
+  return <Counter name="inside" />;
+}
+export default async function Page() {
+  return <main><h1>hidden</h1><Dialog><Suspense fallback={<p>loads</p>}><Late /></Suspense></Dialog></main>;
+}`,
   // Pages without a client component: the layout holds them as HTML.
   "src/app/text/page.tsx": `export const dynamic = "force-dynamic";
 export default async function Page() { return <main><h1>text</h1></main>; }`,

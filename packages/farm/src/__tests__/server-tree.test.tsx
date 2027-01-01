@@ -15,7 +15,7 @@ import { getFarmIslandValueStore } from "../client/island-value-store";
 import { installFarmIslandValues } from "../client/island-values";
 import { installFarmIslandsServer } from "../client/islands-server";
 import { Link } from "../client/link";
-import { createFarmServerTreeElement } from "../client/server-tree";
+import { createFarmServerTreeElement, type FarmServerTreeRest } from "../client/server-tree";
 import { renderFarmServerTreePage } from "../client/server-tree-render";
 import { _setCurrentRequestResolver } from "../server/request-bridge";
 
@@ -232,7 +232,7 @@ async function renderPage(element: ReactNode) {
   return new Response(stream).text();
 }
 
-async function hydratePage(html: string) {
+async function hydratePage(html: string, rest?: FarmServerTreeRest) {
   const container = document.createElement("div");
   container.innerHTML = html;
   document.body.append(container);
@@ -240,7 +240,7 @@ async function hydratePage(html: string) {
   const page = await createFarmServerTreeElement(
     React,
     container.querySelector("#__farm_page__")!,
-    { load, ServerHtml },
+    { load, ServerHtml, rest },
   );
   expect(page).not.toBeNull();
   const errors: unknown[] = [];
@@ -392,6 +392,7 @@ describe("server tree pages", () => {
     });
     const html = await new Response(await renderToReadableStream(routeTree(page))).text();
     const at = html.indexOf('<div hidden id="S:0">');
+    expect(at).toBeGreaterThan(html.indexOf("<!--$?-->"));
     const container = document.createElement("div");
     // As React's script for the content, which does not run here, leaves it.
     container.innerHTML = html.slice(0, at).replace("<!--$?-->", "<!--$~-->");
@@ -560,6 +561,51 @@ describe("server tree pages", () => {
     const content = container.querySelector("#disclosure")!.cloneNode(true) as Element;
     for (const script of content.querySelectorAll("script")) script.remove();
     expect(content.textContent).toBe("first skeleton second");
+  });
+
+  it("hydrates before content that a client component does not render has arrived", async () => {
+    async function Slow() {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return <PageButton label="slow" />;
+    }
+    async function Page() {
+      return (
+        <Disclosure
+          icon={
+            <React.Suspense fallback="loading">
+              <Slow />
+            </React.Suspense>
+          }
+        />
+      );
+    }
+    const page = await renderFarmServerTreePage(React, <Page />, {
+      isolate: (node) => isolateFarmServerPageGraph(React, node),
+    });
+    const html = await new Response(await renderToReadableStream(routeTree(page))).text();
+    // What the page has at first, and what comes later.
+    const at = html.indexOf('<div hidden id="S:0">');
+    expect(at).toBeGreaterThan(0);
+    vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+    let read!: (ended: boolean) => void;
+    const { container, errors } = await hydratePage(html.slice(0, at), {
+      follow: (reader) => (read = reader),
+      arrived: () => true,
+    });
+    expect(errors).toEqual([]);
+    await click(container, "#disclosure");
+    expect(container.querySelector("#disclosure")!.textContent).toBe("loading");
+
+    container.insertAdjacentHTML("beforeend", html.slice(at));
+    await vi.waitFor(async () => {
+      await act(async () => read(true));
+      expect(container.querySelector("#disclosure")!.textContent).toContain("closed");
+    });
+    await click(container, "#header");
+    expect(container.querySelector("#disclosure #page")!.textContent).toBe("slow:open");
+    expect(errors.map((error) => (error as { digest?: string }).digest)).toEqual([
+      "FARM_LATE_PAGE",
+    ]);
   });
 
   it("hydrates when Suspense content that a client component does not render fails", async () => {

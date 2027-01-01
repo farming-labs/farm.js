@@ -136,7 +136,8 @@ function getFarmTreeLayoutComponent(pattern) {
     Component = function FarmTreeLayout(props) {
       const entry = farmTreeLayouts && farmTreeLayouts.get(pattern);
       const { params, ...outlets } = props;
-      // islx's trees (islands mode) hydrate when the document is whole, and have none.
+      // islx's trees (islands mode) hydrate when the document is whole, and have none. Once is
+      // enough: the tree of a later page comes from a document of its own, not from this one.
       React.useLayoutEffect(function() {
         if (entry && entry.layout.mounted) entry.layout.mounted();
       }, []);

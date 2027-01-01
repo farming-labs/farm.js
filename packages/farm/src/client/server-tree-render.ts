@@ -9,6 +9,7 @@ import { encodeFarmLeaf } from "./island-codec";
 import { FARM_SERVER_TREE_SCRIPT_TYPE, getFarmIslandValuesServer } from "./island-value-protocol";
 import {
   collectParts,
+  createLateMarker,
   createTreeLayout,
   createTreePage,
   createTreeScript,
@@ -667,7 +668,7 @@ function createServerParts(
       chunks.map((id) =>
         ReactRuntime.createElement(
           ReactRuntime.Suspense,
-          { key: id, fallback: null },
+          { key: id, fallback: createLateMarker(ReactRuntime, scope, id) },
           ReactRuntime.createElement(FarmServerTreeChunk, { chunk: lateChunk(id) }),
         ),
       ),
