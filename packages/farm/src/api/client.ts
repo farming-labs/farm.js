@@ -1024,6 +1024,7 @@ function createAPIClientRuntime<
           const inflight = inflightState.get(cacheKey);
           const allowDedupe =
             isCacheEnabled && dedupeMs > 0 && !cancellation.signal && !requestContextError;
+          let joined = false;
 
           if (
             allowDedupe &&
@@ -1040,7 +1041,11 @@ function createAPIClientRuntime<
               if (opts?.callCallbacks !== false) {
                 notifyClientObserver(clientOptions?.onError, [result.error], "API client onError");
               }
-            } else {
+              return result;
+            }
+
+            // A stream has one reader, the call that started it. This call sends its own request.
+            if (!isFarmAPIStream(result.data)) {
               emitStatus("success", { data: result.data, isBackground: opts?.isBackground });
               if (opts?.callCallbacks !== false) {
                 notifyClientObserver(
@@ -1049,9 +1054,9 @@ function createAPIClientRuntime<
                   "API client onSuccess",
                 );
               }
+              return result;
             }
-
-            return result;
+            joined = true;
           }
 
           // Observe ordering, not wall-clock timestamps: invalidation can happen in the
@@ -1067,9 +1072,11 @@ function createAPIClientRuntime<
               if (event === "invalidate") invalidatedDuringRequest = true;
             });
           }
-          emitStatus(opts?.isBackground ? "revalidating" : "pending", {
-            isBackground: opts?.isBackground,
-          });
+          if (!joined) {
+            emitStatus(opts?.isBackground ? "revalidating" : "pending", {
+              isBackground: opts?.isBackground,
+            });
+          }
 
           const promise = (async () => {
             const shouldRetryFailure = clientOptions?.retry?.shouldRetry ?? isFarmRetryableFailure;

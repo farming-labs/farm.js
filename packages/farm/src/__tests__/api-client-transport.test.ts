@@ -66,4 +66,35 @@ describe("API client transports", () => {
       { phase: "complete", assetId: "asset-1" },
     ]);
   });
+
+  it("gives each joined call a stream of its own", async () => {
+    type FeedRouter = {
+      feed: {
+        get: {
+          __types: { body: never; query: never; response: FarmStreamResponse<number> };
+        };
+      };
+    };
+    const fetchMock = vi.fn(async () => jsonStream([1, 2]));
+    const api = createAPIClient<FeedRouter>({ baseURL: "https://farm.test", fetch: fetchMock });
+    const phases: string[] = [];
+    const read = async (onStatus?: (event: { phase: string }) => void) => {
+      const result = await api.feed.get(
+        {},
+        { cache: { staleTime: 60_000, dedupeMs: 60_000 }, onStatus },
+      );
+      const items: number[] = [];
+      for await (const item of result.data!) items.push(item);
+      return items;
+    };
+
+    await expect(Promise.all([read(), read((event) => phases.push(event.phase))])).resolves.toEqual(
+      [
+        [1, 2],
+        [1, 2],
+      ],
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(phases).toEqual(["pending", "success"]);
+  });
 });
