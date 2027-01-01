@@ -1,0 +1,19 @@
+{
+  "name": "mini-ssr-farm",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "farm build --preset node-server"
+  },
+  "dependencies": {
+    "@farm.js/core": "0.2.20",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@farm.js/cli": "0.2.20",
+    "@types/react": "19.2.9",
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.9.3"
+  }
+}

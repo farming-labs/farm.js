@@ -1,0 +1,11 @@
+{
+  "name": "mini-ssr-nuxt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build"
+  },
+  "dependencies": {
+    "nuxt": "4.7.1"
+  }
+}

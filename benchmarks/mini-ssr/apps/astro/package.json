@@ -1,0 +1,12 @@
+{
+  "name": "mini-ssr-astro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "@astrojs/node": "11.2.3",
+    "astro": "7.5.8"
+  }
+}
