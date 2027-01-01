@@ -122,12 +122,18 @@ export interface RouterOptions {
    * Islands mode in `farm dev`: navigates as the production client does, by fetching the page
    * itself. Resolves the page's data once its shell arrives, or null for a navigation the page-data
    * endpoint answers instead. A prefetch (`prefetch: true`) reads the page whole, so the router
-   * caches it like page data and the navigation that follows uses it. A page that ends with a late
-   * redirect() resolves to its target.
+   * caches it like page data and the navigation that follows uses it. `onShell` gets the page's
+   * data before, for a navigation that comes while the prefetch is loading. A page that ends with a
+   * late redirect() resolves to its target.
    */
   fetchNavigationDocument?: (
     path: string,
-    context: { signal?: AbortSignal; refresh: boolean; prefetch: boolean },
+    context: {
+      signal?: AbortSignal;
+      refresh: boolean;
+      prefetch: boolean;
+      onShell?: (data: PageData) => void;
+    },
   ) => Promise<PageData | { redirect: FarmPageDataRedirect } | null>;
 }
 
@@ -928,6 +934,7 @@ export class SPARouter {
               signal,
               refresh: fresh,
               prefetch: !recover,
+              onShell: prefetch?.resolve,
             })
           : null;
       if (documentData && "redirect" in documentData) {

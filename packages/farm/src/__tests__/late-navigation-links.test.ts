@@ -190,8 +190,8 @@ it.each(["development", "production"] as const)(
     if (!app) return;
     const { tab, origin } = app;
     const main = () => tab.locator("main").innerText({ timeout: 1_000 });
-    for (const [href, text, pathname] of [
-      ["/moved", "target", "/target"],
+    for (const [href, text, address] of [
+      ["/moved", "target", "/target?from=moved"],
       ["/gone", "nothing here", "/gone"],
     ]) {
       await tab.goto(origin, { waitUntil: "networkidle" });
@@ -201,7 +201,7 @@ it.each(["development", "production"] as const)(
       await tab.evaluate((path) => (window as any).__FARM_SPA_ROUTER__.prefetch(path), href);
       await tab.locator(`a[href="${href}"]`).click();
       await expect.poll(main, { message: href, timeout: 10_000 }).toBe(text);
-      expect(new URL(tab.url()).pathname).toBe(pathname);
+      expect(tab.url().slice(origin.length)).toBe(address);
     }
   },
   120_000,

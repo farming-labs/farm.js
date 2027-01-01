@@ -214,3 +214,56 @@ it.each([
   },
   120_000,
 );
+
+it.each([
+  ["the default engine", "production", undefined],
+  ["islands mode", "development", true],
+  ["islands mode", "production", true],
+] as const)(
+  "shows a page that is still prefetching, with %s in %s",
+  async (_, mode, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const click = async (name: string) => {
+      await tab.locator(`button[name="${name}"]`).click({ timeout: 10_000 });
+      await expect.poll(() => tab.locator(`button[name="${name}"]`).innerText()).toBe("1");
+    };
+    const requests: string[] = [];
+
+    await tab.goto(`${origin}/other`, { waitUntil: "networkidle" });
+    documents.length = 0;
+    tab.on("request", (request) => {
+      if (request.headers()["f-stream"]) requests.push(new URL(request.url()).pathname);
+    });
+    await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+    await tab.evaluate(() => void (window as any).__FARM_SPA_ROUTER__.prefetch("/"));
+    await expect.poll(() => requests, { timeout: 10_000 }).toEqual(["/"]);
+    await tab.locator('a[href="/"]').click();
+    await click("before");
+    await click("after");
+    expect(await tab.locator("p").innerText()).toBe("waiting");
+
+    // The prefetch goes on when its page is left, and a second visit gets the same content.
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    await tab.locator('a[href="/"]').click();
+    await click("before");
+    await fetch(`${origin}/api/finish`);
+    await click("late");
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["1", "1", "0"]);
+
+    // The whole page is there now.
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    await tab.locator('a[href="/"]').click();
+    await click("late");
+    expect(await tab.locator("p").count()).toBe(0);
+    expect(requests.filter((path) => path === "/")).toEqual(["/"]);
+    expect(documents).toEqual([]);
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);

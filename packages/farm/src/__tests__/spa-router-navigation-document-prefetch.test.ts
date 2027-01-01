@@ -50,6 +50,7 @@ describe("SPA router navigation document prefetch", () => {
       signal: undefined,
       refresh: false,
       prefetch: true,
+      onShell: expect.any(Function),
     });
     expect(pageDataRequests).toEqual([]);
     expect(rendered).toEqual(["Prefetched"]);
@@ -79,6 +80,37 @@ describe("SPA router navigation document prefetch", () => {
     expect(fetchNavigationDocument).toHaveBeenCalledTimes(1);
     expect(pageDataRequests).toEqual([]);
     expect(rendered).toEqual(["Prefetched"]);
+    router.destroy();
+  });
+
+  it("shows the shell of a prefetch still in flight, and caches the whole document", async () => {
+    let finish!: (data: PageData) => void;
+    const fetchNavigationDocument = vi.fn(
+      (_path: string, context: { onShell?: (data: PageData) => void }) => {
+        context.onShell?.(documentData("Shell"));
+        return new Promise<PageData | null>((resolve) => {
+          finish = resolve;
+        });
+      },
+    );
+    const router = new SPARouter({ scrollRestoration: false, fetchNavigationDocument });
+    const rendered: string[] = [];
+    router.setNavigationHandler(async (data) => {
+      rendered.push(data.metadata?.title ?? "");
+    });
+
+    const prefetch = router.prefetch("/next");
+    await router.navigate("/next", { scroll: false });
+    expect(rendered).toEqual(["Shell"]);
+
+    finish(documentData("Whole"));
+    await prefetch;
+    window.history.replaceState(null, "", "/start");
+    await router.navigate("/next", { scroll: false });
+
+    expect(fetchNavigationDocument).toHaveBeenCalledTimes(1);
+    expect(pageDataRequests).toEqual([]);
+    expect(rendered).toEqual(["Shell", "Whole"]);
     router.destroy();
   });
 
