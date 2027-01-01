@@ -126,7 +126,9 @@ The browser can paint an island before the immediate client entry runs. A preloa
 cannot hold a click. On those documents the existing head script queues button clicks inside
 islands only, so their schedulers can replay them when ready. Links, form submissions and
 resets stay usable even if the entry never loads. A page or layout root keeps its document-wide
-queue, and a page that starts with the boot entry keeps the boot's own queue.
+queue. A page that starts with the boot entry uses the boot's own queue. That entry is a module
+too, so a few hundred bytes of inline script keep the clicks made before it runs, on the same
+buttons, and the boot queues them as it starts.
 
 ### Eligibility
 
