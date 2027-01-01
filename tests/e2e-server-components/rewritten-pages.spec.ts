@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "./fixtures";
+import { press } from "./navigation-helpers";
 
 /** Clicks the counter once its page is live: a click before that can be lost. */
 async function expectLive(page: Page) {
   const counter = page.getByRole("button", { name: "Rewritten" });
   await expect(async () => {
-    if ((await counter.innerText()) === "Rewritten: 0") await counter.click();
+    if ((await counter.innerText()) === "Rewritten: 0") await press(counter);
     await expect(counter).toHaveText("Rewritten: 1", { timeout: 250 });
   }).toPass();
 }

@@ -312,6 +312,28 @@ test("every click made while the client starts counts once its island hydrates",
   await expect(early).toHaveText("Early: 2");
 });
 
+test("clicks made before any script has loaded count once the page hydrates", async ({ page }) => {
+  const errors = collectErrors(page);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "script") await released;
+    await route.fallback();
+  });
+  await page.goto("/stream", { waitUntil: "commit" });
+  const early = page.getByRole("button", { name: /^Early: / });
+  await early.click();
+  await early.click();
+  await expect(page.getByTestId("slow-content")).toBeVisible();
+  const late = page.getByRole("button", { name: /^Late: / });
+  await late.click();
+  await expect(early).toHaveText("Early: 0");
+  release();
+  await expect(early).toHaveText("Early: 2");
+  await expect(late).toHaveText("Late: 1");
+  expect(errors).toEqual([]);
+});
+
 async function heldStreamLink(page: Page) {
   const token = randomUUID();
   const url = `/stream?hold=${token}`;

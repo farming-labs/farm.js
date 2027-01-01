@@ -27,13 +27,28 @@ export function createPreHydrationClickQueueScript(
 }
 
 /**
- * For a document that starts with the boot script (client/islands-boot.ts), which holds clicks by
- * itself once it runs: keeps the clicks on islands from before, for the boot to take. `rootId`
- * names a root that waits like an island. Small, as every such document has it.
+ * Keeps the clicks on buttons below `within` from before the client runs, for it to take with
+ * `__FARM_EARLY_CLICKS__()`. From then on the client holds them itself or answers them. Small, as
+ * every such document has it. As above, a form stays native unless `forms` says that only the
+ * client can submit it: it must post when the client never loads.
+ */
+function createEarlyClickHoldScript(within: string, forms: boolean): string {
+  const native = forms ? "" : '||t.form&&t.type!=="button"';
+  const inside = JSON.stringify(within);
+  return `<script>(function(d,q){function h(e){var t=e.target;t=t.closest&&t.closest(${JSON.stringify(FARM_ISLAND_REPLAYABLE_SELECTOR)});if(!t||e.defaultPrevented||e.button||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey${native}||t.closest("a[href]")||!t.closest(${inside}))return;e.preventDefault();e.stopImmediatePropagation();q.push(t)}d.addEventListener("click",h,true);window.__FARM_EARLY_CLICKS__=function(){d.removeEventListener("click",h,true);return q}})(document,[])</script>`;
+}
+
+/**
+ * For a document that starts with the boot script (client/islands-boot.ts), which holds clicks on
+ * islands by itself once it runs. `rootId` names a root that waits like an island.
  */
 export function createBootClickHoldScript(rootId = ""): string {
-  // As above, a form inside an island stays native: it must post when the client never loads.
-  const native = rootId ? "" : '||t.form&&t.type!=="button"';
-  const inside = JSON.stringify(`f-island[src]${rootId && `,#${rootId}`}`);
-  return `<script>(function(d,q){function h(e){var t=e.target;t=t.closest&&t.closest(${JSON.stringify(FARM_ISLAND_REPLAYABLE_SELECTOR)});if(!t||e.defaultPrevented||e.button||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey${native}||t.closest("a[href]")||!t.closest(${inside}))return;e.preventDefault();e.stopImmediatePropagation();q.push(t)}d.addEventListener("click",h,true);window.__FARM_EARLY_CLICKS__=function(){d.removeEventListener("click",h,true);return q}})(document,[])</script>`;
+  return rootId
+    ? createEarlyClickHoldScript(`f-island[src],#${rootId}`, true)
+    : createEarlyClickHoldScript("f-island[src]", false);
+}
+
+/** For an RSC document, which hydrates as a whole. React replays the forms it can submit itself. */
+export function createDocumentClickHoldScript(): string {
+  return createEarlyClickHoldScript("body", false);
 }

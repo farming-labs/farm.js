@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures";
+import { press } from "./navigation-helpers";
 
 test("the hooks that read the address follow a link in a layout both pages share", async ({
   page,
@@ -8,7 +9,7 @@ test("the hooks that read the address follow a link in a layout both pages share
   await expect(address).toHaveText("/address/one /address/one");
   const kept = page.getByRole("button", { name: /^Kept/ });
   await expect(async () => {
-    await kept.click();
+    await press(kept);
     await expect(kept).not.toHaveText("Kept: 0", { timeout: 250 });
   }).toPass();
   const clicks = await kept.textContent();

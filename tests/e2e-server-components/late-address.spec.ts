@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures";
+import { press } from "./navigation-helpers";
 
 // The server rendered a component at the page's first URL. It hydrates once it is on screen, when
 // another component can have changed the URL. React would report HTML that does not match.
@@ -35,7 +36,7 @@ test("a late island hydrates with the new page's URL when the layout updates in 
   await page.goto("/context/a?token=wheat");
   const theme = page.getByTestId("theme-label");
   await expect(async () => {
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await press(page.getByRole("button", { name: "Toggle theme" }));
     await expect(theme).toHaveText("Theme: dark", { timeout: 250 });
   }).toPass();
 

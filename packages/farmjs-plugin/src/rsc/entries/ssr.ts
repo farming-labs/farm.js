@@ -1,3 +1,4 @@
+import * as productionRuntime from "@farm.js/core/internal/production-runtime";
 import type { EntryContext } from "../types.js";
 import { generateThemeDocumentStream } from "./theme.js";
 
@@ -16,6 +17,12 @@ export function generateSsrEntry(ctx: EntryContext): string {
   // `<` is escaped because the ID is an app's own string and this goes into an inline script.
   const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
   const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
+
+  // Older versions of @farm.js/core have no such script. Early clicks do nothing then.
+  const clickHoldTag =
+    "createDocumentClickHoldScript" in productionRuntime
+      ? productionRuntime.createDocumentClickHoldScript()
+      : "";
 
   const theme = ctx.theme?.enabled === true;
   const loggedServerError = ctx.development ? " || isLoggedServerError(error)" : "";
@@ -64,6 +71,9 @@ const cssLinkTags = Array.isArray(CLIENT_ENTRY_STYLESHEETS)
 // The client reads its deployment ID from the page, as Farm.js's other clients do. Written into the
 // client bundle, it would rename the entry, and every file that imports it, on each deploy.
 const deploymentIdTag = ${JSON.stringify(deploymentIdTag)};
+
+// Keeps the clicks made before the page hydrates, for the browser entry to replay.
+const clickHoldTag = ${JSON.stringify(clickHoldTag).replace(/</g, "\\u003c")};
 
 // Work on bytes: chunk boundaries need not align with UTF-8 code points.
 function injectBeforeStream(markerText, tagOrResolve) {
@@ -229,7 +239,7 @@ export async function renderHTML(firstArg, options = {}) {
   // entry's stylesheets and the deployment ID, which is set there before any script that loads the
   // client.
   const headTags =
-    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTags + deploymentIdTag;
+    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTags + deploymentIdTag + clickHoldTag;
   
   function Root() {
     return rootElement;
