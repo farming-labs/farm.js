@@ -85,8 +85,7 @@ describe("generated server action security", () => {
     expect(entry).toContain("headers.set('cache-control', 'no-store')");
     const outerCatch = entry.lastIndexOf("} catch (err) {");
     const sanitizedPostFailure = entry.indexOf(
-      "return new Response('Server function failed'",
-      outerCatch,
+      "return answerWithText('Server function failed', 500);",
     );
     expect(outerCatch).toBeGreaterThan(-1);
     expect(sanitizedPostFailure).toBeGreaterThan(outerCatch);
