@@ -13,7 +13,7 @@ on:
         default: false
   # Batch main's changes; schedule runs on the default branch in UTC.
   schedule:
-    - cron: '17 */4 * * *'
+    - cron: "17 */4 * * *"
 
 permissions:
   contents: read
