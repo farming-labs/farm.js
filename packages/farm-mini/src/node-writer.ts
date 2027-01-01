@@ -26,7 +26,8 @@ export function utf8(value: string, before = 0, after = 0): Buffer<ArrayBuffer> 
 }
 
 function validateHtml(html: string, document: Buffer) {
-  // An unpaired surrogate always encodes as EF BF BD. A literal U+FFFD is valid.
+  // Scan the source only if the bytes could hide a NUL or an unpaired surrogate, which encodes
+  // as EF BF BD. Most pages skip it. Valid text with an EF byte, such as U+FFFD, passes.
   if (document.includes(0) || document.includes(0xef)) {
     text(html, "renderer.html", "INVALID_OUTPUT");
   }
