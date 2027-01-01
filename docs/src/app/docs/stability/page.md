@@ -53,7 +53,7 @@ An integration's stable surface is its Farm.js API: the factory, options, mounte
 - Integrations: `@farm.js/agent` and `@farm.js/webhook` (the Farm.js Infra webhook client, separate from the stable `@farm.js/webhooks`)
 - Testing: `@farm.js/renderer-tests`, the shared renderer conformance suite
 
-**Experimental packages:** `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/ui`, `@farm.js/wasm`, `@farm.js/webmcp`.
+**Experimental packages:** `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mini`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/ui`, `@farm.js/wasm`, `@farm.js/webmcp`.
 
 ## Renderers
 
