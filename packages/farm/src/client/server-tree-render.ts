@@ -458,7 +458,8 @@ type ClientComponentNode = {
 
 function resolveClientComponent(
   state: ResolveState,
-  { reference, exportName, Component }: FarmClientReference,
+  { reference, exportName }: FarmClientReference,
+  Component: React.ComponentType<any>,
   props: Record<string, unknown>,
   context: ResolveContext,
 ): MaybePromise<ClientComponentNode> {
@@ -618,7 +619,10 @@ function describeElement(
 
   const clientReference = getClientReference(type);
   if (clientReference) {
-    return then(resolveClientComponent(state, clientReference, props, context), withKey);
+    // The server renders the boundary, as in markup of its own. It is the component itself here,
+    // and an island in a layout's part that stays HTML: the browser cannot rebuild this tree there.
+    const Boundary = type as React.ComponentType<any>;
+    return then(resolveClientComponent(state, clientReference, Boundary, props, context), withKey);
   }
 
   let forwardRef = false;
@@ -960,17 +964,22 @@ export function renderFarmServerTreeIsland(
   const state = createResolveState(ReactRuntime, scope);
   return attempt<RenderedServerTreeIsland | { unsupported: string }>(
     () =>
-      then(resolveClientComponent(state, reference, props, { parserSensitive: false }), (tree) => {
-        const encode: EncodeTreePayload = (payload) => ({
-          json: serializeTreePayload(payload),
-          values: [],
-        });
-        const resolver = createServerResolver(state, scope, isolate, encode);
-        return {
-          content: createTreeValue(state.ReactRuntime, tree, resolver) as React.ReactNode,
-          json: serializeTreePayload(tree.p),
-        };
-      }),
+      then(
+        resolveClientComponent(state, reference, reference.Component, props, {
+          parserSensitive: false,
+        }),
+        (tree) => {
+          const encode: EncodeTreePayload = (payload) => ({
+            json: serializeTreePayload(payload),
+            values: [],
+          });
+          const resolver = createServerResolver(state, scope, isolate, encode);
+          return {
+            content: createTreeValue(state.ReactRuntime, tree, resolver) as React.ReactNode,
+            json: serializeTreePayload(tree.p),
+          };
+        },
+      ),
     (error) => {
       if (error instanceof UnsupportedNode) return { unsupported: error.message };
       throw error;
