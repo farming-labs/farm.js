@@ -178,6 +178,24 @@ describe("server tree layouts", () => {
     expect(await toHtml(document)).toBe(html);
   });
 
+  it("has its payload in a document that does not show the page", async () => {
+    // Such as one that asks for a sign-in instead. It is markup alone.
+    const Layout = () => (
+      <html lang="en">
+        <body>
+          <p>Please sign in</p>
+        </body>
+      </html>
+    );
+    const html = await toHtml(await renderLayout(Layout, <main>page</main>, "/account"));
+    expect(html).toMatch(
+      /<p>Please sign in<\/p><script type="f\/tree" name="\/account">[^<]*<\/script><\/body>/,
+    );
+    const source = new DOMParser().parseFromString(html, "text/html").body;
+    const layout = (await createFarmServerTreeLayout(React, source, "/account", options))!;
+    expect(await toHtml(layout.render({ children: <main>page</main> }) as ReactNode)).toBe(html);
+  });
+
   it("gives the trees of a page ids of their own", async () => {
     const Field = ({ name }: { name: string }) => <input id={useId()} name={name} />;
     const Layout = ({ children }: { children: ReactNode }) => (

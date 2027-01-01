@@ -59,6 +59,9 @@ export function createLateMarker(
 
 export const SERVER_HTML_ATTRIBUTE = "name";
 
+/** Of the payload. A page from before a deploy cannot read the payload of another version. */
+export const SERVER_TREE_VERSION = 2;
+
 export type TreeValue =
   | null
   | boolean
@@ -66,6 +69,28 @@ export type TreeValue =
   | string
   | TreeValue[]
   | { [key: string]: TreeValue };
+
+/**
+ * A host element in a tree: `{ $: ".li", $k: key, className: "row", $c: children }`. Most of a payload
+ * is such elements, so they are short: the tag follows a dot, and the props are beside it. No
+ * attribute starts with a `$`.
+ */
+type TreeHostElement = { [name: string]: TreeValue } & {
+  $: `.${string}`;
+  $k?: string;
+  $c?: TreeValue;
+};
+
+function isHostElement(value: TreeValue): value is TreeHostElement {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  return typeof value.$ === "string" && value.$[0] === ".";
+}
+
+/**
+ * On the server, the element that a host element in a tree came from, if it has no component
+ * inside. React renders that one. A symbol, so that the payload does not have it.
+ */
+export const TREE_SOURCE: unique symbol = /* @__PURE__ */ Symbol("farm.server-tree.source");
 
 /** What a value needs from the page around its tree: server HTML and Suspense chunks, by id. */
 export interface TreeParts {
@@ -147,23 +172,27 @@ function createTreeChildren(
   return Array.isArray(children) ? (node as React.ReactNode[]) : [node as React.ReactNode];
 }
 
-function createTreeProps(
+/** Creates an element with the props in `values`, except for its children and `$` names. */
+function createTreeElement(
   ReactRuntime: typeof React,
-  props: { [key: string]: TreeValue },
-  resolver: TreeResolver,
+  type: string | React.ComponentType<any>,
+  values: { [key: string]: TreeValue },
   key: TreeValue | undefined,
+  children: TreeValue | undefined,
+  resolver: TreeResolver,
   inClient: boolean,
-): { props: Record<string, unknown>; children: React.ReactNode[] } {
-  const { children, ...rest } = props;
-  const created: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(rest)) {
-    created[name] = createTreeValue(ReactRuntime, value, resolver, inClient);
+): React.ReactElement {
+  const props: Record<string, unknown> = typeof key === "string" ? { key } : {};
+  const isHost = typeof type === "string";
+  for (const name of Object.keys(values)) {
+    if (isHost ? name[0] === "$" : name === "children") continue;
+    props[name] = createTreeValue(ReactRuntime, values[name]!, resolver, inClient);
   }
-  if (typeof key === "string") created.key = key;
-  return {
-    props: created,
-    children: createTreeChildren(ReactRuntime, children, resolver, inClient),
-  };
+  return ReactRuntime.createElement(
+    type,
+    props,
+    ...createTreeChildren(ReactRuntime, children, resolver, inClient),
+  );
 }
 
 /** Adds the parts that `value` needs to `parts`. */
@@ -194,7 +223,9 @@ function skipKeyCheck(ReactRuntime: typeof React, items: unknown[]): unknown[] {
   for (const item of items) {
     if (!ReactRuntime.isValidElement(item)) continue;
     const { _store: store } = item as { _store?: { validated?: unknown } };
-    if (store) store.validated = 1;
+    // No element has one in production.
+    if (!store) break;
+    store.validated = 1;
   }
   return items;
 }
@@ -215,31 +246,25 @@ export function createTreeValue(
       ReactRuntime,
       value.map((entry) => createTreeValue(ReactRuntime, entry, resolver, inClient)),
     );
+  if (isHostElement(value)) {
+    const { [TREE_SOURCE]: source } = value as { [TREE_SOURCE]?: React.ReactElement };
+    if (source) return source;
+    const { $: tag, $k: key, $c: children } = value;
+    return createTreeElement(ReactRuntime, tag.slice(1), value, key, children, resolver, inClient);
+  }
   switch (value.$) {
-    case "h": {
-      const { props, children } = createTreeProps(
-        ReactRuntime,
-        value.p as { [key: string]: TreeValue },
-        resolver,
-        value.k,
-        inClient,
-      );
-      return ReactRuntime.createElement(value.t as string, props, ...children);
-    }
     case "c": {
       const parts = inClient ? null : collectParts(value.p as TreeValue);
       const needsParts = parts !== null && parts.html.length + parts.chunks.length > 0;
-      const { props, children } = createTreeProps(
+      const props = value.p as { [key: string]: TreeValue };
+      const element = createTreeElement(
         ReactRuntime,
-        value.p as { [key: string]: TreeValue },
-        resolver,
-        needsParts ? undefined : value.k,
-        true,
-      );
-      const element = ReactRuntime.createElement(
         resolver.component(value.r as string, value.e as string),
         props,
-        ...children,
+        needsParts ? undefined : value.k,
+        props.children,
+        resolver,
+        true,
       );
       if (!needsParts) return element;
       return ReactRuntime.createElement(
@@ -385,14 +410,12 @@ function addToBody(value: TreeValue, node: TreeValue): TreeValue | null {
     }
     return null;
   }
-  if (value === null || typeof value !== "object" || value.$ !== "h") return null;
-  const props = value.p as { [key: string]: TreeValue };
-  if (value.t === "body") {
-    const children = props.children === undefined ? [] : [props.children].flat();
-    return { ...value, p: { ...props, children: [...children, node] } };
-  }
-  const children = value.t === "html" ? addToBody(props.children ?? null, node) : null;
-  return children === null ? null : { ...value, p: { ...props, children } };
+  if (!isHostElement(value)) return null;
+  const { $: tag, $c: children = null } = value;
+  const added =
+    tag === ".body" ? [children, node].flat() : tag === ".html" ? addToBody(children, node) : null;
+  // The element that this one came from does not have the node.
+  return added === null ? null : { ...value, $c: added, [TREE_SOURCE]: undefined };
 }
 
 /**
@@ -561,7 +584,7 @@ async function prepareServerTree(
     return options.values.resolve(parsed);
   };
   const payload = parsePayload(json) as { v?: number; t: TreeValue };
-  if (payload.v !== 1) throw new Error("unsupported server tree payload version");
+  if (payload.v !== SERVER_TREE_VERSION) throw new Error("unsupported server tree payload version");
   return {
     tree: payload.t,
     json,
