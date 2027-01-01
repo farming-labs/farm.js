@@ -89,6 +89,7 @@ import {
   isFarmDeploymentMismatchResponse,
 } from '@farm.js/core/deployment';
 import {
+  createFarmLateContentWatcher,
   createFarmMetadataHeadReconciler,
   createFarmRouteAnnouncer,
   createFarmScrollMemory,
@@ -98,6 +99,7 @@ import {
   scrollToFarmHash,
   scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
+  isFarmLateContentError,
   loadFarmTraversedPage,
   notifyRouterHistoryChange,
   rememberFarmRenderedUrl,
@@ -489,6 +491,16 @@ ${
   const scrollMemory = createFarmScrollMemory();
   // What useNavigation(), useBlocker(), useRouter() and the other router hooks work with.
   const farmRouter = installFarmRscRouter({ navigate: routerNavigate, refresh }, scrollMemory);
+  // Slow content arrives after the page hydrated. React renders it from the payload where a context
+  // changed meanwhile.
+  const farmLateContent = createFarmLateContentWatcher();
+  const farmHydrationOptions = (formState) => ({
+    formState,
+    onRecoverableError(error) {
+      if (isFarmLateContentError(error)) return;
+      (globalThis.reportError ?? console.error)(error);
+    },
+  });
   // What scrolls the window once React shows a navigation's payload.
   const payloadScroll = new WeakMap();
 ${
@@ -527,6 +539,7 @@ ${
       }
     }, []);
 
+    React.useLayoutEffect(() => farmLateContent.start(), []);
     React.useEffect(() => void replayFarmEarlyClicks(), []);
 
     // Keep the document head in sync when an RSC navigation swaps only #root: the title, and the
@@ -959,17 +972,17 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
   ${
     clientPlugins
       ? `try {
-    hydrateRoot(rootElForHydrate, hydrated, {
-      formState: initial.formState,
-    });
+    farmLateContent.follow(
+      hydrateRoot(rootElForHydrate, hydrated, farmHydrationOptions(initial.formState)),
+    );
     await farmClientRuntime.completeHydration(hydration);
   } catch (error) {
     await farmClientRuntime.failHydration(hydration, error);
     throw error;
   }`
-      : `hydrateRoot(rootElForHydrate, hydrated, {
-    formState: initial.formState,
-  });`
+      : `farmLateContent.follow(
+    hydrateRoot(rootElForHydrate, hydrated, farmHydrationOptions(initial.formState)),
+  );`
   }
   
 ${
