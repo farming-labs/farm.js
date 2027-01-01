@@ -285,3 +285,82 @@ export function Section({ children }) { return <section lang={useContext(Languag
   },
   120_000,
 );
+
+/**
+ * A client component that does not show its content, such as a closed dialog, has the server HTML of
+ * it in a `<template>`. React's scripts do not find the place of slow content there.
+ */
+it.each(
+  (["development", "production"] as const).flatMap((mode) => [
+    { mode, layout: "a client provider" },
+    { mode, layout: "a plain layout" },
+  ]),
+)(
+  "keeps slow content inside a closed dialog, under $layout in $mode",
+  async ({ mode, layout }) => {
+    const app = await startBrowserApp(
+      {
+        ...providerApp,
+        ...(layout === "a plain layout" && {
+          "src/app/layout.tsx": `export default function RootLayout({ children }) {
+  return <html lang="en"><body>{children}</body></html>;
+}`,
+        }),
+        "src/components/section.tsx": `import { createContext, useContext } from "react";
+const Language = createContext("en");
+export function Section({ children }) { return <section lang={useContext(Language)}>{children}</section>; }`,
+        "src/app/from/page.tsx": `import { Link } from "@farm.js/core/client";
+export default async function Page() { return <Link href="/closed" prefetch={false}>open</Link>; }`,
+        "src/app/closed/page.tsx": `import { Suspense } from "react";
+import { Counter } from "../../components/client";
+import { Dialog } from "../../components/dialog";
+import { Section } from "../../components/section";
+export const dynamic = "force-dynamic";
+const later = (time) => new Promise((resolve) => setTimeout(resolve, time));
+async function Inner() {
+  await later(150);
+  return <Counter name="inner" />;
+}
+async function Late() {
+  await later(50);
+  return <><Counter name="late" /><Suspense fallback="inner loads"><Inner /></Suspense></>;
+}
+export default async function Page() {
+  return (
+    <main>
+      <Counter name="page" />
+      <Dialog>
+        <Section><Counter name="beside" /><Suspense fallback={<p>loads</p>}><Late /></Suspense></Section>
+      </Dialog>
+    </main>
+  );
+}`,
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const { errors, text, click, finish } = usePage(app);
+    const menu = layout === "a client provider" ? ["menu"] : [];
+
+    for (const way of ["load", "link"]) {
+      await tab.goto(origin + (way === "load" ? "/closed" : "/from"), { waitUntil: "commit" });
+      for (const name of menu) await finish(name);
+      if (way === "link") {
+        await tab.waitForLoadState("networkidle");
+        await tab.locator('a[href="/closed"]').click(until);
+        // A page with slow content in server HTML shows once its response is whole.
+        for (const name of menu) await finish(name);
+      }
+      await tab.waitForSelector("main", until);
+      await tab.waitForLoadState("networkidle");
+      await click("dialog", "true");
+      await text('button[name="inner"]', "0");
+      for (const name of ["inner", "late", "beside", "page"]) await click(name, "1");
+      expect(await tab.locator("p").count()).toBe(0);
+    }
+    expect(documents.length).toBe(2);
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);

@@ -1,5 +1,6 @@
 import { getHostElement } from "@farm.js/islx/react";
 import type React from "react";
+import { _resolveCurrentCspNonce } from "../server/request-bridge";
 import { getFarmActionId } from "./action-reference";
 import {
   type FarmClientReference,
@@ -24,6 +25,8 @@ import {
   SERVER_HTML_TEMPLATE_TAG,
   SERVER_TREE_CHUNK_SCRIPT_TYPE,
   SERVER_TREE_VERSION,
+  STAND_IN_ATTRIBUTE,
+  STAND_IN_PREFIX,
   TREE_SOURCE,
   type SettledPromise,
   type TreeParts,
@@ -772,6 +775,13 @@ function RenderedPart({
 }
 
 /**
+ * After a `<template>` with HTML parts. React's scripts find no place of late content in a template,
+ * and drop that content. So each place there gets a stand-in in the document, where React puts the
+ * content. `fillTemplates` (server-tree.ts) moves it into the template.
+ */
+const STAND_IN_SCRIPT = `(function(s){s.previousSibling.content.querySelectorAll('template[id^="B:"]').forEach(function(p){var d=document.createElement("div");d.hidden=true;d.id="${STAND_IN_PREFIX}"+p.id;d.append(p.previousSibling.cloneNode(),p.cloneNode(),document.createComment("/$"));document.head.append(d)});s.remove()})(document.currentScript)`;
+
+/**
  * The server's HTML parts and Suspense boundaries, and what client components skip of them: HTML
  * parts in a `<template>`, and each Suspense chunk in a boundary of its own, so it can stream later.
  */
@@ -842,9 +852,18 @@ function createServerParts(
       html.length === 0
         ? null
         : ReactRuntime.createElement(
-            SERVER_HTML_TEMPLATE_TAG,
-            { [SERVER_HTML_ATTRIBUTE]: partName(scope, html[0]!) },
-            html.map((id) => htmlPart(id, `h${id}`)),
+            ReactRuntime.Fragment,
+            null,
+            ReactRuntime.createElement(
+              SERVER_HTML_TEMPLATE_TAG,
+              { [SERVER_HTML_ATTRIBUTE]: partName(scope, html[0]!) },
+              html.map((id) => htmlPart(id, `h${id}`)),
+            ),
+            ReactRuntime.createElement("script", {
+              [STAND_IN_ATTRIBUTE]: "",
+              nonce: _resolveCurrentCspNonce(),
+              dangerouslySetInnerHTML: { __html: STAND_IN_SCRIPT },
+            }),
           ),
       chunks.map((id) =>
         ReactRuntime.createElement(

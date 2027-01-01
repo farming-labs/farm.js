@@ -198,7 +198,9 @@ ${
   }
   streaming = false;
   // Content that never came renders in the browser, as React has it on a first load.
-  for (const place of findFarmLateContentPlaces(stream.lateContent)) {
+  // A stand-in for a place in a template (server-tree-render.ts) has the same marks.
+  const standIns = document.querySelectorAll('[id^="S:B:' + stream.lateContent + '"] > template');
+  for (const place of [...findFarmLateContentPlaces(stream.lateContent), ...standIns]) {
     const start = place.previousSibling;
     if (start && start.data === "$?") start.data = "$!";
   }

@@ -13,6 +13,7 @@ import { followFarmNavigationControl } from "./navigation-control";
 import { withFarmIslandRenderedUrl } from "./rendered-url";
 import {
   type createFarmServerTreeIsland,
+  fillTemplates,
   followPromise,
   readPromise,
   type SettledPromise,
@@ -518,9 +519,9 @@ function findBoundaryPayload(container: Element, boundaryId: string): HTMLScript
  */
 function awaitsNavigation(container: Element): boolean {
   if (container.closest('[id^="S:"][id*="."]')) return true;
-  return Array.from(container.querySelectorAll('template[id^="B:"][id*="."]')).some(
+  return [...container.querySelectorAll('template[id^="B:"]'), ...fillTemplates(container)].some(
     // React renders this one in the browser: its content never came.
-    (place) => (place.previousSibling as Comment | null)?.data !== "$!",
+    (place) => place.id.includes(".") && (place.previousSibling as Comment | null)?.data !== "$!",
   );
 }
 
@@ -532,6 +533,7 @@ function hasArrived(container: Element): boolean {
   // Late content comes in a hidden element, and React moves it to its place from there.
   if (container.closest('[id^="S:"]')) return false;
   if (container.querySelector('template[id^="B:"], template[id^="P:"]')) return false;
+  if (fillTemplates(container).length > 0) return false;
   const payload = container.nextElementSibling;
   if (payload?.getAttribute("for") !== container.getAttribute("props")) return false;
   try {
