@@ -62,7 +62,7 @@ A stable release goes through a pull request. GitHub Actions publishes it to npm
    pnpm exec bumpp --release <version> --no-commit --no-tag --no-push -x "node scripts/sync-release-versions.js"
    ```
 
-2. Commit as `chore: release v<version>`, open a pull request, and squash-merge it once CI passes.
+2. Commit as `chore: release v<version>` and open a pull request. CI runs on `main` about every four hours, not on each PR. Before merging a release, dispatch the full suite for the release branch (`gh workflow run ci.yml --ref <release-branch> -f full-suite=true`) and check that it passes for the intended release head. Then squash-merge.
 3. Tag the merged commit and push the tag:
 
    ```bash

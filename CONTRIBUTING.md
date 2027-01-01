@@ -119,6 +119,13 @@ any recommendation against the full suite before changing shared defaults.
 
 ### Running fresh CI checks
 
+The main CI matrix runs on `main` about every four hours (at minute 17 UTC), or
+on demand. It no longer runs on every push or pull request. The lightweight
+commit-attribution check still runs on pull requests, and the mobile workflows
+keep their targeted triggers. A merged change may not have been checked by the
+full matrix yet. Use a manual full-suite run on a branch or release candidate
+when a change needs verification before merging.
+
 CI divides each Linux test run into four shards and Windows into five.
 Every leg runs the full set of compatible packages for that environment. The
 third shard on every leg installs the entire workspace, builds all packages and
@@ -157,12 +164,14 @@ one at a time. Omitting `--jobs` keeps local builds serial.
 ### How CI reuses a result
 
 The **CI inputs** job looks at the ten most recent successful CI runs from the last
-24 hours. It can reuse a full run on `main` or a pull request from this repository
-only when the entire Git tree matches, including file modes, tests, dependencies
-and workflows. For a pull request it checks the merge commit GitHub tested.
+24 hours. It can reuse a complete scheduled or manual run on `main`, or a previous
+full push/PR run from this repository, only when the entire Git tree matches,
+including file modes, tests, dependencies and workflows. For an earlier pull
+request run it checks the merge commit GitHub tested.
 
 On a hit, the job summary links to the original run. GitHub marks the reused jobs
-as skipped. Lint, the Linux benchmark harness and pull request attribution still run.
+as skipped. Lint and the Linux benchmark harness still run; pull request
+attribution uses its own workflow.
 Reused results cannot extend the 24-hour window. A changed file, incomplete proof
 or unavailable GitHub API sends CI through the full suite.
 
