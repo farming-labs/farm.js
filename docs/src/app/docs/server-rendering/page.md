@@ -1114,6 +1114,7 @@ of an existing index in `llmsTxt` to keep it.
 
 In a Cloudflare Worker, `export default { fetch: docs.fetch }` serves the same site. Use it
 instead of Cloudflare's `httpServerHandler` bridge, which compresses each page a second time.
+The same handler runs on Bun and Deno.
 
 Add `notFound` for the page behind every 404 and `redirects` for paths that moved.
 `robotsTxt` serves your own rules, and `mcp: false` removes the MCP server. A page's

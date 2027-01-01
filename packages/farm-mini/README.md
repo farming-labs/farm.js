@@ -163,7 +163,7 @@ Mini leaves out Markdown split by token budget, per-crawler policies, generated 
 images, localized routes and a base path. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
 when you need those, route discovery or Markdown generated from HTML.
 
-### Serve the docs from a Cloudflare Worker
+### Serve the docs from Cloudflare, Bun or Deno
 
 The handler also answers Web Requests. `docs.fetch` gives the same pages, redirects, Markdown
 and MCP server as the Node listener.
@@ -183,8 +183,15 @@ flags. An earlier date can need the `nodejs_compat` flag for `node:crypto` and `
 
 `docs.fetch` never compresses a body, because Cloudflare does. **Don't pass the listener to
 `httpServerHandler` from `cloudflare:node`.** That bridge compresses an already compressed page
-again, and browsers show garbage. On Bun or Node, compress in front of `docs.fetch` or use the
-listener.
+again, and browsers show garbage.
+
+Bun and Deno run the Node example unchanged, and its listener compresses there too.
+`Bun.serve({ fetch: docs.fetch })` and `Deno.serve(docs.fetch)` also work, as does any Node.js
+function that receives a Web Request. Compress in front of those if the host doesn't. The
+package's tests serve a site from Bun, Deno and a Worker. The oldest versions tested are Bun
+1.4.4 and Deno 2.4.0. Runtimes without `node:crypto` and `node:zlib`, such as Vercel's
+deprecated Edge runtime, can't load the handler. Use [the static export](#export-for-a-static-host)
+there.
 
 To add the docs to a Worker that serves other pages, send Mini only its own paths. Add
 `/llms.txt`, `/sitemap.xml` and `/.well-known/ai-catalog.json` unless the site has its own.

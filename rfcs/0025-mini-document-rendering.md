@@ -321,7 +321,8 @@ it, and let `read_page` take that section. Add no dependency, model or network c
 Accept this when every response of the previous handler keeps its status, headers and bytes on
 the 88 public pages, `fetch` agrees with the listener on all of them, an official MCP client
 connects in each negotiation mode, and a fixed set of questions written before the change
-finds its pages more often. Score a second set once, after the ranking is final.
+finds its pages more often. Score a second set once, after the ranking is final. Serve the
+same site from Bun, Deno and `workerd` in the package's tests, and read the bytes on the wire.
 
 ## Alternatives and limits
 
