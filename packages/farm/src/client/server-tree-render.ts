@@ -148,8 +148,10 @@ const WAITS = /* @__PURE__ */ Symbol("farm.server-tree.waits");
 const serverHooks: Record<string, (...args: any[]) => unknown> = {
   use(value: unknown) {
     if (!isThenable(value)) throw new UnsupportedNode("reads a context");
-    // The component makes its promises again when it is called again. The first ones count.
-    const promise = ((currentCall.promises ??= [])[currentCall.read++] ??= followThenable(value));
+    // The component makes its promises again when it is called again. The first ones count. The
+    // others can reject too, which stops the server when nothing follows them.
+    const latest = followThenable(value);
+    const promise = ((currentCall.promises ??= [])[currentCall.read++] ??= latest);
     if (promise.status === "fulfilled") return promise.value;
     if (promise.status === "rejected") throw promise.reason;
     currentCall.waits = promise;
