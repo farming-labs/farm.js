@@ -790,7 +790,8 @@ describe("server tree pages", () => {
       roles: new Set(["admin"]),
       prices: new Map([["a", 12n]]),
       // Data of the app that looks like a part of the tree.
-      data: { $: "h", t: "script" },
+      data: [{ $: ".script", $c: "alert(1)" }, { $: "L" }, { $c: "text" }],
+      names: JSON.parse('{ "__proto__": { "admin": true }, "last": 1 }') as object,
     };
     const seen: unknown[] = [];
     function SessionSource(props: typeof values) {
@@ -815,6 +816,33 @@ describe("server tree pages", () => {
     expect(errors).toEqual([]);
     expect(html).not.toContain("<f-html");
     expect(seen[0]).toStrictEqual(values);
+    expect(Object.keys((seen[0] as typeof values).names)).toEqual(["__proto__", "last"]);
+  });
+
+  it("writes host elements with their props beside their tag", async () => {
+    const Row = ({ name }: { name: string }) => <li className="row">{name}</li>;
+    const html = await renderPage(
+      <ul hidden={undefined} {...{ $c: "no attribute", $k: "nor this" }}>
+        {["a", "b"].map((name) => (
+          <Row key={name} name={name} />
+        ))}
+        <li key="last">
+          <br />
+        </li>
+      </ul>,
+    );
+    const payload = html.match(/<script type="f\/tree">(.*?)<\/script>/)?.[1];
+    const row = (name: string) => ({
+      $: "f",
+      k: name,
+      c: { $: ".li", className: "row", $c: name },
+    });
+    expect(JSON.parse(payload ?? "")).toEqual({
+      v: 2,
+      t: { $: ".ul", $c: [[row("a"), row("b")], { $: ".li", $k: "last", $c: { $: ".br" } }] },
+    });
+    const { errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
   });
 
   it("passes an object that a prop holds twice", async () => {
