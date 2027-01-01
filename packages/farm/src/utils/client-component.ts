@@ -1236,9 +1236,7 @@ function followLayoutContent(
         entry !== null && inspectPackageClientBoundary(entry, root, undefined, names).shouldHydrate
       );
     },
-    // islx describes none (islands mode).
     describesHook: (name) =>
-      !packageReferences &&
       ["use", "useCallback", "useDebugValue", "useId", "useMemo"].includes(name),
   });
 }

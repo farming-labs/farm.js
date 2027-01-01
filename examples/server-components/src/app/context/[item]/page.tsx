@@ -1,14 +1,17 @@
 import { Link } from "@farm.js/core/client";
-import { useId } from "react";
+import * as React from "react";
 import { Clicker } from "../../../components/battle/crash";
 import { LateAddress } from "../../../components/late-address";
 import { ThemeLabel } from "../../../components/theme";
 
-// A server component that calls a hook stays HTML in the layout's tree, so LateAddress
-// hydrates as its own island when it scrolls into view.
+// React Server Components have no contexts: in `rsc` mode, this is null.
+const Distance = "createContext" in React ? React.createContext(4000) : null;
+
+// In islands mode, a server component that reads a context stays HTML in the layout's tree, so
+// LateAddress hydrates as its own island when it scrolls into view.
 function LateAddressSection() {
   return (
-    <div id={useId()} style={{ paddingTop: 4000 }}>
+    <div style={{ paddingTop: Distance ? React.useContext(Distance) : 4000 }}>
       <LateAddress />
     </div>
   );
