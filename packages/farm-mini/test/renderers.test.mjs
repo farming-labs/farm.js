@@ -46,7 +46,7 @@ for (const [descriptor, element, render] of [
 
     const handler = await createHandler({
       ...config,
-      metadata: { metadataBase: "https://example.org" },
+      metadata: { url: "https://example.org" },
       pages: { "/docs": { metadata: page.metadata, default: () => element("h1", null, name) } },
     });
     const server = createServer(handler).listen(0, "127.0.0.1");

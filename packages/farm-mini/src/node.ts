@@ -11,6 +11,7 @@ export type {
   Metadata,
   MiniRenderer,
   RouteModule,
+  SiteMetadata,
 } from "./app.js";
 export type { HandlerOptions, PublicHandler } from "./handler.js";
 export type { PublicPage, SiteOptions } from "./site.js";

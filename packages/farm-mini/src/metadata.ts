@@ -43,10 +43,8 @@ interface Robots {
   unavailable_after?: string;
 }
 
-/** The same object as `metadata` in @farm.js/core. A page's fields replace the site's. */
+/** The same fields as `metadata` in @farm.js/core. A page's replace the site's. */
 export interface Metadata {
-  /** The public HTTP(S) origin for relative URLs. Never derive it from a request. */
-  metadataBase?: string | URL;
   /** The site's `template`, such as "%s | Example", wraps a page's title unless it is `absolute`. */
   title?: string | { default?: string; template?: string; absolute?: string };
   description?: string;
@@ -111,8 +109,16 @@ export interface Metadata {
   jsonLd?: Many<object>;
 }
 
+/** The site's metadata, with the address that every page shares. */
+export interface SiteMetadata extends Metadata {
+  /** The public HTTP(S) origin, such as https://example.org. Never derive it from a request. */
+  url?: string | URL;
+  /** The name of `url` in @farm.js/core, so a root layout's `metadata` works here unchanged. */
+  metadataBase?: string | URL;
+}
+
 /** Metadata before its values are checked. */
-export type Fields = { [Key in keyof Metadata | "lastModified"]?: unknown };
+export type Fields = { [Key in keyof SiteMetadata | "lastModified"]?: unknown };
 
 /** What the public docs know about a page that its module does not say. */
 export interface Placement {
@@ -124,12 +130,13 @@ export interface Placement {
 type ReadUrl = (value: unknown, key: string) => string;
 
 const NESTED = ["openGraph", "twitter", "alternates", "icons", "verification", "other"] as const;
-const SITE_FIELDS = [
-  ..."metadataBase title description keywords author authors creator publisher".split(" "),
+const SHARED_FIELDS = [
+  ..."title description keywords author authors creator publisher".split(" "),
   ..."robots manifest jsonLd".split(" "),
   ...NESTED,
 ];
-const PAGE_FIELDS = [...SITE_FIELDS, "lastModified"];
+const SITE_FIELDS = ["url", "metadataBase", ...SHARED_FIELDS];
+const PAGE_FIELDS = [...SHARED_FIELDS, "lastModified"];
 const OPEN_GRAPH = (
   "title description url siteName type locale images image videos " +
   "publishedTime modifiedTime authors section tags"
@@ -168,16 +175,23 @@ function fields(value: unknown, key: string, code: Code, names?: readonly string
   throw new MiniError(code, `Correct or remove unknown fields: ${paths}.`);
 }
 
-export function readBase(value: unknown, code: Code): string {
+/** The site's origin, from `url` or from the name it has in @farm.js/core. */
+export function readOrigin({ url, metadataBase }: Fields): string {
+  const code = "INVALID_OPTIONS";
+  if (url !== undefined && metadataBase !== undefined) {
+    throw new MiniError(code, "Set `metadata.url` or `metadata.metadataBase`, not both.");
+  }
+  const value = url ?? metadataBase;
   const source = value instanceof URL ? value.href : value;
   if (typeof source === "string" && /^https?:\/\/[^\s/?#@\\]+\/?$/i.test(source)) {
-    const url = URL.parse(source);
-    if (url && /^[a-z0-9.[\]:-]+$/i.test(url.hostname) && !/\p{Cc}/u.test(source))
-      return url.origin;
+    const parsed = URL.parse(source);
+    if (parsed && /^[a-z0-9.[\]:-]+$/i.test(parsed.hostname) && !/\p{Cc}/u.test(source))
+      return parsed.origin;
   }
+  const key = metadataBase === undefined ? "url" : "metadataBase";
   throw new MiniError(
     code,
-    "Set `metadata.metadataBase` to an HTTP(S) origin such as https://example.org.",
+    `Set \`metadata.${key}\` to an HTTP(S) origin without a path, such as https://example.org.`,
   );
 }
 
@@ -199,7 +213,7 @@ function readUrl(value: unknown, key: string, code: Code, base?: string, path?: 
   const nearby = path !== undefined && source.startsWith("./");
   const url = URL.parse(source, nearby ? base + path.replace(/\/*$/, "/") : base);
   if (!url) {
-    const need = base ? "a URL" : "a full URL or set `metadata.metadataBase`";
+    const need = base ? "a URL" : "a full URL, or set `metadata.url` for the site";
     throw new MiniError(code, `Set \`metadata.${key}\` to ${need}.`);
   }
   if (nearby) url.pathname = url.pathname.replace(/(.)\/+$/, "$1");
@@ -452,8 +466,8 @@ export function createHead(input: unknown, taken: ReadonlySet<string>) {
   if (input !== undefined) {
     const code = "INVALID_OPTIONS";
     Object.assign(site, fields(input, "metadata", code, SITE_FIELDS));
-    const { metadataBase, title, description } = site;
-    if (metadataBase !== undefined) base = readBase(metadataBase, code);
+    const { url, metadataBase, title, description } = site;
+    if (url !== undefined || metadataBase !== undefined) base = readOrigin(site);
     if (description !== undefined) text(description, "metadata.description", code);
     readTitle(title, code);
     if (record(title) && title.template !== undefined) {
@@ -499,9 +513,8 @@ export function createHead(input: unknown, taken: ReadonlySet<string>) {
     const jsonLd = [...list(site.jsonLd), ...list(own.jsonLd)];
     let metadata: Fields = { ...site, ...own, jsonLd };
     for (const key of NESTED) metadata[key] = nest(site[key], own[key]);
-    const from = own.metadataBase === undefined ? base : readBase(own.metadataBase, code);
-    const siteUrl: ReadUrl = (value, key) => readUrl(value, key, code, from);
-    const pageUrl: ReadUrl = (value, key) => readUrl(value, key, code, from, placement?.path);
+    const siteUrl: ReadUrl = (value, key) => readUrl(value, key, code, base);
+    const pageUrl: ReadUrl = (value, key) => readUrl(value, key, code, base, placement?.path);
     if (placement) metadata = placement.complete(metadata, own, pageUrl);
     return summarize(title, metadata, renderTags(metadata, { taken, code, siteUrl, pageUrl }));
   };

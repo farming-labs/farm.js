@@ -24,7 +24,7 @@ import { createHandler } from "@farm.js/mini/node";
 import * as start from "./src/app/docs/start/page";
 
 const docs = await createHandler({
-  metadata: { metadataBase: new URL("https://example.org") },
+  metadata: { url: "https://example.org" },
   pages: { "/docs/start": start },
 });
 
@@ -73,15 +73,15 @@ Each page controls its own entry.
 
 ### Describe the site once
 
-`metadata` is the object a Farm.js root layout exports, and it follows the same rules. Every
-page's own `metadata` goes over it.
+`metadata` holds the site's `url` and the fields a Farm.js root layout exports, with the same
+rules. Every page's own `metadata` goes over it.
 
 ```ts
 import * as notFound from "./src/app/not-found";
 
 const docs = await createHandler({
   metadata: {
-    metadataBase: new URL("https://example.org"),
+    url: "https://example.org",
     title: { default: "Example docs", template: "%s | Example docs" },
     description: "Guides for Example.",
     openGraph: { siteName: "Example", images: "/og.png" },
@@ -94,9 +94,10 @@ const docs = await createHandler({
 });
 ```
 
-- **`metadataBase`** is your public HTTP(S) origin, without a path. Mini builds every URL
-  from it, so never take it from a request.
-- **Fields** are `title`, `description`, `keywords`, `author`, `authors`, `creator`,
+- **`url`** is your public HTTP(S) origin, without a path. Mini builds every URL from it, so
+  never take it from a request. Only the site has one. A Farm.js app calls it `metadataBase`,
+  and Mini accepts that name too, so a root layout's object works unchanged.
+- **The other fields** are `title`, `description`, `keywords`, `author`, `authors`, `creator`,
   `publisher`, `robots`, `openGraph`, `twitter`, `alternates`, `icons`, `manifest`,
   `verification`, `jsonLd` and `other`. A wrong or unknown one is an error that names it.
 - **Merging** replaces a field, except that `openGraph`, `twitter`, `alternates`, `icons`,
@@ -113,7 +114,7 @@ host name names the site there, in JSON-LD and in MCP.
 
 | Option                              | Default        | What it does                                                                              |
 | ----------------------------------- | -------------- | ----------------------------------------------------------------------------------------- |
-| `metadata`                          | Required       | The site's metadata. Only `metadataBase` is required                                      |
+| `metadata`                          | Required       | The site's metadata. Only `url` is required                                               |
 | `pages`                             | Required       | Page modules keyed by public path                                                         |
 | `notFound`                          | A line of text | The page module behind every 404, with its own title. It gets a noindex tag               |
 | `redirects`                         | None           | Sends each old path to a served one with a 301 and keeps the query                        |
@@ -231,7 +232,7 @@ status changes.
 A page gets a tag for each metadata field it sets. To share fields between pages, give
 `createApp` the [site's `metadata`](#describe-the-site-once). Mini writes those tags once, and
 every page then gets the full set. A live page has no fixed address, so it gets a canonical
-link only if it sets `alternates.canonical`, and a relative URL needs `metadataBase`.
+link only if it sets `alternates.canonical`, and a relative URL needs the site's `url`.
 
 ## Write a file or send HTML directly
 

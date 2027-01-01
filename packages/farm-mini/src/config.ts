@@ -1,4 +1,4 @@
-import type { Metadata } from "./metadata.js";
+import type { SiteMetadata } from "./metadata.js";
 
 /** The buffered methods of a Farm.js server renderer. Its output is trusted HTML. */
 export interface MiniRenderer<T> {
@@ -23,8 +23,8 @@ export type FarmConfig<T = unknown> = {
   /** Directory from which Node resolves a renderer descriptor. */
   root?: string;
   lang?: string;
-  /** The site's metadata, as a root layout exports it. Every page's own goes over it. */
-  metadata?: Metadata;
+  /** The site's metadata. Every page's own goes over it. */
+  metadata?: SiteMetadata;
   /** Trusted HTML with one {{farm:bodyHtml}} slot. Only use app-owned markup. */
   shell?: string;
 } & ({ renderer?: never } | { renderer: MiniRenderer<T> | FarmRenderer });

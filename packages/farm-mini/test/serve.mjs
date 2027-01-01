@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { createHandler } from "@farm.js/mini/node";
 
-export const metadataBase = "https://public.example";
+export const siteUrl = "https://public.example";
 
 export async function listen(t, handler) {
   const server = createServer(handler);
@@ -17,6 +17,6 @@ export async function listen(t, handler) {
 }
 
 export async function serve(t, pages, { metadata, ...options } = {}) {
-  const site = { metadataBase, ...metadata };
+  const site = { url: siteUrl, ...metadata };
   return listen(t, await createHandler({ metadata: site, pages, ...options }));
 }
