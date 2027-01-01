@@ -4567,7 +4567,7 @@ ${
     }
     return stream;
   },
-  followNavigationStream: function(stream) {
+  followNavigationStream: function(stream, scroll) {
     if (!stream) return;
     this.streamingNavigation = stream;
     void followFarmNavigationStream(
@@ -4575,6 +4575,7 @@ ${
       document.getElementById("root") || document.body,
       () => this.streamingNavigation === stream,
       activateNavigationScripts,
+      scroll && scroll.loaded,
     );
   },
   // The stream ends itself once nothing in the page waits for it.
@@ -8231,7 +8232,7 @@ ${
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "dropDetachedRouteSlotRoots();\n    hydrateInitialRouteSlots();" : ""}
     scroll?.shown();
-    ${islandValues ? "this.followNavigationStream(stream);" : ""}
+    ${islandValues ? "this.followNavigationStream(stream, scroll);" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {

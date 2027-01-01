@@ -259,6 +259,8 @@ export interface FarmNavigationRenderInfo {
   path?: string;
   /** Called as the page takes the place of the one on screen, before it hydrates. */
   onShown?(): void;
+  /** Called when content that streams after the page goes into its place. */
+  onArrived?(): void;
 }
 
 /** Renders a page. Resolves to true when the page on screen stays, below a modal or as one closes. */
@@ -834,6 +836,7 @@ export class SPARouter {
     const keepsPage = await this.onNavigate?.(options.pageData, {
       refresh: options.refresh === true,
       onShown: scroll.shown,
+      onArrived: scroll.loaded,
     });
     // A modal opens and closes over a page that stays where it is.
     if (!keepsPage || !options.scroll) scroll.loaded();
@@ -1207,7 +1210,7 @@ export class SPARouter {
 
       // Call the navigation handler to update React
       if (this.onNavigate) {
-        await this.onNavigate(pageData, { onShown: scroll.shown });
+        await this.onNavigate(pageData, { onShown: scroll.shown, onArrived: scroll.loaded });
       }
       scroll.loaded();
 

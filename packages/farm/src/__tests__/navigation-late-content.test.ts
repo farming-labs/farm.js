@@ -28,6 +28,8 @@ const links = [
   "/held/y",
   "/parts",
   "/rows",
+  "/section#part",
+  "/box",
 ];
 
 const FILES = {
@@ -68,6 +70,19 @@ export default async function Page() {
       <Late ms={120}><tr><td><b>row</b></td></tr></Late>
     </Suspense></tbody></table>`,
   ),
+  "src/app/section/page.tsx": page(
+    "section",
+    `<div style={{ height: 3000 }} />${late("section content", 500).replace("<b>", '<b id="part">')}<div style={{ height: 3000 }} />`,
+  ),
+  "src/components/box.tsx": `"use client";
+import { useState } from "react";
+export function Box({ children }) {
+  const [count, setCount] = useState(0);
+  return <div><button id="box" onClick={() => setCount(count + 1)}>{count}</button>{children}</div>;
+}`,
+  "src/app/box/page.tsx": page("box", `<Box>${late("box content", 500)}</Box>`)
+    .replace("export default", "export default async")
+    .replace("export const", 'import { Box } from "../../components/box";\nexport const'),
   // The first response waits for the layout's content, and the next one has it at once.
   "src/app/lay/layout.tsx": `import { Suspense } from "react";
 import { Late } from "../../components/late";
@@ -186,6 +201,29 @@ describe.each([
     await click("/parts");
     await expectContent("parts", "part");
     await expectCount();
+  });
+
+  it("scrolls to a section that arrives after the page", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/start`, { waitUntil: "networkidle" });
+    await click("/section#part");
+    await expectContent("section", "section content");
+    await expect
+      .poll(() =>
+        tab.locator("#part").evaluate((part) => Math.abs(part.getBoundingClientRect().top)),
+      )
+      .toBeLessThan(1);
+  });
+
+  it("keeps a click on a component that waits for its content", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    await tab.goto(`${origin}/start`, { waitUntil: "networkidle" });
+    await click("/box");
+    await tab.locator("#box").click();
+    await expectContent("box", "box content");
+    await expect.poll(() => tab.locator("#box").innerText(), { timeout: 10_000 }).toBe("1");
   });
 
   it("shows late rows of a table", async () => {
