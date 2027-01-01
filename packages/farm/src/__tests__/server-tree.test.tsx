@@ -558,6 +558,25 @@ describe("server tree pages", () => {
     await expect(renderPage(<Page />)).rejects.toThrow("no data");
   });
 
+  it("handles every promise that a server component makes for use()", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const load = async (name: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      if (name === "stock") throw new Error("no stock");
+      return name;
+    };
+    // Called again after each promise, it makes them again.
+    const Product = () => <p>{`${use(load("name"))}: ${use(load("stock"))}`}</p>;
+    try {
+      await expect(renderPage(<Product />)).rejects.toThrow("no stock");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("keeps a server component that reads a context as server HTML whose client components are islands", async () => {
     function UsesHooks() {
       return (
