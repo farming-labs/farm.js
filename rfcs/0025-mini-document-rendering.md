@@ -23,10 +23,11 @@ from the app root at startup. Never load client or Vite entries. When a renderer
 `createElement`, it owns component execution. A custom serializer can accept a page's
 return value instead. Only renderer output can provide trusted head and body markup.
 
-Compare Rust and Blood as the default for the private Node entry. Each gets the same
+Compare Rust and Blood as the default for the package root. Each gets the same
 validated strings in one call, escapes text and writes the entire UTF-8 document. Keep
-JavaScript available as an explicit portable entry. Fail clearly on missing or invalid
-native code. Never download, compile or switch writers during import or a request.
+JavaScript available as an explicit portable entry, and never load an addon from
+`@farm.js/mini/node`. Fail clearly on missing or invalid native code. Never download,
+compile or switch writers during import or a request.
 
 ## Buffered output for hosts
 
@@ -53,7 +54,7 @@ before adding a new native implementation or a compiler dependency.
 
 ### Live rendering on the Rust listener
 
-The live example currently needs Bun even when the document writer is Rust.
+The first live example needed Bun even when the document writer was Rust.
 Use the same Rust HTTP implementation for live and static requests. Build the
 live host as a separate, optional Node-API binding in the example. Keep HTTP
 dependencies out of Mini's writer and JavaScript entry. The static executable
@@ -223,12 +224,12 @@ layouts so a site can move either way. Add no dependency and no work to
 `createApp`. Load this code on the first call to `createHandler` or `renderFiles`,
 so a host that only renders live pages never imports it.
 
-Every indexed page gets `og:type`, `og:title`, `og:description` and `og:url` next
-to its canonical link. Skip any tag the custom shell already names, because a
-second one would compete with it. An optional site `metadata` object names the
-site in Open Graph, structured data, `llms.txt` and MCP. Publish
-`metadata.lastModified` as `<lastmod>` and `dateModified`. Never guess a date from
-a build or a file.
+Every indexed page gets `og:type`, `og:title` and `og:url` next to its canonical
+link, and `og:description` when it has a description. Skip any tag the custom
+shell already names, because a second one would compete with it. An optional site
+`metadata` object names the site in Open Graph, structured data, `llms.txt` and MCP.
+Publish `metadata.lastModified` as `<lastmod>` and `dateModified`. Never guess a date
+from a build or a file.
 
 Serve `/robots.txt` with every crawler allowed and the sitemap linked. Accept
 `robotsTxt` as literal text, like `llmsTxt`, instead of a policy language. Write
@@ -242,16 +243,18 @@ Markdown, and list it in `llms.txt`, a server card and the AI catalog at both of
 its well-known paths. Keep it stateless and read-only, without the MCP SDK,
 sessions, resources or skills. Follow the specification on origins, protocol
 versions, body limits and notifications. `mcp: false` removes the endpoint and
-everything that mentions it.
+everything Mini generates about it. A supplied `llmsTxt` stays as written.
 
 Let an agent read part of a guide. `?outline` on a Markdown URL lists the headings
 with their sizes, and `?section=<id>` returns the text under one. Use Core's heading
 ids. Leave out `?max_tokens`, its cursors and the code that reopens a split block.
 Sections already divide a guide, and the budget would be most of the work.
 
-Compress each finished body once per encoding, on its first request, with an ETag
-of its own. Build the generated files on their first request too. A refresh drops
-them, so editing one page never rebuilds a list nobody reads.
+Compress a finished page or generated file once per encoding, on its first request,
+with an ETag of its own. Build the generated files on their first request too. A
+refresh drops them, so editing one page never rebuilds a list nobody reads.
+Outlines, sections and MCP replies depend on the request, so build them each time
+and send them uncompressed.
 
 A static host has no handler to ask. Add `renderFiles` with the same page options.
 It returns file names and bytes, including `404.html`, and leaves writing them to

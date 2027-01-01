@@ -1084,9 +1084,9 @@ of an existing index in `llmsTxt` to keep it.
 Add `metadata: { title }` to name the site, `notFound` for the page behind every 404
 and `redirects` for paths that moved. `robotsTxt` serves your own rules, and
 `mcp: false` removes the MCP server. A page's `metadata.lastModified` dates its
-sitemap entry. Mini compresses each body once for clients that accept Brotli or gzip.
-For a static host, `renderFiles` from the same entry takes the same page options and
-returns file names with their bytes.
+sitemap entry. Clients that accept Brotli or gzip get a compressed copy of a page or
+generated file from 1 KiB up. For a static host, `renderFiles` from the same entry takes
+the same page options and returns file names with their bytes.
 
 Keep private pages out of `pages`. Setting `metadata.robots` to `{ index: false }`
 keeps a public page out of the generated lists and suppresses its Markdown alternate.

@@ -83,22 +83,25 @@ const tools = [
   },
 ].map((tool) => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false } }));
 
+/** The reverse-DNS name that server cards require. An IP address has no domain to reverse. */
+function serverName(host: string) {
+  return (/:|^[\d.]+$/.test(host) ? "local" : host.split(".").reverse().join(".")) + "/docs";
+}
+
 /** The documents that let an agent find the endpoint from the origin alone. */
 export function describeMcp(base: string, title: string): Record<string, () => PublicFile> {
   const host = new URL(base).hostname;
-  // Cards use reverse-DNS names. An IP address has no domain to reverse.
-  const namespace = /:|^[\d.]+$/.test(host) ? "local" : host.split(".").reverse().join(".");
   const details = { description: MCP_DESCRIPTION, version: VERSION };
   const card = {
     $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
-    name: namespace + "/docs",
+    name: serverName(host),
     title,
     ...details,
     websiteUrl: base + "/",
     remotes: [{ type: "streamable-http", url: base + "/mcp", supportedProtocolVersions: VERSIONS }],
   };
   const entry = {
-    identifier: `urn:air:${host}:mcp:docs`,
+    identifier: `urn:air:${encodeURIComponent(host)}:mcp:docs`,
     type: CARD_TYPE,
     url: base + "/mcp/server-card",
     displayName: title,
@@ -186,7 +189,7 @@ export function createMcp({ base, name, readable }: Site) {
       }
       return pagesResult(search(readable(), query, limit as number));
     }
-    const url = typeof path === "string" ? URL.parse(path, base) : null;
+    const url = typeof path === "string" && path.trim() ? URL.parse(path, base) : null;
     const wanted = url?.origin === base && url.pathname.replace(/(?<=.)\/$/, "");
     const page = readable().find((page) => page.path === wanted || page.markdown.path === wanted);
     if (!page) return toolError("No readable page has that path. Call list_pages for every path.");
@@ -216,7 +219,7 @@ export function createMcp({ base, name, readable }: Site) {
       return reply({
         protocolVersion: VERSIONS.includes(requested) ? requested : VERSIONS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: new URL(base).hostname, title: name, version: VERSION },
+        serverInfo: { name: serverName(new URL(base).hostname), title: name, version: VERSION },
         instructions:
           "Call list_pages or search_pages to find a page, then read_page to read it as Markdown.",
       });
@@ -245,7 +248,8 @@ export function createMcp({ base, name, readable }: Site) {
     if (req.method !== "POST") {
       return refuse(405, "Send MCP requests with POST.", { Allow: "POST" });
     }
-    // A page on another origin must not drive the server through a visitor's browser.
+    // A page on another host must not drive the server through a visitor's browser. Node sees
+    // http behind a TLS proxy, so a different scheme alone proves nothing.
     const { origin, host } = req.headers;
     if (origin !== undefined && origin !== base && (!host || URL.parse(origin)?.host !== host)) {
       return refuse(403, "Cross-origin requests are not allowed.");

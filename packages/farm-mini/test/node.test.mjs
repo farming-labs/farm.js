@@ -371,15 +371,18 @@ test("reject invalid or ambiguous public inputs before listening", async () => {
 });
 
 test("revalidatePath regenerates only one page, replacing its two representations and metadata", async (t) => {
-  let renders = 0;
+  const renders = { other: 0, guide: 0 };
   let version = 1;
   const docs = await createHandler({
     metadataBase,
     pages: {
-      "/other": { metadata, default: () => String(++renders) },
+      "/other": { metadata, default: () => String(++renders.other) },
       "/guide": {
         generateMetadata: () => ({ title: "Guide " + version }),
-        default: () => "Version " + version,
+        default: () => {
+          renders.guide++;
+          return "Version " + version;
+        },
         get markdown() {
           return "# Version " + version;
         },
@@ -409,7 +412,7 @@ test("revalidatePath regenerates only one page, replacing its two representation
   assert.match(links, /Guide 2/);
   assert.doesNotMatch(links, /Guide 1/);
   assert.equal((await get("/sitemap.xml", stale(sitemap))).status, 304);
-  assert.equal(renders, 1);
+  assert.deepEqual(renders, { other: 1, guide: 2 });
 });
 
 test("replacements move and remove Markdown, respect noindex, and become the new source", async (t) => {

@@ -93,10 +93,13 @@ test("lastModified dates the sitemap and structured data, and is never guessed",
     "2025-02-29T10:00:00Z",
     new Date(NaN),
   ])
-    await assert.rejects(createHandler({ metadataBase, pages: { "/a": dated(value) } }), {
-      code: "INVALID_INPUT",
-      message: /lastModified/,
-    });
+    for (const robots of [{ index: true }, { index: false }]) {
+      const draft = { ...page, metadata: { ...metadata, lastModified: value, robots } };
+      await assert.rejects(createHandler({ metadataBase, pages: { "/a": draft } }), {
+        code: "INVALID_INPUT",
+        message: /lastModified/,
+      });
+    }
 });
 
 test("robots.txt allows every crawler and links the sitemap unless the site has its own", async (t) => {
@@ -211,6 +214,34 @@ About 47 tokens in total. Request one section with \`?section=<id>\`.
   assert.match(await (await get("/guide?outline")).text(), /^<!doctype html>/);
 });
 
+test("every heading outside a code block can be read by its own id", async (t) => {
+  const guide = [
+    "```md\n```js\n# Inside\n```",
+    "```npx``` starts it.",
+    "# !!!",
+    "## Section",
+    "## Setup",
+    "## Setup",
+    "## Setup 1",
+  ].join("\n\n");
+  const huge = "# A\n".repeat(150_000);
+  const get = await serve(t, {
+    "/guide": { ...page, markdown: guide },
+    "/huge": { ...page, markdown: huge },
+  });
+  const outline = await (await get("/guide.md?outline")).text();
+  const ids = [...outline.matchAll(/\?section=([\w-]+)\)/g)].map(([, id]) => id);
+  assert.deepEqual(ids, ["section", "section-1", "setup", "setup-1", "setup-1-1"]);
+  assert.equal(await (await get("/guide.md?section=section-1")).text(), "## Section\n");
+  assert.equal(await (await get("/guide.md?section=setup-1-1")).text(), "## Setup 1\n");
+
+  // One oversized page must not take the server down.
+  const list = await (await get("/huge.md?outline")).text();
+  assert.ok(list.endsWith("](/huge.md?section=a-149999) ~1 tokens\n"));
+  assert.equal(await (await get("/huge.md?section=a-149999")).text(), "# A\n");
+  assert.equal((await get("/huge.md?section=b")).status, 404);
+});
+
 test("a missing page answers in the format the reader asked for", async (t) => {
   const get = await serve(t, { "/a": { ...page, markdown } });
   const plain = await get("/missing");
@@ -319,6 +350,8 @@ test("a finished body is compressed once per encoding, with its own validator", 
     ["gzip, deflate, br, zstd", "br", brotliDecompressSync],
     ["gzip, deflate", "gzip", gunzipSync],
     ["br;q=0, GZIP;q=0.5", "gzip", gunzipSync],
+    ["br;q=0.1, gzip;q=1", "gzip", gunzipSync],
+    ["gzip;q=0.5, br;q=0.5", "br", brotliDecompressSync],
   ]) {
     const headers = { "accept-encoding": accept };
     const res = await raw(get, "/a", headers);
@@ -337,7 +370,15 @@ test("a finished body is compressed once per encoding, with its own validator", 
     assert.equal(decode(md.body).toString(), text);
   }
   assert.equal(tags.size, 3);
-  for (const accept of ["identity", "br;q=0", "brotli", "gzip;q=0.000, br; q=0", "*"])
+  for (const accept of [
+    "identity",
+    "br;q=0",
+    "brotli",
+    "gzip;q=0.000, br; q=0",
+    "br;q=0.5, identity",
+    "br;q=2",
+    "*",
+  ])
     assert.equal(
       (await raw(get, "/a", { "accept-encoding": accept })).headers["content-encoding"],
       undefined,

@@ -54,6 +54,7 @@ test("an MCP client can list, search and read the public Markdown", async (t) =>
   assert.equal(result.protocolVersion, "2025-06-18");
   assert.deepEqual(result.capabilities, { tools: {} });
   assert.equal(result.serverInfo.title, "Example docs");
+  assert.equal(result.serverInfo.name, "example.public/docs");
   const newest = await call("initialize", { protocolVersion: "1999-01-01" });
   assert.equal(newest.result.protocolVersion, "2025-11-25");
   const ready = await send({ jsonrpc: "2.0", method: "notifications/initialized" });
@@ -114,13 +115,15 @@ test("an MCP client can list, search and read the public Markdown", async (t) =>
 });
 
 test("bad tool calls explain themselves, and unknown methods are protocol errors", async (t) => {
-  const { call, tool } = client(await serve(t, pages));
+  const { call, tool } = client(await serve(t, { ...pages, "/": pages["/docs/start"] }));
   for (const [name, args] of [
     ["read_page", { path: "/docs/html" }],
     ["read_page", { path: "/draft" }],
     ["read_page", { path: "https://evil.example/docs/keys" }],
     ["read_page", { path: "//[" }],
     ["read_page", { path: 4 }],
+    ["read_page", { path: "" }],
+    ["read_page", { path: " " }],
     ["read_page", {}],
     ["search_pages", { query: " " }],
     ["search_pages", { query: "a".repeat(201) }],
@@ -153,6 +156,8 @@ test("the MCP endpoint follows the transport rules", async (t) => {
   assert.equal((await send(ping, { origin: metadataBase })).status, 200);
   const { origin } = new URL((await get("/docs/start")).url);
   assert.equal((await send(ping, { origin })).status, 200);
+  // What a browser sends through a proxy that ends TLS and passes the request on over HTTP.
+  assert.equal((await send(ping, { origin: origin.replace("http:", "https:") })).status, 200);
   assert.equal((await send(ping, { "mcp-protocol-version": "2020-01-01" })).status, 400);
   assert.equal((await send(ping, { "mcp-protocol-version": "2025-06-18" })).status, 200);
   assert.equal((await send(ping, { "content-type": "text/plain" })).status, 415);
@@ -220,6 +225,10 @@ test("agents can discover the MCP server, and nothing mentions it when it is off
   const ard = await get("/.well-known/ard.json");
   assert.match(ard.headers.get("content-type"), /^application\/json/);
   assert.deepEqual(await ard.json(), catalog);
+
+  const local = await serve(t, pages, { metadataBase: "http://[::1]:3000" });
+  const { entries } = await (await local("/.well-known/ai-catalog.json")).json();
+  assert.equal(entries[0].identifier, "urn:air:%5B%3A%3A1%5D:mcp:docs");
 
   const html = { "/docs/html": pages["/docs/html"] };
   for (const off of [await serve(t, pages, { mcp: false }), await serve(t, html)]) {

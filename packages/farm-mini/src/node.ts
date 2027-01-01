@@ -1,4 +1,4 @@
-import { appFactory } from "./app.js";
+import { appFactory, type FarmRenderer, type MiniRenderer } from "./app.js";
 import type { HandlerOptions, PublicHandler } from "./handler.js";
 import { loadNodeWriter } from "./node-writer.js";
 import type { SiteOptions } from "./site.js";
@@ -24,7 +24,9 @@ const publicDocs = () => import("./handler.js");
 export function createHandler(
   options: HandlerOptions & { renderer?: never },
 ): Promise<PublicHandler>;
-export function createHandler<T>(options: HandlerOptions<T>): Promise<PublicHandler<T>>;
+export function createHandler<T>(
+  options: HandlerOptions<T> & { renderer: FarmRenderer | MiniRenderer<T> },
+): Promise<PublicHandler<T>>;
 export async function createHandler(options: HandlerOptions): Promise<PublicHandler<unknown>> {
   return (await publicDocs()).createHandler(options);
 }

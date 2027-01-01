@@ -75,13 +75,15 @@ export async function checkTypes() {
     renderer: { renderToString: (n: number) => n.toString() },
     pages: { "/": page },
   });
-  // @ts-expect-error The not-found page uses the same renderer.
   await createHandler({
     metadataBase,
     renderer: { renderToString: (n: number) => n.toString() },
     pages: { "/": { metadata, default: () => 42 } },
+    // @ts-expect-error The not-found page uses the same renderer.
     notFound: page,
   });
+  // @ts-expect-error Without a renderer every page returns text.
+  await createHandler<number>({ metadataBase, pages: { "/": page } });
   await createHandler({
     metadataBase,
     // @ts-expect-error A date is a Date or an ISO 8601 string.

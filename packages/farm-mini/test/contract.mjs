@@ -316,6 +316,8 @@ export function checkPages(createApp) {
       { renderToString: () => "bad\0html" },
       { renderToString: () => "", renderToStringWithHead: () => null },
       { renderToString: () => "", renderToStringWithHead: () => ({ html: "body", head: 3 }) },
+      { renderToString: () => "", renderToStringWithHead: () => ({ html: null, head: "" }) },
+      { renderToString: () => "", renderToStringWithHead: () => ({ html: "\ud800", head: "" }) },
     ]) {
       await assert.rejects(createApp({ renderer }).renderPage(page(1)), {
         code: "INVALID_OUTPUT",

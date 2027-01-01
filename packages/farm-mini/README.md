@@ -93,7 +93,7 @@ const docs = await createHandler({
 | `notFound`                          | A line of text | The page module behind every 404. It gets a noindex tag                                    |
 | `redirects`                         | None           | Sends each old path to a served one with a 301 and keeps the query                         |
 | `llmsTxt`, `robotsTxt`              | Generated      | Serves your own text instead, unchanged                                                    |
-| `mcp`                               | `true`         | `false` removes the MCP server and everything that mentions it                             |
+| `mcp`                               | `true`         | `false` removes the MCP server, its card and catalogs and its generated `/llms.txt` entry  |
 | `renderer`, `root`, `lang`, `shell` |                | The same as for `createApp`                                                                |
 
 Use explicit paths such as `/docs/getting-started` with ASCII letters, digits, dots,
@@ -102,9 +102,9 @@ a URL from the first table. An invalid path, date or redirect rejects `createHan
 before your server listens.
 
 The handler answers GET and HEAD and ignores any other query. A trailing slash redirects
-to the page. Each body has an ETag, and clients that accept Brotli or gzip get a compressed
-copy of anything from 1 KiB up. Mini compresses a body once, when somebody first asks
-for it, and keeps the copy in memory with the page.
+to the page. Each page and file has an ETag, and clients that accept Brotli or gzip get a
+compressed copy from 1 KiB up. Mini compresses it once per encoding, when somebody first
+asks, and keeps the copy in memory. Outlines, sections and MCP replies stay uncompressed.
 
 With your own [shell](#use-your-own-html-shell), include `{{farm:headHtml}}` once inside
 the head. Mini leaves out an Open Graph tag that the shell already names. It does not
@@ -112,7 +112,7 @@ look for a second canonical link, Markdown alternate or WebPage schema, so leave
 to Mini. A shared `og:image` or an Organization schema belongs in the shell.
 
 The MCP server is public, stateless and has no rate limit. It accepts bodies up to
-64 KiB and refuses requests from pages on another origin. Handle authentication, limits,
+64 KiB and refuses requests from pages on another host. Handle authentication, limits,
 live rendering and any other path in your host before you pass a request on.
 
 Mini leaves out Markdown split by token budget, per-crawler policies, social images,
@@ -454,8 +454,8 @@ pnpm --filter @farm.js/mini build:blood
 
 A local pack contains the ESM files, types, Blood source and any built addons in `dist`.
 Build for the target host before packing. The native files are named by writer, OS and
-architecture. For a JS-only pack, start with a fresh output directory. This experiment
-has no binary distribution or cross-platform installation mechanism.
+architecture. A plain `build` clears `dist`, addons included, so run it last for a JS-only
+pack. This experiment has no binary distribution or cross-platform installation mechanism.
 
 ## Check the boundary
 

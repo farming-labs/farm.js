@@ -201,15 +201,10 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
       if (robots !== undefined && (!record(robots) || typeof robots.index !== "boolean")) {
         throw new MiniError("INVALID_INPUT", "Set `metadata.robots.index` to true or false.");
       }
+      const lastModified = readDate(meta.lastModified);
+      const markdown = readMarkdown(path, base, page.markdown);
       if (robots?.index === false) return NOINDEX;
-      listing = {
-        path,
-        url: base + path,
-        title,
-        description,
-        lastModified: readDate(meta.lastModified),
-        markdown: readMarkdown(path, base, page.markdown),
-      };
+      listing = { path, url: base + path, title, description, lastModified, markdown };
       return head(listing);
     });
     const markdown = listing?.markdown;
