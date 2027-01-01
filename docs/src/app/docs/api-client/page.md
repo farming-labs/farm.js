@@ -1200,6 +1200,10 @@ console.log(result.data.message);
 This makes client components easier to write because failed responses do not need to be caught
 with `try/catch` unless you want that behavior.
 
+The message of an `http_error` names the status, such as `HTTP 409: Conflict`. It is `HTTP 409` when
+the response has no status text, which is always the case over HTTP/2. Show people your own text, or
+declare [typed errors](/docs/api-routes#typed-expected-errors) and use their messages.
+
 For app routes, if an HTTP error body is malformed, Farm.js still returns an `http_error` with the
 real status and `Response`; the decoding failure is available as `error.cause`.
 

@@ -653,17 +653,24 @@ async function safeParseResponseData(response: Response): Promise<unknown> {
 
 function createResponseError(response: Response, errorData: unknown) {
   const message =
-    typeof errorData === "string"
-      ? errorData
-      : typeof errorData === "object" && errorData
-        ? String(
-            (errorData as { error?: string; message?: string }).error ||
-              (errorData as { error?: string; message?: string }).message ||
-              response.statusText,
-          )
-        : response.statusText || "Integration request failed.";
+    readErrorMessage(errorData) || response.statusText || "Integration request failed.";
 
   return new IntegrationClientError(message, response, errorData);
+}
+
+/** The message of `"text"`, `{ error: "text" }`, `{ error: { message } }` or `{ message }`. */
+function readErrorMessage(errorData: unknown): string | undefined {
+  if (typeof errorData === "string") return errorData;
+  if (typeof errorData !== "object" || errorData === null) return undefined;
+
+  const { error, message } = errorData as { error?: unknown; message?: unknown };
+  const nested =
+    typeof error === "object" && error !== null ? (error as { message?: unknown }).message : error;
+  const text = [nested, message].find(
+    (candidate): candidate is string => typeof candidate === "string" && candidate !== "",
+  );
+  // A bare error number, such as `{ error: 1042 }`, says more than the fallback.
+  return text ?? (typeof error === "number" ? String(error) : undefined);
 }
 
 function normalizeExecutionError(error: unknown): Error {

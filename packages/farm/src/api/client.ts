@@ -2277,7 +2277,10 @@ function createResponseError(response: Response, data: any, cause?: unknown): Er
 
   const error = new APIClientError("http_error", data, {
     status: response.status,
-    message: `HTTP ${response.status}: ${response.statusText}`,
+    // HTTP/2 and HTTP/3 have no status text, and a handler's own `Response` leaves it empty.
+    message: response.statusText
+      ? `HTTP ${response.status}: ${response.statusText}`
+      : `HTTP ${response.status}`,
     response,
   });
   if (cause !== undefined) (error as Error & { cause?: unknown }).cause = cause;
