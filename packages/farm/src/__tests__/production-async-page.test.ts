@@ -21,14 +21,15 @@ function extractRenderPageElement(source: string): string {
   expect(endIndex).toBeGreaterThan(-1);
   const template = source.slice(start, source.indexOf("};", endIndex) + 2);
   // Expand the renderer branches just as the production entry generator does, for a build
-  // without experimental.staticPages or loading files.
+  // of the default engine without experimental.staticPages or loading files.
   return new Function(
     "isReactRenderer",
     "config",
     "farmStaticPagesBuild",
     "pageRoutes",
+    "farmIslandsMode",
     `return \`${template}\`;`,
-  )(isReactRenderer, { renderer: REACT_RENDERER }, false, []);
+  )(isReactRenderer, { renderer: REACT_RENDERER }, false, [], false);
 }
 
 async function runRenderPageElement(

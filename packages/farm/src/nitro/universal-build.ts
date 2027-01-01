@@ -12069,6 +12069,9 @@ function createFarmFlushToken() {
   return token;
 }
 
+// Runs the layouts that the browser keeps. Null when one fails: the navigation then renders them
+// whole. Content below Suspense can take longer than the layouts themselves. A redirect() or
+// notFound() in it comes late on any page, so \`late\` has what that content ends with.
 async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params) {
   // RFC 0007: the build proved these layouts cannot throw or read the request, so rendering them
   // again would only produce markup the browser already shows.
@@ -12076,7 +12079,8 @@ async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params)
   for (let index = 0; index < keptCount; index++) {
     if (layouts[index].skipKeptRender !== true) skip = false;
   }
-  if (skip) return true;
+  const kept = { pending: false, late: Promise.resolve(null) };
+  if (skip) return kept;
   let element = null;
   for (let index = keptCount - 1; index >= 0; index--) {
     const Layout = layouts[index].module.default;
@@ -12090,14 +12094,54 @@ async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params)
       ReactDOMServer,
       wrapWithFarmIntegrationProviders(wrapFarmRouteClientGraph(element)),
     );
+    if (rendered.streamErrors.length > 0) return null;
     if (rendered.stream) {
-      const reader = rendered.stream.getReader();
-      while (!(await reader.read()).done);
+      kept.pending = true;
+      const finish = async function() {
+        try {
+          const reader = rendered.stream.getReader();
+          while (!(await reader.read()).done);
+        } catch {}
+        kept.pending = false;
+        return rendered.streamErrors.find(function(error) {
+          return isFarmRedirectError(error) || isFarmNotFoundError(error);
+        }) || null;
+      };
+      kept.late = finish();
     }
-    return rendered.streamErrors.length === 0;
+    return kept;
   } catch {
-    return false;
+    return null;
   }
+}
+
+// Keeps the response of a page open until the layouts that the browser keeps are done. A late
+// redirect() or notFound() in one then ends the page as its own would.
+function awaitFarmKeptLayouts(rendered, kept, flushToken) {
+  const encoder = new TextEncoder();
+  const reader = rendered.stream && rendered.stream.getReader();
+  let html = rendered.html;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      if (html !== undefined) {
+        controller.enqueue(encoder.encode(html + "<!--farm-flush:" + flushToken + "-->"));
+        html = undefined;
+        return;
+      }
+      const result = reader ? await reader.read() : { done: true };
+      if (!result.done) {
+        controller.enqueue(result.value);
+        return;
+      }
+      const error = await kept.late;
+      if (error) rendered.streamErrors.push(error);
+      controller.close();
+    },
+    cancel(reason) {
+      return reader && reader.cancel(reason);
+    },
+  });
+  return { stream, shellHtml: rendered.shellHtml, streamErrors: rendered.streamErrors };
 }
 
 async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken = "") {
@@ -15704,17 +15748,27 @@ ${
         }`
         }
         const renderPageElement = async () => {
-            // The browser chooses which layouts it says it keeps, so a kept layout still runs: a
+${
+  farmIslandsMode
+    ? `            // The browser chooses which layouts it says it keeps, so a kept layout still runs: a
             // guard in it decides this request. Only its markup is left out. A layout that fails
             // here renders whole, so notFound() and redirect() answer as on any other request.
-            if (
-              farmKeptLayouts > 0 &&
-              !(await farmKeptLayoutsRender(ReactDOMServer, applicableLayouts, farmKeptLayouts, params))
-            ) {
-              farmKeptLayouts = 0;
-              pprCanCache = false;
+            let farmKeptRender = null;
+            if (farmKeptLayouts > 0) {
+              farmKeptRender = await farmKeptLayoutsRender(
+                ReactDOMServer, applicableLayouts, farmKeptLayouts, params
+              );
+              // Only a navigation that streams can show the page before these layouts are done.
+              const waits = !farmFlushToken || farmSharedCacheableRoute || pprCacheKey || getFarmI18nSnapshot();
+              if (!farmKeptRender || (waits && (await farmKeptRender.late))) {
+                farmKeptRender = null;
+                farmKeptLayouts = 0;
+                pprCanCache = false;
+              }
             }
-
+`
+    : ""
+}
             // First, render the page content
             let pageElement;
 
@@ -15874,7 +15928,14 @@ ${
           }`
               : ""
           }
-          return renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);
+          ${
+            farmIslandsMode
+              ? `const rendered = await renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);
+          return farmKeptRender && (farmKeptRender.pending || (await farmKeptRender.late))
+            ? awaitFarmKeptLayouts(rendered, farmKeptRender, farmFlushToken)
+            : rendered;`
+              : `return renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);`
+          }
         };
         // The head elements a component rendered go to the document's head (takeFarmRenderedHead).
         const renderedPage = takeFarmRenderedHead(${
