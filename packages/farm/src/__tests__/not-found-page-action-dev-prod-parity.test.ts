@@ -125,10 +125,11 @@ describe.each([
         const fields = new FormData();
         fields.append(field!, value!);
 
-        // Called from JavaScript, as a client component does.
+        // The request of a call from a client component.
         const called = await post(fields, { [FARM_FORM_ACTION_HEADER]: id! });
         expect(called.status).toBe(200);
         expect(await called.text()).toContain(result);
+        expect(called.headers.get(FARM_DEPLOYMENT_ID_HEADER)).toBeTruthy();
 
         // From a page another deployment rendered, it is refused before the action runs.
         const outdated = await post(fields, {

@@ -7,6 +7,9 @@ type RenderedUrlWindow = Window & {
   __FARM_RENDERED_URL__?: string;
   /** Another page took the place of the one the document was sent with (late-navigation-recovery). */
   __FARM_PAGE_LEFT__?: boolean;
+  /** An error or not-found page is on screen. */
+  __FARM_STATUS_PAGE__?: boolean;
+  __FARM_PROPS__?: { __farmStatus?: unknown };
 };
 
 /** An island in a layout that stayed while the page changed: the URL its HTML was rendered with. */
@@ -54,9 +57,13 @@ export function withFarmIslandRenderedUrl(
 
 /** The same for a page whose props name its path and search, requested at `requested`. */
 export function rememberFarmRenderedPage(
-  props: { path?: unknown; search?: unknown; __farmCanonicalPath?: unknown } | null | undefined,
+  props:
+    | { path?: unknown; search?: unknown; __farmCanonicalPath?: unknown; __farmStatus?: unknown }
+    | null
+    | undefined,
   requested: string = readShownUrl(),
 ): void {
+  (window as RenderedUrlWindow).__FARM_STATUS_PAGE__ = Boolean(props?.__farmStatus);
   const { pathname, search: requestedSearch } = new URL(requested, window.location.href);
   const path = props?.path;
   // A page at its canonical path is not behind a rewrite, and its search can be parsed values.
@@ -70,6 +77,12 @@ export function rememberFarmRenderedPage(
   }
   const query = search.toString();
   rememberFarmRenderedUrl(query ? `${path}?${query}` : path);
+}
+
+/** Whether an error or not-found page is on screen, which its document's props say at first. */
+export function isFarmStatusPageShown(): boolean {
+  const shown = window as RenderedUrlWindow;
+  return shown.__FARM_STATUS_PAGE__ ?? Boolean(shown.__FARM_PROPS__?.__farmStatus);
 }
 
 /**

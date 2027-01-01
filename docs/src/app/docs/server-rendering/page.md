@@ -809,8 +809,8 @@ in `farm dev` and in production.
   posted without JavaScript would show it. Islands still on the page keep their state and get their
   new props, and a `redirect()` from the action becomes a client navigation. A
   [server query](/docs/server-queries) read by `useServerQuery`, `fetchServerQuery` or
-  `prefetchServerQuery` only updates its data: the page does not refresh. Neither does the
-  not-found page or an error page, which would load again as a document.
+  `prefetchServerQuery` only updates its data: the page does not refresh. The not-found page and
+  error pages do not refresh after an action either, as they would load again as a document.
 - **When the page is gone.** An action may delete what its page shows, or sign the visitor out. A
   component that called it still gets the result, and the page then shows what it renders now: its
   `notFound()`, its `redirect()` or its error page. A form posted without JavaScript leads there

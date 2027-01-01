@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { rememberFarmRenderedPage } from "../client/rendered-url";
 import { getFarmClientDataCache } from "../client-cache";
 import { FARM_FORM_ACTION_HEADER } from "../form-actions";
 import { createServerReference } from "../islx/client";
@@ -45,16 +46,18 @@ it("refreshes the page after a query called as a function", async () => {
 });
 
 it("leaves a not-found page on screen, which a refresh would load as a document", async () => {
-  vi.stubGlobal("__FARM_PROPS__", { __farmStatus: { key: "not-found" } });
-  const loaded = vi.spyOn(performance, "getEntriesByType");
-  loaded.mockReturnValue([{ name: location.href }] as never);
+  vi.stubGlobal("__FARM_STATUS_PAGE__", undefined);
+  // The props of the document stay as they are when another page shows in it.
+  const props = { __farmStatus: { key: "not-found" } };
+  vi.stubGlobal("__FARM_PROPS__", props);
   expect(await save()).toBe("save");
-  expect(events).toEqual(["save"]);
-  // A link has led on to an app page.
-  loaded.mockReturnValue([{ name: new URL("/no/such/page", location.href).href }] as never);
+  rememberFarmRenderedPage(props);
   await save();
-  expect(events).toEqual(["save", "save", "refresh"]);
-  loaded.mockRestore();
+  expect(events).toEqual(["save", "save"]);
+  // An app page shows at the same URL now: it was created since, or an error is over.
+  rememberFarmRenderedPage({});
+  await save();
+  expect(events).toEqual(["save", "save", "save", "refresh"]);
 });
 
 it("tells calls that wait for each other apart", async () => {

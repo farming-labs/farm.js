@@ -2597,6 +2597,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           resolveFarmIslxActionsMode(this.config) !== null &&
           !this.getDeploymentMismatch(req)
         ) {
+          this.applyDeploymentHeaders(req, res);
           await Promise.all([this.loadNotFoundModule(), this.loadNotFoundLayout()]);
           const actionResponse = await this.answerActionPost(req, this.createPageRequest(req, res));
           if (actionResponse) {
