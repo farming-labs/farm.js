@@ -3947,7 +3947,11 @@ ${
 // A navigation to come (a prefetch, the lazy router) warms the table; that navigation handles a failure.
 function prefetchFarmClientRouteTable() {
   const table = loadFarmClientRouteTable();
-  if (table) table.catch(function() {});
+  if (table) table.catch(function() {});${
+    lazy
+      ? "\n  // For a prefetch, which needs the matcher to ask for another page.\n  return table;"
+      : ""
+  }
 }
 
 const farmClientRoutesBoot = (function() {
@@ -8564,7 +8568,8 @@ ${
       });
     }
     if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
-    prefetchFarmClientRouteTable();
+    const routes = prefetchFarmClientRouteTable();
+    if (routes) return routes.then(() => this.prefetch(href), function() {});
     
     // A prefetch warms an ordinary future navigation, which reads the bare
     // URL key. Carrying the intercept identity here both missed every real
