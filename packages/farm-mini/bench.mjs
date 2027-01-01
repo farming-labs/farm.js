@@ -20,11 +20,15 @@ const writersByName = Object.entries(
 const host = process.platform + "-" + process.arch;
 const size = (file) => statSync(new URL("./dist/" + file, import.meta.url)).size;
 const shared = size("config.js") + size("app.js") + size("js-writer.js");
+const nodeJs = shared + size("node.js") + size("node-writer.js");
+// createHandler and renderFiles load these on first use.
+const docs = ["handler.js", "site.js", "response.js", "mcp.js", "markdown.js"];
 const report = {
   host: [cpus()[0].model, host, release(), process.version].join(" "),
   bytes: {
     portableJs: shared + size("js.js"),
-    nodeJs: shared + size("node.js") + size("node-writer.js"),
+    nodeJs,
+    nodeDocsJs: docs.reduce((total, file) => total + size(file), nodeJs),
     ...(!nodeOnly && {
       rust: size("rust-" + host + ".node"),
       blood: size("blood-" + host + ".node"),

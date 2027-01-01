@@ -220,7 +220,8 @@ read-only MCP server without configuration. A site on Mini still writes most of
 them by hand, along with its not-found page and redirects. Derive them from the
 `pages` map the handler already validates. Keep Core's URLs, tool names and file
 layouts so a site can move either way. Add no dependency and no work to
-`createApp`.
+`createApp`. Load this code on the first call to `createHandler` or `renderFiles`,
+so a host that only renders live pages never imports it.
 
 Every indexed page gets `og:type`, `og:title`, `og:description` and `og:url` next
 to its canonical link. Skip any tag the custom shell already names, because a
