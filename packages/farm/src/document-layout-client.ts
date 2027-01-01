@@ -136,6 +136,10 @@ function getFarmTreeLayoutComponent(pattern) {
     Component = function FarmTreeLayout(props) {
       const entry = farmTreeLayouts && farmTreeLayouts.get(pattern);
       const { params, ...outlets } = props;
+      // islx's trees (islands mode) hydrate when the document is whole, and have none.
+      React.useLayoutEffect(function() {
+        if (entry && entry.layout.mounted) entry.layout.mounted();
+      }, []);
       return entry ? entry.layout.render(outlets) : null;
     };
     farmTreeLayoutComponents.set(pattern, Component);

@@ -374,6 +374,74 @@ describe("server tree pages", () => {
     expect(await createFarmServerTreeElement(React, source, { load, ServerHtml })).not.toBeNull();
   });
 
+  // A page whose tree cannot wait for the rest is read again once the document is whole.
+  it("leaves content that arrives before the page hydrated for another read", async () => {
+    async function Slow() {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return <PageButton label="slow" />;
+    }
+    async function Page() {
+      return (
+        <React.Suspense fallback={<p id="fallback">loading</p>}>
+          <Slow />
+        </React.Suspense>
+      );
+    }
+    const page = await renderFarmServerTreePage(React, <Page />, {
+      isolate: (node) => isolateFarmServerPageGraph(React, node),
+    });
+    const html = await new Response(await renderToReadableStream(routeTree(page))).text();
+    const at = html.indexOf('<div hidden id="S:0">');
+    const container = document.createElement("div");
+    // As React's script for the content, which does not run here, leaves it.
+    container.innerHTML = html.slice(0, at).replace("<!--$?-->", "<!--$~-->");
+    document.body.append(container);
+    const source = container.querySelector("#__farm_page__")!;
+    const { ServerHtml } = createClientRuntime();
+    let read!: (ended: boolean) => void;
+    const options = { load, ServerHtml };
+    await createFarmServerTreeElement(React, source, {
+      ...options,
+      rest: { follow: (reader) => (read = reader), arrived: () => true },
+    });
+    container.insertAdjacentHTML("beforeend", html.slice(at));
+    read(true);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(await createFarmServerTreeElement(React, source, options)).not.toBeNull();
+    container.remove();
+  });
+
+  // React would show its HTML later, and hydrate that with a context that changed meanwhile.
+  it("renders content that arrived before the page hydrated from its tree", async () => {
+    async function Slow() {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return <PageButton label="slow" />;
+    }
+    async function Page() {
+      return (
+        <React.Suspense fallback={<p id="fallback">loading</p>}>
+          <Slow />
+        </React.Suspense>
+      );
+    }
+    const page = await renderFarmServerTreePage(React, <Page />, {
+      isolate: (node) => isolateFarmServerPageGraph(React, node),
+    });
+    const html = await new Response(await renderToReadableStream(routeTree(page))).text();
+    // Its inline scripts do not run here. This is what the one for the content does first.
+    const { container, errors } = await hydratePage(html.replace("<!--$?-->", "<!--$~-->"));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector("#__farm_page__ #page")).not.toBeNull();
+    });
+    expect(container.querySelectorAll("#fallback, [hidden] #page")).toHaveLength(0);
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("slow:open");
+    expect(errors.map((error) => (error as { digest?: string }).digest)).toEqual([
+      "FARM_LATE_PAGE",
+    ]);
+  });
+
   it("does not ask for keys in children that JSX wrote out", async () => {
     function Titled({ title, children }: { title: string; children: ReactNode }) {
       return (

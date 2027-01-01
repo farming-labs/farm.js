@@ -3,6 +3,7 @@ import {
   subscribeFarmServerTreeUpdates,
   type FarmServerTreeUpdateListener as TreeUpdateListener,
 } from "./client-reference";
+import { FARM_LATE_PAGE_DIGEST } from "../navigation/late-navigation-recovery";
 import { decodeFarmTagged, NOT_A_FARM_MARKER } from "./island-codec";
 import {
   FARM_REFERENCE_TAG,
@@ -449,8 +450,6 @@ export interface FarmServerTreeRest {
   follow(read: (ended: boolean) => void): void;
   /** Runs when content that came later shows. */
   shown?(): void;
-  /** Runs with an element of content that arrived, before a tree shows that content. */
-  shows?(element: Element): void;
   /** Whether all of an element in late content is there. Without this, once the content is in its place. */
   arrived?(element: Element): boolean;
 }
@@ -458,6 +457,31 @@ export interface FarmServerTreeRest {
 /** The place of content in a streamed page that is not there yet, and content without its place. */
 const LATE_CONTENT_PLACE = 'template[id^="B:"], template[id^="P:"]';
 const LATE_CONTENT = '[id^="S:"]';
+
+/**
+ * Has the browser render late content from its tree when it arrived with the document and does not
+ * show yet. React's scripts would show its HTML, up to 0.3 s later, and React would hydrate that
+ * with the contexts of that moment: where one changed since the server rendered it, attributes keep
+ * the old value. `element` is in the content.
+ */
+function showFromTree(element: Element): void {
+  const content = element.closest(LATE_CONTENT);
+  // One of a page from a link is in the document that was parsed for it.
+  if (!content?.isConnected || content.ownerDocument !== document) return;
+  const place = document.getElementById(`B:${content.id.slice(2)}`);
+  const start = place?.previousSibling as (Comment & { _reactRetry?: () => void }) | null;
+  if (!place || (start?.data !== "$?" && start?.data !== "$~")) return;
+  // How React marks content that the client renders. This digest keeps it from being an error.
+  const mark = document.createElement("template");
+  mark.dataset.dgst = FARM_LATE_PAGE_DIGEST;
+  place.replaceWith(mark);
+  // React's script for it has run, and holds it. Else the script comes next, and removes content
+  // without a place.
+  if (start.data === "$~") content.remove();
+  start.data = "$!";
+  // Once the tree has the content.
+  if (start._reactRetry) setTimeout(start._reactRetry);
+}
 
 function parseHtml(html: string): DocumentFragment {
   const template = document.createElement("template");
@@ -481,6 +505,8 @@ interface LoadedServerTree {
   whole?: Promise<void>;
   /** Runs `onChange` after a hot update to one of the tree's client modules. */
   follow(onChange: () => void): () => void;
+  /** Runs once the tree is on screen, before effects change its contexts. */
+  mounted(): void;
 }
 
 interface PreparedServerTree extends LoadedServerTree {
@@ -751,6 +777,7 @@ async function loadServerTree(
     ReactRuntime.useEffect(() => rest?.shown?.(), []);
     return null;
   }
+  let isMounted = false;
   let whole: Promise<void> | undefined;
   if (rest && !isWhole(tree)) {
     let finish!: () => void;
@@ -762,7 +789,8 @@ async function loadServerTree(
       for (const [id, chunk] of arrived) {
         const waiting = awaited.get(id);
         if (!waiting) continue;
-        rest.shows?.(chunk.script);
+        // Until the tree is on screen, another read of the page can need the content (mounted).
+        if (isMounted) showFromTree(chunk.script);
         const arrival = ReactRuntime.createElement(Arrived);
         waiting.settle(
           chunk.failed ? resolver.chunk(id) : Promise.resolve(createChunk(id, chunk.tree, arrival)),
@@ -785,6 +813,10 @@ async function loadServerTree(
   return {
     resolver,
     whole,
+    mounted() {
+      isMounted = true;
+      for (const { script } of chunks.values()) showFromTree(script);
+    },
     follow(onChange) {
       const listener: TreeUpdateListener = (reference, module) => {
         let changed = false;
@@ -813,7 +845,7 @@ export async function createFarmServerTreeElement(
 ): Promise<React.ReactElement | null> {
   const prepared = await prepareServerTree(ReactRuntime, source, options);
   if (!prepared) return null;
-  const { tree, json, values, resolver, follow } = prepared;
+  const { tree, json, values, resolver, follow, mounted } = prepared;
   // Validate the whole tree now, so a missing chunk or module falls back before hydration starts.
   const build = () => createTreePage(ReactRuntime, tree, json, resolver, undefined, values);
   build();
@@ -821,6 +853,7 @@ export async function createFarmServerTreeElement(
   function FarmServerTreePage(): React.ReactNode {
     const [, setVersion] = ReactRuntime.useState(0);
     ReactRuntime.useEffect(() => follow(() => setVersion((version) => version + 1)), []);
+    ReactRuntime.useLayoutEffect(mounted, []);
     return build();
   }
 
@@ -881,6 +914,8 @@ export interface FarmServerTreeLayout {
   dispose(): void;
   /** Resolves once all of its content is there. Without it, the content already is. */
   whole?: Promise<void>;
+  /** Runs once the layout is on screen, before effects change its contexts. */
+  mounted(): void;
 }
 
 /**
@@ -900,7 +935,7 @@ export async function createFarmServerTreeLayout(
   const outlet = (name: string) => outlets[name];
   const prepared = await prepareServerTree(ReactRuntime, source, options, scope, outlet);
   if (!prepared) return null;
-  const { tree, json, values, resolver, follow, whole } = prepared;
+  const { tree, json, values, resolver, follow, whole, mounted } = prepared;
   const script = createTreeScript(ReactRuntime, FARM_SERVER_TREE_SCRIPT_TYPE, scope, json, values);
   const render = (next: Record<string, React.ReactNode>): React.ReactNode => {
     outlets = next;
@@ -908,5 +943,5 @@ export async function createFarmServerTreeLayout(
   };
   // As in createFarmServerTreeElement.
   render({});
-  return { render, dispose: follow(() => options.onUpdate?.()), whole };
+  return { render, dispose: follow(() => options.onUpdate?.()), whole, mounted };
 }
