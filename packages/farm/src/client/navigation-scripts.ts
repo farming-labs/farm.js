@@ -104,6 +104,15 @@ function takeFarmLateNavigation(doc) {
   doc.head.appendChild(robots);
   return true;
 }
+// The elements that \`selector\` finds, also in the server HTML that a client component did not show
+// (server-tree-render.ts): the content of a closed dialog is in a template.
+function queryFarmLateContent(root, selector) {
+  const found = Array.from(root.querySelectorAll(selector));
+  for (const template of root.querySelectorAll("template[name]")) {
+    found.push(...template.content.querySelectorAll(selector));
+  }
+  return found;
+}
 // React numbers the late content of every response from the start, and its script takes the first
 // element in the page with that number. Content of an earlier page can still be there: a layout that
 // stays waits for its own, and React holds content back for up to 300 ms. So the numbers of each
@@ -111,7 +120,7 @@ function takeFarmLateNavigation(doc) {
 // the prefix, for the parts of the response that follow.
 let farmLateContentCount = 0;
 function nameFarmLateContent(root, prefix = ++farmLateContentCount + ".") {
-  for (const node of Array.from(root.querySelectorAll('template[id^="B:"], template[id^="P:"], [id^="S:"]'))) {
+  for (const node of queryFarmLateContent(root, 'template[id^="B:"], template[id^="P:"], [id^="S:"]')) {
     if (/^.:[0-9a-f]+$/.test(node.id)) node.id = node.id.slice(0, 2) + prefix + node.id.slice(2);
   }
   for (const script of Array.from(root.querySelectorAll("script"))) {
@@ -170,7 +179,7 @@ function fillFarmLatePlace(place, content) {
 function revealFarmStreamedContent(root) {
   let complete = true;
   const find = function(id) {
-    return root.querySelector('[id="' + id.replace(/"/g, "") + '"]');
+    return queryFarmLateContent(root, '[id="' + id.replace(/"/g, "") + '"]')[0];
   };
   for (const script of Array.from(root.querySelectorAll("script:not([type]), script[type='text/javascript']"))) {
     const source = script.textContent || "";

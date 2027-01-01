@@ -58,6 +58,14 @@ export function createLateMarker(
   });
 }
 
+/** Marks the script after such a template. It makes the stand-ins, and removes itself. */
+export const STAND_IN_ATTRIBUTE = "stand-in";
+/**
+ * Starts the id of the hidden element that holds a stand-in: a copy of the place of late content in
+ * a template, whose own id follows. As with React's late content, its islands do not hydrate there.
+ */
+export const STAND_IN_PREFIX = "S:";
+
 export const SERVER_HTML_ATTRIBUTE = "name";
 
 /** Of the payload. A page from before a deploy cannot read the payload of another version. */
@@ -496,6 +504,59 @@ export interface FarmServerTreeRest {
 const LATE_CONTENT_PLACE = 'template[id^="B:"], template[id^="P:"]';
 const LATE_CONTENT = '[id^="S:"]';
 
+/** Whether the content of a place in `page` still comes. */
+function awaitsContent(place: Element, page: Document): boolean {
+  const data = (place.previousSibling as Comment | null)?.data;
+  // Nothing comes after the document, but for a page from a link, whose places have a dot in their
+  // names (nameFarmLateContent).
+  const comes = page.readyState === "loading" || place.id.includes(".");
+  return data === "$~" || (data === "$?" && comes);
+}
+
+/**
+ * Moves the late content that React put into stand-ins (server-tree-render.ts) into the templates in
+ * `root`. Returns the places there whose content still comes.
+ */
+export function fillTemplates(root: ParentNode): Element[] {
+  const waiting: Element[] = [];
+  for (const template of root.querySelectorAll<HTMLTemplateElement>(
+    `${SERVER_HTML_TEMPLATE_TAG}[${SERVER_HTML_ATTRIBUTE}]`,
+  )) {
+    const page = template.ownerDocument;
+    for (const place of template.content.querySelectorAll('template[id^="B:"]')) {
+      const start = place.previousSibling as Comment | null;
+      // It was in a fallback, whose content came.
+      if (!start) continue;
+      const standIn = page.getElementById(STAND_IN_PREFIX + place.id);
+      // The content can have places of its own.
+      const places = standIn ? standIn.querySelectorAll('template[id^="B:"]') : [place];
+      if (Array.from(places).some((inner) => awaitsContent(inner, page))) {
+        waiting.push(place);
+        continue;
+      }
+      if (!standIn) continue;
+      standIn.remove();
+      // The fallback stays for content that failed, or that never came.
+      if ((standIn.firstChild as Comment).data !== "$") {
+        start.data = "$!";
+        continue;
+      }
+      // Else it goes: it is between the place and the end of the boundary.
+      let depth = 0;
+      for (let node = place.nextSibling; node; node = place.nextSibling) {
+        const data = node.nodeType === 8 ? (node as Comment).data : "";
+        if (data === "/$" || data === "/&") {
+          if (depth-- === 0) break;
+        } else if (/^(?:\$[?~!]?|&)$/.test(data)) depth++;
+        node.remove();
+      }
+      start.data = "$";
+      place.replaceWith(...Array.from(standIn.childNodes).slice(1, -1));
+    }
+  }
+  return waiting;
+}
+
 /**
  * Has the browser render late content from its tree when it arrived with the document and does not
  * show yet. React's scripts would show its HTML, up to 0.3 s later, and React would hydrate that
@@ -641,6 +702,7 @@ async function loadServerTree(
     const isLate = (element: Element) =>
       rest !== undefined &&
       (rest.arrived ? !rest.arrived(element) : element.closest(LATE_CONTENT) !== null);
+    fillTemplates(root);
     for (const container of root.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`)) {
       if (!isLate(container)) readParts([container]);
     }
@@ -649,6 +711,9 @@ async function loadServerTree(
     )) {
       const id = readId(template);
       if (id === null || isLate(template)) continue;
+      // The parser ran the script after it. In a page from a link, it is still there.
+      const script = template.nextElementSibling;
+      if (script?.hasAttribute(STAND_IN_ATTRIBUTE)) script.remove();
       templates.set(id, template.innerHTML);
       readParts(template.content.children);
     }
@@ -698,14 +763,14 @@ async function loadServerTree(
     );
   };
   // React shows content up to 0.3 s after it arrived. The HTML of a part has to have it: its client
-  // components hydrate once, and React does not put anything into it later. In a `<template>`, React
-  // finds no place, so waiting would not change one of those.
+  // components hydrate once, and React does not put anything into it later.
   if (
     !rest &&
     root === document &&
-    Array.from(document.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`)).some(
-      (part) => readId(part) !== null && part.querySelector('template[id^="B:"]'),
-    )
+    (fillTemplates(document).length > 0 ||
+      Array.from(document.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`)).some(
+        (part) => readId(part) !== null && part.querySelector('template[id^="B:"]'),
+      ))
   ) {
     await farmContentShown();
   }
