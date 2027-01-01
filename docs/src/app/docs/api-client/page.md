@@ -847,6 +847,9 @@ Set `cache.dedupeMs` to join identical requests started within that window. If a
 still running after the window expires, the newer request becomes the cache owner; the older result
 still returns to its original caller but cannot replace the newer cached value.
 
+A [`jsonStream()` response](#upload-files-and-consume-progress-streams) can be read once and is never
+cached, so a call that joined one sends its own request.
+
 The same ownership rule applies across different caller instances using a shared cache key.
 The newest network read owns that entry even if it fails or is cancelled; an older pending
 response cannot restore superseded data. Transport deduplication remains per caller, and private,
