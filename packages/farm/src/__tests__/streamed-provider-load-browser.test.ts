@@ -110,6 +110,24 @@ it.each(["development", "production"] as const)(
     await text("i", "inner");
     await text("td", "row");
 
+    // Slow content in a client component that does not show it yet.
+    for (const opens of ["before", "after"]) {
+      await load("/hidden");
+      await click("provider", "1");
+      if (opens === "before") {
+        await click("dialog", "true");
+        await text("p", "loads");
+      }
+      await finish("hidden");
+      await finish("menu");
+      await tab.waitForFunction(() => document.readyState !== "loading");
+      if (opens === "after") await click("dialog", "true");
+      await click("inside", "1");
+      expect(await context("inside")).toBe("context 1");
+      expect(await tab.locator("p").count()).toBe(0);
+      expect(await tab.locator('button[name="provider"]').innerText()).toBe("1");
+    }
+
     // This one hydrates when it is whole. The clicks before count then.
     await load("/parts");
     await tab.locator('button[name="parts"]').click(until);

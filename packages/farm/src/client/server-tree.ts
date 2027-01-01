@@ -43,6 +43,20 @@ export const SERVER_TREE_CHUNK_SCRIPT_TYPE = "f/chunk";
 /** Marks the script of a chunk that no component had rendered when it was sent. */
 export const LATE_CHUNK_ATTRIBUTE = "late";
 
+/**
+ * What the boundary of such a chunk holds until the chunk arrives: nothing to see, and its name, so
+ * that a page that hydrates before then has the boundary, too.
+ */
+export function createLateMarker(
+  ReactRuntime: typeof React,
+  scope: string,
+  id: number,
+): React.ReactElement {
+  return ReactRuntime.createElement(SERVER_HTML_TEMPLATE_TAG, {
+    [LATE_CHUNK_ATTRIBUTE]: partName(scope, id),
+  });
+}
+
 export const SERVER_HTML_ATTRIBUTE = "name";
 
 export type TreeValue =
@@ -567,8 +581,8 @@ async function loadServerTree(
   parsePayload: (text: string) => unknown,
 ): Promise<LoadedServerTree> {
   // The number in the name of a chunk or HTML part, or null for one of another tree.
-  const readId = (element: Element): number | null => {
-    const name = element.getAttribute("name") ?? "";
+  const readId = (element: Element, attribute = "name"): number | null => {
+    const name = element.getAttribute(attribute) ?? "";
     const prefix = partName(scope, 0).slice(0, -1);
     const id = name.startsWith(prefix) ? name.slice(prefix.length) : "";
     return /^\d+$/.test(id) ? Number(id) : null;
@@ -613,6 +627,12 @@ async function loadServerTree(
       if (id === null || isLate(template)) continue;
       templates.set(id, template.innerHTML);
       readParts(template.content.children);
+    }
+    for (const marker of root.querySelectorAll(
+      `${SERVER_HTML_TEMPLATE_TAG}[${LATE_CHUNK_ATTRIBUTE}]`,
+    )) {
+      const id = readId(marker, LATE_CHUNK_ATTRIBUTE);
+      if (id !== null && !isLate(marker)) lateChunks.add(id);
     }
     const arrived = new Map<number, ReadChunk>();
     for (const element of root.querySelectorAll<HTMLScriptElement>(
@@ -672,19 +692,25 @@ async function loadServerTree(
       attributes,
     );
   };
-  /** The chunks that the page shows a fallback for, until they arrive. */
+  type Arriving = React.ReactNode | Promise<React.ReactNode>;
+  /** What boundaries wait for: the content of a chunk, or a late chunk, whose name has a mark. */
   const awaited = new Map<
-    number,
-    { chunk: SettledPromise<React.ReactNode>; settle(chunk: Promise<React.ReactNode>): void }
+    string,
+    { id: number; content: SettledPromise<React.ReactNode>; arrive(): void }
   >();
-  const awaitChunk = (id: number): SettledPromise<React.ReactNode> => {
-    let entry = awaited.get(id);
+  const awaitChunk = (
+    id: number,
+    render: () => Arriving,
+    mark = "",
+  ): SettledPromise<React.ReactNode> => {
+    let entry = awaited.get(mark + id);
     if (!entry) {
-      let settle!: (chunk: Promise<React.ReactNode>) => void;
-      const chunk = new Promise<React.ReactNode>((resolve) => (settle = resolve));
-      awaited.set(id, (entry = { chunk: followPromise(chunk), settle }));
+      let settle!: (content: Arriving) => void;
+      const content = new Promise<React.ReactNode>((resolve) => (settle = resolve));
+      entry = { id, content: followPromise(content), arrive: () => settle(render()) };
+      awaited.set(mark + id, entry);
     }
-    return entry.chunk;
+    return entry.content;
   };
   const createChunk = (id: number, tree: TreeValue, ...after: React.ReactNode[]) =>
     ReactRuntime.createElement(
@@ -693,6 +719,13 @@ async function loadServerTree(
       createTreeValue(ReactRuntime, tree, resolver) as React.ReactNode,
       chunkScript(id),
       ...after,
+    );
+  const createLateChunk = (id: number) =>
+    ReactRuntime.createElement(
+      ReactRuntime.Fragment,
+      null,
+      chunkScript(id, { [LATE_CHUNK_ATTRIBUTE]: "" }),
+      resolver.unrendered(collectParts(chunks.get(id)!.tree)),
     );
   const resolver: TreeResolver = {
     component(reference, exportName) {
@@ -703,7 +736,13 @@ async function loadServerTree(
     chunk(id) {
       const chunk = chunks.get(id);
       if (!chunk) {
-        if (rest) return awaitChunk(id);
+        if (rest) {
+          return awaitChunk(id, () => {
+            const { failed, tree: content } = chunks.get(id)!;
+            const arrival = ReactRuntime.createElement(Arrived);
+            return failed ? resolver.chunk(id) : createChunk(id, content, arrival);
+          });
+        }
         throw new Error(`server tree chunk ${id} was not found`);
       }
       if (chunk.failed) {
@@ -742,9 +781,16 @@ async function loadServerTree(
           .map((chunkId) =>
             ReactRuntime.createElement(
               ReactRuntime.Suspense,
-              { key: chunkId, fallback: null },
-              chunkScript(chunkId, { [LATE_CHUNK_ATTRIBUTE]: "" }),
-              resolver.unrendered(collectParts(chunks.get(chunkId)!.tree)),
+              { key: chunkId, fallback: createLateMarker(ReactRuntime, scope, chunkId) },
+              chunks.has(chunkId)
+                ? createLateChunk(chunkId)
+                : ReactRuntime.createElement(getChunkComponent(ReactRuntime), {
+                    chunk: awaitChunk(
+                      chunkId,
+                      () => createLateChunk(chunkId),
+                      LATE_CHUNK_ATTRIBUTE,
+                    ),
+                  }),
             ),
           ),
       );
@@ -786,15 +832,12 @@ async function loadServerTree(
     const add = async (arrived: Map<number, ReadChunk>): Promise<void> => {
       await loadComponents(Array.from(arrived.values(), (chunk) => chunk.tree));
       for (const [id, chunk] of arrived) chunks.set(id, chunk);
-      for (const [id, chunk] of arrived) {
-        const waiting = awaited.get(id);
-        if (!waiting) continue;
+      for (const waiting of awaited.values()) {
+        const chunk = arrived.get(waiting.id);
+        if (!chunk) continue;
         // Until the tree is on screen, another read of the page can need the content (mounted).
         if (isMounted) showFromTree(chunk.script);
-        const arrival = ReactRuntime.createElement(Arrived);
-        waiting.settle(
-          chunk.failed ? resolver.chunk(id) : Promise.resolve(createChunk(id, chunk.tree, arrival)),
-        );
+        waiting.arrive();
       }
       if (isWhole(tree)) finish();
     };
