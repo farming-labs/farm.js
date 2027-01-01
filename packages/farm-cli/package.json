@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/cli",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "description": "CLI for Farm.js framework",
   "keywords": [
     "@farm.js/cli",
