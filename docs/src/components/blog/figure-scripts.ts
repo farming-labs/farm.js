@@ -40,7 +40,8 @@ export type FigureKind =
   | "agent-website"
   | "compiler-swap"
   | "one-app"
-  | "mcpfs-mount";
+  | "mcpfs-mount"
+  | "mini-readers";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3890,6 +3891,144 @@ const mcpfsMount: FigureSpec = {
   },
 };
 
+/* ---------- Farm.js Mini post: one page file, every reader ---------- */
+
+// The post's title as a request log. Mini renders the page file once, before the server listens.
+// Then four readers ask in turn, each for its own format, and the page doesn't run again.
+const MR_EXPORTS: [role: string, name: string][] = [
+  ["Title and date", "metadata"],
+  ["For agents", "markdown"],
+  ["For people", "Page()"],
+];
+const MR_READERS: {
+  id: string;
+  icon: IconKey;
+  kicker: string;
+  label: string;
+  format: string;
+  url: string;
+}[] = [
+  {
+    id: "person",
+    icon: "browser",
+    kicker: "Person",
+    label: "Opens the guide",
+    format: "HTML",
+    url: "/docs/start",
+  },
+  {
+    id: "search",
+    icon: "globe",
+    kicker: "Search engine",
+    label: "Crawls the site",
+    format: "Sitemap",
+    url: "/sitemap.xml",
+  },
+  {
+    id: "agent",
+    icon: "agent",
+    kicker: "Agent",
+    label: "Asks for Markdown",
+    format: "Markdown",
+    url: "/docs/start.md",
+  },
+  {
+    id: "client",
+    icon: "tool",
+    kicker: "MCP client",
+    label: "Calls read_page",
+    format: "MCP",
+    url: "/mcp",
+  },
+];
+const MR_STAGE = { w: 760, h: 272 };
+const MR_PAGE_W = 180;
+const MR_MINI = { x: 232, w: 256 };
+const MR_PILL = { x: 540, w: 220, h: 48 };
+const mrReaderY = (i: number) => 68 + i * 60;
+/** The middle of the space under a panel's header, where the page meets Mini. */
+const MR_MIDDLE = mrReaderY(1.5);
+const MR_RENDER = 0.9;
+const MR_RENDERED = MR_RENDER + PULSE;
+/** When reader i's request leaves, when Mini answers, and when the answer lands. */
+const mrBeats = (i: number) => {
+  const out = 2.2 + i * 0.7;
+  const back = out + PULSE + 0.1;
+  return { out, back, landed: back + PULSE };
+};
+const MR_END = mrBeats(MR_READERS.length - 1).landed;
+
+/** A label over a value at stage height `y`, with an optional status on the right. */
+const mrRow = (y: number, name: string, value: string, t: number, at: number, status = "") =>
+  t < at
+    ? ""
+    : `<span style="position:absolute;left:1.2em;right:1.2em;top:${((y / MR_STAGE.h) * 100).toFixed(2)}%;transform:translateY(-50%);display:flex;align-items:center;justify-content:space-between;white-space:nowrap;opacity:${ease(prog(t, at, 0.3)).toFixed(2)}"><span style="display:flex;flex-direction:column;gap:0.2em"><span style="color:#6e6e6e;font-size:0.68em;letter-spacing:0.08em;text-transform:uppercase">${name}</span><span style="color:#c6c6c6">${value}</span></span>${status}</span>`;
+
+const miniReaders: FigureSpec = {
+  duration: MR_END + 0.6,
+  stage: MR_STAGE,
+  label:
+    "One page file exports metadata, markdown, and the page itself. Farm.js Mini renders it once, before the server listens. Then a person opens /docs/start and gets HTML, a search engine reads /sitemap.xml, an agent reads the Markdown at /docs/start.md, and an MCP client calls read_page at /mcp. Every request gets a 200 and the page doesn't run again",
+  panels: [
+    { id: "page", x: 0, y: 0, w: MR_PAGE_W, h: MR_STAGE.h, title: "Your page" },
+    { id: "mini", x: MR_MINI.x, y: 0, w: MR_MINI.w, h: MR_STAGE.h, title: "Farm.js Mini" },
+    ...MR_READERS.map(({ id, icon, kicker, label }, i) => ({
+      id,
+      x: MR_PILL.x,
+      y: mrReaderY(i) - MR_PILL.h / 2,
+      w: MR_PILL.w,
+      h: MR_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+  ],
+  wires: {
+    render: [
+      [MR_PAGE_W, MR_MIDDLE],
+      [MR_MINI.x, MR_MIDDLE],
+    ],
+    ...Object.fromEntries(
+      MR_READERS.map(({ id }, i): [string, [number, number][]] => [
+        id,
+        [
+          [MR_PILL.x, mrReaderY(i)],
+          [MR_MINI.x + MR_MINI.w, mrReaderY(i)],
+        ],
+      ]),
+    ),
+  },
+  frame: (t) => {
+    const slots: Record<string, string> = {
+      page: MR_EXPORTS.map(([role, name], i) =>
+        mrRow(MR_MIDDLE + (i - 1) * 60, role, name, t, 0.2 + i * 0.15),
+      ).join(""),
+      "page:meta": fade("start.ts", t, 0.2),
+      mini: MR_READERS.map(({ format, url }, i) => {
+        const answered = mrBeats(i).back;
+        const status = `<span style="color:${GREEN}">${fade("200", t, answered)}</span>`;
+        return mrRow(mrReaderY(i), format, url, t, MR_RENDERED + i * 0.12, status);
+      }).join(""),
+      "mini:meta": fade("rendered once", t, MR_RENDERED),
+    };
+    const wires: Record<string, WireFrame> = { render: wire(t, 0.35, [[MR_RENDER]]) };
+    const states: Record<string, PanelState | undefined> = {
+      page: busy(t, 0.2, MR_RENDERED),
+      mini: hotAfter(t, [MR_RENDER, ...MR_READERS.map((_, i) => mrBeats(i).out)])
+        ? "hot"
+        : undefined,
+    };
+    MR_READERS.forEach(({ id }, i) => {
+      const { out, back, landed } = mrBeats(i);
+      slots[id] = step(t, out, landed);
+      states[id] = t < out - 0.3 ? "dim" : busy(t, out, landed);
+      wires[id] = wire(t, out - 0.3, [[out], [back, false]]);
+    });
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3927,6 +4066,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "compiler-swap": compilerSwap,
   "one-app": oneApp,
   "mcpfs-mount": mcpfsMount,
+  "mini-readers": miniReaders,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.
