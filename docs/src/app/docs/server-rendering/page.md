@@ -491,10 +491,10 @@ never ships to the client. Each eligible client boundary it renders hydrates as 
 the props the server passed it. Slow content in a `<Suspense>` boundary of the page doesn't hold up
 the client components around it: one that hydrates on load does so as soon as it has arrived.
 
-In production a link opens such a page the same way: it shows with its `<Suspense>` fallbacks as soon
-as the rest of it has arrived, and the slow content takes their place when it is ready. In
-`farm dev` the page shows when all of it has arrived. So does a page in production that hydrates as
-a whole, renders route slots, or has `defer()` data.
+A link opens such a page the same way, in `farm dev` and in production: it shows with its
+`<Suspense>` fallbacks as soon as the rest of it has arrived, and the slow content takes their place
+when it is ready. A page that hydrates as a whole, renders route slots, or has `defer()` data shows
+when all of it has arrived.
 
 This works by default in React apps; it does not need `experimental.isolatedClientHydration`. The
 same applies to a page or layout, async or not, that renders an `async` server component: all of its

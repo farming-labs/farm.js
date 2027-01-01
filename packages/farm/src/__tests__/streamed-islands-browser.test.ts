@@ -206,11 +206,7 @@ it.each(engines)(
   120_000,
 );
 
-it.each([
-  ["the default engine", "production", undefined],
-  ["islands mode", "development", true],
-  ["islands mode", "production", true],
-] as const)(
+it.each(engines)(
   "shows a page that a link opens before its slow content arrives, with %s in %s",
   async (_, mode, serverComponents) => {
     const app = await startBrowserApp(files, mode, serverComponents);
@@ -255,11 +251,7 @@ it.each([
   120_000,
 );
 
-it.each([
-  ["the default engine", "production", undefined],
-  ["islands mode", "development", true],
-  ["islands mode", "production", true],
-] as const)(
+it.each(engines)(
   "shows a page that is still prefetching, with %s in %s",
   async (_, mode, serverComponents) => {
     const app = await startBrowserApp(files, mode, serverComponents);
@@ -276,7 +268,10 @@ it.each([
     await tab.goto(`${origin}/other`, { waitUntil: "networkidle" });
     documents.length = 0;
     tab.on("request", (request) => {
-      if (request.headers()["f-stream"]) requests.push(new URL(request.url()).pathname);
+      const url = new URL(request.url());
+      // The default engine reads page data in `farm dev`.
+      const page = url.searchParams.get("path") ?? url.pathname;
+      if (request.headers()["f-stream"]) requests.push(page);
     });
     await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
     await tab.evaluate(() => void (window as any).__FARM_SPA_ROUTER__.prefetch("/"));
@@ -309,11 +304,7 @@ it.each([
 );
 
 // The layout stays on screen, and the server runs it again.
-it.each([
-  ["the default engine", "production", undefined],
-  ["islands mode", "development", true],
-  ["islands mode", "production", true],
-] as const)(
+it.each(engines)(
   "shows a page before the slow content of a layout that stays, with %s in %s",
   async (_, mode, serverComponents) => {
     const app = await startBrowserApp(files, mode, serverComponents);
