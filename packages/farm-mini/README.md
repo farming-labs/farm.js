@@ -69,7 +69,8 @@ them on a running site.
 An agent can ask the MCP server a question. `search_pages` takes keywords or a sentence such
 as "How do I deploy?" and ranks pages by the words they share with it. A rare word counts for
 more, and words such as "how" and "the" count only when the query has nothing else. The first
-ten results have an excerpt and, unless the whole page is about the query, a `section`.
+ten results have an excerpt, unless only the title, description or path matches. They have a
+`section` too, unless the whole page is about the query.
 `read_page` takes that section, or `outline: true` for the headings with their sizes, so an
 agent can read one part of a long page. Mini builds the search index on the first search and
 after an edit reads only the changed page again. It knows words, not their meaning: "cancel"
@@ -193,15 +194,24 @@ package's tests serve a site from Bun, Deno and a Worker. The oldest versions te
 deprecated Edge runtime, can't load the handler. Use [the static export](#export-for-a-static-host)
 there.
 
-To add the docs to a Worker that serves other pages, send Mini only its own paths. Add
-`/llms.txt`, `/sitemap.xml` and `/.well-known/ai-catalog.json` unless the site has its own.
-`revalidatePath` reaches one running copy of the Worker, so deploy again to change a page.
+To add the docs to a Worker that serves other pages, send Mini only its own paths. Leave out any
+file below that the site already has. `revalidatePath` reaches one running copy of the Worker, so
+deploy again to change a page.
 
 ```ts
+const files = new Set([
+  "/llms.txt",
+  "/llms-full.txt",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/.well-known/ai-catalog.json",
+  "/.well-known/ard.json",
+]);
+
 export default {
   fetch(request: Request, env: Env) {
     const { pathname } = new URL(request.url);
-    return /^\/(?:docs|mcp)(?:\/|$)/.test(pathname)
+    return files.has(pathname) || /^\/(?:docs|mcp)(?:\/|$)/.test(pathname)
       ? docs.fetch(request)
       : env.ASSETS.fetch(request);
   },

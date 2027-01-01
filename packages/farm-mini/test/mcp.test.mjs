@@ -235,12 +235,18 @@ test("no query or page can stall the server", async (t) => {
     .slice(0, 200);
   const { structuredContent } = await tool("search_pages", { query, limit: 50 });
   assert.equal(structuredContent.pages.length, 50);
-  const start = process.cpuUsage();
-  for (let i = 0; i < 10; i++) await tool("search_pages", { query, limit: 50 });
-  await tool("search_pages", { query: "a word" });
-  const { user } = process.cpuUsage(start);
-  t.diagnostic(`Used ${user / 1000} ms.`);
-  assert.ok(user < 1_000_000);
+  async function cost(args) {
+    const start = process.cpuUsage();
+    for (let i = 0; i < 10; i++) await tool("search_pages", args);
+    return process.cpuUsage(start).user;
+  }
+  // Compare with one ordinary word, so that a slow machine changes both.
+  const word = { query: query.slice(0, 3), limit: 1 };
+  await cost(word);
+  const ratio = (await cost({ query, limit: 50 })) / (await cost(word));
+  t.diagnostic(`The worst query costs ${ratio.toFixed(1)} times as much as one word.`);
+  assert.ok(ratio < 25);
+  assert.ok((await tool("search_pages", { query: "a word" })).structuredContent.pages.length);
 });
 
 test("a client of the 2026-07-28 revision needs no handshake", async (t) => {

@@ -315,8 +315,9 @@ unknown method and cacheable lists. Name the supported versions in the error for
 
 `search_pages` required every word of the query, so a question found nothing. Rank pages with
 BM25 over their words, with more weight for titles, headings and descriptions. Keep a page that
-has only some of the words, below those that have more. Return the best section and a line from
-it, and let `read_page` take that section. Add no dependency, model or network call.
+has only some of the words, below those that have more. Return the best section of the first ten and a line
+from it, and let `read_page` take that section. Cap the words, related words and excerpts of one
+query, because the endpoint is public. Add no dependency, model or network call.
 
 Accept this when every response of the previous handler keeps its status, headers and bytes on
 the 88 public pages, `fetch` agrees with the listener on all of them, an official MCP client

@@ -56,7 +56,7 @@ const tools = [
     name: "search_pages",
     title: "Search pages",
     description:
-      "Search this site's public pages with keywords or a question. Returns the best match first. The first ten have an excerpt and the section to pass to read_page.",
+      "Search this site's public pages with keywords or a question. Returns the best match first. The first ten can have an excerpt and the section to pass to read_page.",
     inputSchema: {
       type: "object",
       properties: {
