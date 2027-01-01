@@ -79,7 +79,9 @@ it("gives a static or revalidating page its own policy over middleware's, as cor
 });
 
 it("applies the page headers, and one cache policy, to both the Flight and HTML responses", () => {
-  const flight = entry.indexOf("responseHeaders.set('content-type', 'text/x-component');");
+  // The answer to a server query, which has no page, comes before them.
+  const page = entry.indexOf("const rscStream = renderToReadableStream(payload");
+  const flight = entry.indexOf("responseHeaders.set('content-type', 'text/x-component');", page);
   const html = entry.indexOf("responseHeaders.set('content-type', 'text/html');", flight);
   for (const site of [flight, html]) {
     expect(site).toBeGreaterThan(-1);

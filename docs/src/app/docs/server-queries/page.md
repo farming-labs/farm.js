@@ -133,6 +133,11 @@ The hook returns `data`, `error`, `status`, `pending`, `fetching`, `stale`, and 
 data remains visible while Farm.js refreshes it in the background. Stale queries also refresh on
 window focus and reconnect unless those options are disabled.
 
+Reading with `useServerQuery`, `fetchServerQuery` or `prefetchServerQuery` updates the components
+that show the query, not the page around them. With
+[experimental server components](/docs/server-rendering), calling a server function, or the query
+itself as a function, also renders the page again.
+
 ### The browser cache during server rendering
 
 The browser cache lives only in the browser. During server rendering:
