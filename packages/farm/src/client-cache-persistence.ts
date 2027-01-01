@@ -237,9 +237,16 @@ async function hydrateEngine(engine: PersistenceEngine): Promise<void> {
     : await Promise.all(keys.map((key) => engine.adapter.get(key)));
   if (engine.disabled || generation !== engine.hydrationGeneration) return;
 
+  // Older versions stored `["products"]` and `"products"` apart. Both are one entry now: the array
+  // form comes last, so it is used, and moved to the string, only when the string has no entry.
+  const isMoved = (key: string) => engine.cache.resolveKey(key) !== key;
+  const indexes = [...keys.keys()].sort(
+    (left, right) => Number(isMoved(keys[left]!)) - Number(isMoved(keys[right]!)),
+  );
+
   engine.hydrating = true;
   try {
-    for (let index = 0; index < keys.length; index += 1) {
+    for (const index of indexes) {
       const key = keys[index]!;
       const entry = persisted[index];
       if (engine.disabled || generation !== engine.hydrationGeneration) return;
@@ -253,8 +260,15 @@ async function hydrateEngine(engine: PersistenceEngine): Promise<void> {
         continue;
       }
 
+      const storedKey = engine.cache.resolveKey(key);
+      if (storedKey !== key) engine.pendingDeletes.add(key);
+
       // A live entry came from this session's server work and always wins.
       if (engine.cache.get(key, now)) continue;
+      if (storedKey !== key) {
+        engine.pendingDeletes.delete(storedKey);
+        engine.pendingSets.set(storedKey, entry);
+      }
 
       // Stale-but-visible: render the persisted data immediately and let the
       // normal SWR path revalidate it on first read.

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRouteDataCacheKey, invalidate } from "../cache";
 import { notifyFarmCacheInvalidation } from "../cache-invalidation";
 import { createFarmCacheInvalidationStream } from "../cache-invalidation-stream";
 
@@ -40,6 +41,30 @@ describe("cache invalidation event stream", () => {
     const failure = expect(reader.read()).rejects.toThrow("buffer limit");
     notifyFarmCacheInvalidation("界".repeat(10_000));
     await failure;
+  });
+
+  it("filters the keys a server write announces by their first parts", async () => {
+    const org = createRouteDataCacheKey(["org", "acme"]);
+    const scope = `${org.slice(0, -1)},`;
+    const response = createFarmCacheInvalidationStream({
+      heartbeatIntervalMs: false,
+      filter: (key) => key === org || key.startsWith(scope),
+    });
+    const reader = response.body!.getReader();
+    readers.push(reader);
+    await readText(reader);
+    await invalidate(["org", "acme2", "orders"]);
+    await invalidate(["org", "acme2"]);
+    await invalidate("org:acme:orders");
+    for (const key of [
+      ["org", "acme"],
+      ["org", "acme", "orders"],
+    ]) {
+      await invalidate(key);
+      expect(await readText(reader)).toBe(
+        `data: ${encodeURIComponent(JSON.stringify([createRouteDataCacheKey(key)]))}\n\n`,
+      );
+    }
   });
 
   it("cleans up when a filter aborts its own stream", async () => {

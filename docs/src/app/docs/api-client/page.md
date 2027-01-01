@@ -817,6 +817,9 @@ const product = await publicApi.products.get(
 Structured keys use Farm.js's route-data key contract. Default API cache keys include the API
 origin.
 
+A key can also be a plain string. `"products"` and `["products"]` name the same entry in the browser and on
+the server, so `invalidates: () => [{ key: "products" }]` refreshes a read that uses either.
+
 ### Private and shared scope
 
 Same-origin and otherwise credentialed requests keep their cache private to the created client,
@@ -945,6 +948,10 @@ generated route directly with `[apiClient.products.get, { query: { category } },
 
 Failed mutations do not invalidate known-good cached reads.
 
+A route target names one read. `[apiClient.products.get]` is the read without input, and
+`[apiClient.products.get, { query: { category } }]` the read with that input. List each read that
+should refresh.
+
 ### Refetch after success
 
 Use `invalidate: { targets: [[apiClient.products.get, input]], refetch: true }` to refresh a
@@ -997,18 +1004,24 @@ Authenticate the request before creating the stream, and filter every key to the
 allowed to observe it:
 
 ```ts title="src/app/api/cache-events/route.ts"
-import { createFarmCacheInvalidationStream } from "@farm.js/core/cache";
+import { createFarmCacheInvalidationStream, createRouteDataCacheKey } from "@farm.js/core/cache";
 import { requireSession } from "../../../auth/server";
 
 export async function GET(request: Request) {
   const session = await requireSession(request);
+  // `["org","acme"]` itself, and every longer key, which starts with `["org","acme",`.
+  const org = createRouteDataCacheKey(["org", session.orgId]);
+  const scope = `${org.slice(0, -1)},`;
 
   return createFarmCacheInvalidationStream({
     signal: request.signal,
-    filter: (key) => key.startsWith(`org:${session.orgId}:`),
+    filter: (key) => key === org || key.startsWith(scope),
   });
 }
 ```
+
+The filter receives serialized keys: `["org", "acme", "orders"]` arrives as the string
+`["org","acme","orders"]`, and a string key as an array of that one string.
 
 Connect once during browser startup:
 
