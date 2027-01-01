@@ -231,6 +231,24 @@ describe("writeSearchIndex", { concurrent: false }, () => {
     expect(result.skippedRoutes).toEqual(["/app/app/private"]);
   }, 30_000);
 
+  // Farm.js copies `public` to the root of the output, beside the pages below the base path.
+  it("leaves out HTML files that are not below the base path", async () => {
+    const { outputDir, publicDir } = await createOutput();
+    await mkdir(path.join(publicDir, "app"), { recursive: true });
+    await writeFile(path.join(publicDir, "app", "help.html"), page("Help", "Searchable help"));
+    await writeFile(path.join(publicDir, "player.html"), page("Player", "Not a page of the app"));
+    const result = await writeSearchIndex({
+      outputDir,
+      publicDir,
+      preset: "node-server",
+      basePath: "/app",
+      htmlBasePath: "/app",
+      options: resolveSearchOptions(),
+    });
+    expect(result.indexedRoutes).toEqual(["/app/help"]);
+    expect(result.skippedRoutes).toEqual([]);
+  }, 30_000);
+
   it("mounts a custom bundle directory beneath basePath even when its name repeats it", async () => {
     const { outputDir, publicDir } = await createOutput();
     await writeFile(path.join(publicDir, "index.html"), page("Home", "Searchable home"));

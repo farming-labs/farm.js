@@ -9,7 +9,7 @@ export interface PwaBuildInput {
   publicDir?: string;
   preset: string;
   basePath: string;
-  /** Prefix already present in emitted HTML paths (localized Farm SSG output). */
+  /** The part of the URL that the paths of the HTML files already have. */
   htmlBasePath?: string;
   options: ResolvedPwaOptions;
 }
@@ -94,13 +94,15 @@ export async function writePwaBuildArtifacts(input: PwaBuildInput): Promise<PwaB
 
   const assetFiles = files.filter(
     (file) =>
-      toPublicUrl(file, basePath) !== withBasePath("/sw.js", basePath) &&
+      file !== workerRelativePath &&
+      file !== "sw.js" &&
       PRECACHE_EXTENSIONS.has(path.extname(file).toLowerCase()),
   );
   const precacheFiles = [...new Set([...assetFiles, ...Object.values(selectedRoutes)])].sort();
   const htmlFiles = new Set(Object.values(selectedRoutes));
   const precacheUrls = precacheFiles.map((file) =>
-    toPublicUrl(file, basePath, htmlFiles.has(file) ? htmlBasePath : basePath),
+    // Farm.js serves assets and public files at the root of the origin, also below a base path.
+    htmlFiles.has(file) ? toPublicUrl(file, basePath, htmlBasePath) : toPublicUrl(file, "/"),
   );
   const fileHashes = await Promise.all(
     precacheFiles.map(async (file) => {
@@ -466,7 +468,9 @@ function resolveStaticRouteFiles(files: string[], htmlBasePath: string): Record<
     const route = withoutIndex
       ? `/${withoutIndex.replace(/\.html$/, "").replace(/^\/+|\/+$/g, "")}`
       : "/";
-    routes[stripBasePath(route, htmlBasePath)] = normalized;
+    // A file beside the app, such as one in `public`, is not in the worker's scope.
+    const appRoute = stripBasePath(route, htmlBasePath);
+    if (withBasePath(appRoute, htmlBasePath) === route) routes[appRoute] = normalized;
   }
   return routes;
 }
@@ -505,8 +509,7 @@ function stripBasePath(route: string, basePath: string): string {
 }
 
 function toPublicUrl(file: string, basePath: string, fileBasePath = basePath): string {
-  // Generated assets can already live under basePath. HTML uses the explicit
-  // SSG output prefix instead: a folder named like basePath can be a real route.
+  // The prefix is explicit: a folder named like basePath can be a real route.
   const route = stripBasePath(`/${file.replace(/\\/g, "/")}`, fileBasePath);
   return withBasePath(encodePathname(route), basePath);
 }

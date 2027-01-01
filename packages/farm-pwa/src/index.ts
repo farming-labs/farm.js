@@ -46,7 +46,6 @@ export function pwa(options: PwaPluginOptions = {}) {
   const resolved = resolvePwaOptions(options);
   let configuredRoot = ".";
   let configuredBasePath = "/";
-  let htmlBasePath = "/";
   let configuredOutputDir = ".farm/.output";
   const publicConfig = {
     workerUrl: "/sw.js",
@@ -70,10 +69,6 @@ export function pwa(options: PwaPluginOptions = {}) {
       configuredRoot = config.root ?? ".";
       const basePath = normalizeBasePath(config.basePath);
       configuredBasePath = basePath;
-      // Only localized SSG output already includes the application's basePath.
-      const i18n = config.i18n;
-      htmlBasePath =
-        i18n && typeof i18n === "object" && "enabled" in i18n && i18n.enabled ? basePath : "/";
       configuredOutputDir = `${config.root ?? "."}/.farm/.output`;
       publicConfig.workerUrl = withBasePath("/sw.js", basePath);
       publicConfig.scope = basePath === "/" ? "/" : `${basePath}/`;
@@ -94,7 +89,8 @@ export function pwa(options: PwaPluginOptions = {}) {
             publicDir,
             preset: nitroConfig.preset ?? "node-server",
             basePath: configuredBasePath,
-            htmlBasePath,
+            // Farm.js writes each page to the path of its URL.
+            htmlBasePath: configuredBasePath,
             options: resolved,
           });
           generated = true;

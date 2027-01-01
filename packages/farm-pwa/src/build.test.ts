@@ -83,8 +83,8 @@ describe("writePwaBuildArtifacts", () => {
     expect(result.workerUrl).toBe("/app/sw.js");
     expect(result.workerPath).toBe(path.join(publicDir, "app", "sw.js"));
     expect(result.precacheUrls).toEqual([
-      "/app/assets/app.abc123.css",
-      "/app/assets/app.abc123.js",
+      "/assets/app.abc123.css",
+      "/assets/app.abc123.js",
       "/app/offline/index.html",
     ]);
     expect(result.staticRoutes).toEqual({ "/app/offline": "offline/index.html" });
@@ -148,8 +148,8 @@ describe("writePwaBuildArtifacts", () => {
       "/app/pricing": "pricing/index.html",
     });
     expect(result.precacheUrls).toEqual([
-      "/app/assets/app.abc123.css",
-      "/app/assets/app.abc123.js",
+      "/assets/app.abc123.css",
+      "/assets/app.abc123.js",
       "/app/index.html",
       "/app/offline/index.html",
       "/app/pricing/index.html",
