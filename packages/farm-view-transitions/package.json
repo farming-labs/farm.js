@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/view-transitions",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "description": "View Transitions API on Farm.js client navigations: start a transition on navigation.loaded and complete it on navigation.resolved, with feature detection, prefers-reduced-motion support, and per-route opt-out",
   "keywords": [
     "farm.js",

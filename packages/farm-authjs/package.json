@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/authjs",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "description": "Auth.js integration for Farm.js",
   "license": "MIT",
   "repository": {
