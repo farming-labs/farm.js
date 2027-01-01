@@ -151,7 +151,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
-  FARM_ROOT_PAGE_STREAM_SOURCE,
+  createFarmRootPageStreamSource,
   FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "../client/navigation-stream-client";
@@ -6235,7 +6235,10 @@ installFarmLinkPrefetch();
     isolatedHydrationEnabled &&
     (clientPages.some((page) => page.serverTree) || statusPages.some((page) => page.serverTree));
   // Whether a page shows before its late content under layouts that hydrate (followFarmRootPage).
-  const rootPagesStream = serverTreeEnabled && streamsNavigations && !islandValues;
+  /** What renders a page that its layouts hold as HTML. */
+  const serverPage = isolatedHydrationEnabled ? "FarmServerPage" : '"div"';
+  const rootPagesStream =
+    streamsNavigations && !islandValues && layoutRoutes.some((layout) => layout.shouldHydrate);
   const serverTreeImports = islandValues
     ? []
     : [
@@ -6631,7 +6634,7 @@ function createFarmPageBoundaries(pathname, params, inLayouts) {
 `
     : ""
 }
-function createLayoutPageBoundary(route, pageElement, serverHtml) {
+function createLayoutPageBoundary(route, pageElement, serverHtml${rootPagesStream ? ", rest" : ""}) {
   const props = {
     id: "__farm_page__",
     // Same attributes as the server's page boundary, or React reports a mismatch.
@@ -6644,8 +6647,8 @@ function createLayoutPageBoundary(route, pageElement, serverHtml) {
   };
   if (typeof serverHtml === "string") {
     props.suppressHydrationWarning = true;
-    props.dangerouslySetInnerHTML = { __html: serverHtml };
-    return React.createElement(${isolatedHydrationEnabled ? "FarmServerPage" : '"div"'}, props);
+    props.dangerouslySetInnerHTML = { __html: serverHtml };${rootPagesStream ? `\n    if (rest) return React.createElement(FarmArrivingPage, { ...props, key: rest.id, rest: rest, as: ${serverPage} });` : ""}
+    return React.createElement(${serverPage}, props);
   }
   return React.createElement("div", props, pageElement);
 }
@@ -6783,7 +6786,13 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
     const pageSource = navigationPage === undefined ? serverPage : navigationPage;
     const serverTree = pageSource ? await createFarmServerTreePageElement(pageSource, pathname${rootPagesStream ? ", rest" : ""}) : null;${
       rootPagesStream
-        ? "\n    // Only a tree can wait for content that is still to come.\n    if (rest && !serverTree) return null;"
+        ? `
+    if (rest && !serverTree) {
+      // A page without a tree is HTML, which gets the rest of it on screen. One whose tree cannot wait
+      // for content comes whole.
+      if (!pageSource || pageSource.querySelector('script[type="f/tree"]')) return null;
+      rest.source = pageSource;
+    }`
         : ""
     }
     // A payload-only page (islands mode) has no HTML to fall back to: fetch the whole document.
@@ -6801,7 +6810,7 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
           matched.route,
           React.createElement(React.Fragment, { key: matched.route.pattern }, serverTree),
         )
-      : createLayoutPageBoundary(matched.route, null, pageSource ? pageSource.innerHTML : "");
+      : createLayoutPageBoundary(matched.route, null, pageSource ? pageSource.innerHTML : ""${rootPagesStream ? ", rest" : ""});
   }
 
   if (!pageElement) return null;
@@ -7501,7 +7510,7 @@ function activateNavigationScripts(root) {
   }
 }
 
-${streamsNavigations ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}${rootPagesStream ? `\n\n${FARM_ROOT_PAGE_STREAM_SOURCE}` : ""}
+${streamsNavigations ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}${rootPagesStream ? `\n\n${createFarmRootPageStreamSource(isolatedHydrationEnabled)}` : ""}
 
 // Suspense content streams, so a fresh response holds its fallback where the live DOM holds the
 // result. Compare without it.
@@ -8241,7 +8250,7 @@ ${
           ? `
       const streams = () => this.streamingNavigation === stream;
       const rest = stream
-        ? createFarmPageRest(() => { if (streams()) scroll?.loaded(); })
+        ? createFarmPageRest(lateContent, () => { if (streams()) scroll?.loaded(); })
         : undefined;`
           : ""
       }
@@ -15813,11 +15822,10 @@ ${
         // ${
           isReactRenderer(config.renderer)
             ? `As in islands mode. A page with route slots or defer() data, or one that hydrates as a
-        // whole, arrives whole. One that layouts render from its tree waits for its late content there.
+        // whole, arrives whole.
         const farmFlushToken =
           request.headers.get("f-stream") === "flush" && farmDeferredData.records.length === 0 &&
-          routeSlotPayload.length === 0 && !route.shouldHydrate &&
-          (!shouldHydrateLayout || route.serverTree === true)
+          routeSlotPayload.length === 0 && !route.shouldHydrate
             ? createFarmFlushToken()
             : "";`
             : `Only React's stream can be split.
