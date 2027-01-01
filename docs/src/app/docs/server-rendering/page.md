@@ -1056,8 +1056,9 @@ export default function Page() {
 ```
 
 For a fixed set of public docs, let Node.js serve the pages. Mini renders each one
-at startup and uses the same metadata for the canonical URL, WebPage JSON-LD,
-`/sitemap.xml` and `/llms.txt`. Use your public origin for `metadataBase`.
+at startup. The same metadata supplies the canonical URL, Open Graph tags, WebPage
+JSON-LD, `/sitemap.xml`, `/robots.txt`, `/llms.txt` and `/llms-full.txt`. Use your
+public origin for `metadataBase`.
 
 ```ts
 // server.ts
@@ -1074,14 +1075,24 @@ createServer(docs).listen(3000, "127.0.0.1");
 ```
 
 An exported `markdown` string adds a discoverable `/docs/start.md` alternate. A reader
-can request the same text from `/docs/start` with `Accept: text/markdown`. Mini sets
-`Vary: Accept` and separate ETags. Omit `markdown` to serve HTML alone. To preserve
+can request the same text from `/docs/start` with `Accept: text/markdown`, or through
+the read-only MCP server at `/mcp`. `/docs/start.md?outline` lists the headings, and
+`?section=<id>` returns one section. Omit `markdown` to serve HTML alone. To preserve
 existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the text
 of an existing index in `llmsTxt` to keep it.
 
+Add `metadata: { title }` to name the site, `notFound` for the page behind every 404
+and `redirects` for paths that moved. `robotsTxt` serves your own rules, and
+`mcp: false` removes the MCP server. A page's `metadata.lastModified` dates its
+sitemap entry. Mini compresses each body once for clients that accept Brotli or gzip.
+For a static host, `renderFiles` from the same entry takes the same page options and
+returns file names with their bytes.
+
 Keep private pages out of `pages`. Setting `metadata.robots` to `{ index: false }`
 keeps a public page out of the generated lists and suppresses its Markdown alternate.
-The page stays accessible. The host owns `robots.txt`, any other routes and shutdown.
+The page stays accessible. The host owns access control, any other routes and shutdown.
+Mini leaves out Markdown split by token budget, per-crawler policies, social images and
+localized URLs. Use the full framework for those.
 
 After saving a guide, call `await docs.revalidatePath("/docs/start")` in trusted
 server code to render that page again. Pass a new page module as the second

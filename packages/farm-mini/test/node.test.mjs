@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { createServer } from "node:http";
 import { describe, test } from "node:test";
 import { createApp as createNodeApp, createHandler } from "@farm.js/mini/node";
 import { createApp } from "@farm.js/mini/js";
 import { checkPages } from "./contract.mjs";
+import { listen, metadataBase, serve } from "./serve.mjs";
 
-const metadataBase = "https://public.example";
 const metadata = { title: "Start & learn", description: "First steps." };
 const page = { metadata, default: () => "<b>hello</b>" };
 const markdown = "# Start & learn\n\n雪\n";
@@ -131,19 +129,6 @@ test("Node owns each document and preserves every byte across UTF-8 boundaries",
   }
 });
 
-async function serve(t, pages, options = {}) {
-  return listen(t, await createHandler({ metadataBase, pages, ...options }));
-}
-
-async function listen(t, handler) {
-  const server = createServer(handler);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const origin = "http://127.0.0.1:" + server.address().port;
-  return (path, headers, method = "GET") => fetch(origin + path, { headers, method });
-}
-
 test("one public page supplies HTML, structured data, sitemap and Markdown", async (t) => {
   let renders = 0;
   let reads = 0;
@@ -165,7 +150,7 @@ test("one public page supplies HTML, structured data, sitemap and Markdown", asy
   const html = await res.text();
   const url = metadataBase + "/docs";
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get("vary"), "Accept");
+  assert.equal(res.headers.get("vary"), "Accept, Accept-Encoding");
   assert.equal(res.headers.get("link"), "<" + url + '.md>; rel="alternate"; type="text/markdown"');
   assert.ok(html.includes('<link rel="canonical" href="' + url + '">'));
   assert.ok(html.includes('<link rel="alternate" type="text/markdown" href="' + url + '.md">'));
@@ -223,7 +208,7 @@ test("explicitly prefer Markdown, never infer it from a wildcard or q=0", async 
     "text/markdown;q=0.8,text/html;q=0,*/*",
   ]) {
     const res = await get("/", { accept });
-    assert.equal(res.headers.get("vary"), "Accept");
+    assert.equal(res.headers.get("vary"), "Accept, Accept-Encoding");
     assert.match(res.headers.get("content-type"), /^text\/markdown/, accept);
     assert.equal(res.headers.get("link"), '<https://public.example/>; rel="canonical"');
     assert.equal(await res.text(), markdown, accept);
@@ -243,7 +228,7 @@ test("HEAD, validators and rebuilds keep the selected body separate", async (t) 
   const headers = { "if-none-match": '"old", W/' + tag };
   const cached = await get("/a", { ...headers, accept });
   assert.equal(cached.status, 304);
-  assert.equal(cached.headers.get("vary"), "Accept");
+  assert.equal(cached.headers.get("vary"), "Accept, Accept-Encoding");
   assert.equal(cached.headers.get("etag"), tag);
   assert.equal(await cached.text(), "");
   assert.equal((await get("/a", headers)).status, 200);
@@ -255,8 +240,7 @@ test("HEAD, validators and rebuilds keep the selected body separate", async (t) 
   const post = await get("/a", {}, "POST");
   assert.equal(post.status, 405);
   assert.equal(post.headers.get("allow"), "GET, HEAD");
-  for (const path of ["/missing", "/a/", "/a%2Emd", "/robots.txt"])
-    assert.equal((await get(path)).status, 404);
+  for (const path of ["/missing", "/a%2Emd"]) assert.equal((await get(path)).status, 404);
 });
 
 test("an existing shell, renderer head, curated index and alternate path survive", async (t) => {
@@ -448,7 +432,7 @@ test("replacements move and remove Markdown, respect noindex, and become the new
   await docs.revalidatePath("/", page);
   assert.match(await (await get("/sitemap.xml")).text(), /<loc>https:\/\/public\.example\/<\/loc>/);
   assert.match(await (await get("/llms.txt")).text(), /Start & learn/);
-  assert.equal((await get("/")).headers.get("vary"), null);
+  assert.equal((await get("/")).headers.get("vary"), "Accept-Encoding");
 });
 
 test("an in-flight or failed update cannot expose partial output or replace the last good source", async (t) => {

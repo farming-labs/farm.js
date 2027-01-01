@@ -1,5 +1,11 @@
 import { createServer } from "node:http";
-import { createApp, createHandler, defineConfig, type PublicPage } from "@farm.js/mini/node";
+import {
+  createApp,
+  createHandler,
+  defineConfig,
+  renderFiles,
+  type PublicPage,
+} from "@farm.js/mini/node";
 
 const metadataBase = "https://example.org";
 const metadata = { title: "Guide" };
@@ -15,7 +21,18 @@ const result: Buffer = await live.renderDocument(
   { n: 7 },
 );
 if (!result.includes("<p>7</p>")) throw new Error("Expected the custom renderer output.");
-const handler = await createHandler({ metadataBase, pages: { "/": page } });
+const handler = await createHandler({
+  metadataBase,
+  metadata: { title: "Example docs", description: "Guides." },
+  pages: {
+    "/": page,
+    "/dated": { metadata: { ...metadata, lastModified: new Date() }, default: () => "" },
+  },
+  notFound: { metadata, default: () => "Not here" },
+  redirects: { "/old": "/" },
+  robotsTxt: "User-agent: *\n",
+  mcp: false,
+});
 const server = createServer(handler);
 if (server.listening) throw new Error("The host owns the socket.");
 await handler.revalidatePath("/", { metadata, default: () => "Updated" });
@@ -25,8 +42,16 @@ const numbers = await createHandler({
   metadataBase,
   renderer: { renderToString: (n: number) => n.toString() },
   pages: { "/guide": { metadata, default: () => 42 } },
+  notFound: { metadata, default: () => 404 },
 });
 await numbers.revalidatePath("/guide", { metadata, default: () => 43 });
+
+const files: Map<string, Buffer> = await renderFiles({
+  metadataBase,
+  renderer: { renderToString: (n: number) => n.toString() },
+  pages: { "/guide": { metadata, default: () => 42 } },
+});
+if (!files.get("guide.html")?.includes("42")) throw new Error("Expected a file for the page.");
 
 export async function checkTypes() {
   // @ts-expect-error Live pages must match the renderer's input.
@@ -50,4 +75,18 @@ export async function checkTypes() {
     renderer: { renderToString: (n: number) => n.toString() },
     pages: { "/": page },
   });
+  // @ts-expect-error The not-found page uses the same renderer.
+  await createHandler({
+    metadataBase,
+    renderer: { renderToString: (n: number) => n.toString() },
+    pages: { "/": { metadata, default: () => 42 } },
+    notFound: page,
+  });
+  await createHandler({
+    metadataBase,
+    // @ts-expect-error A date is a Date or an ISO 8601 string.
+    pages: { "/": { metadata: { ...metadata, lastModified: 1 }, default: () => "" } },
+  });
+  // @ts-expect-error A static host needs its own redirects.
+  await renderFiles({ metadataBase, pages: { "/": page }, redirects: { "/old": "/" } });
 }

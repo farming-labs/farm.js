@@ -3,16 +3,11 @@ import { fileURLToPath } from "node:url";
 import { createApp, createHandler } from "@farm.js/mini/node";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import config from "./farm.config.mjs";
-import * as start from "./src/app/docs/start/page.mjs";
+import { site } from "./site.mjs";
 import * as live from "./src/app/live/page.mjs";
 
-export const docs = await createHandler({
-  ...config,
-  metadataBase: "https://example.org",
-  pages: { "/docs/start": start },
-});
-const app = createApp({ shell: config.shell, renderer: { createElement, renderToString } });
+export const docs = await createHandler({ ...site, redirects: { "/docs/begin": "/docs/start" } });
+const app = createApp({ shell: site.shell, renderer: { createElement, renderToString } });
 
 export const server = createServer(async (req, res) => {
   if (req.url?.split("?")[0] !== "/live" || (req.method !== "GET" && req.method !== "HEAD")) {

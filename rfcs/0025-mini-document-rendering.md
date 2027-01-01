@@ -141,7 +141,7 @@ sitemap and Markdown index from the same validated metadata. Require a head slot
 in custom shells. Keep authored Markdown optional and preserve existing Markdown
 paths and curated indexes. Do not synthesize content by stripping HTML. Omit
 noindex pages from generated discovery. Keep personalized data out of the map.
-The host owns the socket, access policy, robots.txt and shutdown. Rebuild the
+The host owns the socket, access policy and shutdown. Rebuild the
 handler to replace the snapshot. Keep ordinary document rendering unchanged.
 
 Verify the packed types and ESM with addons disabled, actual Node GET and HEAD,
@@ -212,6 +212,59 @@ and byte parity. Compare packed Mini before and after with the standalone
 core helper on the same public React pages. Measure both the small live shell
 and the site's own shell. Separate document rendering from HTTP and record
 duplicate controls, tail latency and regressions.
+
+### Search and agent conventions
+
+A Farm.js app gets a sitemap, Open Graph tags, `llms.txt`, Markdown errors and a
+read-only MCP server without configuration. A site on Mini still writes most of
+them by hand, along with its not-found page and redirects. Derive them from the
+`pages` map the handler already validates. Keep Core's URLs, tool names and file
+layouts so a site can move either way. Add no dependency and no work to
+`createApp`.
+
+Every indexed page gets `og:type`, `og:title`, `og:description` and `og:url` next
+to its canonical link. Skip any tag the custom shell already names, because a
+second one would compete with it. An optional site `metadata` object names the
+site in Open Graph, structured data, `llms.txt` and MCP. Publish
+`metadata.lastModified` as `<lastmod>` and `dateModified`. Never guess a date from
+a build or a file.
+
+Serve `/robots.txt` with every crawler allowed and the sitemap linked. Accept
+`robotsTxt` as literal text, like `llmsTxt`, instead of a policy language. Write
+`/llms-full.txt` from the authored Markdown. Answer a missing page with the
+`notFound` page, or with Markdown for a `.md` path or a Markdown preference.
+Send `redirects` and a trailing slash to the page with a 301. Reject a redirect to
+a path the handler does not serve.
+
+Serve `/mcp` with `list_pages`, `search_pages` and `read_page` over pages that have
+Markdown, and list it in `llms.txt`, a server card and the AI catalog at both of
+its well-known paths. Keep it stateless and read-only, without the MCP SDK,
+sessions, resources or skills. Follow the specification on origins, protocol
+versions, body limits and notifications. `mcp: false` removes the endpoint and
+everything that mentions it.
+
+Let an agent read part of a guide. `?outline` on a Markdown URL lists the headings
+with their sizes, and `?section=<id>` returns the text under one. Use Core's heading
+ids. Leave out `?max_tokens`, its cursors and the code that reopens a split block.
+Sections already divide a guide, and the budget would be most of the work.
+
+Compress each finished body once per encoding, on its first request, with an ETag
+of its own. Build the generated files on their first request too. A refresh drops
+them, so editing one page never rebuilds a list nobody reads.
+
+A static host has no handler to ask. Add `renderFiles` with the same page options.
+It returns file names and bytes, including `404.html`, and leaves writing them to
+the build. It omits MCP, because nothing would answer there.
+
+Leave out crawler policies, social images, localized URLs and a base path. An app that
+needs them should use Core.
+
+Accept this when `farm agent check` reports no failure or warning on a packed
+handler, a client built on the MCP SDK can list, search and read pages, and an
+existing docs site keeps every URL, article, Markdown file and curated index while
+gaining only head markup. Invalid dates, redirects and reserved paths must fail
+before listening. `createApp` output must stay byte for byte the same, and its
+render time must stay within measured noise.
 
 ## Alternatives and limits
 

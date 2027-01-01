@@ -12,6 +12,7 @@
     "serve:links": "node server.mjs --links",
     "test:links": "node --test links.test.mjs",
     "test:server": "node build-server.mjs && node --test server.test.mjs",
+    "export:files": "node export-files.mjs",
     "export:static": "node export-static.mjs",
     "serve:static": "cargo run --manifest-path server/Cargo.toml --release --locked -- .farm/public.json",
     "test:static": "cargo build --manifest-path server/Cargo.toml --release --locked && node --test static.test.mjs"

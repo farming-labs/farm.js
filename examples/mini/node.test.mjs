@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { test } from "node:test";
-import { markdown } from "./src/app/docs/start/page.mjs";
+import { promisify } from "node:util";
+import { renderFiles } from "@farm.js/mini/node";
 import { docs, server } from "./node.mjs";
+import { site } from "./site.mjs";
+import { markdown } from "./src/app/docs/start/page.mjs";
 
 test("publish new guide content without restarting Node", async (t) => {
   server.listen(0, "127.0.0.1");
@@ -19,6 +24,26 @@ test("publish new guide content without restarting Node", async (t) => {
   });
   assert.match(await (await fetch(url)).text(), /<h1>Build &amp; preview<\/h1>/);
   assert.match(await (await fetch(url + ".md")).text(), /pnpm build/);
+});
+
+test("the same pages export as files for a static host", async () => {
+  const [{ stdout }, files] = await Promise.all([
+    promisify(execFile)(process.execPath, ["--no-addons", "export-files.mjs"], {
+      cwd: import.meta.dirname,
+    }),
+    renderFiles(site),
+  ]);
+  const output = stdout.trim();
+  assert.deepEqual(
+    (await readdir(output, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(output, join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+      .sort(),
+    [...files.keys()].sort(),
+  );
+  const html = await readFile(join(output, "docs", "start.html"), "utf8");
+  assert.match(html, /<link rel="canonical" href="https:\/\/example\.org\/docs\/start">/);
+  assert.match(html, /<h1>Create &amp; run a Farm\.js app<\/h1>/);
 });
 
 test("Node serves the public snapshot and separate live React requests without addons", async (t) => {
@@ -40,11 +65,23 @@ test("Node serves the public snapshot and separate live React requests without a
   assert.match(await (await get("")).text(), /<h1>Create &amp; run a Farm.js app<\/h1>/);
   assert.equal(await (await get("", { headers: { accept: "text/markdown" } })).text(), markdown);
   assert.equal(await (await get("/docs/start.md")).text(), markdown);
-  for (const path of ["/sitemap.xml", "/llms.txt"]) {
+  for (const path of ["/sitemap.xml", "/llms.txt", "/llms-full.txt"]) {
     const body = await (await get(path)).text();
     assert.ok(body.includes("https://example.org/docs/start"));
     assert.doesNotMatch(body, /live/);
   }
+  assert.match(await (await get("/robots.txt")).text(), /Sitemap: https:\/\/example\.org/);
+  assert.match(await (await get("/docs/begin")).text(), /<h1>Create &amp; run/);
+  const missing = await get("/docs/missing");
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /<h1>Page not found<\/h1>/);
+  const params = { name: "search_pages", arguments: { query: "pnpm" } };
+  const found = await get("/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+  });
+  assert.equal((await found.json()).result.structuredContent.pages[0].path, "/docs/start");
   const first = await get("/live");
   assert.equal(first.headers.get("cache-control"), "private, no-store");
   const html = await first.text();

@@ -40,39 +40,106 @@ export default function Page() {
 }
 ```
 
-One public page gives readers several ways to find the same content.
+### What search engines and agents get
 
-- HTML includes the title, description, absolute canonical URL and WebPage JSON-LD.
-  The origin comes from `metadataBase`. Set it to the public HTTP(S) origin without a path.
-- With authored `markdown`, the HTML head and HTTP `Link` advertise the alternate.
-  Request `/docs/start.md` or send `Accept: text/markdown` to `/docs/start`.
-  The alternate for `/` is `/index.md`. For an existing URL, export
-  `markdown = { path: "/files/start.md", content }`. Mini serves the text verbatim.
-  Omit it for HTML only. Wildcards alone prefer HTML. An explicit Markdown preference
-  wins a tie with HTML. The negotiated response sets `Vary: Accept`.
-- `/sitemap.xml` lists canonical HTML URLs. `/llms.txt` links to Markdown when available
-  and HTML otherwise. Pass `llmsTxt` with the text of a curated index to keep it intact.
-  Only include content you want to publish, including any Markdown front matter.
-- Set `metadata.robots` to `{ index: false }` for a public page that should stay out of
-  generated lists. It gets a noindex tag and no alternate. The HTML remains public.
-  You own any links in a curated index, crawler rules in `robots.txt` and access control.
+Mini derives every URL below from the same page modules. The conventions match a
+Farm.js app, so a site can move to the full framework later and keep its URLs.
+
+| URL                                                   | Content                                                                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `/docs/start`                                         | HTML with the title, description, canonical URL, Open Graph tags and WebPage JSON-LD |
+| `/docs/start.md`                                      | The `markdown` you export. `/docs/start` also returns it for `Accept: text/markdown` |
+| `/docs/start.md?outline`                              | Its headings with their sizes. `?section=<id>` returns the text under one of them    |
+| `/sitemap.xml`                                        | Every indexed page                                                                   |
+| `/robots.txt`                                         | Allows every crawler and links the sitemap                                           |
+| `/llms.txt`                                           | A linked index for AI agents. Each link goes to the Markdown when a page has it      |
+| `/llms-full.txt`                                      | Every Markdown page in one file                                                      |
+| `/mcp`                                                | A read-only MCP server with `list_pages`, `search_pages` and `read_page`             |
+| `/mcp/server-card` and `/.well-known/ai-catalog.json` | Lead an agent from your origin to the MCP server. So does `/.well-known/ard.json`    |
+
+`farm agent check https://example.org --path /docs/start` from `@farm.js/cli` tests
+them on a running site.
+
+Each page controls its own entry.
+
+- **`markdown`** is served verbatim, so include only text you want to publish. The
+  alternate for `/` is `/index.md`. To keep an existing URL, export
+  `markdown = { path: "/files/start.md", content }`. The HTML head and the HTTP `Link`
+  header advertise it. Without `markdown` a page stays out of `/llms-full.txt` and MCP.
+- **`metadata.lastModified`** sets the sitemap's `lastmod` and the JSON-LD `dateModified`.
+  Pass a Date or a string such as `"2026-12-31"`. Mini never guesses one.
+- **`metadata.robots: { index: false }`** adds a noindex tag and keeps the page out of
+  every list, its Markdown included. The HTML stays public.
+
+Describe the whole site in the options.
+
+```ts
+import * as notFound from "./src/app/not-found";
+
+const docs = await createHandler({
+  metadataBase: "https://example.org",
+  metadata: { title: "Example docs", description: "Guides for Example." },
+  pages: { "/docs/start": start },
+  notFound,
+  redirects: { "/docs/begin": "/docs/start" },
+});
+```
+
+| Option                              | Default        | What it does                                                                               |
+| ----------------------------------- | -------------- | ------------------------------------------------------------------------------------------ |
+| `metadataBase`                      | Required       | Your public HTTP(S) origin, without a path                                                 |
+| `pages`                             | Required       | Page modules keyed by public path                                                          |
+| `metadata`                          | None           | Names the site in Open Graph and JSON-LD. `/llms.txt` and MCP use the host name without it |
+| `notFound`                          | A line of text | The page module behind every 404. It gets a noindex tag                                    |
+| `redirects`                         | None           | Sends each old path to a served one with a 301 and keeps the query                         |
+| `llmsTxt`, `robotsTxt`              | Generated      | Serves your own text instead, unchanged                                                    |
+| `mcp`                               | `true`         | `false` removes the MCP server and everything that mentions it                             |
+| `renderer`, `root`, `lang`, `shell` |                | The same as for `createApp`                                                                |
 
 Use explicit paths such as `/docs/getting-started` with ASCII letters, digits, dots,
-underscores, hyphens or tildes in each segment. Only the root ends in a slash.
-The handler reserves `.md`, `/sitemap.xml`, `/llms.txt` and `/robots.txt`. It handles
-GET and HEAD, ignores queries, returns 404 for unknown paths and 405 for other methods.
-Each representation has an ETag for conditional requests.
+underscores, hyphens or tildes in each segment. A page path can't end in `.md` or take
+a URL from the first table. An invalid path, date or redirect rejects `createHandler`
+before your server listens.
 
-Pass your usual `renderer`, `root`, `lang` or [shell](#use-your-own-html-shell) in the same
-options object. Include `{{farm:headHtml}}` once inside the head. Keep your title,
-description, scripts and styles. Leave the canonical, Markdown alternate and WebPage
-schema to Mini. It does no HTML parsing or duplicate removal.
+The handler answers GET and HEAD and ignores any other query. A trailing slash redirects
+to the page. Each body has an ETag, and clients that accept Brotli or gzip get a compressed
+copy of anything from 1 KiB up. Mini compresses a body once, when somebody first asks
+for it, and keeps the copy in memory with the page.
 
-The handler prepares all pages before listening. It keeps the finished bodies in
-memory and accepts no request data in a page.
-Handle authentication, live rendering and any other paths in your host before
-passing a request to the handler. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
-for route discovery or generated Markdown from HTML.
+With your own [shell](#use-your-own-html-shell), include `{{farm:headHtml}}` once inside
+the head. Mini leaves out an Open Graph tag that the shell already names. It does not
+look for a second canonical link, Markdown alternate or WebPage schema, so leave those
+to Mini. A shared `og:image` or an Organization schema belongs in the shell.
+
+The MCP server is public, stateless and has no rate limit. It accepts bodies up to
+64 KiB and refuses requests from pages on another origin. Handle authentication, limits,
+live rendering and any other path in your host before you pass a request on.
+
+Mini leaves out Markdown split by token budget, per-crawler policies, social images,
+localized URLs and a base path. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
+when you need those, route discovery or Markdown generated from HTML.
+
+### Export for a static host
+
+`renderFiles` takes the same page options and returns file names with their bytes.
+
+```ts
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { renderFiles } from "@farm.js/mini/node";
+
+const files = await renderFiles({ metadataBase, metadata, pages, notFound });
+for (const [name, body] of files) {
+  const file = join("out", name);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, body);
+}
+```
+
+`/docs/start` becomes `docs/start.html` and `notFound` becomes `404.html`. Your host maps
+the clean URLs, compresses the files and owns redirects. The export leaves out MCP,
+because nothing would answer there. Readers get each Markdown file whole, from its own URL.
+Run `pnpm --filter farm-mini-example export:files` to write the [example](../../examples/mini/export-files.mjs).
 
 ### Refresh one guide
 
@@ -96,8 +163,8 @@ for the next refresh.
 
 Use a registered HTML path. The call affects one handler in one Node process.
 The host owns refresh triggers and any other caches. Refresh dependent pages such
-as a guide listing separately. Recreate the handler when routes, shared HTML,
-asset URLs, configuration or a curated `llmsTxt` change.
+as a guide listing separately. Recreate the handler when routes, redirects, the
+not-found page, shared HTML, asset URLs or other options change.
 
 ## Run a page
 
@@ -357,10 +424,11 @@ NUL and unpaired surrogates are rejected. Page and renderer exceptions propagate
 
 ## Choose a document writer
 
-The Node handler always uses JavaScript. For individual pages the entry point selects the writer. Pages and renderer config stay the same. JavaScript
-runs the page, validates the fields and creates the Web `Response` for `renderPage`.
-For a custom shell, JavaScript escapes each metadata value once. Each native writer
-escapes plain body text and assembles the UTF-8 output in one synchronous addon call.
+The Node handler always uses JavaScript. For individual pages the entry point selects
+the writer. Pages and renderer config stay the same. JavaScript runs the page, validates
+the fields and creates the Web `Response` for `renderPage`. For a custom shell, it escapes
+each metadata value once. Each native writer escapes plain body text and assembles the
+UTF-8 output in one synchronous addon call.
 
 | Import                                  | Local workspace build                     | `renderDocument` output |
 | --------------------------------------- | ----------------------------------------- | ----------------------- |
