@@ -112,7 +112,9 @@ describe("what a visitor clicks while the islands-mode entry starts", () => {
   ] as const)("is held %s", (_when, slots, hold) => {
     const entry = generateWithIsland([...slots]);
     expect(entry).toContain(hold);
-    expect(entry.match(/holdFarmIslandInteractions\(/g)).toHaveLength(1);
+    // A streamed navigation holds them again (followFarmNavigationStream).
+    const holds = entry.match(/(?<!releaseInteractions = )holdFarmIslandInteractions\(/g);
+    expect(holds).toHaveLength(1);
     expect(entry).toMatch(/import \{ holdFarmIslandInteractions[ ,]/);
   });
 });

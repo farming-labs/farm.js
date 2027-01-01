@@ -81,35 +81,46 @@ function findFarmLateContentPlaces(prefix) {
   }
 // The stream of an earlier page goes on while a layout that stayed waits for content of it: the
 // response of the next page leaves that layout out, or comes with content of its own for it.
-async function followFarmNavigationStream(stream, root, isCurrent, activate) {
-  stream.release();
+// \`arrived\` runs when content goes into its place, which can be what the URL names.
+async function followFarmNavigationStream(stream, root, isCurrent, activate, arrived) {
+${
+  isolatedHydration
+    ? `  // An island with content that is still to come shows already, and hydrates when it is there.
+  const releaseInteractions = holdFarmIslandInteractions("f-island");
+`
+    : ""
+}  stream.release();
   stream.followed = true;
   let html = stream.html;
   let streaming = true;
   let open = true;
   let queued = false;
-  const findAreas = function() {
-    return findFarmLateContentPlaces(stream.lateContent).map(function(place) { return place.parentElement; });
+  const findPlaces = function() {
+    return findFarmLateContentPlaces(stream.lateContent).map(function(place) {
+      return { place: place, area: place.parentElement };
+    });
   };
-  let areas = findAreas();${isolatedHydration ? "\n  const removed = new Set();" : ""}
+  let places = findPlaces();${isolatedHydration ? "\n  const removed = new Set();" : ""}
   const run = function() {
     queued = false;
     if (!open) return;
     const current = isCurrent();
-    ${isolatedHydration ? "const filled = current ? [root] : areas;\n    " : ""}areas = findAreas();
+    const waited = places;
+    places = findPlaces();
+    if (current && arrived && waited.some(function(item) { return !item.place.isConnected; })) arrived();
     if (
-      (!current && areas.length === 0) ||
+      (!current && places.length === 0) ||
       (!streaming && !root.querySelector('[id^="S:' + stream.lateContent + '"]'))
     ) {
       open = false;
-      observer.disconnect();
+      observer.disconnect();${isolatedHydration ? "\n      releaseInteractions();" : ""}
       if (streaming) stream.cancel();
     }${
       isolatedHydration
         ? `
     for (const node of removed) if (!node.isConnected) disposeFarmIsolatedClientBoundaries(node);
     removed.clear();
-    for (const area of filled) {
+    for (const area of current ? [root] : waited.map(function(item) { return item.area; })) {
       if (!area.isConnected) continue;
       hydrateFarmIsolatedClientBoundaries(area).catch(function(error) {
         console.error("[Farm.js] Hydrating streamed islands failed:", error);

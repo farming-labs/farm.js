@@ -4567,7 +4567,7 @@ ${
     }
     return stream;
   },
-  followNavigationStream: function(stream) {
+  followNavigationStream: function(stream, scroll) {
     if (!stream) return;
     this.streamingNavigation = stream;
     void followFarmNavigationStream(
@@ -4575,6 +4575,7 @@ ${
       document.getElementById("root") || document.body,
       () => this.streamingNavigation === stream,
       activateNavigationScripts,
+      scroll && scroll.loaded,
     );
   },
   // The stream ends itself once nothing in the page waits for it.
@@ -8231,7 +8232,7 @@ ${
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "dropDetachedRouteSlotRoots();\n    hydrateInitialRouteSlots();" : ""}
     scroll?.shown();
-    ${islandValues ? "this.followNavigationStream(stream);" : ""}
+    ${islandValues ? "this.followNavigationStream(stream, scroll);" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
@@ -16086,7 +16087,13 @@ ${
         // holds its own.
         const farmHydratesRoot = route.shouldHydrate || shouldHydrateLayout;
         const farmHoldsInteractions =
-          farmHydratesRoot || renderedRouteSlots.some(function(slot) { return slot.hydrates; });
+          farmHydratesRoot || renderedRouteSlots.some(function(slot) { return slot.hydrates; });${
+            startsPagesEarly
+              ? `
+        const farmShowsIslands =
+          route.islands || applicableLayouts.some((layout) => layout.islands);`
+              : ""
+          }
         // A client navigation swaps this document in without running its scripts. A route a
         // shared cache stores renders the same for every request.
         const farmNavigationRequest = ${
@@ -16111,7 +16118,9 @@ ${
             farmIslandsMode
               ? `!farmNavigationRequest && !farmDeferRenderer &&
             (renderedPage.stream || html?.includes("<f-island "))`
-              : "false"
+              : startsPagesEarly
+                ? `farmShowsIslands && (renderedPage.stream || html?.includes("<f-island "))`
+                : "false"
           };
           if (!farmHoldsInteractions && !holdIslands) return "";
           return stampFarmCspNonce(createPreHydrationClickQueueScript(
@@ -16234,8 +16243,7 @@ ${
             farmIslandsMode
               ? "farmClientScripts(true)"
               : startsPagesEarly
-                ? `!farmHydratesRoot && routeSlotPayload.length === 0 &&
-            (route.islands || applicableLayouts.some((layout) => layout.islands))
+                ? `farmShowsIslands && !farmHydratesRoot && routeSlotPayload.length === 0
             ? farmClientScripts(true)
             : ""`
                 : '""'
