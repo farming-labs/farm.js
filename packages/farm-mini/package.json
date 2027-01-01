@@ -52,7 +52,7 @@
     "build:blood": "tsc && node build-native.mjs blood",
     "build:native": "tsc && node build-native.mjs rust && node build-native.mjs blood",
     "type-check": "tsc --noEmit",
-    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/mcp.test.mjs test/core.test.mjs test/pack.test.mjs",
+    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/fetch.test.mjs test/mcp.test.mjs test/core.test.mjs test/pack.test.mjs",
     "test:native": "pnpm build:native && node --test test/native.test.mjs test/pack-native.test.mjs",
     "test:renderers": "node --test test/renderers.test.mjs",
     "bench": "node bench.mjs"

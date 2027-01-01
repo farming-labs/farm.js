@@ -12,6 +12,13 @@ const compress = {
   gzip: (body: Buffer) => gzipSync(body),
 };
 
+/** A whole response, for node:http or as a Web Response. */
+export interface Answer {
+  status: number;
+  headers: Record<string, string | number>;
+  body?: Buffer | undefined;
+}
+
 /** A finished body with the headers that describe it. */
 export interface PublicFile {
   body: Buffer;
