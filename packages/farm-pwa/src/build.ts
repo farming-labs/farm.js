@@ -187,7 +187,7 @@ const IMAGE_OPTIONS = ${JSON.stringify(options.images)};
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(PRECACHE);
-    await cache.addAll(PRECACHE_URLS);
+    await Promise.all(PRECACHE_URLS.map((url) => precache(cache, url)));
     ${options.update === "auto" ? "await self.skipWaiting();" : ""}
   })());
 });
@@ -229,6 +229,17 @@ self.addEventListener("fetch", (event) => {
     event.waitUntil(image.lifetime);
   }
 });
+
+// Only a file with a hash in its name is the same in every deployment. Any other one has to come from
+// the server: the browser's HTTP cache can hold the one of the deployment before.
+async function precache(cache, url) {
+  const response = await fetch(url, /-h[0-9a-f]{8,}\\.[^/]+$/.test(url) ? {} : { cache: "no-cache" });
+  if (!response.ok) throw new Error("Could not precache " + url + ": " + response.status);
+  // Some hosts redirect /page/index.html to /page. A browser does not show a redirected response
+  // for a navigation, so the cache gets a copy. A script keeps its URL, for its relative imports.
+  const isRedirectedPage = response.redirected && url.endsWith(".html");
+  await cache.put(url, isRedirectedPage ? new Response(response.body, response) : response);
+}
 
 async function cacheFirst(request) {
   const cache = await caches.open(PRECACHE);
