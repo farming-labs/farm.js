@@ -1,3 +1,6 @@
+import { FARM_LATE_PAGE_DIGEST } from "../navigation/late-navigation-recovery";
+import { FARM_SHELL_MARK } from "../navigation/segment-navigation";
+
 /**
  * The browser's reader for a streamed navigation (islands mode, `F-Stream: flush`), as source. The
  * production client entry (nitro/universal-build.ts) and the `farm dev` client entry (vite.ts) both
@@ -246,7 +249,105 @@ function FarmArrivingPage({ rest, as, ...props }) {
   });
 }
 
-// Puts content that arrived for such a page into its places on screen. \`places\` has the start of each in
+// Resolves where the shell of a document ends, which the server marks (FARM_SHELL_MARK): the layouts and
+// the page are there, with fallbacks in the places of slow content. A document without the mark is whole.
+function farmShellParsed() {
+  const marks = function(parent) {
+    for (let node = parent?.lastChild; node; node = node.previousSibling) {
+      if (node.nodeType === 8 && node.data === "${FARM_SHELL_MARK.slice(4, -3)}") return true;
+    }
+    return false;
+  };
+  const arrived = function() { return marks(document.getElementById("root")) || marks(document.body); };
+  if (document.readyState !== "loading" || arrived()) return Promise.resolve();
+  return new Promise(function(resolve) {
+    const observer = new MutationObserver(function() { if (arrived()) done(); });
+    const done = function() {
+      observer.disconnect();
+      resolve();
+    };
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener("DOMContentLoaded", done, { once: true });
+  });
+}
+
+// The same for the page that the document loads with, whose root hydrates while the rest of it arrives.
+// Late content comes in an element of its own, which is all there once something follows it. A tree then
+// renders the content, as after a link: React does not hydrate it with a context that changed since the
+// server rendered it. When its code is not there yet, React's scripts show its HTML, which hydrates.
+function createFarmDocumentRest() {
+  const late = new WeakSet();
+  const rest = createFarmPageRest("", function() {});
+  rest.document = true;
+  rest.arrived = function(element) {
+    const content = element.closest('[id^="S:"]');
+    return !content || content.nextSibling !== null || document.readyState !== "loading";
+  };
+  rest.shows = function(element) {
+    const content = element.closest('[id^="S:"]');
+    const place = content && document.getElementById("B:" + content.id.slice(2));
+    const start = place && place.previousSibling;
+    if (!start || (start.data !== "$?" && start.data !== "$~")) return;
+    // How React marks content that the client renders. This digest keeps it from being an error.
+    const mark = document.createElement("template");
+    mark.dataset.dgst = "${FARM_LATE_PAGE_DIGEST}";
+    place.replaceWith(mark);
+    // React's script for it has run, and holds it for up to 300 ms. Else the script comes next, and
+    // removes content without a place.
+    if (start.data === "$~") content.remove();
+    start.data = "$!";
+    // Once the tree has the content.
+    if (start._reactRetry) setTimeout(start._reactRetry);
+  };
+  let ended = false;
+  // Also what arrived while the tree's code loaded, before it followed.
+  rest.follow = function(read) {
+    rest.readers.push(read);
+    read(ended);
+  };
+  const note = function() {
+    for (const content of document.querySelectorAll('[id^="S:"]')) {
+      for (const element of content.children) late.add(element);
+    }
+  };
+  note();
+  // Runs before the script that moves content: a parser lets observers run before each script.
+  const observer = new MutationObserver(function() {
+    note();
+    for (const read of rest.readers) read(false);
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  const release = holdFarmLateClicks(function(element) {
+    for (let node = element; node; node = node.parentElement) if (late.has(node)) return true;
+    return false;
+  });
+  rest.whole = farmDocumentParsed().then(function() {
+    observer.disconnect();
+    ended = true;
+    for (const read of rest.readers) read(true);
+    // React shows what came last within a second, and hydrates it then.
+    setTimeout(release, 5000);
+  });
+  return rest;
+}
+
+// That page, when its layouts hold it as HTML. React's scripts find the places of late content while it
+// is on screen. One that a layout hid meanwhile asks for the page again.
+function FarmDocumentPage({ rest, as, ...props }) {
+  React.useLayoutEffect(() => {
+    const shown = rest.container;
+    const page = rest.container = document.getElementById(props.id);
+    if (!shown) return;
+    void rest.whole.then(() => {
+      const waits = Array.from(page.querySelectorAll('template[id^="B:"]')).some((place) =>
+        place.previousSibling?.data === "$?" && !document.getElementById("S:" + place.id.slice(2)));
+      if (waits && page.isConnected) window.__FARM_SPA_ROUTER__.refresh();
+    });
+  }, []);
+  return React.createElement(as, props);
+}
+
+// Puts content that arrived for a page from a link into its places on screen. \`places\` has the start of each in
 // the parsed page.
 function showFarmLateContent(rest, places) {
   let shows = false;

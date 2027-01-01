@@ -414,6 +414,7 @@ import {
   getFarmPageDataRedirectFromResponse,
   type FarmPageDataRedirect,
 } from "./navigation/page-data-redirect";
+import { FARM_LATE_PAGE_DIGEST } from "./navigation/late-navigation-recovery";
 import { readFarmNotFoundPathname } from "./navigation/not-found-request";
 import {
   addMetadataMarkdownAlternate,
@@ -8279,7 +8280,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 // Not @farm.js/core/client: that module's graph imports react, which other renderers' apps lack.
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
-import { createFarmStatusPageProps, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, rememberFarmRenderedPage, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
+import { createFarmStatusPageProps, holdFarmLateClicks, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, rememberFarmRenderedPage, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
 ${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, hasFarmPageFailed, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
@@ -8789,7 +8790,7 @@ const spaRouter = new SPARouter({
   ${
     islandValues
       ? "fetchNavigationDocument: fetchFarmNavigationDocument,"
-      : startsEarly
+      : startsEarly || rootPagesStream
         ? "documentNavigationWhileLoading: true,"
         : ""
   }${streamsNavigations && !islandValues ? "\n  streamedPageData: { link: linkFarmNavigationRequest, read: readFarmPageDataStream }," : ""}
@@ -9298,12 +9299,24 @@ async function buildWrappedHydrationElement(PageComponent, pageProps, layouts = 
   return wrapFarmClientRouteGraph(wrappedTree);
 }
 
-function hydrateFarmRoute(container, route) {
+${
+  rootPagesStream
+    ? `// Late content with this digest is no failure (late-navigation-recovery.ts).
+const farmHydrationOptions = {
+  onRecoverableError(error) {
+    if (error?.digest === '${FARM_LATE_PAGE_DIGEST}') return;
+    (globalThis.reportError || console.error)(error);
+  },
+};
+
+`
+    : ""
+}function hydrateFarmRoute(container, route) {
   farmLastRouteState = route;
   updateFarmLayoutSlots(route.layoutSlots);
   ${
     isReactRenderer(renderer)
-      ? "return hydrateRoot(container, route.element);"
+      ? `return hydrateRoot(container, route.element${rootPagesStream ? ", farmHydrationOptions" : ""});`
       : "return route.layouts.length > 0 ? hydrateRoot(container, route.element, route) : hydrateRoot(container, route.element);"
   }
 }
@@ -9338,7 +9351,13 @@ function createLayoutPageBoundary(
   if (typeof serverHtml === 'string') {
     props.suppressHydrationWarning = true;
     props.dangerouslySetInnerHTML = { __html: serverHtml };
-    const as = ${isolatedHydrationEnabled ? "FarmServerPage" : "'div'"};${rootPagesStream ? "\n    if (rest) return React.createElement(FarmArrivingPage, { ...props, key: rest.id, rest, as });" : ""}
+    const as = ${isolatedHydrationEnabled ? "FarmServerPage" : "'div'"};${
+      rootPagesStream
+        ? `
+    if (rest?.document) return React.createElement(FarmDocumentPage, { ...props, rest, as });
+    if (rest) return React.createElement(FarmArrivingPage, { ...props, key: rest.id, rest, as });`
+        : ""
+    }
     return React.createElement(as, props);
   }
   return React.createElement('div', props, pageElement);
@@ -9505,7 +9524,13 @@ async function tryHydrateImportedPage(
 
   `
       : ""
-  }if (useHydrate) {
+  }if (useHydrate) {${
+    rootPagesStream
+      ? `
+    // The page called notFound(), or failed, by now.
+    if (hydrationOptions.rest && document.documentElement.dataset.farmLateNotFound === 'true') return false;`
+      : ""
+  }
     try {
       reactRoot = routeState
         ? hydrateFarmRoute(container, routeState)
@@ -9991,6 +10016,17 @@ ${
     ? `
 ${createFarmRootPageStreamSource(isolatedHydrationEnabled)}
 
+// The not-found page, or the error, in the page's place, as a document shows it.
+function showFarmLatePage(islandStrategy, page) {
+  const { layouts, params, errorPages, layoutSlots, wrap } = farmLastRouteState;
+  const latePage = createLayoutPageBoundary(false, islandStrategy, null, page.innerHTML);
+  renderFarmRoute(appRoot || reactRoot, {
+    ...farmLastRouteState,
+    page: latePage,
+    element: wrap(wrapWithLoadedLayouts(latePage, layouts, params, errorPages, layoutSlots)),
+  });
+}
+
 // The rest of a page that cannot show without it. Null when it leads to another page.
 async function readWholeFarmPage(stream) {
   const html = await readWholeFarmNavigation(stream);
@@ -10301,14 +10337,7 @@ async function renderPage(pageData, info) {
       if (pageStream) {
         void followFarmRootPage(pageStream, fragment, rest, streams, farmTreeLayoutsWait, (target) => {
           openFarmDocument(target, false);
-        }, (page) => {
-          // The not-found page, or the error, in the page's place, as a document shows it.
-          farmLastRouteState = {
-            ...farmLastRouteState,
-            page: createLayoutPageBoundary(false, route.islandStrategy, null, page.innerHTML),
-          };
-          rerenderFarmTreeLayouts();
-        });
+        }, (page) => showFarmLatePage(route.islandStrategy, page));
       }`
           : ""
       }
@@ -10498,10 +10527,11 @@ async function renderPage(pageData, info) {
 spaRouter.setNavigationHandler(renderPage);
 
 ${
-  startsEarly
+  startsEarly || rootPagesStream
     ? `// The client of a page of islands starts while the body streams (an async entry) and hydrates them
-// as they arrive. In islands mode every client starts early, and any other page waits for the whole
-// document.
+// as they arrive. So does one whose layouts hydrate around a page that the server renders
+// (createFarmDocumentRest). In islands mode every client starts early, and any other page waits for
+// the whole document.
 function farmDocumentParsed() {
   if (document.readyState !== 'loading') return Promise.resolve();
   return new Promise((resolve) => {
@@ -10509,7 +10539,20 @@ function farmDocumentParsed() {
   });
 }
 
-function farmIslandsOnlyDocument() {
+${
+  rootPagesStream
+    ? `// Whether the layouts hydrate around a page that the server renders.
+function farmHydratesLayoutsOnly() {
+  return (
+    window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true &&
+    window.__FARM_PAGE_SHOULD_HYDRATE__ !== true &&
+    window.__FARM_IS_CLIENT__ !== true
+  );
+}
+
+`
+    : ""
+}function farmIslandsOnlyDocument() {
   return (
     window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true &&
     window.__FARM_IS_CLIENT__ !== true &&
@@ -10526,17 +10569,17 @@ function farmIslandsOnlyDocument() {
 async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
   ${
-    startsEarly
+    startsEarly || rootPagesStream
       ? `// Before the wait, during which a link can open another page.
   rememberFarmRenderedPage(window.__FARM_PROPS__);
-  if (!farmIslandsOnlyDocument()) await farmDocumentParsed();`
+  ${rootPagesStream ? "if (farmHydratesLayoutsOnly()) await farmShellParsed();\n  else " : ""}if (!farmIslandsOnlyDocument()) await farmDocumentParsed();`
       : ""
   }
   // A PPR refresh that is still retrying must not replace DOM once hydration starts.
   window.__FARM_PPR_HYDRATING__ = true;
   await farmClientRuntime.start();
   ${
-    startsEarly
+    startsEarly || rootPagesStream
       ? `if (window.__FARM_PAGE_LEFT__) {
     // That navigation hydrated its page. The islands of a layout it kept still waited here.
     ${isolatedHydrationEnabled ? "if (!activeLayoutShouldHydrate) await hydrateFarmIsolatedClientBoundaries(document);\n    " : ""}markFarmHydrated();
@@ -10684,7 +10727,7 @@ async function hydrate() {
             // A navigation replaced this route before it hydrated. Like a superseded
             // navigation, that is not a failure, so error hooks never see it.
             if (hydrationController.signal.aborted || !pageContainer.isConnected) return;
-            hydrated = await tryHydrateImportedPage(
+            const hydratePage = (${rootPagesStream ? "rest" : ""}) => tryHydrateImportedPage(
               pageContainer,
               { modulePath },
               currentPageProps.params || {},
@@ -10696,9 +10739,29 @@ async function hydrate() {
                 pageShouldHydrate,
                 layoutShouldHydrate,
                 islandStrategy,
-                address,
+                address,${rootPagesStream ? "\n                rest," : ""}
               },
             );
+            ${
+              rootPagesStream
+                ? `const rest = document.readyState === 'loading' && layoutShouldHydrate && !pageShouldHydrate
+              ? createFarmDocumentRest()
+              : undefined;
+            hydrated = await hydratePage(rest);
+            if (rest && hydrated) {
+              // A late notFound() or error: see late-navigation-recovery.ts.
+              window.__FARM_SHOW_LATE_PAGE__ = (content) => {
+                const page = document.createElement('div');
+                page.append(content);
+                showFarmLatePage(islandStrategy, page);
+              };
+            } else if (rest && !hydrationController.signal.aborted) {
+              // A tree that cannot wait for content, or a page that failed by now.
+              await farmDocumentParsed();
+              hydrated = await hydratePage();
+            }`
+                : "hydrated = await hydratePage();"
+            }
             // A navigation replaced this route before it hydrated. Like a superseded
             // navigation, that is not a failure, so error hooks never see it.
             if (hydrationController.signal.aborted || !pageContainer.isConnected) return;
@@ -10742,7 +10805,7 @@ ${
     ? `// hydrate() waits for the document itself unless the page is islands only. The boot stops holding
 // interactions once this entry runs, so islands hold them here until their schedulers do.
 if (!farmLoadsAnotherPage) hydrate().finally(holdFarmIslandInteractions('f-island'))`
-    : startsEarly
+    : startsEarly || rootPagesStream
       ? `// hydrate() waits for the document itself unless the page is islands only.
 if (!farmLoadsAnotherPage) hydrate()`
       : `if (farmLoadsAnotherPage) {

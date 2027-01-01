@@ -238,6 +238,54 @@ export function holdFarmIslandInteractions(
 }
 
 /**
+ * Whether a click on `element` gets to React, in a React root. React leaves its props on each element
+ * that it hydrates, and does not look into HTML that a component wrote as a string.
+ */
+function isReactLive(element: Element): boolean {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const key = Object.keys(node).find((name) => name.startsWith("__reactProps$"));
+    if (!key) continue;
+    const props = (node as unknown as Record<string, { dangerouslySetInnerHTML?: unknown }>)[key];
+    return node === element || props?.dangerouslySetInnerHTML != null;
+  }
+  return true;
+}
+
+/**
+ * Holds the clicks on content that streams into a React root that is live, until React has hydrated
+ * it, and makes them again then. `isLate` tells that an element is in such content. Returns a function
+ * that holds no others.
+ */
+export function holdFarmLateClicks(isLate: (element: Element) => boolean): () => void {
+  const held: Array<{ target: Element; until: number }> = [];
+  // One at a time: the next click meets what this one changed, as two clicks of a visitor do.
+  const replay = () => {
+    const due = held.findIndex(
+      ({ target, until }) => !target.isConnected || isReactLive(target) || Date.now() > until,
+    );
+    if (due !== -1) {
+      const [{ target }] = held.splice(due, 1) as [(typeof held)[0]];
+      if (target.isConnected) replayClick(target);
+    }
+    if (held.length > 0) setTimeout(replay, due === -1 ? 16 : 0);
+  };
+  const onClick = (event: Event) => {
+    const click = event as MouseEvent;
+    if (click.defaultPrevented || click.button !== 0) return;
+    if (click.metaKey || click.altKey || click.ctrlKey || click.shiftKey) return;
+    const target = click.target instanceof Element ? heldClickTarget(click.target) : null;
+    if (!target || !isLate(target) || isReactLive(target)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    // Content whose code never loads stays as it is: this stops asking.
+    held.push({ target, until: Date.now() + 30_000 });
+    if (held.length === 1) setTimeout(replay);
+  };
+  document.addEventListener("click", onClick, true);
+  return () => document.removeEventListener("click", onClick, true);
+}
+
+/**
  * Calls `due` once an island under `scope` reaches its trigger, by the rules the boot script and
  * the scheduler follow, without holding or replaying anything. Islands mode's entry loads islx then
  * (RFC 0010), and islx's schedulers take over: a held interaction is in the queue they read, and a

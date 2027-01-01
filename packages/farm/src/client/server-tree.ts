@@ -449,6 +449,10 @@ export interface FarmServerTreeRest {
   follow(read: (ended: boolean) => void): void;
   /** Runs when content that came later shows. */
   shown?(): void;
+  /** Runs with an element of content that arrived, before a tree shows that content. */
+  shows?(element: Element): void;
+  /** Whether all of an element in late content is there. Without this, once the content is in its place. */
+  arrived?(element: Element): boolean;
 }
 
 /** The place of content in a streamed page that is not there yet, and content without its place. */
@@ -549,6 +553,7 @@ async function loadServerTree(
     failed: boolean;
     json: string;
     values: TreeValueScripts;
+    script: Element;
   }
   const { rest } = options;
   const chunks = new Map<number, ReadChunk>();
@@ -570,7 +575,8 @@ async function loadServerTree(
   /** Reads what the page has by now. Returns the chunks that are new. */
   const readPage = (ended: boolean): Map<number, ReadChunk> => {
     const isLate = (element: Element) =>
-      rest !== undefined && element.closest(LATE_CONTENT) !== null;
+      rest !== undefined &&
+      (rest.arrived ? !rest.arrived(element) : element.closest(LATE_CONTENT) !== null);
     for (const container of root.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`)) {
       if (!isLate(container)) readParts([container]);
     }
@@ -600,6 +606,7 @@ async function loadServerTree(
         failed: Boolean(failed),
         json: chunkJson,
         values: readTreeValueScripts(element),
+        script: element,
       });
     }
     return arrived;
@@ -755,6 +762,7 @@ async function loadServerTree(
       for (const [id, chunk] of arrived) {
         const waiting = awaited.get(id);
         if (!waiting) continue;
+        rest.shows?.(chunk.script);
         const arrival = ReactRuntime.createElement(Arrived);
         waiting.settle(
           chunk.failed ? resolver.chunk(id) : Promise.resolve(createChunk(id, chunk.tree, arrival)),

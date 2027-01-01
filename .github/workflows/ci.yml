@@ -870,6 +870,7 @@ jobs:
             src/__tests__/navigation-scroll.test.ts \
             src/__tests__/late-navigation-links.test.ts \
             src/__tests__/streamed-islands-browser.test.ts \
+            src/__tests__/streamed-provider-load-browser.test.ts \
             src/__tests__/streamed-provider-pages-browser.test.ts \
             src/__tests__/hoisted-tags-links.test.ts \
             src/__tests__/hash-document-load.test.ts \

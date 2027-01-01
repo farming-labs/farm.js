@@ -16,6 +16,18 @@ const PAGE_CONTAINER_ID = "__farm_page__";
 const TEMPLATE_ID = "__farm_late_not_found__";
 /** Set when the document shows another page than the one it was sent with (rendered-url.ts). */
 const PAGE_LEFT = "window.__FARM_PAGE_LEFT__";
+/**
+ * Shows the not-found or error page where a React root is live already: a page whose layouts hydrate
+ * while it streams (createFarmDocumentRest in client/navigation-stream-client.ts).
+ */
+const SHOW_LATE_PAGE = "window.__FARM_SHOW_LATE_PAGE__";
+
+/**
+ * The digest of late content that React must not report when it does not hydrate it
+ * (`onRecoverableError`): another page answers its error (this file), or the client renders it from its
+ * tree (createFarmDocumentRest in client/navigation-stream-client.ts).
+ */
+export const FARM_LATE_PAGE_DIGEST = "FARM_LATE_PAGE";
 
 function serializeForInlineScript(value: string): string {
   return JSON.stringify(value)
@@ -75,7 +87,8 @@ function replaceLatePage(content: string, script: string, nonce?: string): strin
       `<script>(function(){var t=document.getElementById("${TEMPLATE_ID}");` +
         `var p=document.getElementById("${PAGE_CONTAINER_ID}");` +
         `if(t)t.remove();if(${PAGE_LEFT})return;` +
-        `if(t&&p){p.replaceChildren(t.content.cloneNode(true));}` +
+        `if(t&&p){var c=t.content.cloneNode(true);` +
+        `${SHOW_LATE_PAGE}?${SHOW_LATE_PAGE}(c):p.replaceChildren(c);}` +
         // Client startup reads this and never hydrates the page that threw.
         `document.documentElement.dataset.farmLateNotFound="true";` +
         `${script}})();</script>`,

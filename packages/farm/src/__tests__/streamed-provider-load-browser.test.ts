@@ -1,0 +1,145 @@
+// @vitest-environment node
+
+import { expect, it } from "vitest";
+import { startBrowserApp } from "./browser-app";
+import { providerApp, until, usePage } from "./streamed-provider-app";
+
+/**
+ * The layouts of a page under a client provider hydrate in one React root. That must not wait for
+ * the slow content of the page, or of a layout: nothing on the page works until then.
+ */
+it.each(["development", "production"] as const)(
+  "hydrates a page under a client provider before slow content arrives, in %s",
+  async (mode) => {
+    const app = await startBrowserApp(providerApp, mode);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const { errors, text, click, finish, open, context } = usePage(app);
+    const load = (path: string) => tab.goto(origin + path, { waitUntil: "commit" });
+
+    // The layout and the page work while slow parts of both still load. Each of them follows.
+    await load("/");
+    await click("before", "1");
+    expect(await tab.locator("header").innerText()).toBe("menu loads");
+    expect(await tab.locator("p").innerText()).toBe("late loads");
+    await finish("late");
+    await click("late", "1");
+    await finish("menu");
+    await click("menu", "1");
+    expect(await tab.locator("i").innerText()).toBe("inner loads");
+    await finish("inner");
+    await click("inner", "1");
+    await click("provider", "1");
+    for (const name of ["menu", "before", "late", "inner"]) {
+      expect(await context(name)).toBe("context 1");
+      expect(await tab.locator(`button[name="${name}"]`).innerText()).toBe("1");
+    }
+
+    // What changed meanwhile stays, and late content gets the context as it is by then.
+    await load("/item/1");
+    await click("provider", "1");
+    expect(await tab.locator("p").innerText()).toBe("loads 1");
+    await finish("item1");
+    await text("em", "item 1");
+    expect(await context("item")).toBe("context 1");
+    await finish("menu");
+    await click("menu", "1");
+    expect(await context("menu")).toBe("context 1");
+    await click("item", "1");
+
+    // A click on late content counts, also when its code is not there yet.
+    const held: Array<() => void> = [];
+    await tab.route(/held/, async (route) => {
+      if (route.request().resourceType() === "script") {
+        await new Promise<void>((resolve) => held.push(resolve));
+      }
+      await route.continue();
+    });
+    await load("/held");
+    await click("beside", "1");
+    await finish("held");
+    await tab.locator('button[name="held"]').click(until);
+    await tab.locator('button[name="held"]').click(until);
+    await expect.poll(() => held.length, until).toBeGreaterThan(0);
+    expect(await tab.locator('button[name="held"]').innerText()).toBe("0");
+    for (const load of held.splice(0)) load();
+    await text('button[name="held"]', "2");
+    await finish("menu");
+
+    // The rest of the document arrives while the client loads the code of the page.
+    await load("/first");
+    await tab.waitForSelector("#root[data-farm-island]");
+    await expect.poll(() => held.length, until).toBeGreaterThan(0);
+    await finish("menu");
+    await finish("first");
+    await tab.waitForFunction(() => document.readyState !== "loading");
+    for (const load of held.splice(0)) load();
+    for (const name of ["held", "second", "menu", "provider"]) await click(name, "1");
+    await tab.unroute(/held/);
+
+    // A page without a client component.
+    await load("/plain/1");
+    await click("provider", "1");
+    await tab.locator('input[name="note"]').fill("mine");
+    await finish("menu");
+    await finish("plain1");
+    await text("em", "plain 1");
+    await finish("plain inner");
+    await text("i", "inner");
+    await finish("row");
+    await text("td", "row");
+    expect(await tab.locator("p, u").count()).toBe(0);
+    expect(await tab.locator('input[name="note"]').inputValue()).toBe("mine");
+    await click("provider", "2");
+    expect(await tab.locator("em").innerText()).toBe("plain 1");
+
+    // The layout hid it while its content arrived.
+    await load("/plain/2");
+    await click("shown", "false");
+    await finish("plain2");
+    await finish("row");
+    await finish("menu");
+    await finish("plain inner");
+    await tab.waitForLoadState("networkidle");
+    await click("shown", "true");
+    await text("h1", "plain");
+    await finish("plain2");
+    await finish("row");
+    await finish("menu");
+    await finish("plain inner");
+    await text("i", "inner");
+    await text("td", "row");
+
+    // This one hydrates when it is whole. The clicks before count then.
+    await load("/parts");
+    await tab.locator('button[name="parts"]').click(until);
+    await finish("menu");
+    await finish("part");
+    await text('button[name="parts"]', "1");
+    expect(await tab.locator("em").innerText()).toBe("part");
+
+    // A link that is opened meanwhile, and a page that turns out to be missing, or to have moved.
+    await load("/");
+    await click("before", "1");
+    await open("/other");
+    await text("h1", "other");
+    await click("other", "1");
+    await load("/missing");
+    await click("missing", "1");
+    await click("provider", "1");
+    await finish("menu");
+    await finish("missing");
+    await text("h1", "not found");
+    await click("provider", "2");
+    expect(await tab.locator('meta[name="robots"][content="noindex"]').count()).toBe(1);
+    await load("/moves");
+    await click("moves", "1");
+    await finish("menu");
+    await finish("moves");
+    await text("h1", "other");
+    expect(new URL(tab.url()).pathname).toBe("/other");
+    expect(errors).toEqual([]);
+    expect(documents.length).toBeGreaterThan(0);
+  },
+  120_000,
+);

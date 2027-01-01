@@ -151,10 +151,12 @@ import {
   createLateErrorRecovery,
   createLateNotFoundRecovery,
   createLateRedirectRecovery,
+  FARM_LATE_PAGE_DIGEST,
 } from "../navigation/late-navigation-recovery";
 import {
   countFarmKeptLayouts,
   createFarmFlushToken,
+  FARM_SHELL_MARK,
   farmFlushMarker,
   getFarmDynamicLayoutKey,
   getFarmLayoutKey,
@@ -3010,6 +3012,9 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       if (hasIsolatedClientBoundaries) {
         (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = true;
       }
+      (req as any).__FARM_PAGE_HAS_ISLANDS_OUTSIDE_TREE__ =
+        routeManifestEntry?.hasIsolatedClientBoundaries === true &&
+        routeManifestEntry.serverTree !== true;
       (req as any).__FARM_SHOULD_HYDRATE__ =
         shouldHydrate || shouldHydrateLayout || hasIsolatedClientBoundaries;
       (req as any).__FARM_ISLAND_STRATEGY__ = hydrationIslandStrategy;
@@ -4403,6 +4408,24 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
   }
 
   /**
+   * Whether the layouts of a page that the server renders hydrate where the shell ends, before its
+   * slow content arrives. Islands that such a page has without a tree hydrate at the end, as do route
+   * slots. Production decides the same.
+   */
+  private hydratesAtShell(req: FarmRequest): boolean {
+    const slots = (req as any).__FARM_ROUTE_SLOTS__;
+    return (
+      !this.islandValues() &&
+      isReactRenderer(this.config.renderer) &&
+      (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ === true &&
+      (req as any).__FARM_PAGE_SHOULD_HYDRATE__ !== true &&
+      (req as any).__FARM_IS_CLIENT_COMPONENT__ !== true &&
+      (req as any).__FARM_PAGE_HAS_ISLANDS_OUTSIDE_TREE__ !== true &&
+      !(Array.isArray(slots) && slots.length > 0)
+    );
+  }
+
+  /**
    * The head script that holds a page's clicks and submits until it hydrates, which the client
    * replays once it has. Production writes it into the same pages, streamed or buffered.
    */
@@ -4932,7 +4955,10 @@ window.__FARM_I18N__ = ${serializedI18n};
               resolveFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy }).pathname,
               cspNonce || "",
             );
-      const earlyClient = this.startsClientEarly(req, Boolean(staticShellParts));
+      const marksShell =
+        !staticShellParts && deferredProps.records.length === 0 && this.hydratesAtShell(req);
+      const mark = marksShell ? Buffer.from(FARM_SHELL_MARK) : flushMarker;
+      const earlyClient = marksShell || this.startsClientEarly(req, Boolean(staticShellParts));
       const earlyClientScript = bootClient
         ? createFarmDevBootScript(waitingRoot, rootStrategy)
         : FARM_DEV_EARLY_CLIENT_SCRIPT;
@@ -5112,11 +5138,9 @@ window.__FARM_I18N__ = ${serializedI18n};
             write(chunk, encoding, callback) {
               // A flush marker goes out in order with React's chunks, and stays out of what is
               // recorded (the PPR shell, the document check).
-              if (flushMarker && chunk === flushMarker) {
+              if (mark && chunk === mark) {
                 if (pendingShell) releaseShell(true);
-                const marker = documentTransform
-                  ? documentTransform.write(flushMarker.toString())
-                  : flushMarker;
+                const marker = documentTransform ? documentTransform.write(mark.toString()) : mark;
                 res.write(marker, () => {
                   if (typeof (res as any).flush === "function") (res as any).flush();
                   callback();
@@ -5282,7 +5306,13 @@ window.__FARM_I18N__ = ${serializedI18n};
             (res as any).flush();
           }
           // React calls flush() on its destination after each flush it writes.
-          if (flushMarker) (writableStream as any).flush = () => writableStream.write(flushMarker);
+          if (mark) {
+            (writableStream as any).flush = () => {
+              writableStream.write(mark);
+              // Only the first one ends the shell.
+              if (marksShell) (writableStream as any).flush = () => {};
+            };
+          }
           pipe(writableStream);
         },
         onShellError(error) {
@@ -5303,7 +5333,7 @@ window.__FARM_I18N__ = ${serializedI18n};
           if (isFarmRedirectError(error) || isFarmNotFoundError(error)) {
             if (!shellFlushed) pendingNavigationError ??= error;
             else lateNavigationError ??= error;
-            return;
+            return FARM_LATE_PAGE_DIGEST;
           }
           if (options.renderLateError && failedWholeRoutePage(errorInfo)) {
             // The page's own catch reports the error it answers with.
@@ -5317,6 +5347,7 @@ window.__FARM_I18N__ = ${serializedI18n};
             logger.error(`SSR streaming error: ${error}`);
             emitFarmRenderError(req, observabilityRoute, error);
           }
+          if (latePageError?.error === error) return FARM_LATE_PAGE_DIGEST;
         },
       });
     });

@@ -65,6 +65,12 @@ export function createFarmFlushToken(): string {
   return token;
 }
 
+/**
+ * The comment where the shell of a document ends, when its layouts hydrate there and not where the
+ * whole document does (farmShellParsed in the client entries).
+ */
+export const FARM_SHELL_MARK = "<!--farm-shell-->";
+
 /** The comment written after each React flush of a streamed navigation. */
 export function farmFlushMarker(token: string): string {
   return `<!--farm-flush:${token}-->`;
