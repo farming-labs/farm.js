@@ -1,4 +1,3 @@
-import { FARM_LATE_PAGE_DIGEST } from "../navigation/late-navigation-recovery";
 import { FARM_SHELL_MARK } from "../navigation/segment-navigation";
 
 /**
@@ -273,8 +272,8 @@ function farmShellParsed() {
 
 // The same for the page that the document loads with, whose root hydrates while the rest of it arrives.
 // Late content comes in an element of its own, which is all there once something follows it. A tree then
-// renders the content, as after a link: React does not hydrate it with a context that changed since the
-// server rendered it. When its code is not there yet, React's scripts show its HTML, which hydrates.
+// renders the content, as after a link (showFromTree in server-tree.ts). When its code is not there yet,
+// React's scripts show its HTML, which hydrates.
 function createFarmDocumentRest() {
   const late = new WeakSet();
   const rest = createFarmPageRest("", function() {});
@@ -282,22 +281,6 @@ function createFarmDocumentRest() {
   rest.arrived = function(element) {
     const content = element.closest('[id^="S:"]');
     return !content || content.nextSibling !== null || document.readyState !== "loading";
-  };
-  rest.shows = function(element) {
-    const content = element.closest('[id^="S:"]');
-    const place = content && document.getElementById("B:" + content.id.slice(2));
-    const start = place && place.previousSibling;
-    if (!start || (start.data !== "$?" && start.data !== "$~")) return;
-    // How React marks content that the client renders. This digest keeps it from being an error.
-    const mark = document.createElement("template");
-    mark.dataset.dgst = "${FARM_LATE_PAGE_DIGEST}";
-    place.replaceWith(mark);
-    // React's script for it has run, and holds it for up to 300 ms. Else the script comes next, and
-    // removes content without a place.
-    if (start.data === "$~") content.remove();
-    start.data = "$!";
-    // Once the tree has the content.
-    if (start._reactRetry) setTimeout(start._reactRetry);
   };
   let ended = false;
   // Also what arrived while the tree's code loaded, before it followed.

@@ -25,7 +25,7 @@ const SHOW_LATE_PAGE = "window.__FARM_SHOW_LATE_PAGE__";
 /**
  * The digest of late content that React must not report when it does not hydrate it
  * (`onRecoverableError`): another page answers its error (this file), or the client renders it from its
- * tree (createFarmDocumentRest in client/navigation-stream-client.ts).
+ * tree (showFromTree in client/server-tree.ts).
  */
 export const FARM_LATE_PAGE_DIGEST = "FARM_LATE_PAGE";
 
