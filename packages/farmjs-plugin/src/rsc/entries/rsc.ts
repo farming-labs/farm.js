@@ -1560,7 +1560,17 @@ async function resolveFarmRequest(farmCacheGuard, request, context${configRoutes
   let isInitialApiRequest = false;
   let errorData = new Map();
   let errorContext = new Map();
-  let errorHeaders = new Headers();${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}${
+  let errorHeaders = new Headers();
+  // For answers that are not a page, which carry the headers and cookies middleware set as well.
+  const withMiddlewareHeaders = (response) => applyProductionMiddlewareHeaders(response, errorHeaders);
+  const answerWithText = (text, status) => withMiddlewareHeaders(new Response(text, {
+    status,
+    headers: {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  }));${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}${
     ctx.actionsEnabled
       ? `
   // Set once a server function called from the browser has run: its answer, without the page.
@@ -1607,14 +1617,7 @@ ${
     } catch (error) {
       const rejection = createServerActionRequestErrorResponse(error);
       if (rejection) return rejection;
-      return new Response('Bad Request', {
-        status: 400,
-        headers: {
-          'Cache-Control': 'no-store',
-          'Content-Type': 'text/plain; charset=utf-8',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
+      return answerWithText('Bad Request', 400);
     }
   }`
       : ""
@@ -1751,16 +1754,9 @@ ${
         return new Response(null, { status: 499, headers: { 'Cache-Control': 'no-store' } });
       }
       const rejection = createServerActionRequestErrorResponse(error);
-      if (rejection) return rejection;
+      if (rejection) return withMiddlewareHeaders(rejection);
       console.error('[Farm.js] Failed to read server action request:', error);
-      return new Response('Bad Request', {
-        status: 400,
-        headers: {
-          'Cache-Control': 'no-store',
-          'Content-Type': 'text/plain; charset=utf-8',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
+      return answerWithText('Bad Request', 400);
     }
     
     if (actionId) {
@@ -1774,14 +1770,7 @@ ${
         action = await loadServerAction(actionId);
       } catch (error) {
         console.error('[Farm.js] Invalid server action request:', error);
-        return new Response('Bad Request', {
-          status: 400,
-          headers: {
-            'Cache-Control': 'no-store',
-            'Content-Type': 'text/plain; charset=utf-8',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        });
+        return answerWithText('Bad Request', 400);
       }
 
       try {
@@ -1834,14 +1823,7 @@ ${
         if (typeof decoded !== 'function') throw new Error('Missing form action');
       } catch (error) {
         console.error('[Farm.js] Invalid form action request:', error);
-        return new Response('Bad Request', {
-          status: 400,
-          headers: {
-            'Cache-Control': 'no-store',
-            'Content-Type': 'text/plain; charset=utf-8',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        });
+        return answerWithText('Bad Request', 400);
       }
       
       try {
@@ -1858,38 +1840,24 @@ ${
         const formRedirect = getFarmRedirectError(e);
         if (formRedirect) {
           debug('Form action redirected:', formRedirect.url);
-          return new Response(null, {
+          return withMiddlewareHeaders(new Response(null, {
             status: 303,
             headers: { location: ${i18n ? "localizeFarmRedirectUrl(formRedirect.url)" : "formRedirect.url"}, 'Cache-Control': 'no-store' },
-          });
+          }));
         }
         // notFound() is control flow too: the plain 404 a page that calls it gets, not a crash.
         if (isFarmNotFoundError(e)) {
           debug('Form action not found');
           const notFoundPage = await renderFarmNotFoundPage(request);
-          if (notFoundPage) return notFoundPage;
-          return new Response('Not Found', {
-            status: 404,
-            headers: {
-              'Cache-Control': 'no-store',
-              'Content-Type': 'text/plain; charset=utf-8',
-              'X-Content-Type-Options': 'nosniff',
-            },
-          });
+          if (notFoundPage) return withMiddlewareHeaders(notFoundPage);
+          return answerWithText('Not Found', 404);
         }
         const actionError = sanitizeServerActionError(e);
         if (actionError.name === 'ServerActionError') {
           console.error('[Farm.js] Form action failed:', e);
         }
         debug('Form action failed:', actionError);
-        return new Response(actionError.message, {
-          status: actionError.name === 'ServerFnFailure' ? actionError.status : 500,
-          headers: {
-            'Cache-Control': 'no-store',
-            'Content-Type': 'text/plain; charset=utf-8',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        });
+        return answerWithText(actionError.message, actionError.name === 'ServerFnFailure' ? actionError.status : 500);
       }
     }
   }
@@ -1918,18 +1886,18 @@ ${
     debug('404 - No route found for:', url.pathname);${ctx.actionsEnabled ? "\n    if (answerActionCall) return answerActionCall();" : ""}
     // Agents that read in Markdown get a Markdown 404, as in core's server.
     if (farmMarkdownConfig.enabled && farmRequestWantsMarkdown(url.pathname, request.headers.get('accept'))) {
-      return new Response(createFarmMarkdownErrorBody(404, url.pathname), {
+      return withMiddlewareHeaders(new Response(createFarmMarkdownErrorBody(404, url.pathname), {
         status: 404,
         headers: {
           'Content-Type': FARM_MARKDOWN_CONTENT_TYPE,
           'X-Farm-Markdown-Error': '404',
           'Cache-Control': 'no-store',
         },
-      });
+      }));
     }
     const notFoundPage = await renderFarmNotFoundPage(request);
     if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, middlewareHeaders);
-    return new Response('Not Found', { status: 404 });
+    return withMiddlewareHeaders(new Response('Not Found', { status: 404 }));
   }
 
   // The browser asks for the error page when the page it shows failed there: in a client component,
@@ -1942,7 +1910,7 @@ ${
       errorContext,
       errorHeaders,
     });
-    return errorPage ?? new Response(null, { status: 500, headers: { 'cache-control': 'private, no-store' } });
+    return errorPage ?? withMiddlewareHeaders(new Response(null, { status: 500, headers: { 'cache-control': 'private, no-store' } }));
   }
   
   const { Page, pattern, params, module: pageModule } = matched;
@@ -2219,7 +2187,12 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     }
     `
         : ""
-    }${ctx.actionsEnabled ? "// A 307 or 308 would have the browser post the form, and run its function, again at the target.\n    " : ""}if (redirect) return new Response(null, { status: ${ctx.actionsEnabled ? "formActionRan ? 303 : " : ""}redirect.status, headers: { location: ${i18n ? "localizeFarmRedirectUrl(redirect.url)" : "redirect.url"}, 'cache-control': 'no-store' } });
+    }${ctx.actionsEnabled ? "// A 307 or 308 would have the browser post the form, and run its function, again at the target.\n    " : ""}if (redirect) {
+      return withMiddlewareHeaders(new Response(null, {
+        status: ${ctx.actionsEnabled ? "formActionRan ? 303 : " : ""}redirect.status,
+        headers: { location: ${i18n ? "localizeFarmRedirectUrl(redirect.url)" : "redirect.url"}, 'cache-control': 'no-store' },
+      }));
+    }
     if (isFarmNotFoundError(err)) {
       const notFoundPage = await _runWithCurrentRequest(request, () =>
         _runWithMiddlewareData(errorData, () =>
@@ -2227,7 +2200,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
         )
       );
       if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, errorHeaders);
-      return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+      return withMiddlewareHeaders(new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } }));
     }
     // Middleware failed an API request: its client gets the JSON a throwing API route answers.
     if (isInitialApiRequest) {
@@ -2251,14 +2224,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       if (request.signal.aborted) {
         return new Response(null, { status: 499, headers: { 'Cache-Control': 'no-store' } });
       }
-      ${ctx.actionsEnabled ? "// After a form's function, it is the page that failed, and it gets its error page.\n      if (!formActionRan) " : ""}return new Response('Server function failed', {
-        status: 500,
-        headers: {
-          'Cache-Control': 'no-store',
-          'Content-Type': 'text/plain; charset=utf-8',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
+      ${ctx.actionsEnabled ? "// After a form's function, it is the page that failed, and it gets its error page.\n      if (!formActionRan) " : ""}return answerWithText('Server function failed', 500);
     }
     const errorPage = await renderFarmNearestErrorPage(request, { matchedPage, err, errorData, errorContext, errorHeaders });
     if (errorPage) return errorPage;
@@ -2282,10 +2248,10 @@ ${theme ? "      const themeDocument = getFarmThemeDocument(request);\n" : ""}  
       );
     }
     const message = 'Internal Server Error';
-    return new Response(JSON.stringify({ error: true, url: request.url, status: 500, message }), {
+    return withMiddlewareHeaders(new Response(JSON.stringify({ error: true, url: request.url, status: 500, message }), {
       status: 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
-    });`
+    }));`
 }
   }
 }

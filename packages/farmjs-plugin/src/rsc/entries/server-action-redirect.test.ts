@@ -53,9 +53,7 @@ describe("server action redirect reaches the browser", () => {
     // Recognised before the sanitizer, which would answer a 500 and log it as a crash.
     expect(notFound).toBeLessThan(sanitized);
     const handled = entry.slice(notFound, sanitized);
-    expect(handled).toContain("return new Response('Not Found', {");
-    expect(handled).toContain("status: 404,");
-    expect(handled).toContain("'Cache-Control': 'no-store',");
+    expect(handled).toContain("return answerWithText('Not Found', 404);");
   });
 
   it("navigates through the client router when the action redirected", async () => {
