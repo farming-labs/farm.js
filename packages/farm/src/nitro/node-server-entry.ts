@@ -1,3 +1,4 @@
+import type { Rollup } from "vite";
 import type { ResolvedFarmServerConfig } from "../server-http";
 
 /**
@@ -45,6 +46,21 @@ export const FARM_NODE_ENV_MODULE_SOURCE = `if (!process.env.NODE_ENV) process.e
 /** Imported first by a desktop entry: `platform()` reads it from any module, the app's included. */
 export const FARM_DESKTOP_ENV_MODULE_FILE = "farm-desktop-env.mjs";
 export const FARM_DESKTOP_ENV_MODULE_SOURCE = `process.env.FARM_PLATFORM = "desktop";\n${FARM_NODE_ENV_MODULE_SOURCE}`;
+
+/**
+ * Keeps the desktop environment module in the server. The entry only imports it to run it, and it
+ * is written in the app's folder, where a `sideEffects` field in the app's `package.json` tells the
+ * bundler to drop it.
+ */
+export function createFarmDesktopEnvPlugin(): Rollup.Plugin {
+  return {
+    name: "farm-desktop-env",
+    transform: {
+      filter: { id: /[\\/]farm-desktop-env\.mjs$/ },
+      handler: (code: string) => ({ code, map: null, moduleSideEffects: true }),
+    },
+  };
+}
 
 /**
  * The built server that Nitro emits, moved aside so `index.mjs` can be the launcher below.

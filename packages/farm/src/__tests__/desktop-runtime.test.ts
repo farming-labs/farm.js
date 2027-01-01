@@ -114,7 +114,7 @@ async function createApp(prefix: string, files = APP_FILES): Promise<string> {
   }
   await fs.writeFile(
     path.join(root, "package.json"),
-    '{"name":"notes","version":"1.2.3","type":"module","private":true}',
+    '{"name":"notes","version":"1.2.3","type":"module","private":true,"sideEffects":false}',
   );
   for (const [relativePath, source] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });

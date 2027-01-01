@@ -395,6 +395,7 @@ import type { FarmPlatform } from "../platform";
 import {
   createFarmBunServerEntry,
   createFarmNodeServerEntry,
+  createFarmDesktopEnvPlugin,
   FARM_DESKTOP_ENV_MODULE_FILE,
   FARM_DESKTOP_ENV_MODULE_SOURCE,
 } from "./node-server-entry";
@@ -19656,6 +19657,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
           ? [configuredRollupPlugins]
           : []),
       ...(ssrRollupPlugin ? [ssrRollupPlugin] : []),
+      ...(desktopServerEntry ? [createFarmDesktopEnvPlugin()] : []),
       // Added after the checks above: it changes no SSR output, only how public files answer
       // `Range` and how a prerendered page's other slash spelling redirects. Nitro's static
       // handler answers both spellings, and a route rule cannot redirect one of them: Nitro's
