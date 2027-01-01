@@ -198,6 +198,75 @@ describe("isolated client boundary", () => {
     expect(document.querySelectorAll('[data-farm-hydrated="true"]')).toHaveLength(2);
   });
 
+  it("hydrates each island of a streaming document once all of it has arrived", async () => {
+    const cleaned: string[] = [];
+    function Counter({ name }: { name: string }) {
+      useEffect(() => () => void cleaned.push(name), [name]);
+      return <button>{name}</button>;
+    }
+    const Boundary = createFarmIsolatedClientBoundary(
+      React,
+      Counter,
+      "/src/counter.tsx",
+      "default",
+      "load",
+    );
+    const page = document.createElement("main");
+    page.innerHTML = renderToString(
+      <main>
+        <Boundary name="whole" />
+        <Boundary name="partial" />
+        <Boundary name="hidden" />
+        <Boundary name="holds late content" />
+        <Boundary name="fallback" />
+      </main>,
+    );
+    const [whole, partial, hidden, pending, fallback] = page.querySelectorAll("f-island");
+    // The parser is still in this one's payload, and one waits in the element React streams into.
+    const payload = partial!.nextElementSibling!;
+    const json = payload.firstChild as Text;
+    const text = json.data;
+    json.data = text.slice(0, -4);
+    const staging = document.createElement("div");
+    staging.id = "S:0";
+    hidden!.before(staging);
+    staging.append(hidden!, staging.nextElementSibling!);
+    const late = document.createElement("template");
+    late.id = "B:1";
+    pending!.append(late);
+    document.body.append(page);
+    const readyState = vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+    const runtime = createRuntime({
+      "/src/counter.tsx": { __farm_client_boundary_originals__: { default: Counter } },
+    });
+    const live = () =>
+      Array.from(
+        document.querySelectorAll("[data-farm-hydrated]"),
+        (island) => island.querySelector("button")!.textContent,
+      );
+
+    let done = false;
+    const hydration = runtime.hydrate(document).then(() => (done = true));
+    await act(async () => {});
+    expect(live()).toEqual(["whole", "fallback"]);
+
+    await act(async () => void (json.data = text));
+    expect(live()).toEqual(["whole", "partial", "fallback"]);
+    await act(async () => staging.replaceWith(...staging.childNodes));
+    await act(async () => late.remove());
+    expect(live()).toEqual(["whole", "partial", "hidden", "holds late content", "fallback"]);
+    // React removes a fallback without unmounting what hydrated in it.
+    await act(async () => fallback!.remove());
+    expect(cleaned).toEqual(["fallback"]);
+    expect(done).toBe(false);
+
+    readyState.mockReturnValue("interactive");
+    await act(async () => void document.dispatchEvent(new Event("DOMContentLoaded")));
+    await hydration;
+    expect(runtime.rootCount()).toBe(4);
+    expect(whole!.isConnected).toBe(true);
+  });
+
   it("unmounts a root exactly once before its container is removed", async () => {
     const cleanupConnected: boolean[] = [];
     function Lifecycle() {

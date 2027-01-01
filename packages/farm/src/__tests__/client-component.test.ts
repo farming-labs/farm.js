@@ -2197,11 +2197,11 @@ export function Chart() {}
       isolatedBootstrap,
       developmentSource.indexOf("if (!shouldHydrate)", isolatedBootstrap),
     );
-    // Islands mode hydrates the document (so islx watches streamed islands); otherwise #root.
+    // React's islands hydrate as they stream into the document; other renderers' in #root.
     // The first pass takes no cancellation signal: a navigation disposes the islands it removes
     // with their DOM, and one in a layout it keeps still waits for its trigger.
     const isolatedHydrate = isolatedBranch.indexOf(
-      'await hydrateFarmIsolatedClientBoundaries(${islandValues ? "document" : "rootContainer"});',
+      'await hydrateFarmIsolatedClientBoundaries(${startsEarly ? "document" : "rootContainer"});',
     );
     const release = isolatedBranch.indexOf("markFarmHydrated();");
     expect(isolatedHydrate).toBeGreaterThan(-1);

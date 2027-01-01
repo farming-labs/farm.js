@@ -4225,6 +4225,25 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
   }
 
   /**
+   * Whether the client starts while the body streams, so islands that arrive early hydrate before
+   * slow Suspense content resolves. In islands mode it always does, and waits for the document by
+   * itself where it has to; else on a page of React islands. Production decides the same.
+   */
+  private startsClientEarly(req: FarmRequest, capturesStaticShell: boolean): boolean {
+    if (this.islandValues()) return true;
+    const slots = (req as any).__FARM_ROUTE_SLOTS__;
+    return (
+      isReactRenderer(this.config.renderer) &&
+      !capturesStaticShell &&
+      (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true &&
+      (req as any).__FARM_IS_CLIENT_COMPONENT__ !== true &&
+      (req as any).__FARM_PAGE_SHOULD_HYDRATE__ !== true &&
+      (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ !== true &&
+      !(Array.isArray(slots) && slots.length > 0)
+    );
+  }
+
+  /**
    * The head script that holds a page's clicks and submits until it hydrates, which the client
    * replays once it has. Production writes it into the same pages, streamed or buffered.
    */
@@ -4746,7 +4765,7 @@ window.__FARM_I18N__ = ${serializedI18n};
               cspNonce || "",
             )
           : this.createLateNavigationRecoveryHTML(req, lateNavigationError);
-      const earlyClient = this.islandValues();
+      const earlyClient = this.startsClientEarly(req, Boolean(staticShellParts));
       const earlyClientScript = bootClient
         ? createFarmDevBootScript(waitingRoot, rootStrategy)
         : FARM_DEV_EARLY_CLIENT_SCRIPT;
@@ -4821,7 +4840,7 @@ window.__FARM_I18N__ = ${serializedI18n};
           // A full document: its head gets the assets the buffered path composes in. They are
           // Farm's own markup, so they carry the nonce; the layout's markup kept only the nonces
           // the renderer or the app gave it (cspNonceRewriter).
-          // Islands mode: the early client entry goes right after the layout's own <body>.
+          // The early client entry goes right after the layout's own <body>.
           const withEarlyClient = (document: { html: string; rootOpened: boolean }) =>
             earlyClient
               ? {

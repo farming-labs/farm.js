@@ -1,0 +1,122 @@
+// @vitest-environment node
+
+import { expect, it } from "vitest";
+import { startBrowserApp } from "./browser-app";
+
+/**
+ * A page sends its shell first and slow Suspense content later in the same document. Its islands
+ * hydrate as they arrive: until then, a click on the ones that show already does nothing.
+ */
+const files = {
+  "src/components/client.tsx": `"use client";
+import { useEffect, useState } from "react";
+export function Counter({ name }) {
+  const [count, setCount] = useState(0);
+  const [live, setLive] = useState(false);
+  useEffect(() => setLive(true), []);
+  return <button name={name} data-live={live} onClick={() => setCount(count + 1)}>{count}</button>;
+}
+export function Waiting() {
+  useEffect(() => {
+    document.documentElement.dataset.waiting = "yes";
+    return () => { document.documentElement.dataset.waiting = "no"; };
+  }, []);
+  return <p>waiting</p>;
+}`,
+  "src/lib/slow.ts": `export const slow = () => new Promise((resolve) => { globalThis.finishSlow = resolve; });`,
+  "src/app/api/finish/route.ts": `export function GET() {
+  globalThis.finishSlow();
+  return Response.json(true);
+}`,
+  "src/app/layout.tsx": `export default function RootLayout({ children }) {
+  return <html lang="en"><body><a href="/other">other</a>{children}</body></html>;
+}`,
+  "src/app/page.tsx": `import { Suspense } from "react";
+import { Counter, Waiting } from "../components/client";
+import { slow } from "../lib/slow";
+export const dynamic = "force-dynamic";
+async function Slow() {
+  await slow();
+  return <Counter name="late" />;
+}
+export default async function Page() {
+  return (
+    <main>
+      <Counter name="before" />
+      <Suspense fallback={<Waiting />}><Slow /></Suspense>
+      <Counter name="after" />
+    </main>
+  );
+}`,
+  "src/app/moves/page.tsx": `import { Suspense } from "react";
+import { redirect } from "@farm.js/core/navigation";
+import { Counter } from "../../components/client";
+import { slow } from "../../lib/slow";
+export const dynamic = "force-dynamic";
+async function Slow() {
+  await slow();
+  redirect("/");
+}
+export default async function Page() {
+  return <main><Counter name="moves" /><Suspense fallback="waiting"><Slow /></Suspense></main>;
+}`,
+  "src/app/other/page.tsx": `import { Counter } from "../../components/client";
+export const dynamic = "force-dynamic";
+export default async function Page() {
+  return <main><h1>other</h1><Counter name="other" /></main>;
+}`,
+};
+
+it.each([
+  ["the default engine", "development", undefined],
+  ["the default engine", "production", undefined],
+  ["islands mode", "development", true],
+  ["islands mode", "production", true],
+] as const)(
+  "hydrates islands while the page still streams, with %s in %s",
+  async (_, mode, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const click = async (name: string) => {
+      await tab.locator(`button[name="${name}"][data-live="true"]`).click();
+      await expect.poll(() => tab.locator(`button[name="${name}"]`).innerText()).toBe("1");
+    };
+    const readyState = () => tab.evaluate(() => document.readyState);
+    const waiting = () => tab.evaluate(() => document.documentElement.dataset.waiting);
+
+    await tab.goto(origin, { waitUntil: "commit" });
+    await click("before");
+    await click("after");
+    await expect.poll(waiting).toBe("yes");
+    expect(await readyState()).toBe("loading");
+    expect(await tab.locator("p").innerText()).toBe("waiting");
+
+    await fetch(`${origin}/api/finish`);
+    await click("late");
+    // What waited is gone, and so are its effects. The others keep their state.
+    await expect.poll(waiting).toBe("no");
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["1", "1", "1"]);
+
+    // A link opens the next page at once, and the end of this one doesn't touch it. Only islands
+    // mode shows a page that a client navigation opens as it streams, so elsewhere this loads a
+    // document, which ends this one.
+    await tab.goto(`${origin}/moves`, { waitUntil: "commit" });
+    await click("moves");
+    documents.length = 0;
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    if (serverComponents) expect(await readyState()).toBe("loading");
+    await fetch(`${origin}/api/finish`);
+    await tab.waitForLoadState("networkidle");
+    expect(await tab.locator("h1").innerText()).toBe("other");
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["1"]);
+    expect(documents.map((url) => new URL(url).pathname)).toEqual(
+      serverComponents ? [] : ["/other"],
+    );
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);

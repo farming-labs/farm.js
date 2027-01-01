@@ -5392,9 +5392,9 @@ function countFarmKeptLayouts(request, layouts, params) {
 }
 `;
 
-// Islands mode starts the client while the body streams (an async entry): a page of islands
-// hydrates them as they arrive; anything else waits for the whole document. Both client entries
-// (with client components, and the one for server pages only) need it.
+// The client of a page of islands starts while the body streams (an async entry) and hydrates them
+// as they arrive. In islands mode every client starts early, and any other page waits for the whole
+// document. Both client entries (with client components, and the one for server pages only) need it.
 const FARM_DOCUMENT_PARSED_RUNTIME = `function farmDocumentParsed() {
   if (document.readyState !== "loading") return Promise.resolve();
   return new Promise(function(resolve) {
@@ -6152,6 +6152,8 @@ installFarmLinkPrefetch();
   // A server layout around a client one rebuilds from its tree with the same runtime, also in an
   // app without islands.
   const isolatedHydrationEnabled = isolatedBoundaryModules.size > 0 || hasServerTreeLayouts;
+  // Whether a document can start this client before its body ends (farmEarlyClientScripts).
+  const startsEarly = islandValues || (isolatedHydrationEnabled && isReactRenderer(renderer));
   // The lazy renderer holds interactions until it loads (loadFarmRenderer). Without it, the entry
   // holds them until it has scheduled the islands.
   const holdsInteractions = islandValues && isolatedHydrationEnabled && !lazyRenderer;
@@ -7135,7 +7137,7 @@ function resetReactRoot() {
 }
 
 ${
-  islandValues
+  startsEarly
     ? `${FARM_DOCUMENT_PARSED_RUNTIME}// A deferred reference in the payload, settled by the snapshot that follows the body.
 function hasFarmDeferredReference(value) {
   if (!value || typeof value !== "object") return false;
@@ -7157,7 +7159,7 @@ async function hydrate() {
   const pathname = window.location.pathname;
   const matched = matchRoute(pathname);
   ${
-    islandValues
+    startsEarly
       ? `if (
     !matched ||
     !matched.route.hasIsolatedClientBoundaries ||
@@ -7590,8 +7592,15 @@ const spaRouter = {
 ${generateUniversalRouterStateProperties(islandValues)}
   prefetchCache: new Map(),
 ${
-  islandValues
-    ? `  // Islands mode: navigations name the layouts on screen, and say when this page renders the
+  startsEarly && !islandValues
+    ? `  // Links open documents until the one on screen has arrived. The next page then shows as it
+  // streams, where a client navigation waits for all of it, and this one stops.
+  documentNavigationWhileLoading: true,
+`
+    : ""
+}${
+    islandValues
+      ? `  // Islands mode: navigations name the layouts on screen, and say when this page renders the
   // next one in its own React root; the server leaves out what the browser keeps or rebuilds.
   partialNavigationHeaders: function() {
     const root = document.getElementById("root") || document.body;
@@ -7605,8 +7614,8 @@ ${
     };
   },
 `
-    : ""
-}
+      : ""
+  }
   navigate: async function(href, options = {}) {
     // Back and Forward ask for the URL their history entry already shows.
     const requested = new URL(href, window.location.href);
@@ -7655,6 +7664,18 @@ ${
       return;
     }
     
+    if (
+      this.documentNavigationWhileLoading &&
+      !options.refresh &&
+      action !== "pop" &&
+      document.readyState === "loading"
+    ) {
+      this.cancelActiveNavigation();
+      if (action === "push") window.location.assign(requested.href);
+      else window.location.replace(requested.href);
+      return;
+    }
+
     // The first navigation that matches a route waits for the client route table; a prefetch
     // usually loaded it already (generateFarmClientRouteTableRuntime). Without it (a deployment
     // that removed it, a network error), a document navigation is the safe fallback.
@@ -10027,6 +10048,14 @@ function generateVirtualEntryCode(
   // Generate imports for all page routes
   const pageImports: string[] = [];
   const pageRegistrations: string[] = [];
+  // The client of the default engine starts early on a page of islands (`startsEarly` in
+  // generateClientHydrationEntry), which its route names. In islands mode it always does.
+  const startsPagesEarly =
+    !farmIslandsMode && isReactRenderer(config.renderer) && isolatedClientBoundaryModules.size > 0;
+  const renderPageIslandsField = (route: UniversalPageRoute): string =>
+    startsPagesEarly && pageHydrationPlans.get(route.modulePath)?.hasIsolatedClientBoundaries
+      ? "\n    islands: true,"
+      : "";
   const hasMarkdownPages = pageRoutes.some((route) => route.source !== undefined);
   const bundledMarkdownPages = groupFarmMarkdownPages(
     collectFarmBundledMarkdownPages(pageRoutes, preset),
@@ -10073,7 +10102,7 @@ function generateVirtualEntryCode(
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
     }${renderingDirective ? `\n    rendering: ${JSON.stringify(renderingDirective)},` : ""}${
       markdownServerTree ? "\n    serverTree: true," : ""
-    }${renderPageLoadingField(route)}
+    }${renderPageLoadingField(route)}${renderPageIslandsField(route)}
     module: createFarmMarkdownRouteModule({
       source: ${JSON.stringify(route.source ?? "")},
       filePath: ${JSON.stringify(toBakedMarkdownSourcePath(config.root, route.modulePath))},
@@ -10107,7 +10136,7 @@ function generateVirtualEntryCode(
     pattern: ${JSON.stringify(route.pattern)},${
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
     }
-    module: ${varName},${renderPageLoadingField(route)}
+    module: ${varName},${renderPageLoadingField(route)}${renderPageIslandsField(route)}
     shouldHydrate: ${JSON.stringify(clientMetadata.shouldHydrate)},${
       clientMetadata.shouldHydrate
         ? `\n    clientModule: ${JSON.stringify(
@@ -16183,9 +16212,10 @@ ${
           )`
               : '{ attributes: "", head: "" }'
           };
-          // The page's client data and entry. Islands mode starts the client while the body streams
-          // (an async entry right after <body>), so islands that arrive early hydrate before slow
-          // Suspense content resolves; other modes keep them at the end.
+          // The page's client data and entry. A page of islands starts the client while the body
+          // streams (an async entry right after <body>), so islands that arrive early hydrate
+          // before slow Suspense content resolves, and so does every page in islands mode. A page
+          // that hydrates as one root has them at the end.
           const farmClientScripts = function(early) {
             return '  ' + renderFarmClientBootstrapScript(
               pageProps.__farmCanonicalPath,
@@ -16200,7 +16230,16 @@ ${
             const script = renderFarmDeferredDataScript(farmDeferredData.records);
             return script ? '  ' + script + '\\n' : '';
           };
-          const farmEarlyClientScripts = ${farmIslandsMode ? "farmClientScripts(true)" : '""'};
+          const farmEarlyClientScripts = ${
+            farmIslandsMode
+              ? "farmClientScripts(true)"
+              : startsPagesEarly
+                ? `!farmHydratesRoot && routeSlotPayload.length === 0 &&
+            (route.islands || applicableLayouts.some((layout) => layout.islands))
+            ? farmClientScripts(true)
+            : ""`
+                : '""'
+          };
           // The head goes out before the body: the body's islands, server trees and action
           // references get their preloads as they stream, leaving out what the head lists.
           const farmHeadPreloads = new Set();

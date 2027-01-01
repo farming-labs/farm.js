@@ -112,6 +112,11 @@ export interface RouterOptions {
   cacheMaxAge?: number;
   scrollRestoration?: boolean;
   shouldUseDocumentNavigation?: (pathname: string) => boolean;
+  /**
+   * Links open documents until the one on screen has arrived. The next page then shows as it
+   * streams, where a client navigation waits for all of it, and this one stops.
+   */
+  documentNavigationWhileLoading?: boolean;
   deploymentId?: string;
   /**
    * Islands mode in `farm dev`: navigates as the production client does, by fetching the page
@@ -333,6 +338,7 @@ export class SPARouter {
       cacheMaxAge: options.cacheMaxAge ?? 30000, // 30 seconds
       scrollRestoration: options.scrollRestoration ?? true,
       shouldUseDocumentNavigation: options.shouldUseDocumentNavigation ?? (() => false),
+      documentNavigationWhileLoading: options.documentNavigationWhileLoading ?? false,
       deploymentId: options.deploymentId ?? readBrowserDeploymentId(),
       fetchNavigationDocument: options.fetchNavigationDocument,
     };
@@ -457,6 +463,17 @@ export class SPARouter {
       }
       // The hash getter is empty for a trailing "#", which still scrolls to the top.
       if (scroll && (moves || url.href.includes("#"))) scrollToFarmHash(url.hash);
+      return;
+    }
+
+    if (
+      !refresh &&
+      this.options.documentNavigationWhileLoading &&
+      document.readyState === "loading"
+    ) {
+      this.cancelActiveNavigation();
+      if (replace) window.location.replace(url.toString());
+      else window.location.assign(url.toString());
       return;
     }
 
