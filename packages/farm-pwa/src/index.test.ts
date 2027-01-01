@@ -150,6 +150,34 @@ describe("pwa production build lifecycle", () => {
     },
   );
 
+  // Farm.js passes no public directory: on Netlify, Nitro's preset has it in `dist`.
+  it("writes the worker into the public directory of the host", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "farm-pwa-plugin-host-"));
+    const publicDir = path.join(root, "dist");
+    await mkdir(publicDir);
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const plugin = pwa();
+      await plugin.configure?.({ root } as never, {} as never);
+      const configured = await plugin.build?.configure?.(
+        { preset: "netlify", output: { dir: path.join(root, ".netlify", "functions-internal") } },
+        {} as never,
+      );
+      const nitro = (preset: string, directory: string) => ({
+        options: { preset, output: { publicDir: directory } },
+      });
+      for (const install of configured.modules) {
+        install(nitro("netlify", publicDir));
+        install(nitro("nitro-prerender", path.join(root, "prerender")));
+      }
+      await configured.hooks["prerender:done"]({ prerenderedRoutes: [] });
+      await expect(access(path.join(publicDir, "sw.js"))).resolves.toBeUndefined();
+    } finally {
+      info.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("generates the worker after prerendering and before Nitro compiles public assets", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "farm-pwa-plugin-"));
     const outputDir = path.join(root, ".farm", ".output");

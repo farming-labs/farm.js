@@ -58,6 +58,7 @@ export function partytown(options: PartytownOptions = {}) {
     build: {
       configure(nitroConfig) {
         let copied = false;
+        let publicDir = nitroConfig.output?.publicDir;
         const hooks = nitroConfig.hooks ?? {};
         const previousPrerenderDone = hooks["prerender:done"];
         const previousRollupBefore = hooks["rollup:before"];
@@ -65,7 +66,7 @@ export function partytown(options: PartytownOptions = {}) {
           if (copied) return;
           const built = await writePartytownBuildArtifacts({
             outputDir: nitroConfig.output?.dir ?? configuredOutputDir,
-            publicDir: nitroConfig.output?.publicDir,
+            publicDir,
             preset: nitroConfig.preset ?? "node-server",
             basePath: configuredBasePath,
             options: resolved,
@@ -76,6 +77,12 @@ export function partytown(options: PartytownOptions = {}) {
 
         return {
           ...nitroConfig,
+          modules: [
+            ...(nitroConfig.modules ?? []),
+            readPublicDir((directory) => {
+              publicDir = directory;
+            }),
+          ],
           hooks: {
             ...hooks,
             "prerender:done": async (...args: unknown[]) => {
@@ -137,6 +144,13 @@ function createPartytownDevPlugin(
         }
       });
     },
+  };
+}
+
+/** The public directory is the preset's own, such as `dist` on Netlify. Nitro knows it by now. */
+function readPublicDir(onRead: (publicDir: string) => void) {
+  return (nitro: { options: { preset?: string; output: { publicDir: string } } }) => {
+    if (!isNitroPrerenderBuild(nitro)) onRead(nitro.options.output.publicDir);
   };
 }
 

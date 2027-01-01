@@ -112,4 +112,29 @@ describe("partytown Farm plugin", () => {
       await rm(root, { recursive: true });
     }
   });
+
+  // Farm.js passes no public directory: on Netlify, Nitro's preset has it in `dist`.
+  it("copies assets into the public directory of the host", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "farm-partytown-plugin-host-"));
+    const publicDir = path.join(root, "dist");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+
+    try {
+      const plugin = partytown();
+      await plugin.configure?.({ root }, context({ root }));
+      const configured = await plugin.build?.configure?.(
+        { preset: "netlify", output: { dir: path.join(root, ".netlify", "functions-internal") } },
+        context({ root }),
+      );
+      const nitro = { options: { preset: "netlify", output: { publicDir } } };
+      for (const install of configured.modules) install(nitro);
+      await configured.hooks["rollup:before"](nitro);
+      await expect(
+        access(path.join(publicDir, "~partytown", "farm-partytown.js")),
+      ).resolves.toBeUndefined();
+    } finally {
+      info.mockRestore();
+      await rm(root, { recursive: true });
+    }
+  });
 });
