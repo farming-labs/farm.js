@@ -83,6 +83,8 @@ function findFarmLateContentPlaces(prefix) {
 // response of the next page leaves that layout out, or comes with content of its own for it.
 // \`arrived\` runs when content goes into its place, which can be what the URL names.
 async function followFarmNavigationStream(stream, root, isCurrent, activate, arrived) {
+  // A layout that stays can get content of this page once another one shows.
+  const renderedUrl = window.__FARM_RENDERED_URL__;
 ${
   isolatedHydration
     ? `  // An island with content that is still to come shows already, and hydrates when it is there.
@@ -151,6 +153,7 @@ ${
       const fragment = document.createDocumentFragment();
       for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
       activate(fragment);
+      for (const island of fragment.querySelectorAll("f-island")) island.__farmRenderedUrl ??= renderedUrl;
       // The scripts of a late redirect() or notFound() leave a page alone that a link opened over
       // theirs (late-navigation-recovery.ts). These belong to the page this stream opened.
       const left = window.__FARM_PAGE_LEFT__;
