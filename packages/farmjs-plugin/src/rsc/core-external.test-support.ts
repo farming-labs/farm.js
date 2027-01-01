@@ -1698,6 +1698,13 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
       expect(data).toContain('"redirect":{"url":"/console/fr/about"');
       expect(data).not.toContain("rootContent");
 
+      const expectMiddlewareHeaders = (answer: Response, name: string) => {
+        expect(answer.headers.get("x-finish"), name).toBe("checked");
+        expect(
+          answer.headers.getSetCookie().filter((cookie) => cookie.startsWith("session=")),
+          name,
+        ).toEqual(["session=renewed; Path=/"]);
+      };
       // The function's result arrives although its page does not render after it, or never did.
       const finishForm = await (await get("/console/fr/finish/new")).text();
       const finishField = /name="(\$ACTION_ID_[^"]+)"/.exec(finishForm)?.[1];
@@ -1722,15 +1729,10 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
         expect(finished.status, `${pathname} ${logs}`).toBe(200);
         const result = await finished.text();
         expect(result, pathname).toContain(`finished ${item}`);
+        // The middleware's folder does not hold the page of no route.
+        if (item !== "nowhere") expectMiddlewareHeaders(finished, pathname);
         expect(result, pathname).not.toContain("rootContent");
       }
-      const expectMiddlewareHeaders = (answer: Response, name: string) => {
-        expect(answer.headers.get("x-finish"), name).toBe("checked");
-        expect(
-          answer.headers.getSetCookie().filter((cookie) => cookie.startsWith("session=")),
-          name,
-        ).toEqual(["session=renewed; Path=/"]);
-      };
       // Without JavaScript, the browser follows the page: its redirect as a GET, so that the form
       // is not posted again, its not-found page or its error page.
       for (const [item, status, location, text] of [

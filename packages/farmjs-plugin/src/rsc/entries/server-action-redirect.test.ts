@@ -54,6 +54,10 @@ describe("server action redirect reaches the browser", () => {
     expect(notFound).toBeLessThan(sanitized);
     const handled = entry.slice(notFound, sanitized);
     expect(handled).toContain("return answerWithText('Not Found', 404);");
+    const helper = entry.indexOf("const answerWithText = (text, status) =>");
+    expect(entry.slice(helper, entry.indexOf("}));", helper))).toContain(
+      "'Cache-Control': 'no-store',",
+    );
   });
 
   it("navigates through the client router when the action redirected", async () => {
