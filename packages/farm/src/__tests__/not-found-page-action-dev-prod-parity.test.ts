@@ -8,6 +8,7 @@ import type { ViteDevServer } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
+import { FARM_DEPLOYMENT_ID_HEADER } from "../deployment";
 import { FARM_FORM_ACTION_HEADER } from "../form-actions";
 import { createServer } from "../server/create-server";
 import { getAvailablePort } from "./dev-server-port";
@@ -128,6 +129,14 @@ describe.each([
         const called = await post(fields, { [FARM_FORM_ACTION_HEADER]: id! });
         expect(called.status).toBe(200);
         expect(await called.text()).toContain(result);
+
+        // From a page another deployment rendered, it is refused before the action runs.
+        const outdated = await post(fields, {
+          [FARM_FORM_ACTION_HEADER]: id!,
+          [FARM_DEPLOYMENT_ID_HEADER]: "another-deployment",
+        });
+        expect(outdated.status).toBe(409);
+        expect(await outdated.text()).not.toContain(result);
 
         // Posted without JavaScript: the browser loads the page again.
         fields.append(`$F_REF_${name}`, "");
