@@ -26,6 +26,8 @@ const links = [
   "/lay/late",
   "/held/x",
   "/held/y",
+  "/stay/v",
+  "/stay/w",
   "/parts",
   "/rows",
   "/section#part",
@@ -50,6 +52,9 @@ export function Count() {
   const [count, setCount] = useState(0);
   return <button id="count" onClick={() => setCount(count + 1)}>{count}</button>;
 }`,
+  "src/components/where.tsx": `"use client";
+import { useRouter } from "@farm.js/core/client";
+export function Where() { return <em>{useRouter().pathname}</em>; }`,
   "src/app/start/page.tsx": page("start"),
   "src/app/one/page.tsx": page("one", late("one content", 120)),
   "src/app/two/page.tsx": page("two", late("two content", 120)),
@@ -98,7 +103,7 @@ export default function Layout({ children }) {
   "src/app/held/layout.tsx": `import { Suspense } from "react";
 import { Count } from "../../components/count";
 import { Late } from "../../components/late";
-export default function Layout({ children }) {
+export default async function Layout({ children }) {
   return <section>
     ${late("side one", 60)}
     <Suspense fallback={<i>side two waits</i>}><Late ms={120}><b>side two</b><Count /></Late></Suspense>
@@ -107,6 +112,17 @@ export default function Layout({ children }) {
 }`,
   "src/app/held/x/page.tsx": nested(page("x")),
   "src/app/held/y/page.tsx": nested(page("y")),
+  "src/app/stay/layout.tsx": `import { Suspense } from "react";
+import { Late } from "../../components/late";
+import { Where } from "../../components/where";
+export default async function Layout({ children }) {
+  return <section>
+    <Suspense fallback={<i>place waits</i>}><Late ms={700}><b>place</b><Where /></Late></Suspense>
+    {children}
+  </section>;
+}`,
+  "src/app/stay/v/page.tsx": nested(page("v")),
+  "src/app/stay/w/page.tsx": nested(page("w")),
 };
 
 describe.each([
@@ -234,7 +250,7 @@ describe.each([
     await expectContent("rows", "row");
   });
 
-  it.runIf(serverComponents)("hydrates late content of a layout that stays", async () => {
+  it("hydrates late content of a layout that stays", async () => {
     if (!app) return;
     const { tab, origin } = app;
     await tab.goto(`${origin}/start`, { waitUntil: "networkidle" });
@@ -243,5 +259,21 @@ describe.each([
     await click("/held/y");
     await expectContent("side one", "side two", "y");
     await expectCount();
+  });
+
+  it("hydrates a component that the server rendered for the page before", async () => {
+    if (!app) return;
+    const { tab, origin } = app;
+    const errors: string[] = [];
+    const onError = (error: Error) => errors.push(error.message);
+    tab.on("pageerror", onError);
+    await tab.goto(`${origin}/start`, { waitUntil: "networkidle" });
+    await click("/stay/v");
+    await shows("v");
+    await click("/stay/w");
+    await expectContent("place", "w");
+    await expect.poll(() => tab.locator("em").innerText(), { timeout: 10_000 }).toBe("/stay/w");
+    tab.off("pageerror", onError);
+    expect(errors).toEqual([]);
   });
 });

@@ -511,6 +511,20 @@ function findBoundaryPayload(container: Element, boundaryId: string): HTMLScript
 }
 
 /**
+ * Whether an island of a page that a navigation still streams waits for content: its own, or the
+ * content it is part of. The stream hydrates it once that is in place (followFarmNavigationStream).
+ * The names of the late content of a navigation have a dot in them (nameFarmLateContent). React
+ * fills the "P:" places in a boundary's content before it shows that content.
+ */
+function awaitsNavigation(container: Element): boolean {
+  if (container.closest('[id^="S:"][id*="."]')) return true;
+  return Array.from(container.querySelectorAll('template[id^="B:"][id*="."]')).some(
+    // React renders this one in the browser: its content never came.
+    (place) => (place.previousSibling as Comment | null)?.data !== "$!",
+  );
+}
+
+/**
  * Whether the parser has written all of an island, and nothing in it waits for content that React
  * streams later.
  */
@@ -759,7 +773,8 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       candidates.unshift(scope);
     }
     const boundaries = candidates.filter((container) => {
-      if (roots.has(container) || pending.has(container)) return false;
+      if (roots.has(container) || pending.has(container) || awaitsNavigation(container))
+        return false;
       // An island around `scope` renders the server HTML that `scope` is, and hydrates it here.
       const outer = container.parentElement?.closest(ISLAND_SELECTOR);
       return (!outer || !scope.contains(outer)) && (!isReady || isReady(container));
