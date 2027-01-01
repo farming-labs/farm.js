@@ -182,6 +182,31 @@ it.each([
   120_000,
 );
 
+// A prefetched page is whole: the redirect or the not-found page came with it.
+it.each(["development", "production"] as const)(
+  "follows a late redirect or not-found of a prefetched page, in islands mode in %s",
+  async (mode) => {
+    const app = await startBrowserApp(ISLAND_FILES, mode, true);
+    if (!app) return;
+    const { tab, origin } = app;
+    const main = () => tab.locator("main").innerText({ timeout: 1_000 });
+    for (const [href, text, pathname] of [
+      ["/moved", "target", "/target"],
+      ["/gone", "nothing here", "/gone"],
+    ]) {
+      await tab.goto(origin, { waitUntil: "networkidle" });
+      // The router loads with the first link that someone reaches.
+      await tab.hover('a[href="/"]');
+      await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+      await tab.evaluate((path) => (window as any).__FARM_SPA_ROUTER__.prefetch(path), href);
+      await tab.locator(`a[href="${href}"]`).click();
+      await expect.poll(main, { message: href, timeout: 10_000 }).toBe(text);
+      expect(new URL(tab.url()).pathname).toBe(pathname);
+    }
+  },
+  120_000,
+);
+
 // Islands mode starts the client while a page still streams, so a link can leave it before its end.
 it.each([
   ["development", "without client components"],

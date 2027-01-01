@@ -9818,6 +9818,9 @@ async function fetchFarmNavigationDocument(path, context) {
     const stream = await readFarmNavigationStream(response.body, response.headers.get('F-Flush'));
     stream.release = link.release;
     const doc = new DOMParser().parseFromString(stream.shell, 'text/html');
+    // A page that is whole, such as a prefetched one, can end with a late redirect() or notFound().
+    const late = stream.next ? false : takeFarmLateNavigation(doc);
+    if (typeof late === 'string') return { redirect: { location: late, status: 307 } };
     return { stream, doc, nextRoot: doc.getElementById('root') };
   };
   let result = await request(true);
@@ -9826,6 +9829,7 @@ async function fetchFarmNavigationDocument(path, context) {
     result = await request(false);
   }
   if (!result) return null;
+  if (result.redirect) return result;
   if (!result.nextRoot) {
     result.stream.cancel?.();
     throw new Error('The page has no #root');
