@@ -7089,7 +7089,8 @@ function renderClientRouteSlot(slot, registration, mode) {
   if (!container || !registration?.Component) return false;
   const key = routeSlotKey(slot);
   const existingRoot = routeSlotRoots.get(key);
-  const props = slot.props && typeof slot.props === "object" ? slot.props : {};
+  const props = slot.props && typeof slot.props === "object" ? { ...slot.props } : {};
+  props.searchParams = createFarmSearchParams(props.searchParams ?? {});
   const element = wrapFarmRouteClientGraph(
     wrapWithIntegrationProviders(React.createElement(registration.Component, props)),
   );

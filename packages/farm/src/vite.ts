@@ -5743,7 +5743,10 @@ export function farmPlugin(
                         ownerDirectory: slot.ownerDirectory,
                         containerId: slot.containerId,
                         module: slot.renderModule as any,
-                        props: slot.props,
+                        props: {
+                          ...slot.props,
+                          searchParams: createFarmSearchParams(slot.props.search ?? {}),
+                        },
                         shouldHydrate: slot.isClientComponent || slot.shouldHydrate,
                       })),
                       pageShouldHydrate: shouldHydrate,
@@ -8888,6 +8891,7 @@ async function renderRouteSlot(slot, mode = 'render', isCurrent = () => true) {
     normalizeServerProps(slot.props || {}),
     window.__FARM_DEFERRED_DATA__ || {},
   );
+  props.searchParams = createFarmSearchParams(props.searchParams ?? {});
   let element = wrapWithIntegrationProviders(React.createElement(SlotComponent, props));
   ${isolatedHydrationEnabled ? "element = wrapFarmIsolatedClientGraph(React, element);" : ""}
   const key = getRouteSlotKey(slot);
@@ -9282,7 +9286,7 @@ async function buildRouteComponentProps(pageModule, params, searchParams, path, 
     ...(existingProps || {}),
     params: parsedParams,
     search: parsedSearch,
-    searchParams: schemas ? Promise.resolve(parsedSearch) : parsedSearch,
+    searchParams: createFarmSearchParams(parsedSearch ?? {}),
     path,
   };
 }

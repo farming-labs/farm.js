@@ -874,6 +874,7 @@ jobs:
             src/__tests__/streamed-provider-pages-browser.test.ts \
             src/__tests__/hoisted-tags-links.test.ts \
             src/__tests__/hash-document-load.test.ts \
+            src/__tests__/client-search-params-browser.test.ts \
             src/__tests__/client-head-tags-links.test.ts \
             src/__tests__/document-layout-refresh.test.ts || status=$?
           wait "$islands" || status=$?
