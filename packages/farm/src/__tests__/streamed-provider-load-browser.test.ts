@@ -291,13 +291,15 @@ export function Section({ children }) { return <section lang={useContext(Languag
  * it in a `<template>`. React's scripts do not find the place of slow content there.
  */
 it.each(
-  (["development", "production"] as const).flatMap((mode) => [
-    { mode, layout: "a client provider" },
-    { mode, layout: "a plain layout" },
-  ]),
+  (["development", "production"] as const).flatMap((mode) =>
+    ["a client provider", "a plain layout"].flatMap((layout) => [
+      { mode, layout, engine: "the default engine" },
+      { mode, layout, engine: "islands mode" },
+    ]),
+  ),
 )(
-  "keeps slow content inside a closed dialog, under $layout in $mode",
-  async ({ mode, layout }) => {
+  "keeps slow content inside a closed dialog, under $layout in $mode, with $engine",
+  async ({ mode, layout, engine }) => {
     const app = await startBrowserApp(
       {
         ...providerApp,
@@ -337,6 +339,9 @@ export default async function Page() {
 }`,
       },
       mode,
+      engine === "islands mode" ? true : undefined,
+      // The script that gives the content a place runs under a policy that needs a nonce.
+      { security: { csp: { policy: "script-src 'self' 'strict-dynamic'", nonce: true } } },
     );
     if (!app) return;
     const { tab, origin, documents } = app;
@@ -348,6 +353,8 @@ export default async function Page() {
       for (const name of menu) await finish(name);
       if (way === "link") {
         await tab.waitForLoadState("networkidle");
+        // The layout hydrates with this click, where it waits for one.
+        if (layout === "a client provider") await click("provider", "1");
         await tab.locator('a[href="/closed"]').click(until);
         // A page with slow content in server HTML shows once its response is whole.
         for (const name of menu) await finish(name);

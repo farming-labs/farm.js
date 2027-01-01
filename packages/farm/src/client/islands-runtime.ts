@@ -21,6 +21,7 @@ import {
   type createServerTreeLayout,
 } from "@farm.js/islx/react/client";
 import type { FarmIslandStrategy } from "../island";
+import { _resolveCurrentCspNonce } from "../server/request-bridge";
 import { reportFarmIslandError } from "./island-errors";
 import { followFarmNavigationControl, isFarmNavigationControl } from "./navigation-control";
 import { FARM_ISLAND_ELEMENT, getFarmIslandValuesServer } from "./island-value-protocol";
@@ -237,7 +238,10 @@ export function createFarmServerTreeLayout(
 export function withFarmIslandsRender(element: React.ReactNode): React.ReactElement {
   return React.createElement(
     IslandsProvider,
-    { held: getFarmIslandValuesServer()?.held() ?? null },
+    {
+      held: getFarmIslandValuesServer()?.held() ?? null,
+      nonce: _resolveCurrentCspNonce(),
+    },
     element,
   );
 }

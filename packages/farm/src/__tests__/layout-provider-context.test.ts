@@ -267,7 +267,11 @@ export function Counter({ name }) {
   }, 120_000);
 });
 
-describe.each(modes)("server components that call hooks (%s)", (_, mode) => {
+describe.each(
+  engines.flatMap(([engine, serverComponents]) =>
+    modes.map(([server, mode]) => [`${engine}, ${server}`, mode, serverComponents] as const),
+  ),
+)("server components that call hooks (%s)", (_, mode, serverComponents) => {
   keepBrowserApps();
 
   it("keep a layout and its pages in one tree", async () => {
@@ -319,6 +323,7 @@ export default async function Page({ searchParams }) {
         ),
       },
       mode,
+      serverComponents,
     );
     if (!app) return;
     const { tab, origin } = app;
@@ -348,8 +353,8 @@ export default async function Page({ searchParams }) {
   }, 120_000);
 });
 
-// islx cannot describe a server component that calls a hook, nor the pages inside it.
-describe.each(["development", "production"] as const)("islands mode: a hook (%s)", (mode) => {
+// A tree cannot describe a server component that calls another hook, nor the pages inside it.
+describe.each(["development", "production"] as const)("islands mode: a context (%s)", (mode) => {
   keepBrowserApps();
 
   it("around the pages in a provider leaves them on the page", async () => {
@@ -363,10 +368,10 @@ export default function RootLayout({ children }) {
     <Theme><p>theme</p><Section>{children}</Section></Theme>
   </body></html>;
 }`,
-        "src/components/section.tsx": `import { useId } from "react";
+        "src/components/section.tsx": `import { createContext, useContext } from "react";
+const Title = createContext("section");
 export function Section({ children }) {
-  const id = useId();
-  return <section aria-labelledby={id}><h2 id={id}>section</h2>{children}</section>;
+  return <section><h2>{useContext(Title)}</h2>{children}</section>;
 }`,
         "src/components/client.tsx": `"use client";
 import { useState } from "react";

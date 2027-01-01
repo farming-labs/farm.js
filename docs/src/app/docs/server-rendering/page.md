@@ -754,9 +754,10 @@ That layout, and the other server layouts on its pages, render as server trees t
 rebuilds them from the HTML, so their modules and their server-only imports never reach it, and a
 navigation keeps the provider's state.
 
-A server tree cannot describe a server component that calls one of React's hooks, such as `useId`.
-A layout with such a component around its pages keeps its client components as islands instead, and
-the pages do not read the provider's context. Move the hook into a client component.
+A server tree cannot describe a server component that calls a hook which React Server Components do
+not have, such as `useContext`. A layout with such a component around its pages keeps its client
+components as islands instead, and the pages do not read the provider's context. Move the hook into
+a client component.
 
 #### Client navigation
 
