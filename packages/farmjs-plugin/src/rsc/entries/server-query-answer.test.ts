@@ -22,6 +22,7 @@ async function call(owner: object | undefined, answer: Record<string, unknown>) 
   let callback: ((id: string, args: unknown[]) => Promise<unknown>) | undefined;
   const sent: Headers[] = [];
   const setPayload = vi.fn();
+  const refetch = vi.fn();
   const scope = {
     setServerCallback: (fn: typeof callback) => (callback = fn),
     debug: () => {},
@@ -39,19 +40,19 @@ async function call(owner: object | undefined, answer: Record<string, unknown>) 
     },
     createFromReadableStream: async () => answer,
     setPayloadRef: { current: setPayload },
-    farmRefetchRef: { current: vi.fn() },
+    farmRefetchRef: { current: refetch },
     farmNavigateRef: { current: vi.fn() },
     applyFarmCacheInvalidations: () => {},
     location: { href: "https://app.test/shop", pathname: "/shop", search: "" },
     createFarmServerFnTransportError: () => new Error("failed"),
   };
   new Function(...Object.keys(scope), source)(...Object.values(scope));
-  return { data: await callback!("action-id", []), headers: sent[0]!, setPayload };
+  return { data: await callback!("action-id", []), headers: sent[0]!, setPayload, refetch };
 }
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("the RSC browser entry and server queries", () => {
+describe("the RSC browser entry and the answer to a call", () => {
   it("asks for the data of a query only, and leaves the page as it is", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const query = await call({}, { returnValue: { ok: true, data: "orders" } });
@@ -73,5 +74,14 @@ describe("the RSC browser entry and server queries", () => {
     expect(save.headers.get("x-farm-server-query")).toBeNull();
     expect(save.data).toBe("saved");
     expect(save.setPayload).toHaveBeenCalledExactlyOnceWith(page);
+    expect(save.refetch).not.toHaveBeenCalled();
+  });
+
+  it("loads the page when it could not come with the answer of a server function", async () => {
+    // The item was deleted, or the visitor signed out: the page answers that for itself.
+    const remove = await call(undefined, { returnValue: { ok: true, data: "deleted" } });
+    expect(remove.data).toBe("deleted");
+    expect(remove.setPayload).not.toHaveBeenCalled();
+    expect(remove.refetch).toHaveBeenCalledExactlyOnceWith("https://app.test/shop");
   });
 });
