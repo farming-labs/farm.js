@@ -510,6 +510,25 @@ function findBoundaryPayload(container: Element, boundaryId: string): HTMLScript
   return null;
 }
 
+/**
+ * Whether the parser has written all of an island, and nothing in it waits for content that React
+ * streams later.
+ */
+function hasArrived(container: Element): boolean {
+  // Late content comes in a hidden element, and React moves it to its place from there.
+  if (container.closest('[id^="S:"]')) return false;
+  if (container.querySelector('template[id^="B:"], template[id^="P:"]')) return false;
+  const payload = container.nextElementSibling;
+  if (payload?.getAttribute("for") !== container.getAttribute("props")) return false;
+  try {
+    JSON.parse(payload!.textContent || "");
+    return true;
+  } catch {
+    // The parser is still in the script.
+    return false;
+  }
+}
+
 /** @internal Shared development and production runtime for isolated React roots. */
 export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydrationRuntimeOptions) {
   const roots = new Map<Element, FarmIsolatedRootRecord>();
@@ -698,7 +717,43 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
     return carried;
   }
 
+  /**
+   * Hydrates the islands in `scope`. In a document that still streams, each one hydrates when all
+   * of it has arrived, so a slow part of the page holds up only itself.
+   */
   async function hydrate(scope: ParentNode = document, signal?: AbortSignal): Promise<void> {
+    if (scope === document && document.readyState === "loading") {
+      const pass = () => {
+        // React takes a fallback out of the page once its content is there.
+        for (const container of [...pending.keys(), ...roots.keys()]) {
+          if (!container.isConnected) dispose(container);
+        }
+        if (document.readyState === "loading") {
+          // The router hydrates the page that it put in this one's place.
+          const { __FARM_PAGE_LEFT__: left } = window as { __FARM_PAGE_LEFT__?: boolean };
+          if (!left) void hydrateBoundaries(scope, signal, hasArrived);
+        } else if (!document.querySelector('template[id^="B:"]')) {
+          observer.disconnect();
+        }
+      };
+      const observer = new MutationObserver(pass);
+      // The parser adds to the text of a script that arrives in parts.
+      observer.observe(document, { childList: true, characterData: true, subtree: true });
+      pass();
+      await new Promise((resolve) => {
+        document.addEventListener("DOMContentLoaded", resolve, { once: true });
+      });
+      // Also once another page is on screen: a layout that stayed can have islands that arrived
+      // since. The ones that the router hydrates are in `pending` or `roots` by now.
+    }
+    await hydrateBoundaries(scope, signal);
+  }
+
+  async function hydrateBoundaries(
+    scope: ParentNode,
+    signal: AbortSignal | undefined,
+    isReady?: (container: Element) => boolean,
+  ): Promise<void> {
     const candidates = Array.from(scope.querySelectorAll<Element>(ISLAND_SELECTOR));
     if (scope instanceof Element && scope.matches(ISLAND_SELECTOR)) {
       candidates.unshift(scope);
@@ -707,7 +762,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
       if (roots.has(container) || pending.has(container)) return false;
       // An island around `scope` renders the server HTML that `scope` is, and hydrates it here.
       const outer = container.parentElement?.closest(ISLAND_SELECTOR);
-      return !outer || !scope.contains(outer);
+      return (!outer || !scope.contains(outer)) && (!isReady || isReady(container));
     });
 
     await Promise.all(

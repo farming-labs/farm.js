@@ -8115,6 +8115,8 @@ function generateClientCode(
     !islandValues &&
     !isReactRenderer(renderer) &&
     getFarmRendererCapabilities(renderer).islands;
+  // Whether a document can start this client before its body ends (startsClientEarly, renderer.ts).
+  const startsEarly = islandValues || (isolatedHydrationEnabled && isReactRenderer(renderer));
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   const isolatedHydrationImport = rendererIslands
     ? "import { createFarmRendererIslandRuntime } from '@farm.js/core/internal/renderer-islands'"
@@ -8725,7 +8727,13 @@ class LegacyManifestSPARouter {
 // Initialize the SPA router
 const spaRouter = new SPARouter({
   shouldUseDocumentNavigation: matchesDocumentNavigation,
-  ${islandValues ? "fetchNavigationDocument: fetchFarmNavigationDocument," : ""}
+  ${
+    islandValues
+      ? "fetchNavigationDocument: fetchFarmNavigationDocument,"
+      : startsEarly
+        ? "documentNavigationWhileLoading: true,"
+        : ""
+  }
 });
 window.__FARM_SPA_ROUTER__ = spaRouter;
 
@@ -10306,9 +10314,10 @@ async function renderPage(pageData, info) {
 spaRouter.setNavigationHandler(renderPage);
 
 ${
-  islandValues
-    ? `// Islands mode starts the client while the body streams (an async entry): a page of islands
-// hydrates them as they arrive; anything else waits for the whole document.
+  startsEarly
+    ? `// The client of a page of islands starts while the body streams (an async entry) and hydrates them
+// as they arrive. In islands mode every client starts early, and any other page waits for the whole
+// document.
 function farmDocumentParsed() {
   if (document.readyState !== 'loading') return Promise.resolve();
   return new Promise((resolve) => {
@@ -10333,7 +10342,7 @@ function farmIslandsOnlyDocument() {
 async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
   ${
-    islandValues
+    startsEarly
       ? `// Before the wait, during which a link can open another page.
   rememberFarmRenderedPage(window.__FARM_PROPS__);
   if (!farmIslandsOnlyDocument()) await farmDocumentParsed();`
@@ -10343,7 +10352,7 @@ async function hydrate() {
   window.__FARM_PPR_HYDRATING__ = true;
   await farmClientRuntime.start();
   ${
-    islandValues
+    startsEarly
       ? `if (window.__FARM_PAGE_LEFT__) {
     // That navigation hydrated its page. The islands of a layout it kept still waited here.
     ${isolatedHydrationEnabled ? "if (!activeLayoutShouldHydrate) await hydrateFarmIsolatedClientBoundaries(document);\n    " : ""}markFarmHydrated();
@@ -10405,15 +10414,15 @@ async function hydrate() {
     ${
       isolatedHydrationEnabled
         ? `if (hasIsolatedClientBoundaries && !pageShouldHydrate && !layoutShouldHydrate) {
-      // Islands mode hydrates the document, as production does, so islx also watches the islands
-      // that stream in after this runs. Not cancelled by a navigation: an island it removes is
-      // disposed with its DOM, and one in a layout it keeps still waits for its trigger.
+      // The document, as production does: more islands can stream in after this runs. Not cancelled
+      // by a navigation: an island it removes is disposed with its DOM, and one in a layout it
+      // keeps still waits for its trigger.
       const hydrationSession = await farmClientRuntime.beginHydration({
         container: rootContainer || document.body,
         mode: 'hydrate',
       });
       // Each island reports and recovers its own failure, so this resolves once they are live.
-      await hydrateFarmIsolatedClientBoundaries(${islandValues ? "document" : "rootContainer"});
+      await hydrateFarmIsolatedClientBoundaries(${startsEarly ? "document" : "rootContainer"});
       await farmClientRuntime.completeHydration(hydrationSession);
       // The rest of the document is static server HTML with nothing to hydrate, so
       // stop holding its clicks and submits once the load-strategy islands are live.
@@ -10549,7 +10558,10 @@ ${
     ? `// hydrate() waits for the document itself unless the page is islands only. The boot stops holding
 // interactions once this entry runs, so islands hold them here until their schedulers do.
 if (!farmLoadsAnotherPage) hydrate().finally(holdFarmIslandInteractions('f-island'))`
-    : `if (farmLoadsAnotherPage) {
+    : startsEarly
+      ? `// hydrate() waits for the document itself unless the page is islands only.
+if (!farmLoadsAnotherPage) hydrate()`
+      : `if (farmLoadsAnotherPage) {
   // Leave the page on screen as it is until then.
 } else if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', hydrate)
