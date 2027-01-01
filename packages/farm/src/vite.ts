@@ -10228,7 +10228,7 @@ async function renderPage(pageData, info) {
         islandValues
           ? `if (pageStream) {
         const isCurrent = () => farmStreamGeneration === farmNavigationStreamGeneration && container.isConnected;
-        void followFarmNavigationStream(pageStream, container, isCurrent, activateFragmentScripts);
+        void followFarmNavigationStream(pageStream, container, isCurrent, activateFragmentScripts, info?.onArrived);
       }`
           : ""
       }
