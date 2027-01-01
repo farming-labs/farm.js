@@ -151,6 +151,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "../client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "../client/refresh-fields";
@@ -3755,7 +3756,7 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   return response;
 }
 
-${streamNavigations ? FARM_NAVIGATION_STREAM_READER_SOURCE : ""}
+${streamNavigations ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}\n\n${FARM_SHARED_NAVIGATION_STREAM_SOURCE}` : ""}
 ${earlyNavigation ? FARM_EARLY_NAVIGATION_SOURCE : ""}
 
 function clearFarmPrefetchCacheOnDeploymentMismatch(router, error) {
@@ -4865,8 +4866,21 @@ ${
     if (!fresh && pending && pending.deploymentId === deploymentId) {
       const cancellation = createClientCancellation(signal);
       try {
-        const html = await cancellation.run(() => pending.promise);
-        if (pending.valid && deploymentId === window.__FARM_DEPLOYMENT_ID__) return html;
+${
+  streamNavigations
+    ? `        // A navigation shows the page once its shell is there, and reads the rest with the prefetch.
+        // From then on it is a streamed page like any other: what drops the prefetch keeps it out
+        // of the cache.
+        const html = await cancellation.run(() =>
+          recover ? Promise.race([pending.promise, pending.shell]) : pending.promise);
+        if (pending.valid && deploymentId === window.__FARM_DEPLOYMENT_ID__) {
+          if (typeof html !== "function") return html;
+          this.navigationStream = html();
+          return this.navigationStream.html;
+        }`
+    : `        const html = await cancellation.run(() => pending.promise);
+        if (pending.valid && deploymentId === window.__FARM_DEPLOYMENT_ID__) return html;`
+}
       } catch (error) {
         if (signal?.aborted || !recover) throw error;
         if (error?.name === "FarmNavigationRedirect") throw error;
@@ -4884,15 +4898,16 @@ ${
     // Only speculative requests have shared ownership. Ordinary navigations
     // keep their own abort signal and cannot cancel another caller's work.
     const record = recover ? null : { valid: true, deploymentId, promise: null };
-    // A navigation (not a prefetch) streams when the router supports it: the page goes in as
-    // soon as its shell arrives, and its Suspense content follows (takeNavigationStream). A page
+    // A navigation streams when the router supports it: the page goes in as soon as its shell
+    // arrives, and its Suspense content follows (takeNavigationStream). So does a prefetch, which
+    // a navigation can take while it loads. A page
     // whose layouts hydrate, or one rendered in this page's React root, arrives whole (in the
     // default engine, the server knows which pages hydrate as a whole). So does a
     // refresh, which renders every layout again (no layout chain): like a transition, it keeps
     // the page on screen until the new one is ready, so the islands it keeps are all in it.
     const streamShell = ${
       streamNavigations
-        ? `recover && layoutChain && !interceptFrom${
+        ? `layoutChain && !interceptFrom${
             islandValues
               ? ` && !partialHeaders["F-Render"] &&
       !hasHydratableLayout(new URL(url, window.location.href).pathname)`
@@ -4925,6 +4940,13 @@ ${
           store(streamed.shell);
           return streamed.shell;
         }
+        if (record) {
+          const open = shareFarmNavigationStream(streamed);
+          record.showShell(open);
+          const html = await readWholeFarmNavigation(open());
+          store(html);
+          return html;
+        }
         this.navigationStream = {
           html: streamed.shell,
           next: streamed.next,
@@ -4942,7 +4964,7 @@ ${
       return html;
     };
     if (!record) return request();
-    record.promise = request().finally(() => {
+${streamNavigations ? "    record.shell = new Promise((resolve) => { record.showShell = resolve; });\n" : ""}    record.promise = request().finally(() => {
       if (this.pendingPrefetches.get(cacheKey) === record) this.pendingPrefetches.delete(cacheKey);
     });
     this.pendingPrefetches.set(cacheKey, record);

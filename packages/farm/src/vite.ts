@@ -192,6 +192,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "./client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "./client/refresh-fields";
@@ -9732,6 +9733,8 @@ ${
   islandValues
     ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}
 
+${FARM_SHARED_NAVIGATION_STREAM_SOURCE}
+
 ${FARM_EARLY_NAVIGATION_SOURCE}
 
 // Islands mode navigates as the production client does: it fetches the page itself, names the
@@ -9770,6 +9773,14 @@ function farmDocumentNavigationRoute(pathname) {
   return { ...match, layouts };
 }
 
+// A page that is whole, such as a prefetched one, can end with a late redirect() or notFound().
+function parseFarmNavigationPage(html, whole) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const late = whole && takeFarmLateNavigation(doc);
+  if (typeof late === 'string') return { redirect: { location: late, status: 307 } };
+  return { doc, nextRoot: doc.getElementById('root') };
+}
+
 async function fetchFarmNavigationDocument(path, context) {
   const url = new URL(path, window.location.href);
   await ensureFarmManifest();
@@ -9788,7 +9799,7 @@ async function fetchFarmNavigationDocument(path, context) {
     const headers = createFarmDeploymentRequestHeaders(deploymentId, {
       Accept: 'text/html',
       // A refresh arrives whole, like a transition: the islands it keeps are all in it.
-      ...(context.prefetch || context.refresh ? {} : { 'F-Stream': 'flush' }),
+      ...(context.refresh ? {} : { 'F-Stream': 'flush' }),
       // The swap keeps the values only the page holds (keepFarmIslandValues).
       ...getFarmIslandValueHeaders(container),
       // A prefetch names its layouts even when it keeps none: that marks it as a navigation,
@@ -9817,11 +9828,7 @@ async function fetchFarmNavigationDocument(path, context) {
     }
     const stream = await readFarmNavigationStream(response.body, response.headers.get('F-Flush'));
     stream.release = link.release;
-    const doc = new DOMParser().parseFromString(stream.shell, 'text/html');
-    // A page that is whole, such as a prefetched one, can end with a late redirect() or notFound().
-    const late = stream.next ? false : takeFarmLateNavigation(doc);
-    if (typeof late === 'string') return { redirect: { location: late, status: 307 } };
-    return { stream, doc, nextRoot: doc.getElementById('root') };
+    return { stream, ...parseFarmNavigationPage(stream.shell, !stream.next) };
   };
   let result = await request(true);
   if (result && result.nextRoot && !fitsFarmSegment(container, result.nextRoot)) {
@@ -9834,8 +9841,7 @@ async function fetchFarmNavigationDocument(path, context) {
     result.stream.cancel?.();
     throw new Error('The page has no #root');
   }
-  const { stream, doc, nextRoot } = result;
-  return {
+  const pageData = ({ doc, nextRoot }, openStream) => ({
     props: { params: match.params },
     modulePath: match.route.modulePath,
     isClientComponent: false,
@@ -9857,12 +9863,20 @@ async function fetchFarmNavigationDocument(path, context) {
       id: link.getAttribute('data-vite-dev-id'),
     })),
     farmDocument: {
-      stream: stream.next ? stream : null,
+      openStream,
       layoutKeys: readDocumentLayoutKeys(doc),
       lang: doc.documentElement.lang,
       root: context.refresh ? nextRoot : null,
     },
-  };
+  });
+  const { stream } = result;
+  if (!stream.next) return pageData(result, null);
+  if (!context.prefetch) return pageData(result, () => stream);
+  // The router keeps a prefetched page whole. A navigation can show its shell before.
+  const open = shareFarmNavigationStream(stream);
+  context.onShell?.(pageData(result, open));
+  const whole = parseFarmNavigationPage(await readWholeFarmNavigation(open()), true);
+  return whole.redirect ? whole : pageData(whole, null);
 }
 
 ${createFarmNavigationStreamSource(isolatedHydrationEnabled)}
@@ -10069,7 +10083,7 @@ async function renderPage(pageData, info) {
     const lateContent = nameFarmLateContent(fragment);
     // As in production, the content that has arrived goes into its place before the page shows.
     revealFarmStreamedContent(fragment);
-    ${islandValues ? "const pageStream = pageData.farmDocument?.stream;\n    if (pageStream) pageStream.lateContent = lateContent;" : ""}
+    ${islandValues ? "const pageStream = pageData.farmDocument?.openStream?.();\n    if (pageStream) pageStream.lateContent = lateContent;" : ""}
     ${
       isReactRenderer(renderer)
         ? ""

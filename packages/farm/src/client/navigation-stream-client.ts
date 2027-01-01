@@ -59,6 +59,32 @@ function linkFarmNavigationRequest(signal) {
   };
 }`;
 
+/** Lets a navigation show a page that a prefetch still reads, as source beside the reader. */
+export const FARM_SHARED_NAVIGATION_STREAM_SOURCE = `// A page that more than one caller reads: each \`open()\` starts at the first flush after the
+// shell. Nothing cancels the response, since the prefetch keeps the page.
+function shareFarmNavigationStream(stream) {
+  const flushes = [];
+  const read = function(index) {
+    return flushes[index] ||= index ? read(index - 1).then(stream.next) : stream.next();
+  };
+  return function open() {
+    let index = 0;
+    return {
+      html: stream.shell,
+      next: function() { return read(index++); },
+      cancel: function() {},
+      release: function() {},
+    };
+  };
+}
+
+// The whole page, as a response without markers has it.
+async function readWholeFarmNavigation(stream) {
+  let html = stream.html;
+  for (let flush = await stream.next(); flush !== null; flush = await stream.next()) html += flush;
+  return html;
+}`;
+
 /**
  * Adds the flushes after a streamed navigation's shell, as source, included by both client entries
  * in islands mode. With `isolatedHydration`, the islands in that content hydrate as they appear, and
