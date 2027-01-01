@@ -1,6 +1,6 @@
 # Render a public document without an app build
 
-Status: Experimental, private workspace prototype.
+Status: Experimental. `@farm.js/mini` publishes beta versions.
 
 ## Problem
 
@@ -311,7 +311,7 @@ caching, streaming and hydration to the host. Existing apps and renderer package
 
 - Pack ESM, declarations and locally built host bindings. Run an isolated typed consumer,
   including JavaScript with native addons disabled. Keep native compilers out of ordinary
-  workspace builds and keep the prototype out of public releases.
+  workspace builds and native addons out of the npm package.
 - Render the same pages through React, Preact and a custom renderer, including async head
   output. Compare all writers byte for byte on escaping, Unicode, empty and large fields.
   Reject malformed input and a missing or broken requested writer without a retry.

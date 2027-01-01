@@ -26,7 +26,8 @@ export function pack(t) {
   mkdirSync(dir, { recursive: true });
   execFileSync("tar", ["-xzf", tarball, "--strip-components", "1", "-C", dir], { cwd });
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-  assert.equal(manifest.private, true);
+  assert.equal(manifest.private, undefined);
+  assert.equal(manifest.publishConfig.access, "public");
   for (const key of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     assert.deepEqual(Object.keys(manifest[key] ?? {}), []);
   }
