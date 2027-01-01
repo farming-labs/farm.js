@@ -205,6 +205,61 @@ ${
 }
 
 /**
+ * Adds the rest of a streamed navigation to a page that React renders in the root of its layouts, as
+ * source, included by both client entries of an app with server trees. The page's HTML never goes on
+ * screen: each flush goes into the parsed page, where the trees find what they wait for
+ * (`FarmServerTreeRest`).
+ */
+export const FARM_ROOT_PAGE_STREAM_SOURCE = `// What the trees of a page wait for, while the rest of it arrives. \`shown\` runs when some of it shows.
+function createFarmPageRest(shown) {
+  const readers = [];
+  return { readers: readers, shown: shown, follow: function(read) { readers.push(read); } };
+}
+
+// Reads the rest of a page into \`page\`, the parsed shell. \`leave\` opens the target of a late redirect(),
+// and \`showPage\` shows the page's element with the not-found page of a late notFound(). A page that
+// another one replaced is read on while \`waits\`: a layout that stayed can wait for content of it.
+async function followFarmRootPage(stream, page, rest, isCurrent, waits, leave, showPage) {
+  stream.release();
+  stream.followed = true;
+  const read = function(ended) { for (const reader of rest.readers) reader(ended); };
+  let html = stream.html;
+  try {
+    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
+      if (!isCurrent() && !waits(rest)) {
+        stream.cancel();
+        return;
+      }
+      html += flush;
+      const doc = new DOMParser().parseFromString(
+        '<div id="root"><div id="__farm_page__"></div>' + await addFarmHoistedTags(flush, true),
+        "text/html",
+      );
+      const late = takeFarmLateNavigation(doc);
+      const added = doc.getElementById("root");
+      const marker = added.firstChild;
+      if (late) {
+        stream.cancel();
+        if (!isCurrent()) return;
+        if (typeof late === "string") leave(late);
+        else showPage(marker);
+        return;
+      }
+      marker.remove();
+      nameFarmLateContent(added, stream.lateContent);
+      page.append(...added.childNodes);
+      revealFarmStreamedContent(page);
+      read(false);
+    }
+    read(true);
+    if (stream.store) stream.store(html);
+  } catch (error) {
+    read(true);
+    console.error("[Farm.js] A streamed navigation failed:", error);
+  }
+}`;
+
+/**
  * The routers' half of the boot script's early request (islands-boot.ts, `FarmEarlyNavigation`),
  * as source, included by both client entries in islands mode beside the stream reader.
  */

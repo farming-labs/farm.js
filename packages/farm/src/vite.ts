@@ -192,6 +192,7 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  FARM_ROOT_PAGE_STREAM_SOURCE,
   FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "./client/navigation-stream-client";
@@ -5711,14 +5712,17 @@ export function farmPlugin(
                   ),
                 );
                 const renderer = farmApp.getServerRenderer();
+                const serverTree =
+                  "serverTree" in moduleMetadata && moduleMetadata.serverTree === true;
                 // As the production server: a navigation shows a page before its slow content,
-                // unless a root hydrates it, or it comes with route slots or defer() data.
+                // unless a root hydrates it without a tree, or it comes with route slots or defer()
+                // data.
                 const streamsPage =
                   request.headers.get("f-stream") === "flush" &&
                   isReactRenderer(farmConfig.renderer) &&
                   !isClientComponent &&
                   !shouldHydrate &&
-                  !shouldHydrateLayout &&
+                  (!shouldHydrateLayout || serverTree) &&
                   routeSlots.length === 0 &&
                   prepareDeferredData(routeProps).records.length === 0;
                 const fragment = await _runWithMiddlewareData(middlewareMap, () =>
@@ -5746,8 +5750,7 @@ export function farmPlugin(
                       pageShouldHydrate: shouldHydrate,
                       layoutShouldHydrate: shouldHydrateLayout,
                       islandStrategy: hydrationIslandStrategy,
-                      serverTree:
-                        "serverTree" in moduleMetadata && moduleMetadata.serverTree === true,
+                      serverTree,
                       refresh: request.headers.get("x-farm-refresh") === "1",
                       stream: streamsPage,
                     }),
@@ -8162,6 +8165,8 @@ function generateClientCode(
   const startsEarly = islandValues || (isolatedHydrationEnabled && isReactRenderer(renderer));
   // Whether a navigation shows its page as soon as the shell arrives (followFarmNavigationStream).
   const streamsNavigations = islandValues || isReactRenderer(renderer);
+  // Whether a page shows before its late content under layouts that hydrate (followFarmRootPage).
+  const rootPagesStream = streamsNavigations && isolatedHydrationEnabled && !islandValues;
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   const isolatedHydrationImport = rendererIslands
     ? "import { createFarmRendererIslandRuntime } from '@farm.js/core/internal/renderer-islands'"
@@ -8233,15 +8238,18 @@ async function hydrateFarmIsolatedClientBoundaries(scope = document, signal) {
 }
 
 // A server-tree page (an async page below a hydrating layout) rebuilds in the layout's root.
-async function createFarmServerTreePageElement(source, pathname) {
+async function createFarmServerTreePageElement(source, pathname, rest) {
   try {
     return await createFarmServerTreeElement(React, source, {
       load: (reference) => import(/* @vite-ignore */ farmModuleUrl(reference)),
       ServerHtml: FarmServerPage,
+      rest,
       // No key: the next page of the same layout updates this one in place, as React Server
       // Components do, instead of unmounting it and building every node again.
     });
   } catch (error) {
+    // The whole page comes next, which reports it.
+    if (rest) return null;
     console.warn('[Farm.js] Could not rebuild the server tree of ' + pathname + '; its server HTML was kept.', error);
     return null;
   }
@@ -9100,7 +9108,7 @@ async function buildClientHydrationElement(
   return element;
 }
 
-async function loadLayoutComponents(layouts = [], params = {}, source) {
+async function loadLayoutComponents(layouts = [], params = {}, source, rest) {
   // A layout rendered as a server tree rebuilds from source (the document, or a
   // navigation's HTML) instead of importing its module. Null when one cannot.
   const loadedLayouts = [];
@@ -9115,6 +9123,7 @@ async function loadLayoutComponents(layouts = [], params = {}, source) {
     !(await buildFarmTreeLayouts(treeLayouts, params, source || document.getElementById('root') || document, {
       load: (reference) => import(/* @vite-ignore */ farmModuleUrl(reference)),
       onUpdate: rerenderFarmTreeLayouts,
+      rest,
     }))
   ) {
     return null;
@@ -9362,7 +9371,7 @@ async function tryHydrateImportedPage(
   // Import layouts before the page, root first, so Vite injects their CSS in the same
   // layout-then-page order as the server's stylesheet links and the production bundle.
   const loadedLayouts = layoutShouldHydrate
-    ? await loadLayoutComponents(layouts, params, hydrationOptions.layoutSource)
+    ? await loadLayoutComponents(layouts, params, hydrationOptions.layoutSource, hydrationOptions.rest)
     : [];
   if (signal?.aborted || !loadedLayouts) return false;
 
@@ -9418,9 +9427,11 @@ async function tryHydrateImportedPage(
       ? serverPage
       : hydrationOptions.navigationPage;
     const serverTree = pageSource
-      ? await createFarmServerTreePageElement(pageSource, address.pathname)
+      ? await createFarmServerTreePageElement(pageSource, address.pathname, hydrationOptions.rest)
       : null;
     if (signal?.aborted || !container?.isConnected) return false;
+    // Only a tree can wait for content that is still to come.
+    if (hydrationOptions.rest && !serverTree) return false;
     pageElement = serverTree
       ? // The tree names no component, so its page is the key: another page starts with its own state.
         createLayoutPageBoundary(
@@ -9968,7 +9979,25 @@ function parseFarmNavigationPage(html, whole) {
 }
 
 ${createFarmNavigationStreamSource(isolatedHydrationEnabled)}
+${
+  rootPagesStream
+    ? `
+${FARM_ROOT_PAGE_STREAM_SOURCE}
+
+// The rest of a page that cannot show without it. Null when it leads to another page.
+async function readWholeFarmPage(stream) {
+  const html = await readWholeFarmNavigation(stream);
+  const { redirect, late, nextRoot } = parseFarmNavigationPage('<div id="root">' + html, true);
+  if (redirect) {
+    openFarmDocument(redirect.location, false);
+    return null;
+  }
+  stream.store?.(html);
+  return addFarmHoistedTags(late ? nextRoot.innerHTML : html, true);
+}
 `
+    : ""
+}`
     : ""
 }
 
@@ -10161,13 +10190,23 @@ async function renderPage(pageData, info) {
       hoistedHtml = documentHtml;
       layoutKeys = readLayoutKeys(doc);
     }
-    await addFarmHoistedTags(hoistedHtml);
+    ${
+      rootPagesStream
+        ? `// Under layouts that hydrate, only the root that renders them adds late content to a page.
+    if (pageStream && route.layoutShouldHydrate && !(activeLayoutShouldHydrate && (appRoot || reactRoot))) {
+      fragmentHtml = await readWholeFarmPage(pageStream);
+      pageStream = null;
+      if (fragmentHtml === null || generation !== farmPageRenderGeneration) return true;
+    }
+    `
+        : ""
+    }await addFarmHoistedTags(hoistedHtml);
     // A refresh arrives whole. The fragment has its late content.
     if (info?.refresh === true) fragmentHtml = await addFarmHoistedTags(fragmentHtml, true);
     // A newer navigation rendered its page meanwhile.
     if (generation !== farmPageRenderGeneration) return true;
 
-    const fragment = parseNavigationFragment(fragmentHtml);
+    ${rootPagesStream ? "let" : "const"} fragment = parseNavigationFragment(fragmentHtml);
     const lateContent = nameFarmLateContent(fragment);
     // As in production, the content that has arrived goes into its place before the page shows.
     revealFarmStreamedContent(fragment);
@@ -10211,7 +10250,7 @@ async function renderPage(pageData, info) {
     if (activeLayoutShouldHydrate && layoutShouldHydrate && (appRoot || reactRoot)) {
       const renderController = new AbortController();
       pendingPageHydrationController = renderController;
-      await tryHydrateImportedPage(
+      const renderPage = (nextPage${rootPagesStream ? ", rest" : ""}) => tryHydrateImportedPage(
         container,
         route,
         params,
@@ -10228,12 +10267,44 @@ async function renderPage(pageData, info) {
           layoutSource: fragment,
           routeSlots: nextRouteSlots,
           loadingModulePath: route.loadingModulePath,
-          errorPages: route.errorPages,
+          errorPages: route.errorPages,${rootPagesStream ? "\n          rest," : ""}
         },
       );
+      ${
+        rootPagesStream
+          ? `const streams = () => farmStreamGeneration === farmNavigationStreamGeneration && container.isConnected;
+      const rest = pageStream ? createFarmPageRest(() => { if (streams()) info?.onArrived?.(); }) : undefined;
+      if (!(await renderPage(nextPage, rest)) && pageStream && !renderController.signal.aborted) {
+        // Without a tree that can wait for it, the page shows once its late content is there.
+        const whole = await readWholeFarmPage(pageStream);
+        pageStream = null;
+        if (whole === null || renderController.signal.aborted) return true;
+        fragment = parseNavigationFragment(whole);
+        nameFarmLateContent(fragment);
+        revealFarmStreamedContent(fragment);
+        await renderPage(fragment.querySelector('#__farm_page__'));
+      }`
+          : "await renderPage(nextPage);"
+      }
       // A newer navigation shows its page.
       if (renderController.signal.aborted) return true;
-      showsPage();
+      showsPage();${
+        rootPagesStream
+          ? `
+      if (pageStream) {
+        void followFarmRootPage(pageStream, fragment, rest, streams, farmTreeLayoutsWait, (target) => {
+          openFarmDocument(target, false);
+        }, (page) => {
+          // The not-found page, or the error, in the page's place, as a document shows it.
+          farmLastRouteState = {
+            ...farmLastRouteState,
+            page: createLayoutPageBoundary(false, route.islandStrategy, null, page.innerHTML),
+          };
+          rerenderFarmTreeLayouts();
+        });
+      }`
+          : ""
+      }
       ${
         isReactRenderer(renderer)
           ? ""
