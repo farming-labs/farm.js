@@ -93,6 +93,8 @@ interface PageData {
   i18n?: FarmI18nClientSnapshot;
   /** The theme the fragment was rendered with, in an app with the `theme` config. */
   theme?: string;
+  /** Opens the rest of a page whose `fragment` has only its shell (navigation-stream-client.ts). */
+  openStream?: (() => unknown) | null;
 }
 
 interface RouteSlotPageData {
@@ -112,10 +114,7 @@ export interface RouterOptions {
   cacheMaxAge?: number;
   scrollRestoration?: boolean;
   shouldUseDocumentNavigation?: (pathname: string) => boolean;
-  /**
-   * Links open documents until the one on screen has arrived. The next page then shows as it
-   * streams, where a client navigation waits for all of it, and this one stops.
-   */
+  /** Links open documents until the one on screen has arrived, which then stops loading. */
   documentNavigationWhileLoading?: boolean;
   deploymentId?: string;
   /**
@@ -135,7 +134,26 @@ export interface RouterOptions {
       onShell?: (data: PageData) => void;
     },
   ) => Promise<PageData | { redirect: FarmPageDataRedirect } | null>;
+  /**
+   * React's default engine in `farm dev`: shows a page of the page-data endpoint before its slow
+   * content is there. `link` makes the signal of a request that outlives its navigation once the
+   * page shows, and `read` the page data of a response that goes on with the page.
+   */
+  streamedPageData?: {
+    link(signal?: AbortSignal): { signal: AbortSignal; release(): void };
+    read(
+      response: Response,
+      context: {
+        prefetch: boolean;
+        release(): void;
+        onShell(data: PageData): void;
+        store(data: PageData): void;
+      },
+    ): Promise<PageData | { redirect: FarmPageDataRedirect }>;
+  };
 }
+
+type OptionalRouterOption = "deploymentId" | "fetchNavigationDocument" | "streamedPageData";
 
 interface CacheEntry {
   data: PageData;
@@ -281,6 +299,8 @@ export class SPARouter {
   private prefetchingUrls: Set<string> = new Set();
   private pendingPrefetches: Map<string, PendingPrefetch> = new Map();
   private cacheGeneration = 0;
+  /** How often a refresh has dropped page data. */
+  private refreshCount = 0;
   private viewportPrefetch?: ReturnType<typeof createFarmViewportPrefetch>;
   private destroyed = false;
   private blockers: Set<FarmNavigationBlocker> = new Set();
@@ -316,8 +336,8 @@ export class SPARouter {
    */
   private activeClientNavigation?: FarmClientNavigationSession;
   private scrollElements: Map<string, HTMLElement> = new Map();
-  private options: Required<Omit<RouterOptions, "deploymentId" | "fetchNavigationDocument">> &
-    Pick<RouterOptions, "deploymentId" | "fetchNavigationDocument">;
+  private options: Required<Omit<RouterOptions, OptionalRouterOption>> &
+    Pick<RouterOptions, OptionalRouterOption>;
   private onNavigate?: FarmNavigationHandler;
   private clientPlugins?: Pick<
     FarmClientPluginManager,
@@ -350,6 +370,7 @@ export class SPARouter {
       documentNavigationWhileLoading: options.documentNavigationWhileLoading ?? false,
       deploymentId: options.deploymentId ?? readBrowserDeploymentId(),
       fetchNavigationDocument: options.fetchNavigationDocument,
+      streamedPageData: options.streamedPageData,
     };
 
     if (typeof window !== "undefined") {
@@ -975,14 +996,18 @@ export class SPARouter {
     resolvePrefetch?: PendingPrefetch["resolve"],
     refresh = false,
   ): Promise<PageData> {
+    // A refresh arrives whole, like a transition: the islands it keeps are all in it.
+    const streamed = refresh ? undefined : this.options.streamedPageData;
+    const link = streamed?.link(signal);
     const response = await fetch(`/__farm/page-data?path=${encodeURIComponent(path)}`, {
-      signal,
+      signal: link?.signal ?? signal,
       headers: createFarmDeploymentRequestHeaders(this.options.deploymentId, {
         Accept: "application/x-farm-deferred+json, application/json",
         "X-Farm-SPA": "1",
         ...(activeLayoutChain ? { "X-Farm-Layout-Chain": activeLayoutChain } : {}),
         ...(interceptFrom ? { "X-Farm-Intercept-From": interceptFrom } : {}),
         ...(refresh ? { "X-Farm-Refresh": "1" } : {}),
+        ...(streamed ? { "F-Stream": "flush" } : {}),
         // Islands mode: the server leaves out island values this browser holds.
         ...getFarmIslandValueHeaders(),
       }),
@@ -1005,6 +1030,22 @@ export class SPARouter {
 
     if (!response.ok) {
       throw new Error(`Failed to fetch page data: ${response.status}`);
+    }
+
+    if (streamed && link && response.headers.has("F-Flush")) {
+      const refreshCount = this.refreshCount;
+      const data = await streamed.read(response, {
+        prefetch: !recover,
+        release: link.release,
+        onShell: (shell) => resolvePrefetch?.(shell),
+        // The page is whole later. A refresh since then has newer data.
+        store: (page) => {
+          if (refreshCount === this.refreshCount) cacheData(page);
+        },
+      });
+      if ("redirect" in data) throw new FarmPageDataRedirectSignal(data.redirect);
+      if (!recover) cacheData(data);
+      return data;
     }
 
     const isDeferredResponse = (response.headers.get("Content-Type") || "")
@@ -1040,6 +1081,7 @@ export class SPARouter {
 
   /** Drop what was fetched for a path, for whichever layouts, and what is still on its way. */
   private discardPageData(path: string): void {
+    this.refreshCount += 1;
     const isForPath = (key: string) => key === path || key.startsWith(`${path}\n`);
     for (const key of this.cache.keys()) if (isForPath(key)) this.cache.delete(key);
     for (const [key, pending] of this.pendingPrefetches) {
