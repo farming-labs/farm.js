@@ -51,10 +51,11 @@ test("Node serves the public snapshot and separate live React requests without a
     cwd: import.meta.dirname,
     stdio: ["ignore", "pipe", "inherit"],
   });
-  t.after(() => {
-    if (child.exitCode === null) child.kill();
-  });
   const exit = once(child, "exit");
+  t.after(async () => {
+    child.kill();
+    await exit;
+  });
   const address = await Promise.race([
     once(child.stdout, "data").then(([chunk]) => new URL(chunk.toString().trim())),
     exit.then(() => {

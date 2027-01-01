@@ -49,9 +49,15 @@ test("the optional reader keeps real links, history and full document fallbacks"
   const pending = await held.promise;
   assert.equal(pending.request().resourceType(), "fetch");
   await page.goBack();
-  await pending.fulfill({ status: 200, contentType: "text/html", body: "<title>Stale</title>" });
+  // Let Back finish its own update, which would cover a stale one.
   await page.evaluate(() => window.navigation.transition?.finished);
-  await next.waitFor();
+  const body =
+    '<title>Stale</title><meta name="description" content="Stale"><main>Stale</main><a rel="next" href="/live">Stale</a>';
+  await pending.fulfill({ status: 200, contentType: "text/html", body });
+  // This load ends after the stale one, so a wrong update would show by now.
+  await page.evaluate(() => fetch("/reader.mjs").then((response) => response.text()));
+  assert.equal(await next.count(), 1);
+  assert.equal(await page.title(), "Create & run a Farm.js app");
   assert.equal(page.url(), url);
   assert.equal(await page.evaluate(() => performance.timeOrigin), origin);
   await page.route("**/live", (route) =>

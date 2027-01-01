@@ -112,5 +112,14 @@ test("all writers return identical, independent UTF-8 documents", async () => {
       const bytes = await reference.bytes();
       for (const response of actual) assert.deepEqual(await response.bytes(), bytes);
     }
+    // A Response copies its body, so check the buffers a host gets directly.
+    const page = { metadata: { title: "A", description: "B" }, default: () => "C" };
+    for (const app of apps.slice(1)) {
+      const first = await app.renderDocument(page);
+      const expected = Buffer.from(first);
+      (await app.renderDocument(page)).fill(0);
+      assert.deepEqual(Buffer.from(first), expected);
+      assert.deepEqual(Buffer.from(await app.renderDocument(page)), expected);
+    }
   }
 });

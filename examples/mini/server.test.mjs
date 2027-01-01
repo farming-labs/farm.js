@@ -138,6 +138,7 @@ test("start the production example, render a fresh React page and shut down", as
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /<h1>Run locally<\/h1>/);
+    assert.match(html, /<meta property="og:title" content="Run locally">/);
     const id = html.match(/data-request="([^"]+)"/)?.[1];
     assert.ok(id);
     ids.add(id);

@@ -42,8 +42,10 @@ const report = {
 
 function stats(samples) {
   const sorted = samples.toSorted((a, b) => a - b);
-  const percentile = (p) => Number(sorted[Math.ceil(p * sorted.length) - 1].toFixed(2));
-  return { median: percentile(0.5), p95: percentile(0.95) };
+  const middle = sorted.length / 2;
+  const median = (sorted[Math.ceil(middle) - 1] + sorted[Math.floor(middle)]) / 2;
+  const p95 = sorted[Math.ceil(0.95 * sorted.length) - 1];
+  return { median: Number(median.toFixed(2)), p95: Number(p95.toFixed(2)) };
 }
 
 async function measure(name, config, body, expected) {

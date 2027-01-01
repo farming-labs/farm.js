@@ -106,7 +106,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         }
       : config,
   );
-  const app = createApp({ renderer: { createElement, renderToString } });
+  // The reader swaps the title, description and article only, so its pages skip the shell.
+  const app = createApp({
+    ...(!links && { shell: config.shell }),
+    renderer: { createElement, renderToString },
+  });
   if (links) {
     for (const name of ["links.mjs", "reader.mjs"]) {
       files.set(
