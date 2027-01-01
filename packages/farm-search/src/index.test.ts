@@ -133,7 +133,7 @@ describe("search plugin", () => {
     ).toThrow("one search() plugin instance");
   });
 
-  it("passes the resolved localized HTML prefix to both build paths", async () => {
+  it("finds the pages below the base path, with and without locales", async () => {
     const plugin = search({ output: "app/search" });
     await plugin.configure?.(
       { root: "/project", basePath: "/app", i18n: { enabled: true }, plugins: [plugin] },
@@ -169,7 +169,7 @@ describe("search plugin", () => {
         {} as never,
       );
       expect(writeSearchIndex).toHaveBeenLastCalledWith(
-        expect.objectContaining({ htmlBasePath: "/" }),
+        expect.objectContaining({ htmlBasePath: "/app" }),
       );
     } finally {
       info.mockRestore();

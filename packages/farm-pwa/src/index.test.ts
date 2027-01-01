@@ -115,17 +115,17 @@ describe("pwa browser lifecycle", () => {
 
 describe("pwa production build lifecycle", () => {
   it.each([undefined, { enabled: false }, { enabled: true }])(
-    "uses the configured HTML output prefix without guessing from folder names: %j",
+    "finds the pages below the base path, also one with the name of the base path: %j",
     async (i18n) => {
       const root = await mkdtemp(path.join(tmpdir(), "farm-pwa-plugin-base-"));
       const publicDir = path.join(root, "public");
       const localized = i18n?.enabled === true;
-      const homeFile = localized ? "app/en/index.html" : "index.html";
-      const appFile = localized ? "app/en/app/index.html" : "app/index.html";
+      const homeFile = localized ? "app/en/index.html" : "app/index.html";
+      const appFile = localized ? "app/en/app/index.html" : "app/app/index.html";
       const route = localized ? "/en/app" : "/app";
       const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
       try {
-        for (const file of [homeFile, appFile]) {
+        for (const file of [homeFile, appFile, "_farm/player.html", "chunks/app.js"]) {
           await mkdir(path.dirname(path.join(publicDir, file)), { recursive: true });
           await writeFile(path.join(publicDir, file), file);
         }
@@ -142,6 +142,9 @@ describe("pwa production build lifecycle", () => {
         expect(worker).toContain(`${JSON.stringify(homeRoute)}:${JSON.stringify(homeUrl)}`);
         expect(worker).toContain(`"/app${route}":"/app${route}/index.html"`);
         expect(worker).toContain(`const OFFLINE_FILE = "/app${route}/index.html"`);
+        // Assets are at the root of the origin, and so is a page that is not the app's.
+        expect(worker).toContain('"/chunks/app.js"');
+        expect(worker).not.toContain("player");
         expect(plugin.client.public).toMatchObject({ workerUrl: "/app/sw.js", scope: "/app/" });
       } finally {
         info.mockRestore();

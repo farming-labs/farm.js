@@ -8,7 +8,7 @@ export interface SearchBuildInput {
   publicDir?: string;
   preset: string;
   basePath: string;
-  /** Prefix already present in emitted HTML paths (localized Farm SSG output). */
+  /** The part of the URL that the paths of the HTML files already have. */
   htmlBasePath?: string;
   options: ResolvedSearchOptions;
 }
@@ -29,14 +29,12 @@ export async function writeSearchIndex(input: SearchBuildInput): Promise<SearchB
   const outputPath = resolveOutputPath(publicDir, bundlePath);
   await assertOutputPathInside(publicDir, outputPath);
   const htmlFiles = await collectHtmlFiles(publicDir, outputPath);
+  const htmlBasePath = normalizeBasePath(input.htmlBasePath);
   const routes = htmlFiles
-    .map((file) => ({
-      file,
-      logicalRoute: stripBasePath(
-        routeFromHtmlFile(path.relative(publicDir, file)),
-        input.htmlBasePath ?? "/",
-      ),
-    }))
+    .map((file) => ({ file, route: routeFromHtmlFile(path.relative(publicDir, file)) }))
+    // A file beside the app, such as one in `public`, has no URL below the base path.
+    .filter(({ route }) => withBasePath(stripBasePath(route, htmlBasePath), htmlBasePath) === route)
+    .map(({ file, route }) => ({ file, logicalRoute: stripBasePath(route, htmlBasePath) }))
     .sort((left, right) => left.logicalRoute.localeCompare(right.logicalRoute));
   const selected = routes.filter(({ logicalRoute }) =>
     shouldIndexRoute(logicalRoute, input.options),

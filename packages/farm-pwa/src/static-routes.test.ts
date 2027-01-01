@@ -170,7 +170,7 @@ describe("static routes under a base path", () => {
     );
   });
 
-  it("keeps already mounted assets and excludes the generated worker on rebuild", async () => {
+  it("names assets by their path and excludes the generated worker on rebuild", async () => {
     const input = await output({
       "index.html": "home",
       "app/_farm/search.js": "search",
@@ -181,7 +181,7 @@ describe("static routes under a base path", () => {
     const second = await writePwaBuildArtifacts({ ...input, options });
     expect(second.precacheUrls).toEqual([
       "/app/_farm/search.js",
-      "/app/assets/app.js",
+      "/assets/app.js",
       "/app/index.html",
     ]);
     expect(second.cacheId).toBe(first.cacheId);
