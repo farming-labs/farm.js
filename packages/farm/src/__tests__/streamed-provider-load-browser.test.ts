@@ -234,3 +234,54 @@ it.each(["development", "production"] as const)(
   },
   120_000,
 );
+
+/**
+ * A server component that reads a context stays server HTML, whose client components hydrate once.
+ * React holds slow content that arrives within 0.3 s, and then puts it into that HTML.
+ */
+it.each(["development", "production"] as const)(
+  "hydrates slow content that arrives soon inside server HTML, in %s",
+  async (mode) => {
+    const page = (content: string) => `import { Suspense } from "react";
+import { Counter } from "../../components/client";
+import { Section } from "../../components/section";
+export const dynamic = "force-dynamic";
+const later = (time) => new Promise((resolve) => setTimeout(resolve, time));
+async function Late() {
+  await later(120);
+  return <Counter name="late" />;
+}
+async function Outer({ children }) {
+  await later(20);
+  return children;
+}
+export default async function Page() { return <main>${content}</main>; }`;
+    const section = `<Section><Counter name="beside" /><Suspense fallback="loads"><Late /></Suspense></Section>`;
+    const app = await startBrowserApp(
+      {
+        ...providerApp,
+        "src/components/section.tsx": `import { createContext, useContext } from "react";
+const Language = createContext("en");
+export function Section({ children }) { return <section lang={useContext(Language)}>{children}</section>; }`,
+        "src/app/soon/page.tsx": page(section),
+        "src/app/nested/page.tsx": page(
+          `<Suspense fallback="loads"><Outer>${section}</Outer></Suspense>`,
+        ),
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin } = app;
+    const { errors, click, finish } = usePage(app);
+
+    for (const path of ["/soon", "/nested"]) {
+      await tab.goto(origin + path, { waitUntil: "commit" });
+      await tab.waitForSelector("main");
+      await finish("menu");
+      await tab.waitForSelector('section button[name="late"]', until);
+      for (const name of ["late", "beside", "menu", "provider"]) await click(name, "1");
+    }
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);

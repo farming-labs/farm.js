@@ -5,6 +5,7 @@ import {
 } from "./client-reference";
 import { FARM_LATE_PAGE_DIGEST } from "../navigation/late-navigation-recovery";
 import { decodeFarmTagged, NOT_A_FARM_MARKER } from "./island-codec";
+import { farmContentShown } from "./island-runtime";
 import {
   FARM_REFERENCE_TAG,
   FARM_SERVER_TREE_SCRIPT_TYPE,
@@ -696,6 +697,18 @@ async function loadServerTree(
       }),
     );
   };
+  // React shows content up to 0.3 s after it arrived. The HTML of a part has to have it: its client
+  // components hydrate once, and React does not put anything into it later. In a `<template>`, React
+  // finds no place, so waiting would not change one of those.
+  if (
+    !rest &&
+    root === document &&
+    Array.from(document.querySelectorAll(`${SERVER_HTML_TAG}[${SERVER_HTML_ATTRIBUTE}]`)).some(
+      (part) => readId(part) !== null && part.querySelector('template[id^="B:"]'),
+    )
+  ) {
+    await farmContentShown();
+  }
   const first = readPage(false);
   if (collectParts(tree).html.some((part) => unfinished.has(part))) {
     throw new Error("server HTML in the page waits for content of its own");
@@ -864,7 +877,7 @@ async function loadServerTree(
       }
       if (isWhole(tree)) finish();
     };
-    rest.follow((ended) => {
+    const read = (ended: boolean) => {
       const arrived = readPage(ended);
       for (const id of reading) arrived.delete(id);
       for (const id of arrived.keys()) reading.add(id);
@@ -873,6 +886,10 @@ async function loadServerTree(
       add(arrived).catch((error: unknown) => {
         console.error("[Farm.js] Streamed content could not show:", error);
       });
+    };
+    rest.follow((ended) => {
+      read(false);
+      if (ended && unfinished.size > 0) void farmContentShown().then(() => read(true));
     });
   }
 
