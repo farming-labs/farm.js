@@ -199,6 +199,10 @@ export function useFetcher<TTarget extends AnyMutationTarget>(
 
       return createElement("form", {
         ...props,
+        // In the server HTML, React gives a server function's form an action it can post to. The
+        // browser only has a function that calls it: the attributes differ on purpose, and stay.
+        // It cannot be distinguished from an ordinary function, whose form has no such attributes.
+        ...(metadata || nativeAction ? null : { suppressHydrationWarning: true }),
         action: nativeAction as FormHTMLAttributes<HTMLFormElement>["action"],
         method: functionAction ? undefined : nativeMethod,
         encType: functionAction ? undefined : encType,
