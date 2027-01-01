@@ -33,22 +33,13 @@ export function preloadFarmIslandsActionClient(): void {
   });
 }
 
-/**
- * Whether a server query made the call, for each call that has not settled. islx runs them one at a
- * time and in order, and refreshes the page before a call settles, so the first is the call it
- * refreshes for.
- */
-const madeByQuery: boolean[] = [];
-
 export const farmIslandsLazyActionInterceptor: ActionInterceptor = (call, next) => {
   // Taken when the call is made: a server query reads the call it is making at that moment.
   const invocation = beginFarmServerQueryAction(call.id, call.args);
-  madeByQuery.push(invocation.owner !== undefined);
   // Sent now, in islx's order; only its result waits for the action client.
-  const response = next(getFarmIslandsActionRequest());
-  const answered = () => void madeByQuery.shift();
+  const response = next(getFarmIslandsActionRequest(invocation));
   // Its failure is handled once the action client has loaded, not reported as unhandled before.
-  response.then(answered, answered);
+  response.catch(() => {});
   return loadFarmIslandsActionClient().then((client) =>
     client.completeFarmIslandsAction(invocation, response),
   );
@@ -69,12 +60,9 @@ export function installFarmIslandsActions(): void {
   const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
   setActionInterceptor(farmIslandsLazyActionInterceptor);
   setActionNavigator({
-    // A server query only reads, so it gives the page nothing new to show. An error or not-found
-    // page would load again as a document, and the component that made the call lose its result.
-    refresh: () =>
-      madeByQuery[0] || isFarmStatusPageShown()
-        ? undefined
-        : router()?.refresh?.({ scroll: false }),
+    // An error or not-found page would load again as a document, and the component that made the
+    // call lose its result.
+    refresh: () => (isFarmStatusPageShown() ? undefined : router()?.refresh?.({ scroll: false })),
     navigate: (href) => {
       const current = router();
       return current?.navigate ? current.navigate(href) : location.assign(href);

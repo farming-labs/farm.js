@@ -85,9 +85,8 @@ export async function completeFarmIslandsAction(
   return completeFarmServerQueryAction(invocation, result.value);
 }
 
-export const farmIslandsActionInterceptor: ActionInterceptor = (call, next) =>
+export const farmIslandsActionInterceptor: ActionInterceptor = (call, next) => {
   // Taken when the call is made: a server query reads the call it is making at that moment.
-  completeFarmIslandsAction(
-    beginFarmServerQueryAction(call.id, call.args),
-    next(getFarmIslandsActionRequest()),
-  );
+  const invocation = beginFarmServerQueryAction(call.id, call.args);
+  return completeFarmIslandsAction(invocation, next(getFarmIslandsActionRequest(invocation)));
+};
