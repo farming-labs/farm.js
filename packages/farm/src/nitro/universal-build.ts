@@ -397,8 +397,6 @@ import {
   createFarmNodeServerEntry,
   FARM_DESKTOP_ENV_MODULE_FILE,
   FARM_DESKTOP_ENV_MODULE_SOURCE,
-  FARM_NODE_ENV_MODULE_FILE,
-  FARM_NODE_ENV_MODULE_SOURCE,
 } from "./node-server-entry";
 import { resolveFarmNotFoundComponentPath } from "../not-found";
 import { readFarmI18nCatalogs } from "../i18n/catalog";
@@ -19217,10 +19215,6 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   const farmNodeServerEntryPath =
     preset === "node-server" ? path.join(ssrOutputDir, "farm-node-server-entry.mjs") : null;
   if (farmNodeServerEntryPath && nodeAdapterModule) {
-    await fs.writeFile(
-      path.join(ssrOutputDir, FARM_NODE_ENV_MODULE_FILE),
-      FARM_NODE_ENV_MODULE_SOURCE,
-    );
     await fs.writeFile(
       farmNodeServerEntryPath,
       createFarmNodeServerEntry({

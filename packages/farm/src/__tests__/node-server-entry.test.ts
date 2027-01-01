@@ -61,8 +61,6 @@ describe("Farm production Node entry", () => {
     });
 
     await expect(transform(source, { loader: "js", format: "esm" })).resolves.toBeDefined();
-    // NODE_ENV is set before any other module, the app's included, evaluates.
-    expect(source.trimStart().startsWith('import "./farm-node-env.mjs";')).toBe(true);
     expect(source).toContain('import "#nitro/virtual/polyfills"');
     expect(source).toContain('from "#nitro/runtime/app"');
     expect(source).toContain('from "#nitro/runtime/runtime-config"');
@@ -299,6 +297,30 @@ describe("Farm production compile-cache launcher", () => {
     // Node 22 throws on the options object and takes the directory alone.
     expect(source).toContain("enableCompileCache?.({ directory, portable: true });");
     expect(source).toContain("enableCompileCache?.(directory);");
+  });
+
+  it("sets NODE_ENV before any module of the server loads", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "farm-launcher-"));
+    const run = (nodeEnv: string | undefined) =>
+      new Promise<string>((resolve, reject) => {
+        const env = { ...process.env, NODE_ENV: nodeEnv };
+        if (nodeEnv === undefined) delete env.NODE_ENV;
+        execFile(process.execPath, ["index.mjs"], { cwd: dir, env }, (error, stdout) =>
+          error ? reject(error) : resolve(stdout.trim()),
+        );
+      });
+    try {
+      // A chunk evaluates before the entry that imports it, wherever the import is written.
+      await writeFile(path.join(dir, "chunk.mjs"), "console.log(process.env.NODE_ENV);\n");
+      await writeFile(path.join(dir, "index.mjs"), 'import "./chunk.mjs";\n');
+      expect(await installFarmCompileCacheLauncher(dir, fs)).toBe(true);
+
+      expect(await run(undefined)).toBe("production");
+      expect(await run("")).toBe("production");
+      expect(await run("staging")).toBe("staging");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("moves Nitro's server aside and keeps index.mjs as the entry hosts invoke", async () => {
