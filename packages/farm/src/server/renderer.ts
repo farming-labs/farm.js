@@ -2591,6 +2591,20 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           completeRender(res.statusCode || 200, pathname);
           return;
         }
+        // The not-found page answers a URL of no route, and can post a server action to it as well.
+        if (
+          req.method === "POST" &&
+          resolveFarmIslxActionsMode(this.config) !== null &&
+          !this.getDeploymentMismatch(req)
+        ) {
+          await Promise.all([this.loadNotFoundModule(), this.loadNotFoundLayout()]);
+          const actionResponse = await this.answerActionPost(req, this.createPageRequest(req, res));
+          if (actionResponse) {
+            await sendWebResponse(res, actionResponse);
+            completeRender(actionResponse.status);
+            return;
+          }
+        }
         if (hasActiveFarmEvents()) emitFarmEvent({ type: "route.notFound", pathname });
         await this.render404(req, res);
         completeRender(res.statusCode);
@@ -2616,26 +2630,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           ...layouts.map((layout) => this.routeManager.loadLayoutModule(layout.modulePath)),
         ]);
         actionRequest = this.createPageRequest(req, res);
-        const formActionRequest = actionRequest;
-        // Route middleware has run by now: an action reads its context as the page does.
-        const actionResponse = await _runWithMiddlewareData(
-          toMiddlewareMap((req as any).__FARM_MIDDLEWARE_DATA__),
-          () =>
-            _runWithMiddlewareContext(
-              toMiddlewareMap((req as any).__FARM_MIDDLEWARE_CONTEXT__),
-              () =>
-                handleFarmFormActionRequest(
-                  formActionRequest,
-                  resolveServerActionsConfig(this.config.serverActions),
-                  // Before a rewrite, the URL the browser posted to.
-                  new URL(
-                    (req as { originalUrl?: string }).originalUrl ?? req.url ?? "/",
-                    formActionRequest.url,
-                  ).href,
-                  { localizeRedirect: (url) => this.localizeRedirectUrl(url) },
-                ),
-            ),
-        );
+        const actionResponse = await this.answerActionPost(req, actionRequest);
         if (actionResponse) {
           await sendWebResponse(res, actionResponse);
           completeRender(actionResponse.status, route.pattern);
@@ -5410,6 +5405,49 @@ window.__FARM_I18N__ = ${serializedI18n};
     return this.config.renderer?.routes ? this.routeManager.getRendererNotFoundPath() : undefined;
   }
 
+  /**
+   * Runs the server action a form or a client component posted to a page, whose modules are loaded.
+   * Null for any other request.
+   */
+  private answerActionPost(req: FarmRequest, actionRequest: Request): Promise<Response | null> {
+    // Route middleware has run by now: an action reads its context as the page does.
+    return _runWithMiddlewareData(toMiddlewareMap((req as any).__FARM_MIDDLEWARE_DATA__), () =>
+      _runWithMiddlewareContext(toMiddlewareMap((req as any).__FARM_MIDDLEWARE_CONTEXT__), () =>
+        handleFarmFormActionRequest(
+          actionRequest,
+          resolveServerActionsConfig(this.config.serverActions),
+          // Before a rewrite, the URL the browser posted to.
+          new URL(
+            (req as { originalUrl?: string }).originalUrl ?? req.url ?? "/",
+            actionRequest.url,
+          ).href,
+          { localizeRedirect: (url) => this.localizeRedirectUrl(url) },
+        ),
+      ),
+    );
+  }
+
+  /** The root layout the not-found page renders in, or undefined in an app without one. */
+  private async loadNotFoundLayout(): Promise<
+    { module: Record<string, any>; modulePath: string } | undefined
+  > {
+    // A renderer's route rules can put the root layout anywhere; the route table has it.
+    const rendererRootLayout = this.config.renderer?.routes
+      ? this.routeManager.getLayouts().get("/")?.modulePath
+      : undefined;
+    const appDir = path.join(this.config.root, this.config.srcDir, "app");
+    const modulePath = (
+      rendererRootLayout
+        ? [rendererRootLayout]
+        : getFarmRendererComponentExtensions(this.config.renderer).map((extension) =>
+            path.join(appDir, `layout${extension}`),
+          )
+    ).find((layoutPath) => fs.existsSync(layoutPath));
+    if (!modulePath) return undefined;
+    const module = (await this.routeManager.loadLayoutModule(modulePath)) as Record<string, any>;
+    return { module, modulePath };
+  }
+
   /** The app's not-found component, or null when it relies on the built-in page. */
   private async loadNotFoundModule(): Promise<Record<string, any> | null> {
     const notFoundPath = resolveFarmNotFoundComponentPath(
@@ -5556,28 +5594,9 @@ window.__FARM_I18N__ = ${serializedI18n};
       return;
     }
 
-    // The root layout's metadata applies to the 404 page whether or not the app has its own.
-    const appDir = path.join(this.config.root, this.config.srcDir, "app");
-    const notFoundExtensions = getFarmRendererComponentExtensions(this.config.renderer);
-    let layoutModule: Record<string, any> | null = null;
-    let layoutModulePath: string | undefined;
-    // A renderer's route rules can put the root layout anywhere; the route table has it.
-    const rendererRootLayout = this.config.renderer?.routes
-      ? this.routeManager.getLayouts().get("/")?.modulePath
-      : undefined;
     try {
-      for (const layoutPath of rendererRootLayout
-        ? [rendererRootLayout]
-        : notFoundExtensions.map((ext) => path.join(appDir, `layout${ext}`))) {
-        if (fs.existsSync(layoutPath)) {
-          layoutModule = (await this.routeManager.loadLayoutModule(layoutPath)) as Record<
-            string,
-            any
-          >;
-          layoutModulePath = layoutPath;
-          break;
-        }
-      }
+      // The root layout's metadata applies to the 404 page whether or not the app has its own.
+      const layout = await this.loadNotFoundLayout();
 
       // The app's not-found page, or the built-in one.
       const notFoundPath = resolveFarmNotFoundComponentPath(
@@ -5593,7 +5612,7 @@ window.__FARM_I18N__ = ${serializedI18n};
           ? this.rendererRuntime.createElement(NotFoundComponent, { pathname })
           : this.createDefaultNotFoundElement(),
         { key: "not-found", modulePath: (NotFoundComponent && notFoundPath) || "" },
-        layoutModulePath ? [{ pattern: "/", modulePath: layoutModulePath }] : [],
+        layout ? [{ pattern: "/", modulePath: layout.modulePath }] : [],
         {},
       );
 
@@ -5602,7 +5621,11 @@ window.__FARM_I18N__ = ${serializedI18n};
       // Suspense boundary as a buffered page render does.
       const content = await this.renderElementToCompleteHTML(page.element);
 
-      const { head, metadata } = await this.notFoundMetadataHead(req, layoutModule, notFoundModule);
+      const { head, metadata } = await this.notFoundMetadataHead(
+        req,
+        layout?.module ?? null,
+        notFoundModule,
+      );
       const html = this.createFullHTML(
         content,
         page.bootstrap !== null,

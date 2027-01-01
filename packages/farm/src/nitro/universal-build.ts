@@ -15410,7 +15410,7 @@ ${
   // Handle page routes (SSR)
   if (hasActiveFarmEvents()) emitFarmEvent({ type: "render.start", route: pathname, pathname });
   const matchedRoute = matchPageRoute(routePathname);
-  if (matchedRoute) {
+  if (matchedRoute${farmIslandsMode || farmRendererActions ? ` || request.method === "POST"` : ""}) {
     // A browser holding another deployment's page names it: a navigation fetch in its header, a
     // form or server action post in the deployment cookie. Refuse it before an action runs, and
     // before a document would refresh that cookie to this deployment.
@@ -15420,8 +15420,9 @@ ${
   }
   ${
     farmIslandsMode || farmRendererActions
-      ? `// A form or client component posting a server action to this page.
-  if (matchedRoute && request.method === "POST") {
+      ? `// A form or client component posting a server action to this page, which may be the not-found
+  // page: it answers a URL of no route.
+  if (request.method === "POST") {
     const actionResponse = await _runWithMiddlewareData(middlewareData || {}, () =>
       _runWithMiddlewareContext(middlewareContext || {}, () =>
         handleFarmFormActionRequest(request, farmFormActionsConfig, farmRequestedUrl, {
@@ -18217,6 +18218,7 @@ async function resolveFarmStaticNotFoundPlan(options: {
       prefixPatterns: [...prefixPatterns],
       paths: [...paths],
       matcherSources: [...matcherSources],
+      serverActions: resolveFarmIslxActionsMode(config) !== null,
     },
   };
 }

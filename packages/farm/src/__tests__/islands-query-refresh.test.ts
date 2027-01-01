@@ -44,6 +44,19 @@ it("refreshes the page after a query called as a function", async () => {
   expect(events).toEqual(["orders", "refresh"]);
 });
 
+it("leaves a not-found page on screen, which a refresh would load as a document", async () => {
+  vi.stubGlobal("__FARM_PROPS__", { __farmStatus: { key: "not-found" } });
+  const loaded = vi.spyOn(performance, "getEntriesByType");
+  loaded.mockReturnValue([{ name: location.href }] as never);
+  expect(await save()).toBe("save");
+  expect(events).toEqual(["save"]);
+  // A link has led on to an app page.
+  loaded.mockReturnValue([{ name: new URL("/no/such/page", location.href).href }] as never);
+  await save();
+  expect(events).toEqual(["save", "save", "refresh"]);
+  loaded.mockRestore();
+});
+
 it("tells calls that wait for each other apart", async () => {
   const first = fetchServerQuery(orders, undefined);
   await vi.waitFor(() => expect(events).toEqual(["orders"]));

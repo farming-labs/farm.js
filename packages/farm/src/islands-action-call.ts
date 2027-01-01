@@ -59,6 +59,20 @@ type Router = {
 };
 
 /**
+ * Whether the document is an error or not-found page. A refresh would load it again as a document,
+ * and the components that made the call would lose its result.
+ */
+function showsStatusPage(): boolean {
+  const { __FARM_PROPS__: props } = window as Window & {
+    __FARM_PROPS__?: { __farmStatus?: unknown };
+  };
+  if (!props?.__farmStatus) return false;
+  // The props stay when a client navigation goes on to an app page.
+  const loaded = performance.getEntriesByType("navigation")[0]?.name;
+  return loaded?.split("#")[0] === location.href.split("#")[0];
+}
+
+/**
  * Handles every action call as Farm does: server queries fill the cache, an invalidation drops what
  * it names, and the page refreshes or follows a redirect through Farm's router. Runs with the
  * islands' runtime and with a client module's first reference, since an app whose client components
@@ -69,7 +83,8 @@ export function installFarmIslandsActions(): void {
   setActionInterceptor(farmIslandsLazyActionInterceptor);
   setActionNavigator({
     // A server query only reads, so it gives the page nothing new to show.
-    refresh: () => (madeByQuery[0] ? undefined : router()?.refresh?.({ scroll: false })),
+    refresh: () =>
+      madeByQuery[0] || showsStatusPage() ? undefined : router()?.refresh?.({ scroll: false }),
     navigate: (href) => {
       const current = router();
       return current?.navigate ? current.navigate(href) : location.assign(href);
