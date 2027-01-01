@@ -74,6 +74,7 @@ export type RoutePath =
   | "/context"
   | `/context/${string}`
   | "/context/deferred"
+  | "/context/late"
   | "/context/twin"
   | `/context/wait/${string}`
   | "/core-root"
@@ -208,6 +209,7 @@ export type RoutePattern =
   | "/context"
   | "/context/[item]"
   | "/context/deferred"
+  | "/context/late"
   | "/context/twin"
   | "/context/wait/[item]"
   | "/core-root"
@@ -344,6 +346,7 @@ export type RouteModulePattern =
   | "/context"
   | "/context/[item]"
   | "/context/deferred"
+  | "/context/late"
   | "/context/twin"
   | "/context/wait/[item]"
   | "/core-root"

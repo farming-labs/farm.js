@@ -297,7 +297,10 @@ export function farmContentShown(): Promise<void> {
   const waits = () => {
     const comments = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT);
     while (comments.nextNode()) {
-      if ((comments.currentNode as Comment).data === QUEUED_BOUNDARY) return true;
+      const comment = comments.currentNode as Comment;
+      // A page can have a comment like it. React's has the place of the content next to it.
+      const place = comment.nextSibling as Element | null;
+      if (comment.data === QUEUED_BOUNDARY && place?.id?.startsWith("B:")) return true;
     }
     return false;
   };

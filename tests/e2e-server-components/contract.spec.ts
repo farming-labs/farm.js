@@ -285,6 +285,25 @@ test("client components before and inside slow Suspense content both hydrate", a
   await clickStreamCounter(page, late, "Late: 1");
 });
 
+test("slow content has the context that changed before it arrived", async ({ page, request }) => {
+  const errors = collectErrors(page);
+  const token = randomUUID();
+  await page.goto(`/context/late?hold=${token}`, { waitUntil: "commit" });
+  try {
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    // In islands mode, this page hydrates once it is whole, and the click counts then.
+    if (mode !== "islands") {
+      await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+      expect(await page.getByTestId("theme-badge").count()).toBe(0);
+    }
+  } finally {
+    expect((await request.get(`/context/late?release=${token}`)).ok()).toBe(true);
+  }
+  await expect(page.getByTestId("theme-badge")).toHaveClass("theme-dark");
+  await expect(page.getByTestId("theme-label")).toHaveText("Theme: dark");
+  expect(errors).toEqual([]);
+});
+
 test("every click made while the client starts counts once its island hydrates", async ({
   page,
 }) => {

@@ -8,6 +8,7 @@ export {
   scheduleFarmIslandHydration,
   watchFarmIslandTriggers,
 } from "./island-runtime";
+export { createFarmLateContentWatcher, isFarmLateContentError } from "./late-content-context";
 export { loadFarmTraversedPage } from "./early-traversal";
 export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
