@@ -3,25 +3,20 @@ name: Mobile iOS
 # Builds each mobile example's iOS shell with Xcode and runs it on an iOS simulator: examples/mobile
 # (Field Notes, the complete example) and examples/mobile-minimal (Trail Guide, the zero-native-code
 # path). A Mac with Xcode is the only place the generated Xcode project can be checked, so this runs
-# on GitHub's macOS runners when the mobile shell, its config, or an example changes, and on demand.
+# on GitHub's macOS runners nightly and on demand.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "packages/farm-mobile/**"
-      - "packages/farm/src/mobile/**"
-      - "packages/farm-cli/src/mobile*.ts"
-      - "examples/mobile/**"
-      - "examples/mobile-minimal/**"
-      - ".github/workflows/mobile-ios.yml"
+  # Native simulator checks run in the background, never on pull requests.
+  schedule:
+    - cron: '47 4 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  # A new push replaces a pull request's run; dispatched runs (measurements) finish.
-  group: mobile-ios-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
-  cancel-in-progress: true
+  # Scheduled and manual runs keep their own evidence.
+  group: mobile-ios-${{ github.event_name == 'schedule' && 'scheduled-main' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   ios-simulator:

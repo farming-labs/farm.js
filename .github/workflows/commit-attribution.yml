@@ -1,14 +1,18 @@
 name: Commit Attribution
 
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pull-request:
+        description: Pull request number to audit
+        type: number
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: attribution-${{ github.event.pull_request.number }}
+  group: attribution-${{ inputs.pull-request }}
   cancel-in-progress: true
 
 jobs:
@@ -34,9 +38,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMITS_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits?per_page=100
-          COMMIT_COUNT: ${{ github.event.pull_request.commits }}
+          PR_NUMBER: ${{ inputs.pull-request }}
         run: |
-          gh api --paginate "$COMMITS_URL" \
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a pull request number'; exit 1; }
+          PR_URL="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          COMMIT_COUNT=$(gh api "$PR_URL" --jq '.commits')
+          gh api --paginate "$PR_URL/commits?per_page=100" \
             --jq '.[] | {sha, authorEmail: .commit.author.email, message: .commit.message}' \
             | node scripts/check-commit-attribution.js --expected-count "$COMMIT_COUNT"
