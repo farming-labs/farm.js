@@ -177,9 +177,9 @@ page. A `"use client"` page keeps its state too, so `useActionState` can show th
 in it. `router.refresh()` keeps the same state. A redirect returned by an action navigates to its
 destination instead.
 
-**Order.** The browser sends action calls one at a time, in the order it receives them. A server
-query that calls a server function uses the same queue and refreshes the page when the call
-succeeds.
+**Order.** The browser sends action calls one at a time, in the order it receives them, and the
+page refreshes when a call succeeds. A [server query](/docs/server-queries) uses the same queue, but
+reading it only updates its data, without a page refresh.
 
 **Arguments and results.** For an action called from a client component:
 

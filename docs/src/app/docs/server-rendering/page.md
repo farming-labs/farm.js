@@ -807,7 +807,9 @@ in `farm dev` and in production.
   (`ReactDOM.useFormStatus()`) reads only a form React renders.
 - **After the action.** After an action called from JavaScript, the page refreshes, as the form
   posted without JavaScript would show it. Islands still on the page keep their state and get their
-  new props, and a `redirect()` from the action becomes a client navigation.
+  new props, and a `redirect()` from the action becomes a client navigation. A
+  [server query](/docs/server-queries) read by `useServerQuery`, `fetchServerQuery` or
+  `prefetchServerQuery` only updates its data: the page does not refresh.
 
 #### Props and action arguments
 
