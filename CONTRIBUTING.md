@@ -120,10 +120,10 @@ any recommendation against the full suite before changing shared defaults.
 ### Running fresh CI checks
 
 The main CI matrix runs on `main` about every four hours (at minute 17 UTC), or
-on demand. It no longer runs on every push or pull request. The lightweight
-commit-attribution check still runs on pull requests, and the mobile workflows
-keep their targeted triggers. A merged change may not have been checked by the
-full matrix yet. Use a manual full-suite run on a branch or release candidate
+on demand. It no longer runs on every push or pull request. No GitHub Actions workflow
+starts automatically on pull requests. Commit attribution is available on demand;
+the Android and iOS simulator workflows run nightly and can be dispatched manually.
+A merged change may not have been checked by the full matrix yet. Use a manual full-suite run on a branch or release candidate
 when a change needs verification before merging.
 
 CI divides each Linux test run into four shards and Windows into five.
@@ -171,7 +171,7 @@ request run it checks the merge commit GitHub tested.
 
 On a hit, the job summary links to the original run. GitHub marks the reused jobs
 as skipped. Lint and the Linux benchmark harness still run; pull request
-attribution uses its own workflow.
+attribution is available on demand in its own workflow.
 Reused results cannot extend the 24-hour window. A changed file, incomplete proof
 or unavailable GitHub API sends CI through the full suite.
 
