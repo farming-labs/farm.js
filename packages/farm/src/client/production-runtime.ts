@@ -2,6 +2,7 @@ export { restorePagePosition } from "../renderer/react/page-position";
 export { installChunkErrorRecovery } from "./chunk-recovery";
 export {
   holdFarmIslandInteractions,
+  farmContentShown,
   holdFarmLateClicks,
   replayFarmQueuedInteraction,
   scheduleFarmIslandHydration,

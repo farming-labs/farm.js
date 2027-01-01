@@ -8280,7 +8280,7 @@ import { createClientPluginManager } from '@farm.js/core/plugin/client'
 // Not @farm.js/core/client: that module's graph imports react, which other renderers' apps lack.
 import { SPARouter } from '@farm.js/core/internal/spa-router'
 import { isFarmRouteActive } from '@farm.js/core/router'
-import { createFarmStatusPageProps, holdFarmLateClicks, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, rememberFarmRenderedPage, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
+import { createFarmStatusPageProps, farmContentShown, holdFarmLateClicks, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, isFarmBlockedNavigationURL, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, rememberFarmRenderedPage, replayFarmQueuedInteraction, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from '@farm.js/core/internal/client-runtime'
 ${isReactRenderer(renderer) ? "import { createFarmPageBoundaryWrapper, hasFarmPageFailed, localizeActiveFarmRedirect, setFarmRedirectLocalizer } from '@farm.js/core/internal/client-runtime'\n" : ""}import { reviveDeferredData } from '@farm.js/core/deferred'
 import {
   createFarmDeploymentMismatchError,
@@ -10572,7 +10572,7 @@ async function hydrate() {
     startsEarly || rootPagesStream
       ? `// Before the wait, during which a link can open another page.
   rememberFarmRenderedPage(window.__FARM_PROPS__);
-  ${rootPagesStream ? "if (farmHydratesLayoutsOnly()) await farmShellParsed();\n  else " : ""}if (!farmIslandsOnlyDocument()) await farmDocumentParsed();`
+  ${rootPagesStream ? "if (farmHydratesLayoutsOnly()) await farmShellParsed();\n  else " : ""}if (!farmIslandsOnlyDocument()) ${islandValues ? "{\n    await farmDocumentParsed();\n    await farmContentShown();\n  }" : "await farmDocumentParsed();"}`
       : ""
   }
   // A PPR refresh that is still retrying must not replace DOM once hydration starts.

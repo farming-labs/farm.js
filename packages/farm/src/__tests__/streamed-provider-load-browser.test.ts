@@ -143,3 +143,54 @@ it.each(["development", "production"] as const)(
   },
   120_000,
 );
+
+/**
+ * React shows what arrives within 0.3 s of the shell at the end of that time. In islands mode, the
+ * page hydrates when it is whole, and the document is complete before React shows all of it.
+ */
+it.each(["development", "production"] as const)(
+  "hydrates a page in islands mode whose slow content arrives soon, in %s",
+  async (mode) => {
+    const client = "src/components/client.tsx";
+    const files = {
+      ...providerApp,
+      // With an effect, it hydrates at load rather than with the first click.
+      [client]: providerApp[client]
+        .replace("useContext, useState", "useContext, useEffect, useState")
+        .replace(
+          "const [shown,",
+          `useEffect(() => { document.documentElement.dataset.live = "yes"; }, []);
+  const [shown,`,
+        ),
+    };
+    const app = await startBrowserApp(files, mode, true);
+    if (!app) return;
+    const { tab, origin } = app;
+    const { errors, text, click, finish, context } = usePage(app);
+    const load = async (path: string, ...slow: string[]) => {
+      await tab.goto(origin + path, { waitUntil: "commit" });
+      for (const name of slow) await finish(name);
+      await tab.waitForSelector('html[data-live="yes"]', until);
+    };
+
+    await load("/", "late", "menu", "inner");
+    await click("provider", "1");
+    for (const name of ["menu", "before", "late", "inner"]) {
+      await click(name, "1");
+      expect(await context(name)).toBe("context 1");
+    }
+
+    await load("/item/1", "item1", "menu");
+    await click("item", "1");
+
+    // A page without a client component comes back as it was.
+    await load("/plain/1", "plain1", "menu", "plain inner", "row");
+    await click("shown", "false");
+    await click("shown", "true");
+    await text("i", "inner");
+    await text("td", "row");
+    expect(await tab.locator("p, u").count()).toBe(0);
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);

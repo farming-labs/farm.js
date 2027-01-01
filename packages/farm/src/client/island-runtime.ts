@@ -285,6 +285,33 @@ export function holdFarmLateClicks(isLate: (element: Element) => boolean): () =>
   return () => document.removeEventListener("click", onClick, true);
 }
 
+/** What React writes at a Suspense boundary whose content arrived, until it shows that content. */
+const QUEUED_BOUNDARY = "$~";
+
+/**
+ * Resolves once React shows all Suspense content that arrived. It waits for up to 0.3 s after what
+ * it showed last, to show more at once. Until then the content is in a hidden element at the end of
+ * the document, where islx, which reads a page's tree from the page's element, doesn't find it.
+ */
+export function farmContentShown(): Promise<void> {
+  const waits = () => {
+    const comments = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT);
+    while (comments.nextNode()) {
+      if ((comments.currentNode as Comment).data === QUEUED_BOUNDARY) return true;
+    }
+    return false;
+  };
+  if (!waits()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (waits()) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(document, { childList: true, characterData: true, subtree: true });
+  });
+}
+
 /**
  * Calls `due` once an island under `scope` reaches its trigger, by the rules the boot script and
  * the scheduler follow, without holding or replaying anything. Islands mode's entry loads islx then
