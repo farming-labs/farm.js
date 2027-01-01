@@ -1,5 +1,4 @@
 import type { RequestListener } from "node:http";
-import { MiniError, record } from "./app.js";
 import { readPart } from "./markdown.js";
 import { createMcp } from "./mcp.js";
 import { CACHE_CONTROL, encode, matches, prefersMarkdown, publicFile } from "./response.js";
@@ -11,6 +10,7 @@ import {
   type Site,
   type SiteOptions,
 } from "./site.js";
+import { MiniError, record } from "./text.js";
 
 export type HandlerOptions<T = unknown> = SiteOptions<T> & {
   /** Paths that moved for good, each with the path this handler serves instead. */
@@ -28,6 +28,7 @@ function readRedirects(redirects: unknown, { find }: Site) {
   if (!record(redirects)) {
     throw new MiniError("INVALID_OPTIONS", "Pass `redirects` as an object keyed by the old path.");
   }
+  const moved = new Map<string, string>();
   for (const [from, to] of Object.entries(redirects)) {
     if (!isPublicPath(from) || find(from) || typeof to !== "string" || !find(to)) {
       throw new MiniError(
@@ -35,8 +36,9 @@ function readRedirects(redirects: unknown, { find }: Site) {
         `Point \`redirects\` from an unused path to a served path. Check ${JSON.stringify(from)}.`,
       );
     }
+    moved.set(from, to);
   }
-  return new Map<string, string>(Object.entries(redirects));
+  return moved;
 }
 
 export async function createHandler(options: HandlerOptions): Promise<PublicHandler<unknown>> {

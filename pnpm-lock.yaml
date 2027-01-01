@@ -3342,6 +3342,9 @@ importers:
 
   packages/farm-mini:
     devDependencies:
+      '@farm.js/core':
+        specifier: workspace:*
+        version: link:../farm
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5

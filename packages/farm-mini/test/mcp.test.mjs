@@ -44,7 +44,7 @@ function client(get) {
 }
 
 test("an MCP client can list, search and read the public Markdown", async (t) => {
-  const docs = await createHandler({ metadataBase, metadata: { title: "Example docs" }, pages });
+  const docs = await createHandler({ metadata: { metadataBase, title: "Example docs" }, pages });
   const { send, call, tool } = client(await listen(t, docs));
   const { result } = await call("initialize", {
     protocolVersion: "2025-06-18",
@@ -226,7 +226,9 @@ test("agents can discover the MCP server, and nothing mentions it when it is off
   assert.match(ard.headers.get("content-type"), /^application\/json/);
   assert.deepEqual(await ard.json(), catalog);
 
-  const local = await serve(t, pages, { metadataBase: "http://[::1]:3000" });
+  const local = await serve(t, pages, {
+    metadata: { metadataBase: "http://[::1]:3000" },
+  });
   const { entries } = await (await local("/.well-known/ai-catalog.json")).json();
   assert.equal(entries[0].identifier, "urn:air:%5B%3A%3A1%5D:mcp:docs");
 
@@ -245,10 +247,10 @@ test("agents can discover the MCP server, and nothing mentions it when it is off
   const own = { metadata: { title: "MCP" }, default: () => "Connect an agent." };
   const guide = await serve(t, { "/mcp": own }, { mcp: false });
   assert.match(await (await guide("/mcp")).text(), /Connect an agent/);
-  await assert.rejects(createHandler({ metadataBase, pages: { "/mcp": own } }), {
+  await assert.rejects(createHandler({ metadata: { metadataBase }, pages: { "/mcp": own } }), {
     code: "INVALID_INPUT",
   });
-  await assert.rejects(createHandler({ metadataBase, pages, mcp: "yes" }), {
+  await assert.rejects(createHandler({ metadata: { metadataBase }, pages, mcp: "yes" }), {
     code: "INVALID_OPTIONS",
   });
 });

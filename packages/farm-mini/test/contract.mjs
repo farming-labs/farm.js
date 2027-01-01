@@ -5,8 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { h } from "preact";
 import { useState as usePreactState } from "preact/hooks";
 import { renderToStringAsync } from "preact-render-to-string";
-import { defineConfig } from "@farm.js/mini/config";
-import { escapeHtml } from "@farm.js/mini/js";
+import { defineConfig, escapeHtml } from "@farm.js/mini";
 
 const before =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
@@ -35,6 +34,67 @@ export function checkPages(createApp) {
     const response = await app.renderPage(input);
     assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8");
     assert.equal(await response.text(), expected);
+  });
+
+  test("a live page gets a tag for each metadata field, over the site's", async () => {
+    const shell = "<title>{{farm:title}}</title>{{farm:headHtml}}<main>{{farm:bodyHtml}}</main>";
+    const write = async (app, metadata) =>
+      Buffer.from(await app.renderDocument({ metadata, default: () => "" })).toString();
+    const image = "https://cdn.example/og.png?a=1&b=2";
+    const tags =
+      '<meta name="description" content="Hi"><meta property="og:title" content="A &amp; B">' +
+      '<meta property="og:description" content="Hi"><meta property="og:type" content="website">' +
+      '<meta property="og:image" content="https://cdn.example/og.png?a=1&amp;b=2">';
+    const plain = createApp({ shell });
+    const own = { title: "A & B", description: "Hi" };
+    assert.equal(
+      await write(plain, { ...own, openGraph: { images: image } }),
+      `<title>A &#38; B</title>${tags}<main></main>`,
+    );
+    assert.equal(
+      await write(plain, { title: "A", robots: "noindex" }),
+      '<title>A</title><meta name="robots" content="noindex"><main></main>',
+    );
+
+    const metadata = {
+      metadataBase: new URL("https://example.org"),
+      title: { default: "Docs", template: "%s & Docs" },
+      description: "Hi",
+      openGraph: { images: image },
+      icons: "/icon.svg",
+    };
+    const site = createApp({ shell, metadata });
+    const icon = '<link rel="icon" href="https://example.org/icon.svg">';
+    const graph = tags.replace('<meta property="og:type"', icon + "$&");
+    assert.equal(
+      await write(site, { title: "$& <A>" }),
+      "<title>$&#38; &#60;A&#62; &#38; Docs</title>" +
+        graph.replace("A &amp; B", () => "$&amp; &lt;A&gt; &amp; Docs") +
+        "<main></main>",
+    );
+    assert.equal(
+      await write(site, {}),
+      `<title>Docs</title>${graph.replace("A &amp; B", "Docs")}<main></main>`,
+    );
+    assert.match(
+      await write(createApp({ metadata }), { title: { absolute: "A" }, keywords: ["b", "c"] }),
+      /<title>A<\/title><meta name="description" content="Hi">.+ name="keywords" content="b, c"/,
+    );
+
+    await assert.rejects(write(plain, { title: "A", icons: "/icon.svg" }), {
+      code: "INVALID_INPUT",
+      message: "Set `metadata.icons` to a full URL or set `metadata.metadataBase`.",
+    });
+    const bare = "{{farm:title}}{{farm:bodyHtml}}";
+    assert.throws(() => createApp({ shell: bare, metadata }), { message: /headHtml/ });
+    await assert.rejects(write(createApp({ shell: bare }), { title: "A", robots: "noindex" }), {
+      code: "INVALID_INPUT",
+      message: /headHtml/,
+    });
+    assert.throws(() => createApp({ metadata: { opengraph: {} } }), {
+      code: "INVALID_OPTIONS",
+      message: "Correct or remove unknown fields: `metadata.opengraph`.",
+    });
   });
 
   test("host shell inserts each renderer result once without reparsing slot text", async () => {

@@ -18,10 +18,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./config": {
-      "types": "./dist/config.d.ts",
-      "import": "./dist/config.js"
-    },
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
@@ -34,10 +30,6 @@
       "types": "./dist/blood.d.ts",
       "import": "./dist/blood.js"
     },
-    "./js": {
-      "types": "./dist/js.d.ts",
-      "import": "./dist/js.js"
-    },
     "./writer.blood": "./native/writer.blood"
   },
   "scripts": {
@@ -46,12 +38,13 @@
     "build:blood": "tsc && node build-native.mjs blood",
     "build:native": "tsc && node build-native.mjs rust && node build-native.mjs blood",
     "type-check": "tsc --noEmit",
-    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/mcp.test.mjs test/pack.test.mjs",
+    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/mcp.test.mjs test/core.test.mjs test/pack.test.mjs",
     "test:native": "pnpm build:native && node --test test/native.test.mjs test/pack-native.test.mjs",
     "test:renderers": "node --test test/renderers.test.mjs",
     "bench": "node bench.mjs"
   },
   "devDependencies": {
+    "@farm.js/core": "workspace:*",
     "@types/node": "^22.20.5",
     "preact": "10.29.8",
     "preact-render-to-string": "6.7.0",

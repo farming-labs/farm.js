@@ -1,5 +1,6 @@
-import { escapeText, text, type Shell, type WriteDocument } from "./app.js";
+import type { Shell, WriteDocument } from "./app.js";
 import { loadJsWriter } from "./js-writer.js";
+import { escapeText, text } from "./text.js";
 
 const encoder = new TextEncoder();
 type NodeWriter = WriteDocument<Buffer<ArrayBuffer>>;

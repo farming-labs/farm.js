@@ -1,9 +1,7 @@
-import { createApp, type FarmApp } from "@farm.js/mini";
-import { createApp as rust } from "@farm.js/mini/rust";
+import { createApp as rust, type FarmApp } from "@farm.js/mini/rust";
 import { createApp as blood } from "@farm.js/mini/blood";
 
-if (createApp !== rust) throw new Error("Expected the Rust default.");
-for (const create of [createApp, rust, blood]) {
+for (const create of [rust, blood]) {
   const shell = create({ shell: "<main>{{farm:title}}{{farm:bodyHtml}}</main>" });
   const hosted: Uint8Array = await shell.renderDocument({
     metadata: { title: "A&B" },

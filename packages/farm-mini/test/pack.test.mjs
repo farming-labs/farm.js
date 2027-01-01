@@ -24,7 +24,7 @@ test("packed JS and declarations work without native addons or a renderer", (t) 
     "-e",
     `
     import assert from "node:assert/strict";
-    for (const path of ["@farm.js/mini", "@farm.js/mini/rust", "@farm.js/mini/blood"]) {
+    for (const path of ["@farm.js/mini/rust", "@farm.js/mini/blood"]) {
       const { createApp } = await import(path);
       assert.throws(() => createApp(), error =>
         error.code === "WRITER_UNAVAILABLE" && error.cause.code === "MODULE_NOT_FOUND" && /build:/.test(error.message)
@@ -49,7 +49,7 @@ test("a host that only calls createApp never loads the public docs code", (t) =>
     const page = { metadata: { title: "Live" }, default: () => "Now" };
     assert.match((await createApp().renderDocument(page)).toString(), /<body>Now</);
     for (const load of [createHandler, renderFiles]) {
-      await assert.rejects(load({ metadataBase: "https://example.org", pages: { "/": page } }), {
+      await assert.rejects(load({ metadata: { metadataBase: "https://example.org" }, pages: { "/": page } }), {
         code: "ERR_MODULE_NOT_FOUND",
       });
     }

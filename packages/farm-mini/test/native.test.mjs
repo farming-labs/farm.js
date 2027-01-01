@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { describe, test } from "node:test";
-import { createApp } from "@farm.js/mini";
-import { createApp as js } from "@farm.js/mini/js";
+import { createApp as js } from "@farm.js/mini";
 import { createApp as rust } from "@farm.js/mini/rust";
 import { createApp as blood } from "@farm.js/mini/blood";
 import { checkPages } from "./contract.mjs";
 
-test("the default writer preserves the entire UTF-8 body with or without escaping", async () => {
-  assert.equal(createApp, rust);
+test("the Rust writer preserves the entire UTF-8 body with or without escaping", async () => {
   for (const options of [{}, { renderer: { renderToString: (html) => html } }]) {
-    const native = createApp(options);
+    const native = rust(options);
     const portable = js(options);
     for (const body of [
       "",

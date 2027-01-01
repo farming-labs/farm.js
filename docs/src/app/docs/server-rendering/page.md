@@ -1062,8 +1062,9 @@ export default function Page() {
 
 For a fixed set of public docs, let Node.js serve the pages. Mini renders each one
 at startup. The same metadata supplies the canonical URL, Open Graph tags, WebPage
-JSON-LD, `/sitemap.xml`, `/robots.txt`, `/llms.txt` and `/llms-full.txt`. Use your
-public origin for `metadataBase`.
+JSON-LD, `/sitemap.xml`, `/robots.txt`, `/llms.txt` and `/llms-full.txt`. Mini has no
+layouts, so pass the `metadata` your root layout would export. It takes the same fields,
+and each page's own go over it. Use your public origin for `metadataBase`.
 
 ```ts
 // server.ts
@@ -1072,7 +1073,11 @@ import { createHandler } from "@farm.js/mini/node";
 import * as start from "./src/app/docs/start/page";
 
 const docs = await createHandler({
-  metadataBase: "https://example.org",
+  metadata: {
+    metadataBase: new URL("https://example.org"),
+    title: { default: "Example docs", template: "%s | Example docs" },
+    openGraph: { images: "/og.png" },
+  },
   pages: { "/docs/start": start },
 });
 
@@ -1086,18 +1091,18 @@ the read-only MCP server at `/mcp`. `/docs/start.md?outline` lists the headings,
 existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the text
 of an existing index in `llmsTxt` to keep it.
 
-Add `metadata: { title }` to name the site, `notFound` for the page behind every 404
-and `redirects` for paths that moved. `robotsTxt` serves your own rules, and
-`mcp: false` removes the MCP server. A page's `metadata.lastModified` dates its
-sitemap entry. Mini compresses pages and generated files from 1 KiB up for clients that
-accept Brotli or gzip, once per encoding. For a static host, `renderFiles` from the same
-entry takes the same page options and returns file names with their bytes.
+Add `notFound` for the page behind every 404 and `redirects` for paths that moved.
+`robotsTxt` serves your own rules, and `mcp: false` removes the MCP server. A page's
+`metadata.lastModified` dates its sitemap entry. Mini compresses pages and generated files
+from 1 KiB up for clients that accept Brotli or gzip, once per encoding. For a static host,
+`renderFiles` from the same entry takes the same page options and returns file names with
+their bytes.
 
 Keep private pages out of `pages`. Setting `metadata.robots` to `{ index: false }`
 keeps a public page out of the generated lists and suppresses its Markdown alternate.
 The page stays accessible. The host owns access control, any other routes and shutdown.
-Mini leaves out Markdown split by token budget, per-crawler policies, social images and
-localized URLs. Use the full framework for those.
+Mini leaves out Markdown split by token budget, per-crawler policies, generated social
+images and localized routes. Use the full framework for those.
 
 After saving a guide, call `await docs.revalidatePath("/docs/start")` in trusted
 server code to render that page again. Pass a new page module as the second
@@ -1109,7 +1114,7 @@ and recreate the handler for a new shell, asset URLs or route list.
 For live requests, use `createApp` and render the page on demand.
 
 ```ts
-import { createApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 import * as start from "./src/app/docs/start/page";
 
 const app = createApp();
@@ -1119,20 +1124,20 @@ export function GET() {
 ```
 
 Without a renderer, Mini escapes page text and metadata. For components, pass a config
-such as `defineConfig({ renderer: preact() })` using `@farm.js/mini/config` and
+such as `defineConfig({ renderer: preact() })` using `@farm.js/mini` and
 `@farm.js/preact`. Mini trusts the renderer's HTML, including head markup. Sanitize
 untrusted content before returning markup.
 
 Run `pnpm --filter @farm.js/mini build` followed by
 `pnpm --filter farm-mini-example serve` to try both paths without native dependencies.
 Open the printed URL and request `/live` for the React example. To use a native writer
-for individual pages, build Rust for `@farm.js/mini` or Blood for `@farm.js/mini/blood`.
+for individual pages, build Rust for `@farm.js/mini/rust` or Blood for `@farm.js/mini/blood`.
 Missing bindings fail at app creation. See `packages/farm-mini/README.md` for commands.
 
 For a Node.js HTTP server, import `createApp` from `@farm.js/mini/node`.
 `await app.renderDocument(start)` returns a UTF-8 `Buffer` ready for `res.end`.
 Use its `length` for `Content-Length`. Your host sets the status and
-`Content-Type: text/html; charset=utf-8`. The `/js` entry returns an HTML string.
+`Content-Type: text/html; charset=utf-8`. The `@farm.js/mini` entry returns an HTML string.
 Both run the same page, renderer, validation and escaping on each call.
 
 If your build already owns the HTML around each page, pass a trusted `shell`.

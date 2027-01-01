@@ -1,6 +1,11 @@
-import { defineConfig } from "@farm.js/mini/config";
-import { createApp, escapeHtml, type MiniRenderer } from "@farm.js/mini/js";
-import type { FarmApp, FarmConfig } from "@farm.js/mini";
+import {
+  createApp,
+  defineConfig,
+  escapeHtml,
+  type FarmApp,
+  type FarmConfig,
+  type MiniRenderer,
+} from "@farm.js/mini";
 
 const config = defineConfig({
   renderer: {
@@ -18,6 +23,22 @@ if (!(await result.text()).includes("<h1>A &amp; B</h1>")) throw new Error("Miss
 const html: string = await app.renderDocument(page, { name: "A & B" });
 if (html !== (await (await app.renderPage(page, { name: "A & B" })).text())) {
   throw new Error("Unexpected direct JS output.");
+}
+
+const branded = createApp(
+  defineConfig({
+    metadata: {
+      metadataBase: new URL("https://example.org"),
+      title: { default: "Posts", template: "%s | Posts" },
+      keywords: ["posts", "notes"],
+      icons: [{ url: "/icon.svg", sizes: "any" }],
+    },
+  }),
+);
+const post = { metadata: { title: "Hi", openGraph: { images: ["/og.png"] } }, default: () => "" };
+const brandedHtml = await branded.renderDocument(post);
+if (!brandedHtml.includes('<meta property="og:image" content="https://example.org/og.png">')) {
+  throw new Error("Expected the page's own image.");
 }
 
 const english: FarmConfig = { lang: "en" };

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { createApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini/rust";
 import { serve } from "./server.mjs";
 
 test("serve live documents from Rust without Bun, hide failures and release the port", async () => {

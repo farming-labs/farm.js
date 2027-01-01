@@ -7,14 +7,14 @@ Status: Experimental, private workspace prototype.
 A docs site or blog may already have a router, content and a server renderer. It needs to
 return one HTML document without installing the Farm.js build pipeline or shipping a client.
 The first prototype made callers translate pages into `createMini()({ title, body })` and
-wire a native module by hand. Can we keep the page authoring model and make a native writer
-the default? Which writer pays for its cost once a renderer has produced HTML?
+wire a native module by hand. Can we keep the page authoring model and let a host choose its
+writer? Which writer pays for its cost once a renderer has produced HTML?
 
 ## Design
 
 Keep `@farm.js/mini` separate from core. Keep `defineConfig` and use the shorter `createApp` factory for Mini.
-The package root uses the Rust writer. The host may
-choose a different writer through an explicit import.
+The package root uses the JavaScript writer, so it works right after an install. The host may
+choose a native writer through an explicit import.
 An app exposes `renderPage(page, props?)`, returning a Web `Response`. Pass a page module
 with a default function and `metadata` or `generateMetadata`. The host supplies any props.
 Accept an installed renderer descriptor such as `preact()` on Node, or pass the buffered
@@ -23,11 +23,10 @@ from the app root at startup. Never load client or Vite entries. When a renderer
 `createElement`, it owns component execution. A custom serializer can accept a page's
 return value instead. Only renderer output can provide trusted head and body markup.
 
-Compare Rust and Blood as the default for the package root. Each gets the same
-validated strings in one call, escapes text and writes the entire UTF-8 document. Keep
-JavaScript available as an explicit portable entry, and never load an addon from
-`@farm.js/mini/node`. Fail clearly on missing or invalid native code. Never download,
-compile or switch writers during import or a request.
+Compare Rust and Blood as optional writers. Each gets the same validated strings in one
+call, escapes text and writes the entire UTF-8 document. Never load an addon from the
+package root or `@farm.js/mini/node`. Fail clearly on missing or invalid native code. Never
+download, compile or switch writers during import or a request.
 
 ## Buffered output for hosts
 
@@ -121,7 +120,7 @@ Require the head slot for a head-aware renderer. Reject malformed and unknown
 slots at startup. Never rescan substituted values. The app owns the HTML and slot
 placement. Recreate the app when the shell changes.
 
-Keep the package independent of core and reuse the default Rust writer's Node-API
+Keep the package independent of core and reuse the Rust writer's Node-API
 body encoding. Compare with the matching standalone `createApp` build, the original
 React prerenderer and the core template on the same 88 public pages. Include setup
 and file writes. Interleave identical controls. Compare all bytes in the packed,
@@ -135,8 +134,9 @@ Rendering a guide and publishing its machine-readable versions independently can
 leave stale links or inconsistent metadata. Make the Node example the primary host.
 Keep the Rust listeners as separate experiments. The Node path uses no addons.
 
-Add `createHandler({ metadataBase, pages, ...config })` under `@farm.js/mini/node`.
-The host supplies a trusted origin and an explicit map of public page modules.
+Add `createHandler({ metadata, pages, ...config })` under `@farm.js/mini/node`.
+The host supplies a trusted origin as `metadata.metadataBase` and an explicit map of
+public page modules.
 Render them once before listening. Derive a canonical URL, WebPage JSON-LD,
 sitemap and Markdown index from the same validated metadata. Require a head slot
 in custom shells. Keep authored Markdown optional and preserve existing Markdown
@@ -226,8 +226,8 @@ so a host that only renders live pages never imports it.
 
 Every indexed page gets `og:type`, `og:title` and `og:url` next to its canonical
 link, and `og:description` when it has a description. Skip any tag the custom
-shell already names, because a second one would compete with it. An optional site
-`metadata` object names the site in Open Graph, structured data, `llms.txt` and MCP.
+shell already names, because a second one would compete with it. The site's own
+[metadata](#site-metadata) names it in Open Graph, structured data, `llms.txt` and MCP.
 Publish `metadata.lastModified` as `<lastmod>` and `dateModified`. Never guess a date
 from a build or a file.
 
@@ -270,6 +270,31 @@ gaining only head markup. Invalid dates, redirects and reserved paths must fail
 before listening. `createApp` output must stay byte for byte the same, and its
 render time must stay within measured noise.
 
+### Site metadata
+
+A core app describes itself once, in the `metadata` its root layout exports. Mini split
+that into a `metadataBase` option and a `metadata` option with only a title and a
+description. Icons, a share image and a title template had to go into the shell by hand.
+
+Take one `metadata` object with core's fields and merging rules. A page's field replaces
+the site's. `openGraph`, `twitter`, `alternates`, `icons`, `verification` and `other`
+merge one level deep, a title goes into the site's template, and JSON-LD adds up. Write
+the tags core writes. Require `metadataBase` in `createHandler` and `renderFiles`, and
+keep filling in each page's canonical link, `og:url`, `og:site_name` and WebPage JSON-LD.
+Take the same object in `createApp`, where a page has no known address to fill in.
+
+Refuse a wrong value, an unknown field and a relative URL without `metadataBase`, and name
+the field. Core drops the first two. Check the site's object at startup. Keep a 404 out of
+every index whatever the site says. Leave out core's generated images and its player page
+for `openGraph.videos`, because Mini serves neither.
+
+Write the site's tags once, so a live page with only a title and a description repeats none
+of that work. Without site metadata or other fields, `createApp` output must stay byte for
+byte the same.
+
+Accept this when Mini and core write the same tags for the same objects in every field,
+core's `Metadata` type fits Mini's, and every writer puts the tags in the same place.
+
 ## Alternatives and limits
 
 A core switch would keep the app build dependency. A new JSX runtime would bind the API to a
@@ -286,14 +311,15 @@ caching, streaming and hydration to the host. Existing apps and renderer package
   Reject malformed input and a missing or broken requested writer without a retry.
 - Run the example. Interleave release builds with JavaScript and repeated controls on
   identical synthetic pages. Report sizes, median and p95 including response consumption.
-  Choose the private default based on the docs workload, build cost and measured noise.
+  Choose the package root based on the docs workload, build cost and measured noise.
 
 ## Decision
 
-Keep Rust as the private default. It builds from the Cargo lockfile. Blood needs a
-separate binding tool. Keep both available for comparisons, with an explicit
-[JavaScript entry](../packages/farm-mini/README.md#choose-a-document-writer) for
-hosts without addons.
+Make JavaScript the package root. An install contains no addon, so a native default would
+fail on the first `createApp` unless someone had compiled it for that machine. Keep Rust and
+Blood available for comparisons behind an
+[explicit import](../packages/farm-mini/README.md#choose-a-document-writer). Rust builds from
+the Cargo lockfile. Blood needs a separate binding tool.
 
 For the Rust writer, encode the body directly in the document buffer. Node-API
 can report the UTF-16 length without first encoding the entire string as UTF-8.

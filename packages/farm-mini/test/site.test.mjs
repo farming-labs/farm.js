@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
-import { createHandler, renderFiles } from "@farm.js/mini/node";
+import { createApp, createHandler, renderFiles } from "@farm.js/mini/node";
 import { listen, metadataBase, serve } from "./serve.mjs";
 
 const metadata = { title: "Start & learn", description: "First steps." };
@@ -36,6 +36,27 @@ test("an indexed page gets Open Graph tags, except the ones its shell already ha
   assert.equal(openGraph(html).title, "Start &#38; learn | Docs");
   assert.equal(openGraph(html).url, url);
   assert.doesNotMatch(html, /og:site_name/);
+  // This shell has no place of its own for the description.
+  assert.equal(html.match(/<meta name="description" content="First steps\.">/g).length, 1);
+
+  const image = { url: "/og.png", width: 1200 };
+  const branded = await serve(
+    t,
+    { "/docs": page },
+    {
+      metadata: { openGraph: { images: image }, twitter: { card: "summary", images: image } },
+      shell:
+        "<meta content='/brand.png' property='og:image'><meta name=twitter:card content=player>" +
+        '<meta name="description" content="Ours">{{farm:headHtml}}{{farm:bodyHtml}}',
+    },
+  );
+  const head = await (await branded("/docs")).text();
+  assert.deepEqual(head.match(/og:image[:\w]*|twitter:\w+|name="description"/g), [
+    "og:image",
+    "twitter:card",
+    'name="description"',
+    "twitter:image",
+  ]);
 
   const bare = await serve(t, { "/docs": { metadata: { title: "Guide" }, default: () => "" } });
   assert.deepEqual(openGraph(await (await bare("/docs")).text()), {
@@ -55,9 +76,183 @@ test("site metadata names the site in structured data and the generated index", 
   });
   const index = await (await get("/llms.txt")).text();
   assert.ok(index.startsWith("# Example docs\n\n> Guides for Example.\n\n## Pages\n\n- [Start"));
-  for (const metadata of [null, {}, { title: 4 }, { title: "a", description: "\0" }]) {
-    await assert.rejects(createHandler({ metadataBase, pages: { "/": page }, metadata }), {
-      code: "INVALID_OPTIONS",
+});
+
+test("site metadata reaches every page, and a page's own fields go over it", async (t) => {
+  const shared = {
+    title: { default: "Example docs", template: "%s | Example docs" },
+    description: "Guides for Example.",
+    openGraph: { siteName: "Example", images: { url: "/og.png", width: 1200, height: 630 } },
+    twitter: { card: "summary_large_image", site: "@example" },
+    icons: { icon: "/icon.svg", apple: "/apple.png" },
+    verification: { google: "token" },
+    jsonLd: { "@type": "Organization", name: "Example" },
+  };
+  const get = await serve(
+    t,
+    {
+      "/": { metadata: {}, default: () => "Home" },
+      "/guide": { ...page, markdown },
+      "/news": {
+        metadata: {
+          title: { absolute: "News" },
+          openGraph: { type: "article", publishedTime: "2026-12-31", tags: ["a", "b"] },
+          jsonLd: { "@type": "Article" },
+        },
+        default: () => "",
+      },
+    },
+    { metadata: shared, notFound: { metadata: { title: "Lost" }, default: () => "" } },
+  );
+  const [home, guide, news, lost] = await Promise.all(
+    ["/", "/guide", "/news", "/missing"].map(async (path) => (await get(path)).text()),
+  );
+  for (const html of [home, guide, news, lost]) {
+    for (const tag of [
+      '<meta property="og:site_name" content="Example">',
+      '<meta property="og:image" content="https://public.example/og.png">',
+      '<meta property="og:image:width" content="1200">',
+      '<meta name="twitter:card" content="summary_large_image">',
+      '<link rel="icon" href="https://public.example/icon.svg">',
+      '<link rel="apple-touch-icon" href="https://public.example/apple.png">',
+      '<meta name="google-site-verification" content="token">',
+      '{"@type":"Organization","name":"Example"}',
+    ])
+      assert.equal(html.split(tag).length, 2, tag);
+  }
+  assert.match(home, /<title>Example docs<\/title><meta name="description" content="Guides for/);
+  assert.match(guide, /<title>Start &amp; learn \| Example docs<\/title>/);
+  assert.equal(openGraph(guide).title, "Start &amp; learn | Example docs");
+  assert.equal(openGraph(guide).description, "First steps.");
+  assert.match(news, /<title>News<\/title>/);
+  assert.equal(openGraph(news).type, "article");
+  assert.match(news, /"article:published_time" content="2026-12-31"/);
+  assert.equal(news.match(/"article:tag"/g).length, 2);
+  assert.match(news, /\{"@type":"Organization".+\{"@type":"Article"\}/s);
+  assert.match(lost, /<title>Lost \| Example docs<\/title>/);
+  assert.match(lost, /<meta name="robots" content="noindex">/);
+
+  const index = await (await get("/llms.txt")).text();
+  assert.ok(index.startsWith("# Example\n\n> Guides for Example.\n"));
+  assert.match(index, /\[Example docs\]\(https:\/\/public\.example\/\)\n- \[Start & learn\]/);
+  assert.equal(schema(guide).name, "Start & learn");
+  assert.equal(schema(guide).isPartOf.name, "Example");
+});
+
+test("a page can name another address, and its Markdown agrees", async (t) => {
+  const at = (alternates) => ({ ...page, markdown, metadata: { ...metadata, alternates } });
+  const own = "https://public.example";
+  const get = await serve(t, {
+    "/copy": at({ canonical: "https://blog.example/post" }),
+    "/guide": at({
+      canonical: "./",
+      languages: { de: "./de", fr: [{ url: "/fr/guide", title: "Français" }] },
+      types: { "application/rss+xml": "/feed.xml" },
+    }),
+    "/raw": at({ types: { "text/markdown": "https://cdn.example/raw.md" } }),
+  });
+  const links = (html) =>
+    [...html.matchAll(/<link rel="(?:canonical|alternate)" ([^>]*)>/g)].map(([, link]) => link);
+  const copy = await (await get("/copy")).text();
+  assert.equal(links(copy)[0], 'href="https://blog.example/post"');
+  assert.equal(openGraph(copy).url, "https://blog.example/post");
+  assert.equal(schema(copy).url, "https://blog.example/post");
+  const source = await get("/copy.md");
+  assert.equal(source.headers.get("link"), '<https://blog.example/post>; rel="canonical"');
+  assert.deepEqual(links(await (await get("/guide")).text()), [
+    `href="${own}/guide"`,
+    `href="${own}/guide/de" hreflang="de"`,
+    `href="${own}/fr/guide" hreflang="fr" title="Français"`,
+    `href="${own}/guide.md" type="text/markdown"`,
+    `href="${own}/feed.xml" type="application/rss+xml"`,
+  ]);
+  assert.deepEqual(links(await (await get("/raw")).text()), [
+    `href="${own}/raw"`,
+    'href="https://cdn.example/raw.md" type="text/markdown"',
+  ]);
+});
+
+test("a noindex rule in any form keeps a page out of every list", async (t) => {
+  const at = (robots) => ({ ...page, markdown, metadata: { ...metadata, robots } });
+  const pages = {
+    "/a": at("NoIndex, follow"),
+    "/b": at("none"),
+    "/c": at({ index: false, follow: false }),
+    "/shown": at({ index: true, "max-snippet": -1, "max-image-preview": "none" }),
+    "/bot": at({ googleBot: { index: false } }),
+  };
+  const listed = async (get) => {
+    const sitemap = await (await get("/sitemap.xml")).text();
+    return Array.from(
+      sitemap.matchAll(/<loc>https:\/\/public\.example(.+?)<\/loc>/g),
+      ([, p]) => p,
+    );
+  };
+  const get = await serve(t, pages);
+  assert.deepEqual(await listed(get), ["/shown", "/bot"]);
+  assert.match(await (await get("/c")).text(), /name="robots" content="noindex, nofollow"/);
+  assert.match(
+    await (await get("/shown")).text(),
+    /name="robots" content="index, max-snippet:-1, max-image-preview:none"/,
+  );
+  assert.match(await (await get("/bot")).text(), /name="googlebot" content="noindex"/);
+  for (const path of ["/a.md", "/b.md", "/c.md"]) assert.equal((await get(path)).status, 404);
+
+  const staging = await serve(t, { ...pages, "/plain": page }, { metadata: { robots: "noindex" } });
+  assert.deepEqual(await listed(staging), ["/shown", "/bot"]);
+  assert.match(await (await staging("/plain")).text(), /name="robots" content="noindex"/);
+});
+
+test("a wrong metadata field is refused by its full name", async () => {
+  const wrong = [
+    ["`metadata.opengraph`, `metadata.og`", { opengraph: {}, og: {} }],
+    ["`metadata.openGraph.sitename`", { openGraph: { sitename: "x" } }],
+    ["Pass an object for `metadata.twitter`", { twitter: null }],
+    ["Pass a string for `metadata.description`", { description: 4 }],
+    ["Pass a string for `metadata.keywords`", { keywords: ["a", 4] }],
+    ["Pass a string for `metadata.title.default`", { title: { default: 4 } }],
+    ["Set `metadata.openGraph.images` to a URL", { openGraph: { images: "http://" } }],
+    ["Add `url` to `metadata.openGraph.images`", { openGraph: { images: [{ alt: "x" }] } }],
+    [
+      "Set `metadata.openGraph.images.width` to a number",
+      { openGraph: { images: { url: "/a.png", width: "wide" } } },
+    ],
+    ["Add `playerUrl` to `metadata.twitter.players`", { twitter: { players: { width: 1 } } }],
+    ["Set `metadata.robots.index` to true or false", { robots: { index: "no" } }],
+    ["`metadata.robots.googleBot.noIndex`", { robots: { googleBot: { noIndex: true } } }],
+    [
+      "Set `metadata.openGraph.publishedTime` to a Date",
+      { openGraph: { type: "article", publishedTime: "soon" } },
+    ],
+    ["Remove NUL and unpaired surrogates from `metadata.other`", { other: { "a\0": "b" } }],
+    ["Pass an object for `metadata.jsonLd`", { jsonLd: "{}" }],
+  ];
+  const create = (site, own) =>
+    createHandler({
+      metadata: { metadataBase, ...site },
+      pages: { "/a": { ...page, metadata: { ...metadata, ...own } } },
+    });
+  for (const [message, bad] of wrong) {
+    const refused = (code) => (error) => {
+      assert.equal(error.code, code);
+      assert.ok(error.message.includes(message), error.message);
+      assert.equal(error.message.endsWith('Check "/a".'), code === "INVALID_INPUT");
+      return true;
+    };
+    await assert.rejects(create({}, bad), refused("INVALID_INPUT"));
+    await assert.rejects(create(bad), refused("INVALID_OPTIONS"));
+  }
+  for (const [message, metadata] of [
+    ["Set `metadata.metadataBase` to an HTTP(S) origin", undefined],
+    ["Set `metadata.metadataBase` to an HTTP(S) origin", null],
+    ["Set `metadata.metadataBase` to an HTTP(S) origin", { title: "Docs" }],
+    ["Mark the page's title with %s", { metadataBase, title: { template: "Docs" } }],
+    ["`metadata.lastModified`", { metadataBase, lastModified: "2026-12-31" }],
+  ]) {
+    await assert.rejects(createHandler({ metadata, pages: { "/": page } }), (error) => {
+      assert.equal(error.code, "INVALID_OPTIONS");
+      assert.ok(error.message.includes(message), error.message);
+      return true;
     });
   }
 });
@@ -95,7 +290,7 @@ test("lastModified dates the sitemap and structured data, and is never guessed",
   ])
     for (const robots of [{ index: true }, { index: false }]) {
       const draft = { ...page, metadata: { ...metadata, lastModified: value, robots } };
-      await assert.rejects(createHandler({ metadataBase, pages: { "/a": draft } }), {
+      await assert.rejects(createHandler({ metadata: { metadataBase }, pages: { "/a": draft } }), {
         code: "INVALID_INPUT",
         message: /lastModified/,
       });
@@ -113,15 +308,17 @@ test("robots.txt allows every crawler and links the sitemap unless the site has 
   const robotsTxt = "User-agent: GPTBot\nDisallow: /\n";
   const own = await serve(t, { "/": page }, { robotsTxt });
   assert.equal(await (await own("/robots.txt")).text(), robotsTxt);
-  await assert.rejects(createHandler({ metadataBase, pages: { "/": page }, robotsTxt: "\0" }), {
-    code: "INVALID_OPTIONS",
-  });
+  await assert.rejects(
+    createHandler({ metadata: { metadataBase }, pages: { "/": page }, robotsTxt: "\0" }),
+    {
+      code: "INVALID_OPTIONS",
+    },
+  );
 });
 
 test("llms-full.txt joins the authored Markdown of indexed pages", async (t) => {
   const docs = await createHandler({
-    metadataBase,
-    metadata: site,
+    metadata: { metadataBase, ...site },
     llmsTxt: "# Curated",
     pages: {
       "/a": { ...page, markdown: "---\ntitle: Start\n---\n\n# Start\n\nRun it.\n" },
@@ -270,14 +467,97 @@ test("a missing page answers in the format the reader asked for", async (t) => {
   assert.match(html, /<title>Lost<\/title>/);
   assert.match(html, /<meta name="robots" content="noindex">/);
   assert.match(html, /Try the &lt;search&gt;\./);
-  assert.doesNotMatch(html, /canonical|og:|ld\+json/);
+  assert.doesNotMatch(html, /canonical|ld\+json/);
   const head = await own("/missing", {}, "HEAD");
   assert.equal(head.status, 404);
   assert.equal(head.headers.get("content-length"), String(Buffer.byteLength(html)));
   assert.doesNotMatch(await (await own("/sitemap.xml")).text(), /Lost/);
-  await assert.rejects(createHandler({ metadataBase, pages: { "/": page }, notFound: null }), {
-    code: "INVALID_INPUT",
+  await assert.rejects(
+    createHandler({ metadata: { metadataBase }, pages: { "/": page }, notFound: null }),
+    {
+      code: "INVALID_INPUT",
+    },
+  );
+});
+
+test("a not-found page refuses the fields a 404 never uses", async () => {
+  const lost = { metadata: { title: "Lost" }, default: () => "Not here." };
+  const create = (notFound) =>
+    createHandler({
+      metadata: { metadataBase },
+      pages: { "/": page },
+      notFound: { ...lost, ...notFound },
+    });
+  await create({});
+  for (const [field, notFound] of [
+    ["markdown", { markdown: "# Lost" }],
+    ["metadata.robots", { metadata: { title: "Lost", robots: { index: true } } }],
+    ["metadata.lastModified", { metadata: { title: "Lost", lastModified: "2026-12-31" } }],
+    [
+      "metadata.robots",
+      {
+        metadata: undefined,
+        generateMetadata: () => ({ title: "Lost", robots: { index: false } }),
+      },
+    ],
+  ]) {
+    await assert.rejects(create(notFound), {
+      code: "INVALID_INPUT",
+      message:
+        `Remove \`${field}\`. A 404 is never indexed, dated or served as Markdown. ` +
+        "Check `notFound`.",
+    });
+  }
+});
+
+test("an error names the page or option to fix", async () => {
+  const create = (options) =>
+    createHandler({ metadata: { metadataBase }, pages: { "/a": page }, ...options });
+  const broken = [
+    ["metadata.title", { ...page, metadata: {} }],
+    ["metadata.lastModified", { ...page, metadata: { ...metadata, lastModified: "soon" } }],
+    ["metadata.robots.index", { ...page, metadata: { ...metadata, robots: { index: "no" } } }],
+    ["markdown.path", { ...page, markdown: 42 }],
+    ["a default function", { metadata }],
+  ];
+  const docs = await create({ pages: { "/a": page, "/docs/b": page } });
+  for (const [field, bad] of broken) {
+    const named = (name) => (error) => {
+      assert.equal(error.name, "MiniError");
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.ok(error.message.includes(field), error.message);
+      assert.ok(error.message.endsWith(` Check ${name}.`), error.message);
+      assert.ok(!error.cause.message.includes("Check"));
+      return true;
+    };
+    await assert.rejects(create({ pages: { "/a": page, "/docs/b": bad } }), named('"/docs/b"'));
+    await assert.rejects(docs.revalidatePath("/docs/b", bad), named('"/docs/b"'));
+  }
+  await assert.rejects(create({ notFound: { default: () => "" } }), {
+    message: "Pass a string for `metadata.title`. Check `notFound`.",
   });
+  await assert.rejects(create({ pages: { "/a": { ...page, metadata: { title: "a\0" } } } }), {
+    message: 'Remove NUL and unpaired surrogates from `metadata.title`. Check "/a".',
+  });
+  await assert.rejects(create({ pages: { "/a": page, "/blog/[slug]": page } }), {
+    code: "INVALID_INPUT",
+    message: /such as \/docs\/guide .+ Check "\/blog\/\[slug\]"\.$/,
+  });
+
+  const unknown = (names) => ({
+    code: "INVALID_OPTIONS",
+    message: `Correct or remove unknown options: ${names}.`,
+  });
+  await assert.rejects(create({ redirect: {} }), unknown("`redirect`"));
+  await assert.rejects(create({ sitemap: false, agent: {} }), unknown("`sitemap`, `agent`"));
+  await assert.rejects(
+    renderFiles({ metadata: { metadataBase }, pages: { "/a": page }, redirects: {} }),
+    unknown("`redirects`"),
+  );
+  assert.throws(() => createApp({ metadataBase }), unknown("`metadataBase`"));
+  for (const config of [null, "rust", []]) {
+    assert.throws(() => createApp(config), { code: "INVALID_OPTIONS", message: /as an object/ });
+  }
 });
 
 test("moved paths and trailing slashes redirect to the page that is served", async (t) => {
@@ -302,7 +582,9 @@ test("moved paths and trailing slashes redirect to the page that is served", asy
     assert.equal((await get(path)).status, 404, path);
 
   const bad = (redirects) =>
-    assert.rejects(createHandler({ metadataBase, pages, redirects }), { name: "MiniError" });
+    assert.rejects(createHandler({ metadata: { metadataBase }, pages, redirects }), {
+      name: "MiniError",
+    });
   for (const redirects of [
     null,
     [],
@@ -338,7 +620,7 @@ function raw(get, path, headers) {
 test("a finished body is compressed once per encoding, with its own validator", async (t) => {
   const text = "Run the server. ".repeat(400);
   const docs = await createHandler({
-    metadataBase,
+    metadata: { metadataBase },
     pages: { "/a": { ...page, default: () => text, markdown: text }, "/small": page },
   });
   const get = await listen(t, docs);
@@ -395,8 +677,7 @@ test("a finished body is compressed once per encoding, with its own validator", 
 
 test("renderFiles returns every public file for a static host", async () => {
   const options = {
-    metadataBase,
-    metadata: site,
+    metadata: { metadataBase, ...site },
     pages: {
       "/": { ...page, markdown },
       "/docs/start": { ...page, markdown: { path: "/files/start.md", content: markdown } },
@@ -440,13 +721,19 @@ test("renderFiles returns every public file for a static host", async () => {
   // Nothing answers MCP on a static host.
   assert.doesNotMatch(files.get("llms.txt").toString(), /mcp/i);
 
-  const plain = await renderFiles({ metadataBase, pages: { "/a": page } });
+  const plain = await renderFiles({ metadata: { metadataBase }, pages: { "/a": page } });
   assert.deepEqual([...plain.keys()].sort(), ["a.html", "llms.txt", "robots.txt", "sitemap.xml"]);
-  await assert.rejects(renderFiles({ metadataBase, pages: { "/": page, "/index": page } }), {
-    code: "INVALID_INPUT",
-    message: /index\.html/,
-  });
-  await assert.rejects(renderFiles({ metadataBase, pages: { "/a": page }, redirects: {} }), {
-    code: "INVALID_OPTIONS",
-  });
+  await assert.rejects(
+    renderFiles({ metadata: { metadataBase }, pages: { "/": page, "/index": page } }),
+    {
+      code: "INVALID_INPUT",
+      message: /index\.html/,
+    },
+  );
+  await assert.rejects(
+    renderFiles({ metadata: { metadataBase }, pages: { "/a": page }, redirects: {} }),
+    {
+      code: "INVALID_OPTIONS",
+    },
+  );
 });

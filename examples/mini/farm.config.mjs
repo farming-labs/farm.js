@@ -1,5 +1,4 @@
-import { defineConfig } from "@farm.js/mini/config";
-import { escapeHtml } from "@farm.js/mini/js";
+import { defineConfig, escapeHtml } from "@farm.js/mini";
 
 export default defineConfig({
   shell: `<!doctype html>

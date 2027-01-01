@@ -16,6 +16,7 @@ export async function listen(t, handler) {
   };
 }
 
-export async function serve(t, pages, options = {}) {
-  return listen(t, await createHandler({ metadataBase, pages, ...options }));
+export async function serve(t, pages, { metadata, ...options } = {}) {
+  const site = { metadataBase, ...metadata };
+  return listen(t, await createHandler({ metadata: site, pages, ...options }));
 }

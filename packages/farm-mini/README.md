@@ -24,7 +24,7 @@ import { createHandler } from "@farm.js/mini/node";
 import * as start from "./src/app/docs/start/page";
 
 const docs = await createHandler({
-  metadataBase: "https://example.org",
+  metadata: { metadataBase: new URL("https://example.org") },
   pages: { "/docs/start": start },
 });
 
@@ -71,35 +71,60 @@ Each page controls its own entry.
 - **`metadata.robots: { index: false }`** adds a noindex tag and keeps the page out of
   every list, its Markdown included. The HTML stays public.
 
-Describe the whole site in the options.
+### Describe the site once
+
+`metadata` is the object a Farm.js root layout exports, and it follows the same rules. Every
+page's own `metadata` goes over it.
 
 ```ts
 import * as notFound from "./src/app/not-found";
 
 const docs = await createHandler({
-  metadataBase: "https://example.org",
-  metadata: { title: "Example docs", description: "Guides for Example." },
+  metadata: {
+    metadataBase: new URL("https://example.org"),
+    title: { default: "Example docs", template: "%s | Example docs" },
+    description: "Guides for Example.",
+    openGraph: { siteName: "Example", images: "/og.png" },
+    twitter: { card: "summary_large_image" },
+    icons: "/favicon.ico",
+  },
   pages: { "/docs/start": start },
   notFound,
   redirects: { "/docs/begin": "/docs/start" },
 });
 ```
 
-| Option                              | Default        | What it does                                                                               |
-| ----------------------------------- | -------------- | ------------------------------------------------------------------------------------------ |
-| `metadataBase`                      | Required       | Your public HTTP(S) origin, without a path                                                 |
-| `pages`                             | Required       | Page modules keyed by public path                                                          |
-| `metadata`                          | None           | Names the site in Open Graph and JSON-LD. `/llms.txt` and MCP use the host name without it |
-| `notFound`                          | A line of text | The page module behind every 404. It gets a noindex tag                                    |
-| `redirects`                         | None           | Sends each old path to a served one with a 301 and keeps the query                         |
-| `llmsTxt`, `robotsTxt`              | Generated      | Serves your own text instead, unchanged                                                    |
-| `mcp`                               | `true`         | `false` removes the MCP server, its card and catalogs and its generated `/llms.txt` entry  |
-| `renderer`, `root`, `lang`, `shell` |                | The same as for `createApp`                                                                |
+- **`metadataBase`** is your public HTTP(S) origin, without a path. Mini builds every URL
+  from it, so never take it from a request.
+- **Fields** are `title`, `description`, `keywords`, `author`, `authors`, `creator`,
+  `publisher`, `robots`, `openGraph`, `twitter`, `alternates`, `icons`, `manifest`,
+  `verification`, `jsonLd` and `other`. A wrong or unknown one is an error that names it.
+- **Merging** replaces a field, except that `openGraph`, `twitter`, `alternates`, `icons`,
+  `verification` and `other` merge one level deep and `jsonLd` adds up. A page can set
+  `title: { absolute: "…" }` to skip the template. What you set on the site, such as
+  `openGraph.title`, reaches every page that doesn't set its own.
+- **Addresses** come from `pages`. Mini writes each page's canonical link and `og:url`, so
+  leave both out of the site's metadata. `og:site_name` defaults to the site's title.
+- **Files** such as `/og.png` and `/favicon.ico` are yours to serve. Mini has no image
+  generation and, unlike the full framework, no player page for `openGraph.videos`.
+
+The title and description also open `/llms.txt`, and `openGraph.siteName`, the title or the
+host name names the site there, in JSON-LD and in MCP.
+
+| Option                              | Default        | What it does                                                                              |
+| ----------------------------------- | -------------- | ----------------------------------------------------------------------------------------- |
+| `metadata`                          | Required       | The site's metadata. Only `metadataBase` is required                                      |
+| `pages`                             | Required       | Page modules keyed by public path                                                         |
+| `notFound`                          | A line of text | The page module behind every 404, with its own title. It gets a noindex tag               |
+| `redirects`                         | None           | Sends each old path to a served one with a 301 and keeps the query                        |
+| `llmsTxt`, `robotsTxt`              | Generated      | Serves your own text instead, unchanged                                                   |
+| `mcp`                               | `true`         | `false` removes the MCP server, its card and catalogs and its generated `/llms.txt` entry |
+| `renderer`, `root`, `lang`, `shell` |                | The same as for `createApp`                                                               |
 
 Use explicit paths such as `/docs/getting-started` with ASCII letters, digits, dots,
 underscores, hyphens or tildes in each segment. A page path can't end in `.md` or take
-a URL from the first table. An invalid path, date or redirect rejects `createHandler`
-before your server listens.
+a URL from the first table. An invalid page, path, date or redirect rejects
+`createHandler` before your server listens, with an error that names the page or option.
 
 The handler answers GET and HEAD and ignores any other query. A trailing slash redirects
 to the page. Each page and file has an ETag, and clients that accept Brotli or gzip get a
@@ -107,16 +132,15 @@ compressed copy from 1 KiB up. Mini compresses it once per encoding, when somebo
 asks, and keeps the copy in memory. Outlines, sections and MCP replies stay uncompressed.
 
 With your own [shell](#use-your-own-html-shell), include `{{farm:headHtml}}` once inside
-the head. Mini leaves out an Open Graph tag that the shell already names. It does not
-look for a second canonical link, Markdown alternate or WebPage schema, so leave those
-to Mini. A shared `og:image` or an Organization schema belongs in the shell.
+the head. Mini leaves out a meta tag that the shell already names. It does not look for a
+second icon, canonical link, Markdown alternate or JSON-LD script, so keep each in one place.
 
 The MCP server is public, stateless and has no rate limit. It accepts bodies up to
 64 KiB and refuses requests from pages on another host. Handle authentication, limits,
 live rendering and any other path in your host before you pass a request on.
 
-Mini leaves out Markdown split by token budget, per-crawler policies, social images,
-localized URLs and a base path. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
+Mini leaves out Markdown split by token budget, per-crawler policies, generated social
+images, localized routes and a base path. Use the full [Farm.js SEO features](../../docs/src/app/docs/seo/page.md)
 when you need those, route discovery or Markdown generated from HTML.
 
 ### Export for a static host
@@ -128,7 +152,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { renderFiles } from "@farm.js/mini/node";
 
-const files = await renderFiles({ metadataBase, metadata, pages, notFound });
+const files = await renderFiles({ metadata, pages, notFound });
 for (const [name, body] of files) {
   const file = join("out", name);
   await mkdir(dirname(file), { recursive: true });
@@ -168,7 +192,7 @@ not-found page, shared HTML, asset URLs or other options change.
 
 ## Run a page
 
-To render a single page on demand, use `createApp()` from `@farm.js/mini/js`.
+To render a single page on demand, use `createApp()` from `@farm.js/mini`.
 Run `pnpm --filter farm-mini-example start` to print one document.
 
 Write a page as you would in a Farm.js app. With no renderer, its return value is text.
@@ -186,7 +210,7 @@ Your host imports the page and decides when to serve it. Mini does no file disco
 
 ```ts
 // server.ts
-import { createApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 import * as guide from "./src/app/guide/page";
 
 const app = createApp();
@@ -201,8 +225,13 @@ The reader sees the literal text `<main>`. The response includes a doctype, lang
 
 For a dynamic page, pass the props as the second argument to `app.renderPage(page, props)`.
 Mini passes that same input to `generateMetadata` and the page. Export one of `metadata`
-or `generateMetadata(props)`, with a string title and optional string description.
-The host owns route params, data loading, cache policy and status changes.
+or `generateMetadata(props)`. The host owns route params, data loading, cache policy and
+status changes.
+
+A page gets a tag for each metadata field it sets. To share fields between pages, give
+`createApp` the [site's `metadata`](#describe-the-site-once). Mini writes those tags once, and
+every page then gets the full set. A live page has no fixed address, so it gets a canonical
+link only if it sets `alternates.canonical`, and a relative URL needs `metadataBase`.
 
 ## Write a file or send HTML directly
 
@@ -232,7 +261,7 @@ await writeFile("guide.html", await app.renderDocument(guide));
 
 For HTTP, finish rendering before sending headers so the host can handle errors.
 Set `Content-Type` to `text/html; charset=utf-8`. See the [live React route](../../examples/mini/node.mjs).
-Use `@farm.js/mini/js` if the host needs an HTML string.
+Use `@farm.js/mini` if the host needs an HTML string.
 
 ### Use your own HTML shell
 
@@ -259,8 +288,9 @@ await writeFile("guide.html", await app.renderDocument(guide));
 Both output methods use the shell exactly as supplied. Mini adds no surrounding tags.
 
 - Include `{{farm:bodyHtml}}` once. It receives escaped page text or trusted renderer HTML.
-- Place `{{farm:headHtml}}` at most once, before the body. Renderers with
-  `renderToStringWithHead` require this slot. Otherwise it expands to an empty string.
+- Place `{{farm:headHtml}}` at most once, before the body. The site's `metadata`, a page that
+  sets more than a title and description, and renderers with `renderToStringWithHead` require
+  this slot. Otherwise it expands to an empty string.
 - Repeat `{{farm:lang}}`, `{{farm:title}}` and `{{farm:description}}` as needed.
   Provide a description when the shell uses it. These fields use decimal HTML
   references for `&`, `<`, `>` and both quotes.
@@ -336,7 +366,7 @@ pnpm --filter farm-mini-example serve:static
 ```
 
 Open `/docs/start` at the printed loopback address. The [exporter](../../examples/mini/export-static.mjs)
-uses the default Rust writer. The [server](../../examples/mini/server/src/main.rs) accepts the
+uses the Rust writer. The [server](../../examples/mini/server/src/main.rs) accepts the
 same UTF-8 output from any renderer. Decode native writer bytes with
 `new TextDecoder("utf-8", { fatal: true }).decode(bytes)` before writing the JSON.
 
@@ -369,7 +399,7 @@ Use the same `renderer` setting as a Farm.js app if the adapter is already insta
 
 ```ts
 // farm.config.ts
-import { defineConfig } from "@farm.js/mini/config";
+import { defineConfig } from "@farm.js/mini";
 import { preact } from "@farm.js/preact";
 
 export default defineConfig({ renderer: preact() });
@@ -383,7 +413,7 @@ For a renderer that needs `appSetup`, pass an initialized server module directly
 A standalone app can use the UI library it already has. Pick one of these configs.
 
 ```ts
-import { defineConfig } from "@farm.js/mini/config";
+import { defineConfig } from "@farm.js/mini";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -391,7 +421,7 @@ export default defineConfig({ renderer: { createElement, renderToString: renderT
 ```
 
 ```ts
-import { defineConfig } from "@farm.js/mini/config";
+import { defineConfig } from "@farm.js/mini";
 import { h } from "preact";
 import { renderToStringAsync } from "preact-render-to-string";
 
@@ -405,7 +435,7 @@ awaits the page and passes the result to the renderer. The [example](../../examp
 uses a plain object. TypeScript infers the page result from the renderer.
 
 ```ts
-import { createApp, escapeHtml } from "@farm.js/mini/js";
+import { createApp, escapeHtml } from "@farm.js/mini";
 
 const app = createApp({
   renderer: {
@@ -430,18 +460,18 @@ the fields and creates the Web `Response` for `renderPage`. For a custom shell, 
 each metadata value once. Each native writer escapes plain body text and assembles the
 UTF-8 output in one synchronous addon call.
 
-| Import                                  | Local workspace build                     | `renderDocument` output |
-| --------------------------------------- | ----------------------------------------- | ----------------------- |
-| `@farm.js/mini/node`                    | `pnpm --filter @farm.js/mini build`       | `Buffer`                |
-| `@farm.js/mini/js`                      | `pnpm --filter @farm.js/mini build`       | `string`                |
-| `@farm.js/mini` or `@farm.js/mini/rust` | `pnpm --filter @farm.js/mini build:rust`  | `Uint8Array`            |
-| `@farm.js/mini/blood`                   | `pnpm --filter @farm.js/mini build:blood` | `Uint8Array`            |
+| Import                | Local workspace build                     | `renderDocument` output |
+| --------------------- | ----------------------------------------- | ----------------------- |
+| `@farm.js/mini`       | `pnpm --filter @farm.js/mini build`       | `string`                |
+| `@farm.js/mini/node`  | `pnpm --filter @farm.js/mini build`       | `Buffer`                |
+| `@farm.js/mini/rust`  | `pnpm --filter @farm.js/mini build:rust`  | `Uint8Array`            |
+| `@farm.js/mini/blood` | `pnpm --filter @farm.js/mini build:blood` | `Uint8Array`            |
 
 The ordinary workspace build compiles only TypeScript. Native builds also compile the
 TypeScript entry points. No install or request compiles or downloads an addon. A missing
 or incompatible native writer throws `MiniError` with code `WRITER_UNAVAILABLE` at app
-creation. A failed native render rejects the request. To run without native code, use
-the JavaScript entry explicitly.
+creation. A failed native render rejects the request. `@farm.js/mini` and
+`@farm.js/mini/node` never load native code.
 
 For Blood, use Blood 0.0.27, Clang, Node headers and a built
 [blood-js checkout](https://github.com/farming-labs/blood-js/tree/1fae54d7f9dd802e0bfeb48187f1a1c811f61f8f).
@@ -482,21 +512,27 @@ pnpm --filter @farm.js/core build
 NODE_ENV=production node --no-addons packages/farm-mini/bench.mjs --react
 ```
 
+To compare whole servers, routing and HTTP included, run
+[`benchmarks/mini-ssr`](../../benchmarks/mini-ssr/README.md). It renders one page in Mini,
+Hono, SvelteKit, Astro, TanStack Start, Nuxt, Next.js and Farm.js.
+
 For the complete package and optional native checks, run
 
 ```sh
+pnpm --filter @farm.js/core build
 pnpm --filter @farm.js/mini type-check
 pnpm --filter @farm.js/mini test
 pnpm --filter farm-mini-example test:node
 (cd packages/farm-mini/native/rust && cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test --locked)
 pnpm --filter @farm.js/mini test:native
-# With the workspace core, React and Preact adapters built
+# With the workspace React and Preact adapters built
 pnpm --filter @farm.js/mini test:renderers
 NODE_ENV=production pnpm --filter @farm.js/mini bench
 NODE_ENV=production pnpm --filter @farm.js/mini bench --compare
 ```
 
 The portable tests compile a separate TypeScript consumer against a packed tarball
-and run it with native addons disabled. The native suite builds both writers in release
+and run it with native addons disabled. They also compare each page's head with the one
+`@farm.js/core` writes for the same metadata. The native suite builds both writers in release
 mode, tests their packed entries and checks byte equality against JavaScript. The
 renderer suite checks real Farm.js descriptors separately from the standalone libraries.

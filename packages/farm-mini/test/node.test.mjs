@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { createApp as createNodeApp, createHandler } from "@farm.js/mini/node";
-import { createApp } from "@farm.js/mini/js";
+import { createApp } from "@farm.js/mini";
 import { checkPages } from "./contract.mjs";
 import { listen, metadataBase, serve } from "./serve.mjs";
 
@@ -56,7 +56,7 @@ test("encoded renderer output rejects invalid Unicode while keeping literal repl
 
 test("a rejected renderer result never replaces a published page", async (t) => {
   const docs = await createHandler({
-    metadataBase,
+    metadata: { metadataBase },
     pages: { "/": { ...page, markdown } },
     shell: "{{farm:headHtml}}<main>{{farm:bodyHtml}}</main>",
     renderer: {
@@ -153,7 +153,7 @@ test("one public page supplies HTML, structured data, sitemap and Markdown", asy
   assert.equal(res.headers.get("vary"), "Accept, Accept-Encoding");
   assert.equal(res.headers.get("link"), "<" + url + '.md>; rel="alternate"; type="text/markdown"');
   assert.ok(html.includes('<link rel="canonical" href="' + url + '">'));
-  assert.ok(html.includes('<link rel="alternate" type="text/markdown" href="' + url + '.md">'));
+  assert.ok(html.includes('<link rel="alternate" href="' + url + '.md" type="text/markdown">'));
   assert.deepEqual(
     JSON.parse(html.match(/<script type="application\/ld\+json">(.+?)<\/script>/s)[1]),
     {
@@ -166,7 +166,7 @@ test("one public page supplies HTML, structured data, sitemap and Markdown", asy
     },
   );
   assert.equal(
-    html.replace(/<link rel="canonical".*?<\/script>/s, ""),
+    html.replace(/<meta property="og:.*<\/script>/s, ""),
     await createApp().renderDocument(page),
   );
   const sitemap = await get("/sitemap.xml");
@@ -305,7 +305,9 @@ test("noindex HTML stays available but gets no generated discovery or alternate"
 test("reject invalid or ambiguous public inputs before listening", async () => {
   const pages = { "/a": page };
   const bad = async (config) =>
-    assert.rejects(createHandler({ metadataBase, pages, ...config }), { name: "MiniError" });
+    assert.rejects(createHandler({ metadata: { metadataBase }, pages, ...config }), {
+      name: "MiniError",
+    });
   for (const metadataBase of [
     "javascript:1",
     "://",
@@ -319,7 +321,7 @@ test("reject invalid or ambiguous public inputs before listening", async () => {
     "https://host;,",
     undefined,
   ])
-    await bad({ metadataBase });
+    await bad({ metadata: { metadataBase } });
   for (const path of [
     "//other",
     "/../a",
@@ -356,7 +358,7 @@ test("reject invalid or ambiguous public inputs before listening", async () => {
   const cause = new Error("render failed");
   await assert.rejects(
     createHandler({
-      metadataBase,
+      metadata: { metadataBase },
       pages: {
         "/a": {
           ...page,
@@ -374,7 +376,7 @@ test("revalidatePath regenerates only one page, replacing its two representation
   const renders = { other: 0, guide: 0 };
   let version = 1;
   const docs = await createHandler({
-    metadataBase,
+    metadata: { metadataBase },
     pages: {
       "/other": { metadata, default: () => String(++renders.other) },
       "/guide": {
@@ -416,7 +418,10 @@ test("revalidatePath regenerates only one page, replacing its two representation
 });
 
 test("replacements move and remove Markdown, respect noindex, and become the new source", async (t) => {
-  const docs = await createHandler({ metadataBase, pages: { "/": { ...page, markdown } } });
+  const docs = await createHandler({
+    metadata: { metadataBase },
+    pages: { "/": { ...page, markdown } },
+  });
   const get = await listen(t, docs);
   const moved = { ...page, markdown: { path: "/manual.md", content: "# My guide" } };
   await docs.revalidatePath("/", moved);
@@ -439,7 +444,10 @@ test("replacements move and remove Markdown, respect noindex, and become the new
 });
 
 test("an in-flight or failed update cannot expose partial output or replace the last good source", async (t) => {
-  const docs = await createHandler({ metadataBase, pages: { "/guide": { ...page, markdown } } });
+  const docs = await createHandler({
+    metadata: { metadataBase },
+    pages: { "/guide": { ...page, markdown } },
+  });
   const get = await listen(t, docs);
   const previous = new Map();
   for (const path of ["/guide", "/guide.md", "/llms.txt", "/sitemap.xml"])
@@ -472,7 +480,10 @@ test("an in-flight or failed update cannot expose partial output or replace the 
 });
 
 test("overlapping edits are ordered per route and Markdown ownership is checked at publication", async (t) => {
-  const docs = await createHandler({ metadataBase, pages: { "/a": page, "/b": page } });
+  const docs = await createHandler({
+    metadata: { metadataBase },
+    pages: { "/a": page, "/b": page },
+  });
   const get = await listen(t, docs);
   const entered = Promise.withResolvers();
   const gate = Promise.withResolvers();
@@ -505,7 +516,7 @@ test("overlapping edits are ordered per route and Markdown ownership is checked 
 
 test("only trusted host calls can refresh known HTML routes, preserving a curated index", async (t) => {
   const docs = await createHandler({
-    metadataBase,
+    metadata: { metadataBase },
     pages: { "/guide": { ...page, markdown } },
     llmsTxt: "# Curated",
   });

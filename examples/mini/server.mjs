@@ -84,7 +84,7 @@ export async function serve({
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { readFile } = await import("node:fs/promises");
-  const { createApp } = await import("@farm.js/mini");
+  const { createApp } = await import("@farm.js/mini/rust");
   const { default: config } = await import("./farm.config.mjs");
   const start = await import("./src/app/docs/start/page.mjs");
   const live = await import("./src/app/live/page.mjs");

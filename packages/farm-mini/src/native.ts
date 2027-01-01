@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
-import { MiniError, type Shell, type WriteDocument } from "./app.js";
+import type { Shell, WriteDocument } from "./app.js";
+import { MiniError } from "./text.js";
 
 type NativeWriter = WriteDocument<Uint8Array<ArrayBuffer>>;
 
@@ -40,7 +41,7 @@ export function loadWriter(name: "rust" | "blood", shell?: Shell): NativeWriter 
   } catch (cause) {
     throw new MiniError(
       "WRITER_UNAVAILABLE",
-      `Cannot load the ${name} writer on ${host}. Run \`pnpm --filter @farm.js/mini build:${name}\` on this host or import \`@farm.js/mini/js\`.`,
+      `Cannot load the ${name} writer on ${host}. Run \`pnpm --filter @farm.js/mini build:${name}\` on this host or import \`@farm.js/mini\`.`,
       { cause },
     );
   }

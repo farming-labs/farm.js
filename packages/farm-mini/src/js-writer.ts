@@ -1,4 +1,5 @@
-import { escapeText, type Shell, type WriteDocument } from "./app.js";
+import type { Shell, WriteDocument } from "./app.js";
+import { escapeText } from "./text.js";
 
 const writeDefault: WriteDocument<string> = (lang, title, description, head, body, trusted) => {
   const meta =

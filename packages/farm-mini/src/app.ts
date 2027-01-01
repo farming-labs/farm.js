@@ -1,11 +1,10 @@
 import type { FarmConfig, FarmRenderer, MiniRenderer } from "./config.js";
+import { createHead, readMetaNames, type Metadata, type Placement } from "./metadata.js";
+import { MiniError, record, text } from "./text.js";
 
 export { defineConfig, type FarmConfig, type FarmRenderer, type MiniRenderer } from "./config.js";
-
-export interface Metadata {
-  title: string;
-  description?: string;
-}
+export type { Metadata } from "./metadata.js";
+export { escapeHtml, MiniError } from "./text.js";
 
 export type RouteModule<
   T = string,
@@ -48,44 +47,6 @@ type LoadWriter<Body extends DocumentBody> = (
 ) =>
   | WriteDocument<Body>
   | { write: WriteDocument<Body>; validateHtml: (html: string, document: Body) => void };
-
-/** A rejected configuration, page or writer. Renderer exceptions pass through. */
-export class MiniError extends TypeError {
-  constructor(
-    readonly code: "INVALID_OPTIONS" | "INVALID_INPUT" | "INVALID_OUTPUT" | "WRITER_UNAVAILABLE",
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = "MiniError";
-  }
-}
-
-export function text(
-  value: unknown,
-  key: string,
-  code: "INVALID_INPUT" | "INVALID_OUTPUT" | "INVALID_OPTIONS" = "INVALID_INPUT",
-): string {
-  if (typeof value !== "string" || value.includes("\0") || !value.isWellFormed()) {
-    throw new MiniError(code, `Pass a well-formed Unicode string without NUL for \`${key}\`.`);
-  }
-  return value;
-}
-
-/** Escape text or a quoted HTML attribute value. URL, script and style contexts need their own policies. */
-export function escapeHtml(value: string): string {
-  return escapeText(text(value, "value"));
-}
-
-export function escapeText(value: string): string {
-  if (!/[&<>"']/.test(value)) return value;
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 export interface Shell {
   literals: string[];
@@ -140,12 +101,8 @@ function prepareShell(source: string, lang: string, needsHead: boolean): Shell {
   return { literals, slots, needsDescription: slots.includes("description") };
 }
 
-export function record(value: unknown): value is object {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
 function resolveRenderer<T>(input: MiniRenderer<T> | FarmRenderer, root: string): MiniRenderer<T> {
-  if (!record(input) || !("server" in input)) return input;
+  if (!input || typeof input !== "object" || !("server" in input)) return input;
   if (
     typeof input.name !== "string" ||
     !input.name.trim() ||
@@ -175,16 +132,14 @@ function resolveRenderer<T>(input: MiniRenderer<T> | FarmRenderer, root: string)
 export function createDocumentRenderer<T, Body extends DocumentBody>(
   config: FarmConfig<T>,
   load: LoadWriter<Body>,
-  needsHead = false,
 ) {
-  if (
-    !record(config) ||
-    Object.keys(config).some((key) => !["lang", "renderer", "root", "shell"].includes(key))
-  ) {
-    throw new MiniError(
-      "INVALID_OPTIONS",
-      "Pass a config with only `lang`, `root`, `renderer` or `shell`.",
-    );
+  if (!record(config)) throw new MiniError("INVALID_OPTIONS", "Pass the options as an object.");
+  const unknown = Object.keys(config).filter(
+    (key) => !["lang", "metadata", "renderer", "root", "shell"].includes(key),
+  );
+  if (unknown.length) {
+    const names = unknown.map((key) => "`" + key + "`").join(", ");
+    throw new MiniError("INVALID_OPTIONS", `Correct or remove unknown options: ${names}.`);
   }
   const { lang = "en", root = "." } = config;
   text(lang, "lang", "INVALID_OPTIONS");
@@ -202,11 +157,14 @@ export function createDocumentRenderer<T, Body extends DocumentBody>(
       "Pass the server module as `renderer` with `renderToString` and optional `createElement` and `renderToStringWithHead` functions.",
     );
   }
-  const { shell: template } = config;
-  const shell =
-    template === undefined
-      ? undefined
-      : prepareShell(template, lang, needsHead || !!renderer?.renderToStringWithHead);
+  const { shell: template, metadata: site } = config;
+  const needsHead = site !== undefined || !!renderer?.renderToStringWithHead;
+  const shell = template === undefined ? undefined : prepareShell(template, lang, needsHead);
+  const hasHead = !shell || shell.slots.includes("headHtml");
+  const taken = readMetaNames(template ?? "");
+  // The default document writes this tag. A shell has its own place for it or no head at all.
+  if (!shell || shell.needsDescription || !hasHead) taken.add("description");
+  const describe = createHead(site, taken);
   const writer = load(shell);
   const write = typeof writer === "function" ? writer : writer.write;
   const validateHtml = typeof writer === "function" ? undefined : writer.validateHtml;
@@ -214,7 +172,7 @@ export function createDocumentRenderer<T, Body extends DocumentBody>(
   return async function renderDocument<Props extends object>(
     page: RouteModule<T, Props>,
     props: Props = {} as Props,
-    renderHead?: (title: string, description: string | undefined, metadata: Metadata) => string,
+    placement?: Placement,
   ) {
     if (!record(page) || typeof page.default !== "function" || !record(props)) {
       throw new MiniError(
@@ -232,13 +190,15 @@ export function createDocumentRenderer<T, Body extends DocumentBody>(
         "Export either `metadata` or a `generateMetadata` function.",
       );
     }
-    const meta = generateMetadata ? await generateMetadata(props) : metadata;
-    const title = text(meta?.title, "metadata.title");
-    const description = meta?.description;
-    if (description !== undefined || shell?.needsDescription)
-      text(description, "metadata.description");
-
-    const extraHead = renderHead?.(title, description, meta);
+    const own = generateMetadata ? await generateMetadata(props) : metadata;
+    const { title, description, tags } = describe(own, placement);
+    if (shell?.needsDescription) text(description, "metadata.description");
+    if (tags && !hasHead) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        "Place `{{farm:headHtml}}` in `shell` for `metadata` beyond a title and description.",
+      );
+    }
     const body = renderer?.createElement
       ? renderer.createElement(page.default, props)
       : await page.default(props);
@@ -256,7 +216,7 @@ export function createDocumentRenderer<T, Body extends DocumentBody>(
     if (renderer && (!validateHtml || typeof html !== "string")) {
       text(html, "renderer.html", "INVALID_OUTPUT");
     }
-    if (extraHead) head = extraHead + head;
+    if (tags) head = tags + head;
     const document = write(
       lang,
       shell ? escapeField(title) : title,

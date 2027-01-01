@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { record } from "./app.js";
 import { publicFile, type PublicFile } from "./response.js";
 import type { ReadableListing, Site } from "./site.js";
+import { record } from "./text.js";
 
 // A stateless, read-only MCP server with the same tools as @farm.js/core, without the SDK.
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];

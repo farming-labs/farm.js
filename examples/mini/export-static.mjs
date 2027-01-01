@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { createApp } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini/rust";
 import config from "./farm.config.mjs";
 import * as start from "./src/app/docs/start/page.mjs";
 

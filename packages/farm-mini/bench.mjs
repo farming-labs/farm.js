@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { cpus, release } from "node:os";
-import { createApp as js } from "@farm.js/mini/js";
+import { createApp as js } from "@farm.js/mini";
 import { createApp as node } from "@farm.js/mini/node";
 import { createApp as rust } from "@farm.js/mini/rust";
 import { createApp as blood } from "@farm.js/mini/blood";
@@ -26,7 +26,7 @@ const docs = ["handler.js", "site.js", "response.js", "mcp.js", "markdown.js"];
 const report = {
   host: [cpus()[0].model, host, release(), process.version].join(" "),
   bytes: {
-    portableJs: shared + size("js.js"),
+    portableJs: shared + size("index.js"),
     nodeJs,
     nodeDocsJs: docs.reduce((total, file) => total + size(file), nodeJs),
     ...(!nodeOnly && {
