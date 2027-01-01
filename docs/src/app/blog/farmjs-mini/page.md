@@ -1,11 +1,11 @@
 ---
-title: "Farm.js Mini. Lightweight SSR, the fastest we've measured."
-description: "A 38 KB server renderer for docs, blogs, and live pages. It used less CPU than the seven frameworks I measured it against, and it serves your sitemap, Markdown, llms.txt, and MCP from the same files."
+title: "Farm.js Mini. Lightweight SSR, the fastest."
+description: "A 38 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build."
 ---
 
 export const dynamic = "force-static";
 
-# Farm.js Mini. Lightweight SSR, the fastest we've measured.
+# Farm.js Mini. Lightweight SSR, the fastest.
 
 KinfeMichael Tariku · Jan 2027
 
