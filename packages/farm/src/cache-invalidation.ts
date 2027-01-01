@@ -2,6 +2,8 @@ export type FarmCacheInvalidationSource = "local" | "broadcast" | "live";
 export type FarmCacheInvalidationListener = (
   key: string,
   source: FarmCacheInvalidationSource,
+  /** The cache that applied the invalidation already, if one did. */
+  appliedBy?: object,
 ) => void;
 export type FarmCacheTaskListener = (task: Promise<void>) => void;
 
@@ -32,6 +34,7 @@ function warnFarmCacheListenerError(scope: string, error: unknown): void {
 export function notifyFarmCacheInvalidation(
   key: string,
   source: FarmCacheInvalidationSource = "local",
+  appliedBy?: object,
 ): void {
   if (typeof key !== "string" || key.length === 0) return;
 
@@ -40,7 +43,7 @@ export function notifyFarmCacheInvalidation(
     // listeners (or the rest of a multi-key batch in applyFarmCacheInvalidations)
     // and must not surface as a 500 when invalidation runs inside a request.
     try {
-      listener(key, source);
+      listener(key, source, appliedBy);
     } catch (error) {
       warnFarmCacheListenerError("invalidation", error);
     }

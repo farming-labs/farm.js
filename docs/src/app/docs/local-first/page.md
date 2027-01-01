@@ -23,8 +23,9 @@ nothing bypasses your validation, authorization, or database code.
 > **What Farm.js does and does not provide**
 >
 > Farm.js's browser cache is shared, typed, and invalidation-aware, but it lives in memory. A page
-> reload starts from an empty client cache, and there is no built-in durable queue that replays
-> mutations submitted while offline.
+> reload starts from an empty client cache, except for reads you
+> [persist](/docs/api-client#persist-the-client-cache), and there is no built-in durable queue that
+> replays mutations submitted while offline.
 >
 > - **The patterns here deliver** instant navigation, optimistic writes, and graceful reconnection.
 > - **They do not make** cold starts or long offline editing sessions work without the network.
@@ -165,10 +166,24 @@ The updater runs before the POST resolves, so the list shows the new product imm
 `rollbackOnError: true`, a failed mutation restores the exact previous entry; the user sees the
 item disappear rather than a silently wrong list.
 
-Because the cache is shared, this update also reaches `useServerQuery` consumers watching the same
-structured key — declare the key once and reuse it across the route, the API caller, and the query.
-Use `defineCacheKey` from `@farm.js/core/cache` when you want the updater's `current` parameter
-typed from a shared key factory. See
+The update reaches every read of that key through the same caller. Who else sees it depends on the
+data:
+
+- **Invalidation** reaches every cache in the page, so a `useServerQuery` that watches the same
+  structured key asks the server again. When that query has a `staleTime`, the server keeps its
+  result too: declare the key in the endpoint's
+  [`invalidates`](/docs/api-routes#declare-invalidation-with-the-mutation) so that it is dropped there.
+- **Public data.** A [public caller](/docs/server-queries#share-keys-with-routes-and-apis), created
+  with `credentials: "omit"`, shares its cache with `useServerQuery`, so the optimistic update shows
+  there as well.
+- **Data of the signed-in user.** A caller that sends cookies keeps its responses and optimistic
+  updates [to itself](/docs/api-client#private-and-shared-scope). Write through a server function
+  instead, with the same `optimistic` option in
+  [`useMutation`](/docs/api-client#server-function-targets).
+
+Declare the key once and reuse it across the route, the API caller, and the query. Use
+`defineCacheKey` from `@farm.js/core/cache` when you want the updater's `current` parameter typed
+from a shared key factory. See
 [share keys with routes and APIs](/docs/server-queries#share-keys-with-routes-and-apis).
 
 ### Let the server declare what a write invalidates
@@ -303,16 +318,17 @@ app whose shell, static pages, and recently viewed data all survive a dropped co
 
 Be honest with yourself about where built-in behavior ends, and design inside it:
 
-- **The client cache is memory-only.** A reload or new tab starts empty; the first read of each key
-  after a cold start needs the network. Prefetch aggressively and lean on the PWA shell for static
-  content, but do not promise users their dynamic data survives a restart.
+- **The client cache is in memory by default.** Unless you
+  [persist it](/docs/api-client#persist-the-client-cache), a reload or new tab starts empty, and the
+  first read of each key after a cold start needs the network. Prefetch aggressively and lean on the
+  PWA shell for static content.
 - **Optimistic state is session-scoped.** A pending optimistic update that has not reached the
   server is lost on reload. Keep optimistic windows short: send the request immediately, and avoid
   batching user writes in client state.
-- **There is no offline mutation queue.** A write attempted with no connectivity fails after its
-  retries. Surface that clearly — disable submission or queue in application state when
-  `navigator.onLine` is false, and reconcile through your normal mutation path once the `online`
-  event fires — rather than letting writes fail silently.
+- **There is no durable mutation queue.** A write attempted with no connectivity fails after its
+  retries. `useMutation` and `useFetcher` can
+  [hold writes until the browser is online](/docs/api-client#pause-offline-submissions), but only in
+  memory: a reload drops them. Show `paused` to the user rather than letting writes wait silently.
 
 ## When you want rows instead of responses
 
