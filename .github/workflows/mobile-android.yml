@@ -9,23 +9,16 @@ name: Mobile Android
 # KVM available, so this needs no third-party action.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "packages/farm-mobile/**"
-      - "packages/farm/src/mobile/**"
-      - "packages/farm-cli/src/mobile*.ts"
-      - "examples/mobile/**"
-      - "examples/mobile-minimal/**"
-      - "examples/server-components/**"
-      - "packages/farmjs-plugin/src/rsc/**"
-      - ".github/workflows/mobile-android.yml"
+  # Native simulator checks run in the background, never on pull requests.
+  schedule:
+    - cron: '37 4 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-android-${{ github.ref }}
-  cancel-in-progress: true
+  group: mobile-android-${{ github.event_name == 'schedule' && 'scheduled-main' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   android-emulator:

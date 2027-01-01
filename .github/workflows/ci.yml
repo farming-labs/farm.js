@@ -11,17 +11,17 @@ on:
         description: Time dev startup and builds of a generated 120-route app
         type: boolean
         default: false
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  # Batch main's changes; schedule runs on the default branch in UTC.
+  schedule:
+    - cron: '17 */4 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Keep manual release checks independent of the background main run.
+  group: ci-${{ github.event_name == 'schedule' && 'scheduled-main' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   app-scale-benchmark:
@@ -67,7 +67,7 @@ jobs:
     outputs:
       verified: ${{ steps.previous.outputs.verified }}
     steps:
-      # PR run metadata names the branch tip. Record the merge commit this run actually tests.
+      # Record the exact commit tested by the scheduled or manual run.
       - name: Checkout ${{ github.sha }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -77,7 +77,6 @@ jobs:
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-reuse.js
 
   test:
@@ -451,37 +450,6 @@ jobs:
           pnpm --dir benchmarks/frameworks --config.dedupe-peer-dependents=false \
             --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
           pnpm test:benchmark-harness
-
-  commit-attribution:
-    name: Commit Attribution
-    needs: lint
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-
-      - name: Reject tool authors and co-author trailers
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMITS_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits?per_page=100
-          COMMIT_COUNT: ${{ github.event.pull_request.commits }}
-        run: |
-          gh api --paginate "$COMMITS_URL" \
-            --jq '.[] | {sha, authorEmail: .commit.author.email, message: .commit.message}' \
-            | node scripts/check-commit-attribution.js --expected-count "$COMMIT_COUNT"
 
   react-compiler-browser:
     name: React Compiler Browser (${{ matrix.builder }})

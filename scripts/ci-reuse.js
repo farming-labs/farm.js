@@ -55,7 +55,7 @@ async function findVerifiedRun({
       continue;
 
     const isPR = run.event === "pull_request";
-    if (!isPR && (run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)))
+    if (!isPR && (run.head_branch !== "main" || !["push", "workflow_dispatch", "schedule"].includes(run.event)))
       continue;
     if (run.head_commit?.tree_id !== tree) {
       if (!isPR) continue;
@@ -122,7 +122,7 @@ async function main() {
   }
   const url = `${GITHUB_SERVER_URL}/${repository}/actions/runs/${verified}`;
   const summary = verified
-    ? `Reusing [run ${verified}](${url}) for Git tree \`${tree}\`. Lint and PR attribution run separately.`
+    ? `Reusing [run ${verified}](${url}) for Git tree \`${tree}\`. Lint runs separately.`
     : `No verified match for Git tree \`${tree}\`. Running the full suite.`;
   console.log(summary);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
