@@ -657,6 +657,8 @@ CMD ["node", ".farm/.output/server/index.mjs"]
 
 - The build stage keeps devDependencies because `farm build` runs the CLI.
 - The runtime stage does not need `node_modules`.
+- The output carries your docs content, so a change to a docs page needs a new build. In Farm.js
+  `0.2.20` and earlier, also copy the docs folder to the path it had in the build stage.
 - This file uses the default output directory, `.farm/.output`. If you set `deploy.output`, copy
   and start that directory instead.
 - Add a `.dockerignore` with `node_modules`, `.farm`, and `.git` so local builds stay out of the
@@ -730,7 +732,6 @@ Your app's own access needs flags too:
 | Calls an API or connects to a service   | `--net https://api.example.com`                                     |
 | Writes files                            | `--grant ./data`                                                    |
 | Serves optimized [images](/docs/images) | `--net http://127.0.0.1:3000 --allow-addons --allow-sys`, for Sharp |
-| Uses the built-in docs renderer         | `--allow-fs-read src/app/docs`, or your `docs.contentDir`           |
 
 The grant is a second line of defense behind the checks in your code. A bug or a dependency in the
 server can't:
@@ -746,7 +747,7 @@ secret can also send it to any origin you granted.
 Versions:
 
 - **Farm.js:** `0.2.20` and earlier also need `--env NITRO_SHUTDOWN_TIMEOUT`, and an app with
-  built-in docs needs `--allow-fs-read public`.
+  built-in docs needs `--allow-fs-read public --allow-fs-read src/app/docs`.
 - **Ruld:** Farm.js is tested on `0.1.0-beta.6`. Ruld is in beta, runs on macOS and glibc-based
   Linux, and has had no independent security review yet. On this version, [`safeFetch`](/docs/safe-fetch)
   refuses every URL with `UNSUPPORTED_RUNTIME`.

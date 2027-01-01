@@ -27,7 +27,7 @@ const files = (root: string): Record<string, string> => ({
   "public/favicon.svg": `<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
   "src/app/layout.tsx": `export default function Layout({ children }) { return <html><body>{children}</body></html>; }\n`,
   "src/app/page.tsx": `export default function Page() { return <h1>Rendered from the output</h1>; }\n`,
-  "src/app/docs/page.md": "# Guide\n",
+  "src/app/docs/page.md": "# Guide\n\nWritten in the source folder.\n",
   "src/app/api/access/route.ts": `
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -100,7 +100,15 @@ describe("a node-server build that may read only its own output", () => {
 
       // The build found the favicon: the server may not read the folder it came from.
       const docs = await fetch(`${server.origin}/docs`, { headers: { accept: "text/html" } });
-      expect(await docs.text()).toContain('<link rel="icon" href="/favicon.svg"');
+      const docsHtml = await docs.text();
+      expect(docsHtml).toContain('<link rel="icon" href="/favicon.svg"');
+
+      // The output carries the content, which pages, search, and llms.txt read.
+      expect(docsHtml).toContain("Written in the source folder.");
+      const search = await fetch(`${server.origin}/api/docs?query=source%20folder`);
+      expect(await search.text()).toContain('"/docs');
+      const llms = await fetch(`${server.origin}/llms-full.txt`);
+      expect(await llms.text()).toContain("Written in the source folder.");
 
       const access = await fetch(
         `${server.origin}/api/access?service=${encodeURIComponent(`http://127.0.0.1:${port}/`)}`,
