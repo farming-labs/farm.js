@@ -78,8 +78,9 @@ export default async function DashboardPage() {
 ```
 
 With experimental React Server Components enabled, Farm.js streams HTML while inserting the styles,
-hydration payload, and client script. HTML injection preserves UTF-8 bytes across stream chunks,
-including emoji and non-ASCII content, without buffering the entire page.
+hydration payload, and client script. The script goes out with the first part of the page, so the
+page is interactive before slow `<Suspense>` content arrives. HTML injection preserves UTF-8 bytes
+across stream chunks, including emoji and non-ASCII content, without buffering the entire page.
 
 ## Static rendering
 

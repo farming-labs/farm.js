@@ -515,9 +515,9 @@ async function nextDependencyTraceCache(
 }
 
 /**
- * Give the SSR bundle the browser entry's stylesheets and bootstrap script, so its HTML has styles
- * and hydrates. Runs on the Vite output before Nitro, so the prerender pass and the copies in the
- * server output render the same document. Only placeholders are replaced, so it is idempotent.
+ * Give the SSR bundle the browser entry's stylesheets, so its HTML has styles. Runs on the Vite
+ * output before Nitro, so the prerender pass and the copies in the server output render the same
+ * document. Only placeholders are replaced, so it is idempotent.
  */
 function patchRscServerBundles(
   root: string,
@@ -527,12 +527,9 @@ function patchRscServerBundles(
 ): void {
   const ssrIndexPath = path.join(ssrDir, "index.js");
   const manifestPath = path.join(rscDir, MANIFEST_FILENAME);
-  let bootstrapScriptContent = "";
   let clientEntryHref = "";
   let clientEntryStylesheets: string[] = [];
   let serverStylesheets: string[] = [];
-  const RSC_CALL_SERVER_PLACEHOLDER =
-    "(function(){if(typeof globalThis.__viteRscCallServer!=='function'){globalThis.__viteRscCallServer=function(){return Promise.reject(new Error(\"Farm.js: server actions not ready\"));}}})();\n";
   if (existsSync(manifestPath)) {
     try {
       const manifestContent = readFileSync(manifestPath, "utf-8");
@@ -540,8 +537,7 @@ function patchRscServerBundles(
       const end = manifestContent.lastIndexOf("}") + 1;
       if (start >= 0 && end > start) {
         // @vitejs/plugin-rsc records the client entry's URL and stylesheets, and those the server
-        // modules import. Its SSR code builds the bootstrap script, `import(<url>)`, from that URL
-        // at runtime.
+        // modules import.
         const manifest = JSON.parse(manifestContent.slice(start, end)) as {
           clientEntryUrl?: unknown;
           clientEntryDeps?: { css?: string[] };
@@ -551,18 +547,12 @@ function patchRscServerBundles(
         serverStylesheets = Object.values(manifest.serverResources ?? {}).flatMap(
           (resources) => resources.css ?? [],
         );
-        if (typeof manifest.clientEntryUrl === "string") {
-          clientEntryHref = manifest.clientEntryUrl;
-          bootstrapScriptContent = `import(${JSON.stringify(clientEntryHref)})`;
-        }
+        if (typeof manifest.clientEntryUrl === "string") clientEntryHref = manifest.clientEntryUrl;
       }
     } catch {
       // ignore
     }
   }
-  const fullBootstrap = bootstrapScriptContent
-    ? RSC_CALL_SERVER_PLACEHOLDER + bootstrapScriptContent
-    : "";
   // An app with a `mobile` block: the server learns the mobile entry its shell documents load.
   // Only a build with the mobile entry has the placeholder, so other apps are left as they are.
   patchFarmRscMobileShellClient(rscDir, () =>
@@ -581,20 +571,6 @@ function patchRscServerBundles(
         /(CLIENT_ENTRY_STYLESHEETS\s*=\s*)"__FARM_CLIENT_ENTRY_STYLESHEETS__"/,
         (_match, assignment: string) => assignment + JSON.stringify(clientEntryStylesheets),
       );
-      // Only the assignment: the bundle also compares against the placeholder, and a second
-      // run over an already patched bundle must leave that comparison intact.
-      if (clientEntryHref && ssrCode.includes("__FARM_CLIENT_ENTRY_HREF__")) {
-        ssrCode = ssrCode.replace(
-          /(CLIENT_ENTRY_HREF\s*=\s*)"__FARM_CLIENT_ENTRY_HREF__"/,
-          "$1" + JSON.stringify(clientEntryHref),
-        );
-      }
-      if (fullBootstrap && ssrCode.includes("__FARM_BOOTSTRAP_SCRIPT__")) {
-        ssrCode = ssrCode.replace(
-          /=\s*["']__FARM_BOOTSTRAP_SCRIPT__["']/,
-          "= " + JSON.stringify(fullBootstrap),
-        );
-      }
       writeFileSync(ssrIndexPath, ssrCode, "utf-8");
     } catch {
       // ignore

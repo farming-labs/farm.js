@@ -426,14 +426,6 @@ async function main() {
   
   debug('Starting client hydration');
   
-  // Clean duplicate DOM as early as possible (server may have sent two blocks). Only Farm's own
-  // wrapper: an app that owns the document can have an element with id="root" in its content.
-  const rootEl = document.getElementById('root');
-  if (rootEl && rootEl.firstElementChild?.hasAttribute('data-farm-root')) {
-    while (rootEl.children.length > 1) rootEl.lastElementChild.remove();
-    while (rootEl.nextElementSibling) rootEl.nextElementSibling.remove();
-  }
-  
   // Deserialize the initial RSC payload embedded in HTML
   // rscStream extracts the payload from <script> tags added by SSR
   let initial;
@@ -913,9 +905,9 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
 `
       : ""
   }  if (!initial.ownsDocument) {
-    // Final cleanup pass before hydrate (in case DOM changed during async)
+    // Only the page's own element hydrates. What follows #root stays: React streams slow content
+    // there, in parts that later ones need, and other scripts add elements of their own.
     while (rootElForHydrate.children.length > 1) rootElForHydrate.lastElementChild.remove();
-    while (rootElForHydrate.nextElementSibling) rootElForHydrate.nextElementSibling.remove();
   }
   debug('Hydrating application');
   // Only the initial document hydrates with the URL the server read. Later RSC navigations
