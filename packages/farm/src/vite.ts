@@ -10803,8 +10803,12 @@ async function hydrate() {
 ${
   islandValues
     ? `// hydrate() waits for the document itself unless the page is islands only. The boot stops holding
-// interactions once this entry runs, so islands hold them here until their schedulers do.
-if (!farmLoadsAnotherPage) hydrate().finally(holdFarmIslandInteractions('f-island'))`
+// interactions once this entry runs, so islands, and a route that hydrates as one root, hold them
+// here until their schedulers do.
+const waitingRoot = document.querySelector('script[data-farm-root]')?.dataset.farmRoot
+if (!farmLoadsAnotherPage) {
+  hydrate().finally(holdFarmIslandInteractions(waitingRoot ? 'f-island, #' + waitingRoot : 'f-island'))
+}`
     : startsEarly || rootPagesStream
       ? `// hydrate() waits for the document itself unless the page is islands only.
 if (!farmLoadsAnotherPage) hydrate()`
