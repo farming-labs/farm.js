@@ -26,6 +26,7 @@ export function search(options: SearchOptions = {}) {
   let configuredBasePath = "/";
   let htmlBasePath = "/";
   let generated = false;
+  let publicDir: string | undefined;
   const publicConfig: FarmSearchPublicConfig = {
     available: false,
     bundlePath: `/${resolved.output}/`,
@@ -68,13 +69,14 @@ export function search(options: SearchOptions = {}) {
       },
 
       configure(nitroConfig) {
+        publicDir = nitroConfig.output?.publicDir;
         const hooks = nitroConfig.hooks ?? {};
         const previousPrerenderDone = hooks["prerender:done"];
         const generate = async () => {
           if (generated) return;
           const result = await writeSearchIndex({
             outputDir: nitroConfig.output?.dir ?? ".farm/.output",
-            publicDir: nitroConfig.output?.publicDir,
+            publicDir,
             preset: nitroConfig.preset ?? "node-server",
             basePath: configuredBasePath,
             htmlBasePath,
@@ -90,6 +92,12 @@ export function search(options: SearchOptions = {}) {
 
         return {
           ...nitroConfig,
+          modules: [
+            ...(nitroConfig.modules ?? []),
+            readPublicDir((directory) => {
+              publicDir = directory;
+            }),
+          ],
           hooks: {
             ...hooks,
             "prerender:done": async (...args: unknown[]) => {
@@ -104,6 +112,7 @@ export function search(options: SearchOptions = {}) {
         if (!result.success || generated) return;
         const built = await writeSearchIndex({
           outputDir: result.outputDir ?? `${result.root}/.farm/.output`,
+          publicDir,
           preset: result.preset,
           basePath: configuredBasePath,
           htmlBasePath,
@@ -133,4 +142,15 @@ async function callConfiguredHooks(value: unknown, args: unknown[]): Promise<voi
   for (const hook of hooks) {
     if (typeof hook === "function") await hook(...args);
   }
+}
+
+/** The public directory is the preset's own, such as `dist` on Netlify. Nitro knows it by now. */
+function readPublicDir(onRead: (publicDir: string) => void) {
+  return (nitro: { options: { preset?: string; output: { publicDir: string } } }) => {
+    if (!isNitroPrerenderBuild(nitro)) onRead(nitro.options.output.publicDir);
+  };
+}
+
+function isNitroPrerenderBuild(nitro: { options: { preset?: string } }): boolean {
+  return nitro.options.preset === "nitro-prerender";
 }

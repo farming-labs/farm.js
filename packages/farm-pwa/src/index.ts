@@ -82,6 +82,7 @@ export function pwa(options: PwaPluginOptions = {}) {
     build: {
       configure(nitroConfig) {
         let generated = false;
+        let publicDir = nitroConfig.output?.publicDir;
         const hooks = nitroConfig.hooks ?? {};
         const previousPrerenderDone = hooks["prerender:done"];
         const previousRollupBefore = hooks["rollup:before"];
@@ -90,7 +91,7 @@ export function pwa(options: PwaPluginOptions = {}) {
           const built = await writePwaBuildArtifacts({
             root: configuredRoot,
             outputDir: nitroConfig.output?.dir ?? configuredOutputDir,
-            publicDir: nitroConfig.output?.publicDir,
+            publicDir,
             preset: nitroConfig.preset ?? "node-server",
             basePath: configuredBasePath,
             htmlBasePath,
@@ -106,6 +107,12 @@ export function pwa(options: PwaPluginOptions = {}) {
 
         return {
           ...nitroConfig,
+          modules: [
+            ...(nitroConfig.modules ?? []),
+            readPublicDir((directory) => {
+              publicDir = directory;
+            }),
+          ],
           hooks: {
             ...hooks,
             "prerender:done": async (...args: unknown[]) => {
@@ -194,6 +201,13 @@ export function pwa(options: PwaPluginOptions = {}) {
       },
     },
   });
+}
+
+/** The public directory is the preset's own, such as `dist` on Netlify. Nitro knows it by now. */
+function readPublicDir(onRead: (publicDir: string) => void) {
+  return (nitro: { options: { preset?: string; output: { publicDir: string } } }) => {
+    if (!isNitroPrerenderBuild(nitro)) onRead(nitro.options.output.publicDir);
+  };
 }
 
 function isNitroPrerenderBuild(value: unknown): boolean {

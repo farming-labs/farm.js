@@ -69,6 +69,24 @@ describe("search plugin", () => {
     }
   });
 
+  // Farm.js passes no public directory: on Netlify, Nitro's preset has it in `dist`.
+  it("indexes the public directory of the host", async () => {
+    const plugin = search();
+    await plugin.configure?.({ root: "/app", plugins: [plugin] }, {} as never);
+    const configured = await plugin.build?.configure?.(
+      { preset: "netlify", output: { dir: "/app/.netlify/functions-internal" } },
+      {} as never,
+    );
+    for (const install of configured.modules) {
+      install({ options: { preset: "netlify", output: { publicDir: "/app/dist" } } });
+      install({ options: { preset: "nitro-prerender", output: { publicDir: "/app/prerender" } } });
+    }
+    await configured.hooks["prerender:done"]({ prerenderedRoutes: [] });
+    expect(writeSearchIndex).toHaveBeenCalledWith(
+      expect.objectContaining({ publicDir: "/app/dist" }),
+    );
+  });
+
   it("falls back to the final deployment output when Nitro has no prerender hook", async () => {
     const plugin = search();
     await plugin.configure?.({ root: "/app", plugins: [plugin] }, {} as never);
