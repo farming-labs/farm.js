@@ -222,6 +222,49 @@ export function Theme({ children }) { return <div>{children}</div>; }`,
     await expect.poll(() => tab.locator("h1").textContent(), { timeout: 10_000 }).toBe("second");
     expect(await tab.locator("main").count()).toBe(1);
   }, 120_000);
+
+  it("keeps the client components of its pages interactive", async () => {
+    const page = (content: string) => `import { Suspense } from "react";
+import { Counter } from "../../components/client";
+export const dynamic = "force-dynamic";
+async function Late() {
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  return <Counter name="late" />;
+}
+export default async function Page() { return <main>${content}</main>; }`;
+    const app = await startBrowserApp(
+      {
+        "src/app/layout.tsx": `import { Theme } from "../components/client";
+import { Frame } from "../components/frame";
+export default async function RootLayout({ children }) {
+  return <html lang="en"><body><Theme format={() => "x"}><Frame>{children}</Frame></Theme></body></html>;
+}`,
+        "src/components/frame.tsx": `export function Frame({ children }) { return <div>{children}</div>; }`,
+        "src/components/client.tsx": `"use client";
+import { useState } from "react";
+export function Theme({ children }) { return <div>{children}</div>; }
+export function Counter({ name }) {
+  const [count, setCount] = useState(0);
+  return <button name={name} onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+        "src/app/ready/page.tsx": page(`<Counter name="ready" />`),
+        "src/app/slow/page.tsx": page(
+          `<Counter name="ready" /><Suspense fallback="loads"><Late /></Suspense>`,
+        ),
+      },
+      mode,
+    );
+    if (!app) return;
+    const { tab, origin } = app;
+    for (const [path, names] of Object.entries({ ready: ["ready"], slow: ["ready", "late"] })) {
+      await tab.goto(`${origin}/${path}`, { waitUntil: "networkidle" });
+      for (const name of names) {
+        const button = tab.locator(`button[name="${name}"]`);
+        await button.click();
+        await expect.poll(() => button.textContent(), { timeout: 10_000 }).toBe("1");
+      }
+    }
+  }, 120_000);
 });
 
 describe.each(modes)("server components that call hooks (%s)", (_, mode) => {
