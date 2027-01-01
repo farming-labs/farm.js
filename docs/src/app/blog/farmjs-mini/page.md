@@ -25,6 +25,7 @@ The part you needed is small: call a function, get HTML, send it.
 - **One file per page.** The sitemap, `llms.txt`, Markdown for agents, and a read-only MCP server all come from it.
 - **Metadata like the full framework.** One object holds the title template, Open Graph, Twitter cards, icons, and JSON-LD.
 - **Your HTML.** Bring a Markdown parser, React, Preact, or a plain string.
+- **Static by design.** React `onClick` and `useState` don't run in the browser. Add your own script for small things, or use Farm.js for an app.
 
 <span id="measured-not-claimed" className="blog-heading-anchor" />
 
