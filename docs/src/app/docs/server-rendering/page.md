@@ -536,9 +536,10 @@ layouts, so the client components read their context and share their state. In t
 
 - Server JSX passed to a client component, as `children` or any other prop, stays server output.
 - Suspense content streams in. A link shows the page before its slow content arrives, with the
-  fallbacks in its place. A layout that stays keeps what it shows until its own slow
-  content has arrived. In [islands mode](/docs/server-rendering/islands), such a page shows when all
-  of it has arrived.
+  fallbacks in its place. A layout that stays keeps what it shows until its own slow content has
+  arrived. A page without client components, which those layouts keep as HTML, shows the same way. In
+  [islands mode](/docs/server-rendering/islands), a page under such a layout shows when all of it has
+  arrived.
 - The tree is rebuilt after client navigation between pages of that layout.
 
 A synchronous layout can hydrate as a whole and still render an `async` component inside

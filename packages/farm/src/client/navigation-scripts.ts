@@ -135,6 +135,33 @@ function openFarmDocument(target, push) {
   else if (push) window.location.assign(target);
   else window.location.replace(target);
 }
+// The nodes of a boundary that React marks with comments, from \`first\` up to its closing comment.
+function readFarmBoundaryNodes(first) {
+  const nodes = [];
+  let depth = 0;
+  for (let node = first; node; node = node.nextSibling) {
+    if (node.nodeType === 8) {
+      const data = node.data;
+      if (data === "/$" || data === "/&") {
+        if (depth === 0) break;
+        depth--;
+      } else if (data === "$" || data === "$?" || data === "$~" || data === "$!" || data === "&") {
+        depth++;
+      }
+    }
+    nodes.push(node);
+  }
+  return nodes;
+}
+// Moves the children of \`content\` into the place of late content. Returns the fallback it had there.
+function fillFarmLatePlace(place, content) {
+  const start = place.previousSibling;
+  const fallback = readFarmBoundaryNodes(place);
+  while (content.firstChild) place.parentNode.insertBefore(content.firstChild, place);
+  for (const node of fallback) node.remove();
+  if (start && start.nodeType === 8) start.data = "$";
+  return fallback;
+}
 // React streams Suspense content after its fallback, in a hidden segment that a reveal script
 // ($RC for a boundary, $RS for a segment placeholder) moves into place. This makes the same moves
 // in a parsed page, before it goes on screen, and drops the calls it made, so the islands in that
@@ -163,28 +190,8 @@ function revealFarmStreamedContent(root) {
         const boundary = find(first);
         const segment = find(second);
         if (!boundary || !segment) continue;
-        const parent = boundary.parentNode;
-        const start = boundary.previousSibling;
-        // The fallback goes, up to the boundary's closing comment (nested boundaries skipped).
-        let node = boundary;
-        let depth = 0;
-        while (node) {
-          if (node.nodeType === 8) {
-            const data = node.data;
-            if (data === "/$" || data === "/&") {
-              if (depth === 0) break;
-              depth--;
-            } else if (data === "$" || data === "$?" || data === "$~" || data === "$!" || data === "&") {
-              depth++;
-            }
-          }
-          const next = node.nextSibling;
-          parent.removeChild(node);
-          node = next;
-        }
-        while (segment.firstChild) parent.insertBefore(segment.firstChild, node);
+        fillFarmLatePlace(boundary, segment);
         segment.remove();
-        if (start && start.nodeType === 8) start.data = "$";
       }
       rest = rest.replace(text, "");
     }
