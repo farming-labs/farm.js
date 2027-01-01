@@ -84,7 +84,6 @@ describe("Farm production Node entry", () => {
     expect(source).toContain("Forced runtime shutdown during startup timed out");
     expect(source).toContain("farmProductionLifecycle.beginDrain(signal)");
     expect(source).toContain('useNitroHooks().hook("close"');
-    expect(source).toContain("process.env.NITRO_SHUTDOWN_TIMEOUT = String");
     expect(source).toContain("setupCloseHooks(server)");
     expect(source).toContain("trapUnhandledErrors()");
     expect(source).toContain("startScheduleRunner({ waitUntil: server.waitUntil })");
@@ -92,6 +91,39 @@ describe("Farm production Node entry", () => {
     expect(source).toContain("await server.serve()");
     expect(source).toContain("void server.close(true)");
     expect(source).toContain('from "./nitro-entry.mjs"');
+  });
+
+  it("reads the shutdown timeout without writing to the environment", () => {
+    const options = {
+      nitroEntryFile: "nitro-entry.mjs",
+      server: resolveFarmServerConfig({ gracefulShutdownTimeout: "40s" }),
+    };
+    const node = createFarmNodeServerEntry({
+      ...options,
+      nodeAdapterModule: "srvx/node",
+      websocketAdapterModule: "crossws/adapters/node",
+    });
+    const bun = createFarmBunServerEntry({
+      ...options,
+      bunAdapterModule: "srvx/bun",
+      websocketAdapterModule: "crossws/adapters/bun",
+    });
+    for (const source of [node, bun]) {
+      const start = source.indexOf("const farmServerConfig =");
+      const end = source.indexOf("};\n", source.indexOf("const shutdownConfig =")) + 3;
+      const settings = source.slice(start, end);
+      const timeout = new Function(
+        "process",
+        `"use strict";\n${settings}\nreturn shutdownConfig.timeout;`,
+      );
+      // A runtime with a permission model, such as Ruld, refuses a write to a variable it
+      // was not told to grant, which stopped the server before it listened.
+      const read = (env: Record<string, string>) => timeout({ env: Object.freeze(env) });
+      expect(read({})).toBe(40_000);
+      expect(read({ NITRO_SHUTDOWN_TIMEOUT: "" })).toBe(40_000);
+      expect(read({ NITRO_SHUTDOWN_TIMEOUT: "1500" })).toBe(1_500);
+      expect(read({ NITRO_SHUTDOWN_TIMEOUT: "soon" })).toBe(30_000);
+    }
   });
 
   it("defers Nitro router and hook imports until fallback when directFetch is enabled", async () => {
