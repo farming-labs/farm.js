@@ -88,7 +88,7 @@ function dropFarmKeptLayouts(rest) {
 // whether the not-found page took the page's place.
 function takeFarmLateNavigation(doc) {
   for (const script of Array.from(doc.querySelectorAll("#root > script, body > script"))) {
-    const redirect = (script.textContent || "").match(/^window\\.location\\.replace\\((".*")\\)$/);
+    const redirect = (script.textContent || "").match(/^window\\.__FARM_PAGE_LEFT__\\|\\|window\\.location\\.replace\\((".*")\\)$/);
     if (!redirect || (farmDocumentScriptNonce && !(script.nonce || script.getAttribute("nonce")))) continue;
     return JSON.parse(redirect[1]);
   }

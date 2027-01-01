@@ -1257,6 +1257,20 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       }
     });
 
+    it("hydrates them when a component of the module passes JSX to one", () => {
+      const { root, componentsFile } = markdownProject(
+        'import { CopyButton } from "./components/copy-button";\nexport const components = { Note: ({ children }) => <CopyButton icon={<b>!</b>}>{children}</CopyButton> };\n',
+      );
+      for (const packageReferences of [false, true]) {
+        const plan = getMarkdownPageHydrationPlan(componentsFile, root, "off", {
+          asyncOwnerIslands: true,
+          packageReferences,
+        });
+        expect(plan.fallbackReason).toBeUndefined();
+        expect(plan.hasIsolatedClientBoundaries).toBe(true);
+      }
+    });
+
     it("inspects the MDX components module once and gives every page its own plan", () => {
       const { root, componentsFile } = markdownProject(
         'import { CopyButton } from "./components/copy-button";\nexport const components = { CopyButton };\n',
@@ -2183,11 +2197,11 @@ export function Chart() {}
       isolatedBootstrap,
       developmentSource.indexOf("if (!shouldHydrate)", isolatedBootstrap),
     );
-    // Islands mode hydrates the document (so islx watches streamed islands); otherwise #root.
+    // React's islands hydrate as they stream into the document; other renderers' in #root.
     // The first pass takes no cancellation signal: a navigation disposes the islands it removes
     // with their DOM, and one in a layout it keeps still waits for its trigger.
     const isolatedHydrate = isolatedBranch.indexOf(
-      'await hydrateFarmIsolatedClientBoundaries(${islandValues ? "document" : "rootContainer"});',
+      'await hydrateFarmIsolatedClientBoundaries(${startsEarly ? "document" : "rootContainer"});',
     );
     const release = isolatedBranch.indexOf("markFarmHydrated();");
     expect(isolatedHydrate).toBeGreaterThan(-1);

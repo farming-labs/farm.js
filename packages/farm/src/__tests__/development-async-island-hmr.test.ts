@@ -116,4 +116,64 @@ export function Wrapper() { return <Counter start={1} />; }`,
     server.watcher.emit("change", wrapper);
     await waitFor(hasIsland);
   }, 60_000);
+
+  it("makes a table the island once its row becomes a client component", async () => {
+    const { server, wrapper, page, hasIsland } = await startProject(asyncPage);
+    const save = async (file: string, source: string) => {
+      await fs.writeFile(file, source);
+      server.watcher.emit("change", file);
+    };
+    const row = (directive: string) => `${directive}import React from "react";
+export function Wrapper() { return <tr><td>row</td></tr>; }`;
+    await save(wrapper, row(""));
+    await save(
+      page,
+      `import React from "react";
+import { Wrapper } from "./wrapper";
+export default async function Page() { return <table><tbody><Wrapper /></tbody></table>; }`,
+    );
+    const address = server.httpServer!.address() as { port: number };
+    const html = async () => (await fetch(`http://localhost:${address.port}`)).text();
+    await waitFor(async () => (await html()).includes("<table><tbody><tr><td>row"));
+    expect(await hasIsland()).toBe(false);
+
+    // The page, whose source stays the same, must be transformed again.
+    await save(wrapper, row('"use client";\n'));
+    await waitFor(async () => /<f-island[^>]*><table><tbody><tr>/.test(await html()));
+  }, 60_000);
+
+  it("makes a list the island once a server component puts its children or its client component there", async () => {
+    const { server, wrapper, page } = await startProject(asyncPage);
+    const save = async (file: string, source: string) => {
+      await fs.writeFile(file, source);
+      server.watcher.emit("change", file);
+    };
+    const address = server.httpServer!.address() as { port: number };
+    const html = async () => (await fetch(`http://localhost:${address.port}`)).text();
+    const parts = (list: string, item: string) => `import React from "react";
+import { Counter } from "./counter";
+export const List = ({ children }) => <${list}>{children}</${list}>;
+export const Item = () => <${item}><Counter start={2} /></${item}>;`;
+    await save(wrapper, parts("section", "li"));
+    await fs.writeFile(path.join(path.dirname(page), "ui.ts"), 'export * from "./wrapper";\n');
+    await save(
+      page,
+      `import React from "react";
+import { Counter } from "./counter";
+import { Item, List } from "./ui";
+export default async function Page() {
+  return <><List><Counter start={1} /></List><ol><Item /></ol></>;
+}`,
+    );
+    await waitFor(async () => /<section><f-island[^>]*><button>1/.test(await html()));
+    expect(await html()).toMatch(/<ol><li><f-island[^>]*><button>2/);
+
+    // The page, whose source stays the same, must be transformed again after each edit.
+    await save(wrapper, parts("ul", "li"));
+    await waitFor(async () => /<f-island[^>]*><ul><button>1/.test(await html()));
+    await save(wrapper, parts("ul", "a"));
+    await waitFor(async () => /<f-island[^>]*><ol><a><button>2/.test(await html()));
+    await save(wrapper, parts("section", "li"));
+    await waitFor(async () => /<section><f-island[^>]*><button>1/.test(await html()));
+  }, 90_000);
 });

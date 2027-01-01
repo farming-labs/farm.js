@@ -128,6 +128,33 @@ describe("Farm Vite publicDir", () => {
   });
 });
 
+describe("Farm Vite load hook", () => {
+  it("is only called for the ids it answers in a build", () => {
+    const plugin = farmPlugin({});
+    const configure = (command: "build" | "serve") => {
+      (plugin.config as any)?.({}, { command, mode: "test", isSsrBuild: false });
+      return plugin.load as { filter?: { id: RegExp } };
+    };
+    const { filter } = configure("build");
+    for (const id of [
+      "\0farm:font-runtime",
+      "\0farm:font-css:geist.css",
+      "\0farm:image:%2Fapp%2Flogo.png",
+      "/@farm/client",
+      "/@farm/client.js?mf-entry-bootstrap",
+      "/@farm/server",
+      "/@farm/manifest",
+      "/app/src/routes.tsx?farm-route=page:%2F&lang.js",
+      "C:/app/src/actions.ts?farm-server-fns",
+    ]) {
+      expect([id, filter!.id.test(id)]).toEqual([id, true]);
+    }
+    expect(filter!.id.test("/app/node_modules/react/index.js")).toBe(false);
+    // In development it also waits for the server's setup.
+    expect(configure("serve").filter).toBeUndefined();
+  });
+});
+
 describe("Farm Vite link delegation", () => {
   it("preserves download links and application click cancellation", async () => {
     const plugin = farmPlugin({});

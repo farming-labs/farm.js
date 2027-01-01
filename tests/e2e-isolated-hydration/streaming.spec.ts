@@ -21,12 +21,13 @@ test("a layout that returns a whole <html> document streams its Suspense fallbac
   expect(beforeContent).toContain("Loading slow content");
   expect(beforeContent).toMatch(/<link rel="stylesheet" href="[^"]+\.css">/);
   expect(beforeContent).toContain("<title>Isolated hydration example</title>");
-  expect(beforeContent).toMatch(/<body[^>]*><div id="root">/);
-  // One document, closed once, with the client after the streamed content.
+  // So did the client, which hydrates the islands that are there.
+  expect(beforeContent).toContain("window.__FARM_PROPS__=");
+  expect(beforeContent).toMatch(/<script type="module" async [^>]*><\/script>\s*<div id="root">/);
+  // One document, closed once.
   expect(received).toContain("Slow content arrived");
   expect(received.match(/<\/body>/g)).toHaveLength(1);
   expect(received.match(/<\/html>/g)).toHaveLength(1);
-  expect(received.indexOf("Slow content arrived")).toBeLessThan(received.indexOf("__FARM_PROPS__"));
   expect(received.trimEnd().endsWith("</html>")).toBe(true);
 
   const errors: string[] = [];

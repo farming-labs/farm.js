@@ -202,6 +202,9 @@ import {
   collectFarmServerBundledPackageInfo,
   getFarmClientReachableModules,
   getFarmClientRenderingBindings,
+  createFarmChildrenPlaceResolver,
+  getFarmIslandRenderingBindings,
+  getStaticImportBindings,
   hasUseClientDirective,
   isFarmPackageClientBoundary,
   isIsolatableClientBoundarySource,
@@ -319,6 +322,7 @@ import {
 import {
   FARM_ISLAND_CONTAINER_TAG,
   ensureFarmIslandContainerReference,
+  findFarmIslandContainers,
   farmIslandContainerReferencePath,
   wrapFarmIslandContainers,
 } from "./islands-containers";
@@ -700,16 +704,23 @@ interface FarmPackageInspectionPluginApi {
 }
 
 /**
- * Islands mode (RFC 0006): a client component in a position that cannot hold `<f-island>` (a row in
- * a table, an option in a select, a shape in an svg, an item in a list) makes the element around it
+ * Islands (RFC 0006): a client component in a position that cannot hold `<f-island>` (a row in a
+ * table, an option in a select, a shape in an svg, an item in a list) makes the element around it
  * the island. Runs before JSX compiles, on the server module's source.
  */
 export function farmIslandContainersPlugin(config: {
   root?: string;
+  renderer?: FarmVitePluginOptions["renderer"];
   experimental?: FarmVitePluginOptions["experimental"];
+  /** @internal A build's island modules. Without the container among them, no page needs one. */
+  isolatedClientBoundaryModules?: ReadonlySet<string>;
 }): Plugin {
   let root = config.root ?? process.cwd();
   let farmApi: FarmPackageInspectionPluginApi | undefined;
+  const mode = () => resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config));
+  /** Whether the default engine can render an island in a server module of this graph. */
+  const rendersAsyncPages = (isClient: boolean) =>
+    !isClient && mode() === undefined && isReactRenderer(resolveFarmRenderer(config.renderer));
   return {
     name: "farm:island-containers",
     enforce: "pre",
@@ -726,28 +737,37 @@ export function farmIslandContainersPlugin(config: {
         id: { include: /\.[jt]sx(?:$|\?)/, exclude: /\/node_modules\// },
         code: FARM_ISLAND_CONTAINER_TAG,
       },
-      handler(code, id) {
-        if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== "islands") {
-          return null;
-        }
+      handler(code, id, options) {
+        const reference = path.resolve(farmIslandContainerReferencePath(root));
+        if (config.isolatedClientBoundaryModules?.has(reference) === false) return null;
+        const islandsMode = mode() === "islands";
+        // The browser hydrates the default engine's synchronous pages from their own code.
+        if (!islandsMode && !rendersAsyncPages(isClientEnvironment(this, options))) return null;
         if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
           return null;
         }
         if (hasUseClientDirective(code)) return null;
-        // Before the import analysis below, which reads every package the module imports.
+        // Before the import analysis below, which reads every module and package this one imports.
         if (!FARM_ISLAND_CONTAINER_TAG.test(code)) return null;
         const file = id.split("?", 1)[0]!;
+        const grow = () => {
+          const resolve = createFarmChildrenPlaceResolver(file, root);
+          const imported = [...getStaticImportBindings(code).values()].flat();
+          if (!findFarmIslandContainers(code, file, imported, resolve)?.length) return null;
+          const bindings = islandsMode
+            ? getFarmClientRenderingBindings(code, file, root)
+            : getFarmIslandRenderingBindings(code, file, root);
+          return wrapFarmIslandContainers({
+            code,
+            file,
+            bindings,
+            reference,
+            resolve,
+          });
+        };
         // With the dev plan's package inspections, as Farm's other transforms: each server module
         // that imports an icon barrel would otherwise read every one of its icon modules again.
-        const inspect = () => getFarmClientRenderingBindings(code, file, root);
-        const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
-        if (bindings.length === 0) return null;
-        const grown = wrapFarmIslandContainers({
-          code,
-          file,
-          bindings,
-          reference: farmIslandContainerReferencePath(root),
-        });
+        const grown = farmApi ? farmApi.inspectPackages(grow) : grow();
         if (grown === null) return null;
         ensureFarmIslandContainerReference(root);
         return { code: grown, map: null };
@@ -2438,6 +2458,8 @@ export function farmPlugin(
 
     config(userConfig, configEnv) {
       isBuild = configEnv.command === "build";
+      // In development every load also waits for the setup that `startDevServer` defers.
+      plugin.load = isBuild ? { filter: { id: FARM_LOADED_ID }, handler: load } : load;
       // `@/` resolves to the source directory in development as it does in production
       // builds. An app alias that answers every `@/` import replaces it.
       const farmAliases = {
@@ -7326,6 +7348,7 @@ if (import.meta.hot) {
       return modules;
     },
   };
+  const load = plugin.load as Extract<Plugin["load"], (...args: never[]) => unknown>;
   const setUpDevServer = plugin.configureServer as (
     this: unknown,
     server: ViteDevServer,
@@ -7561,6 +7584,12 @@ function recordFarmIslandInferenceDependency(file: string, island: string): void
   if (!islands) farmIslandInferenceDependents.set(key, (islands = new Set()));
   islands.add(path.resolve(island));
 }
+
+/**
+ * The ids that the `farm` plugin loads: its fonts and images, its `/@farm/` modules, and app modules
+ * that a query turns into a programmatic route or a server function boundary.
+ */
+const FARM_LOADED_ID = /farm:|^\/@farm\/|\?/;
 
 /** Islands mode's boot entry in `farm dev` (RFC 0003, section 10); it runs /@farm/client.js. */
 const FARM_DEV_CLIENT_BOOT_ID = "/@farm/client-boot.js";
@@ -8086,6 +8115,8 @@ function generateClientCode(
     !islandValues &&
     !isReactRenderer(renderer) &&
     getFarmRendererCapabilities(renderer).islands;
+  // Whether a document can start this client before its body ends (startsClientEarly, renderer.ts).
+  const startsEarly = islandValues || (isolatedHydrationEnabled && isReactRenderer(renderer));
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
   const isolatedHydrationImport = rendererIslands
     ? "import { createFarmRendererIslandRuntime } from '@farm.js/core/internal/renderer-islands'"
@@ -8696,7 +8727,13 @@ class LegacyManifestSPARouter {
 // Initialize the SPA router
 const spaRouter = new SPARouter({
   shouldUseDocumentNavigation: matchesDocumentNavigation,
-  ${islandValues ? "fetchNavigationDocument: fetchFarmNavigationDocument," : ""}
+  ${
+    islandValues
+      ? "fetchNavigationDocument: fetchFarmNavigationDocument,"
+      : startsEarly
+        ? "documentNavigationWhileLoading: true,"
+        : ""
+  }
 });
 window.__FARM_SPA_ROUTER__ = spaRouter;
 
@@ -10277,9 +10314,10 @@ async function renderPage(pageData, info) {
 spaRouter.setNavigationHandler(renderPage);
 
 ${
-  islandValues
-    ? `// Islands mode starts the client while the body streams (an async entry): a page of islands
-// hydrates them as they arrive; anything else waits for the whole document.
+  startsEarly
+    ? `// The client of a page of islands starts while the body streams (an async entry) and hydrates them
+// as they arrive. In islands mode every client starts early, and any other page waits for the whole
+// document.
 function farmDocumentParsed() {
   if (document.readyState !== 'loading') return Promise.resolve();
   return new Promise((resolve) => {
@@ -10303,10 +10341,25 @@ function farmIslandsOnlyDocument() {
 
 async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
-  ${islandValues ? "if (!farmIslandsOnlyDocument()) await farmDocumentParsed();" : ""}
+  ${
+    startsEarly
+      ? `// Before the wait, during which a link can open another page.
+  rememberFarmRenderedPage(window.__FARM_PROPS__);
+  if (!farmIslandsOnlyDocument()) await farmDocumentParsed();`
+      : ""
+  }
   // A PPR refresh that is still retrying must not replace DOM once hydration starts.
   window.__FARM_PPR_HYDRATING__ = true;
   await farmClientRuntime.start();
+  ${
+    startsEarly
+      ? `if (window.__FARM_PAGE_LEFT__) {
+    // That navigation hydrated its page. The islands of a layout it kept still waited here.
+    ${isolatedHydrationEnabled ? "if (!activeLayoutShouldHydrate) await hydrateFarmIsolatedClientBoundaries(document);\n    " : ""}markFarmHydrated();
+    return;
+  }`
+      : ""
+  }
 
   if (isFarmDocsSearchPage()) {
     await mountFarmDocsSearch();
@@ -10361,15 +10414,15 @@ async function hydrate() {
     ${
       isolatedHydrationEnabled
         ? `if (hasIsolatedClientBoundaries && !pageShouldHydrate && !layoutShouldHydrate) {
-      // Islands mode hydrates the document, as production does, so islx also watches the islands
-      // that stream in after this runs. Not cancelled by a navigation: an island it removes is
-      // disposed with its DOM, and one in a layout it keeps still waits for its trigger.
+      // The document, as production does: more islands can stream in after this runs. Not cancelled
+      // by a navigation: an island it removes is disposed with its DOM, and one in a layout it
+      // keeps still waits for its trigger.
       const hydrationSession = await farmClientRuntime.beginHydration({
         container: rootContainer || document.body,
         mode: 'hydrate',
       });
       // Each island reports and recovers its own failure, so this resolves once they are live.
-      await hydrateFarmIsolatedClientBoundaries(${islandValues ? "document" : "rootContainer"});
+      await hydrateFarmIsolatedClientBoundaries(${startsEarly ? "document" : "rootContainer"});
       await farmClientRuntime.completeHydration(hydrationSession);
       // The rest of the document is static server HTML with nothing to hydrate, so
       // stop holding its clicks and submits once the load-strategy islands are live.
@@ -10505,7 +10558,10 @@ ${
     ? `// hydrate() waits for the document itself unless the page is islands only. The boot stops holding
 // interactions once this entry runs, so islands hold them here until their schedulers do.
 if (!farmLoadsAnotherPage) hydrate().finally(holdFarmIslandInteractions('f-island'))`
-    : `if (farmLoadsAnotherPage) {
+    : startsEarly
+      ? `// hydrate() waits for the document itself unless the page is islands only.
+if (!farmLoadsAnotherPage) hydrate()`
+      : `if (farmLoadsAnotherPage) {
   // Leave the page on screen as it is until then.
 } else if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', hydrate)

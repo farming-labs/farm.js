@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import { build } from "../build";
 import { resolveConfig } from "../config";
 import { createServer } from "../server/create-server";
+import { startBrowserApp } from "./browser-app";
 import { getAvailablePort } from "./dev-server-port";
 import {
   createProductionFixture,
@@ -72,19 +73,36 @@ export default function Page() {
 }`,
 };
 
-async function serve(root: string, mode: "development" | "production") {
+// A client component in the layout, which every page keeps.
+const ISLAND_FILES = {
+  ...SERVER_FILES,
+  "src/components/counter.tsx": `"use client";
+import { useState } from "react";
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+  "src/app/layout.tsx": SERVER_FILES["src/app/layout.tsx"]
+    .replace("export", 'import { Counter } from "../components/counter";\nexport')
+    .replace("<div>", "<div><Counter />"),
+};
+
+async function serve(root: string, mode: "development" | "production", serverComponents?: true) {
+  const options = {
+    root,
+    images: { provider: "none" as const },
+    telemetry: false,
+    serverComponents,
+  };
   if (mode === "development") {
-    const server = await createServer({ root, images: { provider: "none" }, telemetry: false });
+    const server = await createServer(options);
     closers.push(() => server.close());
     await server.listen(await getAvailablePort());
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("Missing dev server address");
     return `http://localhost:${address.port}`;
   }
-  const config = await resolveConfig(
-    { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
-    "production",
-  );
+  const config = await resolveConfig({ ...options, srcDir: "src" }, "production");
   await build(config, { root, preset: "node-server" });
   const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
   closers.push(() => server.stop());
@@ -96,9 +114,12 @@ it.each([
   ["development", "an app with a page that hydrates", CLIENT_FILES],
   ["production", "an app without client components", SERVER_FILES],
   ["production", "an app with a page that hydrates", CLIENT_FILES],
+  // The page shows before its late content arrives.
+  ["development", "islands mode", ISLAND_FILES, true],
+  ["production", "islands mode", ISLAND_FILES, true],
 ] as const)(
   "follows a late redirect or not-found after a link, in %s in %s",
-  async (mode, _, files) => {
+  async (mode, _, files, serverComponents?: true) => {
     const executablePath = await resolveInstalledChromiumExecutable();
     if (!executablePath) return;
     const root = await createProductionFixture("late-navigation-links");
@@ -114,7 +135,7 @@ it.each([
       const target = await fs.realpath(path.join(packageRoot, "node_modules", name));
       await fs.symlink(target, path.join(root, "node_modules", name), "junction");
     }
-    const origin = await serve(root, mode);
+    const origin = await serve(root, mode, serverComponents);
     const browser = await chromium.launch({ headless: true, executablePath });
     closers.push(() => browser.close());
     const tab = await browser.newPage();
@@ -157,6 +178,59 @@ it.each([
       expect(await main()).toBe("nothing here");
     }
     expect(errors).toEqual([]);
+  },
+  120_000,
+);
+
+// Islands mode starts the client while a page still streams, so a link can leave it before its end.
+it.each([
+  ["development", "without client components"],
+  ["development", "with client components"],
+  ["production", "without client components"],
+  ["production", "with client components"],
+] as const)(
+  "keeps the page that a link opened when the one before it ends, in islands mode in %s, %s",
+  async (mode, kind) => {
+    const slow = (name: string, call: string) => latePage(name, call).replace("150", "2_500");
+    const files: Record<string, string> = {
+      ...(kind === "with client components" ? ISLAND_FILES : SERVER_FILES),
+      "src/app/gone/page.tsx": slow("gone", "notFound()"),
+      "src/app/moved/page.tsx": slow("moved", 'redirect("/target")'),
+    };
+    const pages = ["gone", "moved"];
+    if (kind === "with client components") {
+      // Also in a page that waits for its end to hydrate.
+      files["src/app/late/page.tsx"] = CLIENT_FILES["src/app/lost/page.tsx"]
+        .replaceAll("lost", "late")
+        .replace("150", "2_500")
+        .replace("use(data);", 'if (typeof window === "undefined") use(data);')
+        .replace("notFound();\n", "return null;\n");
+      pages.push("late");
+    }
+    const app = await startBrowserApp(files, mode, true);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const main = () => tab.locator("main").innerText();
+    for (const name of pages) {
+      await tab.goto(`${origin}/${name}`, { waitUntil: "commit" });
+      await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+      documents.length = 0;
+      await tab.locator('a[href="/"]').click();
+      await expect.poll(main, { timeout: 2_000 }).toBe("home");
+      expect(await tab.evaluate(() => document.readyState)).toBe("loading");
+
+      await tab.waitForLoadState("networkidle");
+      expect(await main(), name).toBe("home");
+      expect(await tab.locator('meta[name="robots"][content="noindex"]').count()).toBe(0);
+      if (kind === "with client components") {
+        await tab.locator("button").first().click();
+        await expect.poll(() => tab.locator("button").first().innerText()).toBe("1");
+      }
+      expect(documents).toEqual([]);
+      expect(errors).toEqual([]);
+    }
   },
   120_000,
 );

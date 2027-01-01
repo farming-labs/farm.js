@@ -23,8 +23,16 @@ import {
 } from "../islands-react-server-exports";
 import { isFarmIslandStrategy, type FarmIslandStrategy } from "../island";
 import {
+  describeFarmIslandPlacement,
   ensureFarmIslandContainerReference,
   findFarmIslandContainers,
+  getFarmChildrenPlace,
+  getFarmExposedIslandBindings,
+  getFarmExposedIslands,
+  mergeFarmExposedIslands,
+  NO_EXPOSED_ISLANDS,
+  type FarmExposedIslands,
+  type ResolveFarmChildrenPlace,
 } from "../islands-containers";
 import { isReactRenderer, type FarmRenderer } from "../renderer";
 import type { FarmIsolatedClientHydrationMode } from "../types";
@@ -859,8 +867,8 @@ function resolveOwnerSourcePath(resolvedPath: string | null, root?: string): str
 }
 
 /**
- * Islands mode: the local names in a server module `code` (at `file`) that render client
- * components, directly or through the server components they import. Their uses inside a container
+ * Islands mode: the local names in a server module `code` (at `file`) that are client components,
+ * or server components that expose one (`FarmExposedIslands`). Their uses inside a container
  * element grow the island to it (RFC 0006).
  */
 export function getFarmClientRenderingBindings(code: string, file: string, root: string): string[] {
@@ -877,7 +885,74 @@ export function getFarmClientRenderingBindings(code: string, file: string, root:
           undefined,
           importedExportsBySpecifier.get(specifier) ?? null,
         );
-    if (metadata.isClientComponent || metadata.shouldHydrate) bindings.push(...locals);
+    const rendersClientComponents = metadata.isClientComponent || metadata.shouldHydrate;
+    if (!rendersClientComponents) continue;
+    const serverModule = imported.local ? imported.path : farmWorkspaceServerEntry(imported.path);
+    const exposed = serverModule
+      ? getExposedIslands(serverModule, root, { packageReferences: true })
+      : true;
+    bindings.push(...(getFarmExposedIslandBindings(code, file, specifier, exposed) ?? locals));
+  }
+  return bindings;
+}
+
+/**
+ * What the components that the server module `file` imports put around their children. Unknown for
+ * a component of an installed package.
+ */
+export function createFarmChildrenPlaceResolver(
+  file: string,
+  root: string | undefined,
+  visiting: Set<string> = new Set(),
+): ResolveFarmChildrenPlace {
+  return (specifier, exported) => {
+    const imported = resolveImportedModule(file, specifier, root);
+    if (!imported.path) return undefined;
+    const modulePath = imported.local ? imported.path : farmWorkspaceServerEntry(imported.path);
+    if (!modulePath) return undefined;
+    const key = `${farmSourceSnapshotPathKey(modulePath)}\0${exported}`;
+    if (visiting.has(key)) return undefined;
+    visiting.add(key);
+    try {
+      return memoizeInFarmSourceSnapshot(`children-place:${root ?? ""}`, key, () => {
+        const content = readModuleCode(modulePath) ?? "";
+        // What a client component gets as children is a part of its island.
+        if (parseImportedModuleMetadata(content).isClientComponent) return "flow";
+        const resolve = createFarmChildrenPlaceResolver(modulePath, root, visiting);
+        return getFarmChildrenPlace(content, modulePath, exported, resolve);
+      });
+    } finally {
+      visiting.delete(key);
+    }
+  };
+}
+
+/** What a local module exposes, as the plan of an async page that renders it sees it. */
+function getExposedIslands(
+  modulePath: string,
+  root: string,
+  packages: { packageReferences?: boolean; staticPackageBoundaries?: boolean },
+): FarmExposedIslands {
+  return collectIsolatedClientBoundaries(modulePath, root, {
+    allowDynamicCardinality: true,
+    allowElementProps: true,
+    islandContainers: true,
+    ...packages,
+  }).exposed;
+}
+
+/**
+ * As `getFarmClientRenderingBindings`, for the default engine's async pages and layouts, where a
+ * package's client components stay static HTML.
+ */
+export function getFarmIslandRenderingBindings(code: string, file: string, root: string): string[] {
+  const bindings: string[] = [];
+  for (const [specifier, locals] of getStaticImportBindings(code)) {
+    if (locals.length === 0) continue;
+    const imported = resolveImportedModule(file, specifier, root);
+    if (!imported.local || !imported.path) continue;
+    const exposed = getExposedIslands(imported.path, root, { staticPackageBoundaries: true });
+    bindings.push(...(getFarmExposedIslandBindings(code, file, specifier, exposed) ?? locals));
   }
   return bindings;
 }
@@ -1089,6 +1164,7 @@ function planLayoutTree(
   const layout = collectIsolatedClientBoundaries(layoutPath, root, {
     allowDynamicCardinality: true,
     allowElementProps: true,
+    islandContainers: true,
     ...packages,
   });
   const routeWide = {
@@ -1196,6 +1272,7 @@ function planAsyncChildrenIslands(
   const inspection = collectIsolatedClientBoundaries(ownerPath, root, {
     allowDynamicCardinality: true,
     allowElementProps: true,
+    islandContainers: true,
     staticPackageBoundaries: children.certain,
   });
   if (inspection.fallbackReason || inspection.boundaries.length === 0) return null;
@@ -1290,6 +1367,7 @@ function planClientModuleHydration(
   const inspection = collectIsolatedClientBoundaries(resolvedPath, root, {
     allowDynamicCardinality: asyncOwner,
     allowElementProps: asyncOwner,
+    islandContainers: asyncOwner || options.serverTreeLayouts === true,
     staticPackageBoundaries: asyncOwner,
     staticPackageLeaves: options.serverTreeLayouts === true && options.asyncOwnerIslands === true,
     // Islands mode: pages carry `serverOwners`, layouts `serverTreeLayouts`.
@@ -1392,6 +1470,8 @@ export function getMarkdownPageHydrationPlan(
   }
   const inspection = collectIsolatedClientBoundaries(resolvedPath, root, {
     allowDynamicCardinality: true,
+    allowElementProps: true,
+    islandContainers: true,
     staticPackageBoundaries: true,
     packageReferences: options.packageReferences === true,
   });
@@ -1669,6 +1749,7 @@ function serverModulePlanSignature(
       specifiers,
       getImportSpecifiers(content, { dynamic: true }),
       getImportSpecifiers(content, { reexportsOnly: true }),
+      describeFarmIslandPlacement(content, file),
       [...bindings],
       [...new Set(specifiers)].map((specifier) => {
         const locals = bindings.get(specifier) ?? [];
@@ -1678,7 +1759,6 @@ function serverModulePlanSignature(
           passesElementValuedProps(content, locals),
           hasDynamicJsxCardinality(content, locals),
           rendersOnlyLeafElements(content, locals),
-          (findFarmIslandContainers(content, file, locals)?.length ?? 0) > 0,
           findFarmPackageClientImports(content, file, (candidate) => candidate === specifier).map(
             farmPackageClientImportExports,
           ),
@@ -1744,7 +1824,10 @@ function getStaticImportScan(content: string | null): StaticImportScanResult {
   return memoizeInFarmSourceSnapshot("import-scan", content, () => scanStaticImportInfo(content));
 }
 
-function getStaticImportBindings(content: string | null): ReadonlyMap<string, readonly string[]> {
+/** @internal The local names `content` imports from each specifier. */
+export function getStaticImportBindings(
+  content: string | null,
+): ReadonlyMap<string, readonly string[]> {
   return getStaticImportScan(content).localBindings;
 }
 
@@ -2288,6 +2371,8 @@ interface IsolatedBoundarySubtreeResult {
   costGuardExceeded: boolean;
   fallbackReason?: string;
   fallbackHint?: string;
+  /** Its exports that put an island where another module uses them, with `islandContainers`. */
+  exposed: FarmExposedIslands;
   hitCycle: boolean;
 }
 
@@ -2298,6 +2383,7 @@ const CYCLE_SUBTREE_RESULT: IsolatedBoundarySubtreeResult = {
   boundaries: EMPTY_ISOLATED_BOUNDARIES,
   staticPackages: EMPTY_STATIC_PACKAGES,
   costGuardExceeded: false,
+  exposed: NO_EXPOSED_ISLANDS,
   hitCycle: true,
 };
 
@@ -2328,11 +2414,18 @@ function collectIsolatedClientBoundaries(
      * (`islands-package-references.ts`), as in React Server Components. Wins over the static options.
      */
     packageReferences?: boolean;
+    /**
+     * Accept boundaries in a position that cannot hold `<f-island>`, such as a row in a table: the
+     * element around them becomes the island (`islands-containers.ts`). Only for async owners, as
+     * `allowElementProps`.
+     */
+    islandContainers?: boolean;
   } = {},
 ): {
   boundaries: IsolatedClientBoundaryReference[];
   estimatedBoundaryCount: number;
   staticPackages: string[];
+  exposed: FarmExposedIslands;
   costGuardExceeded?: boolean;
   fallbackReason?: string;
   /** How to restructure the code so the boundary can be isolated. */
@@ -2345,7 +2438,8 @@ function collectIsolatedClientBoundaries(
     (options.allowElementProps ? 2 : 0) |
     (options.staticPackageBoundaries ? 4 : 0) |
     (options.staticPackageLeaves ? 8 : 0) |
-    (options.packageReferences ? 16 : 0);
+    (options.packageReferences ? 16 : 0) |
+    (options.islandContainers ? 32 : 0);
   const scopeKey = snapshotActive ? `isolated-boundaries:${optionsBits}:${projectRoot ?? ""}` : "";
   const localSubtrees = new Map<string, IsolatedBoundarySubtreeResult>();
   const visiting = new Set<string>();
@@ -2366,6 +2460,7 @@ function collectIsolatedClientBoundaries(
             fallbackReason: `client boundary ${moduleSourcePath} uses an unsupported export shape`,
             fallbackHint:
               "Export each component by name (`export function Name`, `export { Name }`, or `export default`) instead of `export *`",
+            exposed: true,
             hitCycle: false,
           };
         }
@@ -2379,6 +2474,7 @@ function collectIsolatedClientBoundaries(
           ],
           staticPackages: EMPTY_STATIC_PACKAGES,
           costGuardExceeded: false,
+          exposed: true,
           hitCycle: false,
         };
       }
@@ -2391,6 +2487,7 @@ function collectIsolatedClientBoundaries(
           costGuardExceeded: false,
           fallbackReason: `imported module ${moduleSourcePath} explicitly exports hydrate = true`,
           fallbackHint: "Islands mode never hydrates a whole page; remove `hydrate = true`",
+          exposed: true,
           hitCycle: false,
         };
       }
@@ -2398,6 +2495,7 @@ function collectIsolatedClientBoundaries(
       const boundaries = new Map<string, IsolatedClientBoundaryReference>();
       const staticPackages = new Set<string>();
       let hitCycle = false;
+      let exposed: FarmExposedIslands = NO_EXPOSED_ISLANDS;
       let estimatedBoundaryCount = 0;
 
       const fail = (
@@ -2413,6 +2511,7 @@ function collectIsolatedClientBoundaries(
         costGuardExceeded,
         fallbackReason,
         fallbackHint,
+        exposed: true,
         hitCycle,
       });
 
@@ -2454,12 +2553,16 @@ function collectIsolatedClientBoundaries(
       let staticImportScan: StaticImportScanResult | undefined;
       const getStaticImports = () => (staticImportScan ??= getStaticImportScan(content));
       const getImportedBindings = () => getStaticImports().localBindings;
+      let childrenPlaceResolver: ResolveFarmChildrenPlace | undefined;
+      const getChildrenPlaceResolver = () =>
+        (childrenPlaceResolver ??= createFarmChildrenPlaceResolver(moduleSourcePath, root));
 
       for (const specifier of staticSpecifiers) {
         const imported = resolveImportedModule(moduleSourcePath, specifier, root);
         const importedPath = imported.path;
         if (!importedPath) continue;
         let importedBoundaryCount: number;
+        let importedExposed: FarmExposedIslands = true;
         const workspaceEntry =
           !imported.local && options.packageReferences
             ? farmWorkspaceServerEntry(importedPath)
@@ -2469,6 +2572,7 @@ function collectIsolatedClientBoundaries(
           const failure = mergeChild(child);
           if (failure) return failure;
           importedBoundaryCount = child.estimatedBoundaryCount;
+          importedExposed = child.exposed;
         } else if (workspaceEntry) {
           // A workspace package's server code is app code, as the bundler compiles it: its
           // client components, and those of its own dependencies, render as islands.
@@ -2476,6 +2580,7 @@ function collectIsolatedClientBoundaries(
           const failure = mergeChild(child);
           if (failure) return failure;
           importedBoundaryCount = child.estimatedBoundaryCount;
+          importedExposed = child.exposed;
         } else {
           // A package with a `react-server` build: only the names that build takes from a
           // "use client" module are client components (islands-react-server-exports.ts).
@@ -2564,21 +2669,47 @@ function collectIsolatedClientBoundaries(
         if (importedBoundaryCount === 0) continue;
         const localBindings = getImportedBindings().get(specifier) ?? [];
         const staticUses = countStaticJsxUses(content, localBindings);
-        if (staticUses > 0) {
-          // Islands mode: the element around the component becomes the island (RFC 0006).
-          const grows =
-            options.packageReferences === true &&
-            projectRoot !== undefined &&
-            (findFarmIslandContainers(content ?? "", moduleSourcePath, localBindings)?.length ??
-              0) > 0;
-          if (grows) {
-            const containerChild = visit(ensureFarmIslandContainerReference(projectRoot!));
-            const failure = mergeChild(containerChild);
+        const code = content ?? "";
+        // Without a container as the island, the island must not stand inside one.
+        let container: string | undefined;
+        if (options.islandContainers && projectRoot !== undefined) {
+          const exposedBindings = getFarmExposedIslandBindings(
+            code,
+            moduleSourcePath,
+            specifier,
+            importedExposed,
+          );
+          if (exposedBindings === null) {
+            container = findParserSensitiveJsxContainer(content, localBindings);
+          } else if (
+            findFarmIslandContainers(
+              code,
+              moduleSourcePath,
+              exposedBindings,
+              getChildrenPlaceResolver(),
+            )?.length
+          ) {
+            // The element around the component becomes the island (RFC 0006).
+            const child = visit(ensureFarmIslandContainerReference(projectRoot));
+            const failure = mergeChild(child);
             if (failure) return failure;
           }
-          const container = grows
-            ? undefined
-            : findParserSensitiveJsxContainer(content, localBindings);
+          exposed = MARKDOWN_MODULE.test(moduleSourcePath)
+            ? true
+            : mergeFarmExposedIslands(
+                exposed,
+                getFarmExposedIslands(
+                  code,
+                  moduleSourcePath,
+                  specifier,
+                  importedExposed,
+                  getChildrenPlaceResolver(),
+                ),
+              );
+        } else {
+          container = findParserSensitiveJsxContainer(content, localBindings);
+        }
+        if (staticUses > 0) {
           if (container) {
             return fail(
               `the client boundary imported from ${specifier} renders inside <${container}>, where the HTML parser relocates its hydration marker`,
@@ -2612,6 +2743,7 @@ function collectIsolatedClientBoundaries(
         staticPackages:
           staticPackages.size > 0 ? Array.from(staticPackages) : EMPTY_STATIC_PACKAGES,
         costGuardExceeded: false,
+        exposed,
         hitCycle,
       };
     } finally {
@@ -2641,6 +2773,7 @@ function collectIsolatedClientBoundaries(
     boundaries: [...rootResult.boundaries],
     estimatedBoundaryCount: rootResult.estimatedBoundaryCount,
     staticPackages: [...rootResult.staticPackages],
+    exposed: rootResult.exposed,
     costGuardExceeded: rootResult.costGuardExceeded,
     fallbackReason: rootResult.fallbackReason,
     fallbackHint: rootResult.fallbackHint,

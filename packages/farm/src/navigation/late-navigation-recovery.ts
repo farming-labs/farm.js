@@ -5,12 +5,17 @@
  * the location, and notFound() swaps the page for the not-found UI, marks
  * the document noindex so crawlers do not index the missing page, and tells
  * client startup not to hydrate the page that threw.
+ *
+ * Islands mode starts the client while the response still streams, so a link can open another page
+ * before the tail arrives. It belongs to the page the visitor left, and does nothing then.
  */
 
 import { stampFarmCspNonce } from "../security";
 
 const PAGE_CONTAINER_ID = "__farm_page__";
 const TEMPLATE_ID = "__farm_late_not_found__";
+/** Set when the document shows another page than the one it was sent with (rendered-url.ts). */
+const PAGE_LEFT = "window.__FARM_PAGE_LEFT__";
 
 function serializeForInlineScript(value: string): string {
   return JSON.stringify(value)
@@ -37,7 +42,8 @@ export function isLateRedirectTarget(url: string): boolean {
 export function createLateRedirectRecovery(url: string, nonce?: string): string {
   if (!isLateRedirectTarget(url)) return "";
   return stampFarmCspNonce(
-    `<script>window.location.replace(${serializeForInlineScript(url)})</script>`,
+    // A client navigation reads the target from this source (navigation-scripts.ts).
+    `<script>${PAGE_LEFT}||window.location.replace(${serializeForInlineScript(url)})</script>`,
     nonce,
   );
 }
@@ -68,7 +74,8 @@ function replaceLatePage(content: string, script: string, nonce?: string): strin
     stampFarmCspNonce(
       `<script>(function(){var t=document.getElementById("${TEMPLATE_ID}");` +
         `var p=document.getElementById("${PAGE_CONTAINER_ID}");` +
-        `if(t&&p){p.replaceChildren(t.content.cloneNode(true));}if(t)t.remove();` +
+        `if(t)t.remove();if(${PAGE_LEFT})return;` +
+        `if(t&&p){p.replaceChildren(t.content.cloneNode(true));}` +
         // Client startup reads this and never hydrates the page that threw.
         `document.documentElement.dataset.farmLateNotFound="true";` +
         `${script}})();</script>`,
