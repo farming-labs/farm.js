@@ -140,6 +140,17 @@ describe("the mobile shell response", () => {
     expect(_applyFarmMobileShellClient(shellRequest(), html, null)).toBe(html);
   });
 
+  it("swaps an entry an inline script imports, wherever the chunks end", () => {
+    const script = (url: string) => `<p>"a" 'b'</p><script>import("${url}")</script>`;
+    const document = script(CLIENT.webEntry);
+    for (let end = 0; end <= document.length; end++) {
+      const rewrite = createFarmMobileShellRewriter(CLIENT);
+      expect(rewrite(document.slice(0, end)) + rewrite(document.slice(end), true), `${end}`).toBe(
+        script(CLIENT.entry),
+      );
+    }
+  });
+
   it("passes an unfinished tag through once it is longer than any tag Farm writes", () => {
     const rewrite = createFarmMobileShellRewriter(CLIENT);
     const long = `<div data-x="${"a".repeat(5000)}`;

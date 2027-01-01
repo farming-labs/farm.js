@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "./fixtures";
+import { press } from "./navigation-helpers";
 
 // The `theme` config on both server components engines: the server renders the visitor's saved
 // preference, and the browser applies it before the page paints.
@@ -52,7 +53,7 @@ test("a changed theme stays across navigations and on prerendered pages", async 
   await page.goto("/color-mode");
   const button = page.getByRole("button");
   await expect(async () => {
-    if ((await button.innerText()) === "Browser: light") await button.click();
+    if ((await button.innerText()) === "Browser: light") await press(button);
     await expect(button).toHaveText("Browser: dark", { timeout: 250 });
   }).toPass();
   const root = page.locator("html");

@@ -1,3 +1,4 @@
+import * as productionRuntime from "@farm.js/core/internal/production-runtime";
 import type { EntryContext } from "../types.js";
 import { generateThemeDocumentStream } from "./theme.js";
 
@@ -16,6 +17,12 @@ export function generateSsrEntry(ctx: EntryContext): string {
   // `<` is escaped because the ID is an app's own string and this goes into an inline script.
   const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
   const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
+
+  // Older versions of @farm.js/core have no such script. Early clicks do nothing then.
+  const clickHoldTag =
+    "createDocumentClickHoldScript" in productionRuntime
+      ? productionRuntime.createDocumentClickHoldScript()
+      : "";
 
   const theme = ctx.theme?.enabled === true;
   const loggedServerError = ctx.development ? " || isLoggedServerError(error)" : "";
@@ -65,6 +72,9 @@ const cssLinkTags = Array.isArray(CLIENT_ENTRY_STYLESHEETS)
 // client bundle, it would rename the entry, and every file that imports it, on each deploy.
 const deploymentIdTag = ${JSON.stringify(deploymentIdTag)};
 
+// Keeps the clicks made before the page hydrates, for the browser entry to replay.
+const clickHoldTag = ${JSON.stringify(clickHoldTag).replace(/</g, "\\u003c")};
+
 // Work on bytes: chunk boundaries need not align with UTF-8 code points.
 function injectBeforeStream(markerText, tagOrResolve) {
   const encoder = new TextEncoder();
@@ -81,7 +91,6 @@ function injectBeforeStream(markerText, tagOrResolve) {
   };
   let buffer = new Uint8Array(0);
   let injected = false;
-  // The closing marker sits at the end of the document, so every chunk of the page is searched:
   // Node's native Buffer.indexOf, with a byte loop only where there is no Buffer (Workers).
   const findMarker =
     typeof Buffer === 'function' && typeof Buffer.from === 'function'
@@ -230,27 +239,19 @@ export async function renderHTML(firstArg, options = {}) {
   // entry's stylesheets and the deployment ID, which is set there before any script that loads the
   // client.
   const headTags =
-    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTags + deploymentIdTag;
+    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTags + deploymentIdTag + clickHoldTag;
   
   function Root() {
     return rootElement;
   }
   
-  // Get the bootstrap script that loads the client bundle (for hydration).
-  // In dev: Farm sets globalThis.__FARM_VITE_RSC_LOAD_BOOTSTRAP__ or import.meta.viteRsc.
-  // In production: __FARM_BOOTSTRAP_SCRIPT__ is replaced at build time by nitro-build from the manifest.
-  const PROD_BOOTSTRAP = "__FARM_BOOTSTRAP_SCRIPT__";
-  let bootstrap = '';
-  try {
-    if (typeof globalThis.__FARM_VITE_RSC_LOAD_BOOTSTRAP__ === 'function') {
-      bootstrap = await globalThis.__FARM_VITE_RSC_LOAD_BOOTSTRAP__();
-    } else if (typeof import.meta.viteRsc?.loadBootstrapScriptContent === 'function') {
-      bootstrap = await import.meta.viteRsc.loadBootstrapScriptContent('index');
-    }
-  } catch (e) {
-    debug('Could not load bootstrap script:', e);
-  }
-  if (!bootstrap && PROD_BOOTSTRAP !== "__FARM_BOOTSTRAP_SCRIPT__") bootstrap = PROD_BOOTSTRAP;
+  // Starts the browser entry. It goes out with the shell, so the page hydrates while its slow
+  // content streams. The build turns this call into the entry's URL: it is no function to test for.
+  const bootstrap = ${
+    ctx.development
+      ? "await globalThis.__FARM_VITE_RSC_LOAD_BOOTSTRAP__()"
+      : "await import.meta.viteRsc.loadBootstrapScriptContent('index')"
+  };
   
 ${
   ctx.workers
@@ -258,7 +259,7 @@ ${
   // (loading.tsx) first, then resolved content. The promise rejects when the shell can't render,
   // so the request handler can render error.tsx through RSC and SSR.
   const htmlStream = await renderToReadableStream(React.createElement(Root), {
-    ...(bootstrap && { bootstrapScriptContent: bootstrap }),
+    bootstrapScriptContent: bootstrap,
     formState: options.formState,
     onError(error) {
       if (isFarmNavigationError(error)${loggedServerError}) return;
@@ -281,7 +282,7 @@ ${
   // to the request handler so it can render error.tsx through RSC and SSR.
   await new Promise((resolve, reject) => {
     const { pipe } = renderToPipeableStream(React.createElement(Root), {
-      ...(bootstrap && { bootstrapScriptContent: bootstrap }),
+      bootstrapScriptContent: bootstrap,
       formState: options.formState,
       onShellReady() { pipe(passThrough); resolve(); },
       onShellError: reject,
@@ -295,15 +296,10 @@ ${
   });
 `
 }
-  const CLIENT_ENTRY_HREF = "__FARM_CLIENT_ENTRY_HREF__";
-  const PLACEHOLDER_STR = "__FARM_CLIENT_ENTRY_HREF__";
-  const injectClientScriptInStream = typeof CLIENT_ENTRY_HREF === "string" && CLIENT_ENTRY_HREF.length > 0 && CLIENT_ENTRY_HREF.indexOf(PLACEHOLDER_STR) < 0;
-  const clientScriptTag = injectClientScriptInStream ? '<script type="module" src="' + CLIENT_ENTRY_HREF + '"></script>' : '';
 
   if (hasPayload) {
     // Stream HTML to the client while preserving the RSC payload for hydration.
     debug('Streaming HTML (loading fallback then content)');
-    const streamingClientScriptInjector = injectBeforeStream('</body></html>', clientScriptTag);
 ${
   ctx.workers
     ? "    const webStream = htmlStream;"
@@ -323,9 +319,7 @@ ${
     let out = webStream.pipeThrough(
       injectIntoHeadStream(typeof devStyles === 'function' ? () => headTags + devStyles() : headTags),
     );
-${theme ? "    if (options.theme) out = out.pipeThrough(setHtmlAttributesStream(options.theme.attributes));\n" : ""}    out = out.pipeThrough(injectRSCPayload(s2));
-    out = out.pipeThrough(streamingClientScriptInjector);
-    return out;
+${theme ? "    if (options.theme) out = out.pipeThrough(setHtmlAttributesStream(options.theme.attributes));\n" : ""}    return out.pipeThrough(injectRSCPayload(s2));
   }
 
   // Legacy path: buffer full HTML then send (no loading streaming)
@@ -355,11 +349,7 @@ ${theme ? "    if (options.theme) out = out.pipeThrough(setHtmlAttributesStream(
       controller.close();
     }
   });
-  const injectClientScriptStream = injectBeforeStream('</body></html>', clientScriptTag);
-
-  let out = streamFromHtml.pipeThrough(injectRSCPayload(s2));
-  out = out.pipeThrough(injectClientScriptStream);
-  return out;
+  return streamFromHtml.pipeThrough(injectRSCPayload(s2));
 }
 
 // Enable HMR

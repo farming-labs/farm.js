@@ -120,6 +120,22 @@ afterEach(async () => {
 });
 
 describe("startFarmIslandsBoot", () => {
+  it("starts on a click from before it ran, and queues each for its island", () => {
+    document.body.innerHTML = '<f-island strategy="interaction"><button>+</button></f-island>';
+    const button = document.querySelector("button")!;
+    const early = window as Window & { __FARM_EARLY_CLICKS__?: () => Element[] };
+    early.__FARM_EARLY_CLICKS__ = () => [button, button];
+    const load = vi.fn(() => new Promise<void>((resolve) => (finishLoad = resolve)));
+    started = load;
+    startFarmIslandsBoot(load);
+    delete early.__FARM_EARLY_CLICKS__;
+    expect(load).toHaveBeenCalledTimes(1);
+    expect((window as QueueWindow).__FARM_PREHYDRATION_CLICK_QUEUE__).toEqual([
+      expect.objectContaining({ target: button, kind: "click" }),
+      expect.objectContaining({ target: button, kind: "click" }),
+    ]);
+  });
+
   it("observes the visible page through nested display:contents wrappers", () => {
     const observed: Element[] = [];
     let notify!: IntersectionObserverCallback;

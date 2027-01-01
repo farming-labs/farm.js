@@ -23,9 +23,19 @@ export function Waiting() {
   }, []);
   return <p>waiting</p>;
 }`,
+  "src/components/waits.tsx": `"use client";
+import { useState } from "react";
+export const island = "interaction";
+export function Waits() {
+  const [count, setCount] = useState(0);
+  return <button name="waits" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+  "src/app/waits/page.tsx": `import { Waits } from "../../components/waits";
+export const dynamic = "force-dynamic";
+export default async function Page() { return <main><h1>waits</h1><Waits /></main>; }`,
   "src/lib/slow.ts": `export const slow = () => new Promise((resolve) => { globalThis.finishSlow = resolve; });`,
-  "src/app/api/finish/route.ts": `export function GET() {
-  globalThis.finishSlow();
+  "src/app/api/finish/route.ts": `export function GET(request) {
+  globalThis.finishSlow(new URL(request.url).searchParams.get("then"));
   return Response.json(true);
 }`,
   "src/app/layout.tsx": `export default function RootLayout({ children }) {
@@ -60,6 +70,34 @@ async function Slow() {
 export default async function Page() {
   return <main><Counter name="moves" /><Suspense fallback="waiting"><Slow /></Suspense></main>;
 }`,
+  "src/app/kept/layout.tsx": `import { Suspense } from "react";
+import { notFound, redirect } from "@farm.js/core/navigation";
+import { Counter } from "../../components/client";
+import { slow } from "../../lib/slow";
+async function Side() {
+  const then = await slow();
+  if (then === "redirect") redirect("/other");
+  if (then === "missing") notFound();
+  return <b>side</b>;
+}
+export default async function Layout({ children }) {
+  return <section><Counter name="layout" /><Suspense fallback="waiting"><Side /></Suspense>{children}</section>;
+}`,
+  ...Object.fromEntries(
+    ["one", "two", "three"].map((name) => [
+      `src/app/kept/${name}/page.tsx`,
+      `import { Counter } from "../../../components/client";
+export const dynamic = "force-dynamic";
+export default async function Page() {
+  return (
+    <main>
+      <h1>${name}</h1><Counter name="${name}" />
+      <a href="/kept/one">one</a><a href="/kept/two">two</a><a href="/kept/three">three</a>
+    </main>
+  );
+}`,
+    ]),
+  ),
   "src/app/other/page.tsx": `import { Counter } from "../../components/client";
 export const dynamic = "force-dynamic";
 export default async function Page() {
@@ -137,7 +175,7 @@ it.each(engines)(
     const { tab, origin } = app;
     const held: (() => Promise<void>)[] = [];
     let holds = true;
-    await tab.route(/farm-client-|@farm\/client\.js/, async (route) => {
+    await tab.route(/farm-client-|@farm\/client(-boot)?\.js/, async (route) => {
       if (holds) held.push(() => route.continue());
       else await route.continue();
     });
@@ -145,16 +183,18 @@ it.each(engines)(
       holds = false;
       for (const go of held.splice(0)) await go();
     };
-    const other = tab.locator('button[name="other"]');
 
-    await tab.goto(`${origin}/other`, { waitUntil: "commit" });
-    // Set by the script that holds clicks. In islands mode that can be a small module of its own.
-    await tab.waitForFunction(() => "__FARM_PREHYDRATION_CLICK_QUEUE__" in window);
-    await other.click();
-    await other.click();
-    expect(await other.innerText()).toBe("0");
-    await release();
-    await expect.poll(() => other.innerText(), { timeout: 10_000 }).toBe("2");
+    // In islands mode, a page whose components all wait starts with a small script of its own.
+    for (const name of ["other", "waits"]) {
+      const button = tab.locator(`button[name="${name}"]`);
+      holds = true;
+      await tab.goto(`${origin}/${name}`, { waitUntil: "commit" });
+      await button.click();
+      await button.click();
+      expect(await button.innerText()).toBe("0");
+      await release();
+      await expect.poll(() => button.innerText(), { timeout: 10_000 }).toBe("2");
+    }
 
     // A form outside of them needs no client.
     holds = true;
@@ -166,11 +206,7 @@ it.each(engines)(
   120_000,
 );
 
-it.each([
-  ["the default engine", "production", undefined],
-  ["islands mode", "development", true],
-  ["islands mode", "production", true],
-] as const)(
+it.each(engines)(
   "shows a page that a link opens before its slow content arrives, with %s in %s",
   async (_, mode, serverComponents) => {
     const app = await startBrowserApp(files, mode, serverComponents);
@@ -210,6 +246,109 @@ it.each([
     expect(await tab.locator("h1").innerText()).toBe("other");
     expect(await tab.locator('button[name="other"]').innerText()).toBe("1");
     expect(documents).toEqual([]);
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);
+
+it.each(engines)(
+  "shows a page that is still prefetching, with %s in %s",
+  async (_, mode, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const click = async (name: string) => {
+      await tab.locator(`button[name="${name}"]`).click({ timeout: 10_000 });
+      await expect.poll(() => tab.locator(`button[name="${name}"]`).innerText()).toBe("1");
+    };
+    const requests: string[] = [];
+
+    await tab.goto(`${origin}/other`, { waitUntil: "networkidle" });
+    documents.length = 0;
+    tab.on("request", (request) => {
+      const url = new URL(request.url());
+      // The default engine reads page data in `farm dev`.
+      const page = url.searchParams.get("path") ?? url.pathname;
+      if (request.headers()["f-stream"]) requests.push(page);
+    });
+    await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+    await tab.evaluate(() => void (window as any).__FARM_SPA_ROUTER__.prefetch("/"));
+    await expect.poll(() => requests, { timeout: 10_000 }).toEqual(["/"]);
+    await tab.locator('a[href="/"]').click();
+    await click("before");
+    await click("after");
+    expect(await tab.locator("p").innerText()).toBe("waiting");
+
+    // The prefetch goes on when its page is left, and a second visit gets the same content.
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    await tab.locator('a[href="/"]').click();
+    await click("before");
+    await fetch(`${origin}/api/finish`);
+    await click("late");
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["1", "1", "0"]);
+
+    // The whole page is there now.
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    await tab.locator('a[href="/"]').click();
+    await click("late");
+    expect(await tab.locator("p").count()).toBe(0);
+    expect(requests.filter((path) => path === "/")).toEqual(["/"]);
+    expect(documents).toEqual([]);
+    expect(errors).toEqual([]);
+  },
+  120_000,
+);
+
+// The layout stays on screen, and the server runs it again.
+it.each(engines)(
+  "shows a page before the slow content of a layout that stays, with %s in %s",
+  async (_, mode, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
+    if (!app) return;
+    const { tab, origin } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const click = async (name: string, count: string) => {
+      await tab.locator(`button[name="${name}"]`).click({ timeout: 10_000 });
+      await expect
+        .poll(() => tab.locator(`button[name="${name}"]`).innerText(), { timeout: 10_000 })
+        .toBe(count);
+    };
+    const finish = (then = "") => fetch(`${origin}/api/finish?then=${then}`);
+    const open = (name: string) => tab.locator(`a[href="/kept/${name}"]`).click();
+    const load = async () => {
+      await tab.goto(`${origin}/kept/one`, { waitUntil: "commit" });
+      await click("layout", "1");
+      await finish();
+      await tab.locator("b").waitFor();
+      await tab.waitForLoadState("networkidle");
+    };
+
+    await load();
+    await open("two");
+    await click("two", "1");
+    await finish();
+    await tab.waitForLoadState("networkidle");
+    await click("layout", "2");
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["2", "1"]);
+    expect(await tab.locator("b").innerText()).toBe("side");
+
+    // What its content ends with comes late, as on a first load.
+    await open("three");
+    await click("three", "1");
+    await finish("redirect");
+    await expect.poll(() => new URL(tab.url()).pathname, { timeout: 10_000 }).toBe("/other");
+
+    await load();
+    await open("two");
+    await click("two", "1");
+    await finish("missing");
+    await expect.poll(() => tab.locator("h1").innerText(), { timeout: 10_000 }).toBe("404");
+    expect(new URL(tab.url()).pathname).toBe("/kept/two");
     expect(errors).toEqual([]);
   },
   120_000,

@@ -83,6 +83,48 @@ describe("SPA router page-data cache eviction", () => {
     document.body.innerHTML = "";
   });
 
+  it("caches a streamed page once it is whole, unless a refresh has newer data", async () => {
+    const stores: Array<(title: string) => void> = [];
+    const router = new SPARouter({
+      scrollRestoration: false,
+      streamedPageData: {
+        link: () => ({ signal: new AbortController().signal, release() {} }),
+        async read(_response, context) {
+          const page = (title: string) => ({
+            props: {},
+            modulePath: "/p.tsx",
+            metadata: { title },
+          });
+          stores.push((title) => context.store(page(title)));
+          return page("shell");
+        },
+      },
+    });
+    const shown: unknown[] = [];
+    router.setNavigationHandler(async (data) => void shown.push(data.metadata?.title));
+    vi.mocked(fetch).mockImplementation(async (_url, init) =>
+      new Headers(init?.headers).has("F-Stream")
+        ? new Response("", { headers: { "F-Flush": "token" } })
+        : Response.json({ props: {}, modulePath: "/p.tsx", metadata: { title: "refreshed" } }),
+    );
+
+    const open = (path: string) => router.navigate(path, { scroll: false });
+    await open("/a");
+    stores[0]!("whole");
+    await open("/");
+    await open("/a");
+    expect(shown).toEqual(["shell", "shell", "whole"]);
+
+    await open("/");
+    await open("/b");
+    await router.refresh();
+    stores.at(-1)!("older");
+    await open("/");
+    await open("/b");
+    expect(shown.slice(3)).not.toContain("older");
+    router.destroy();
+  });
+
   it("asks for every layout but the document's own on a refresh, and drops older data", async () => {
     document.documentElement.setAttribute("data-farm-document-layouts", '["/"]');
     document.body.innerHTML = `<div data-farm-layout-boundary="true" data-farm-layout-pattern="/shop"></div>`;

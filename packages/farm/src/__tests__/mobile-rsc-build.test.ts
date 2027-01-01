@@ -219,7 +219,7 @@ describe("a server components app on the RSC pipeline", () => {
 
     const shell = await send(port, "/", { headers: SHELL });
     expect(shell.status).toBe(200);
-    expect(shell.body).toContain(`<script type="module" src="${manifest.entry}">`);
+    expect(shell.body).toContain(`import("${manifest.entry}")`);
     expect(shell.body).not.toContain(manifest.webEntry);
     expect(shell.body).toContain("count 0");
     expect(shell.cacheControl).toBe("private, no-store");

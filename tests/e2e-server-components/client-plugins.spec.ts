@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "./fixtures";
+import { press } from "./navigation-helpers";
 
 // A plugin's `client` hooks run in the browser entry, as in Farm's other entries. The contract
 // app has a plugin that records them in rsc mode, and in islands mode with
@@ -35,7 +36,7 @@ function events(page: Page): Promise<string[]> {
 async function interactive(page: Page) {
   const counter = page.getByRole("button", { name: /^Layout clicks/ });
   await expect(async () => {
-    await counter.click();
+    await press(counter);
     await expect(counter).not.toHaveText("Layout clicks: 0", { timeout: 250 });
   }).toPass();
 }

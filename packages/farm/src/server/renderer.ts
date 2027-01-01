@@ -60,6 +60,7 @@ import {
   usesFarmServerTree,
 } from "../utils/client-component";
 import { Readable, Writable } from "stream";
+import { StringDecoder } from "string_decoder";
 import {
   _clearCurrentMiddlewareContext,
   _clearCurrentMiddlewareData,
@@ -229,7 +230,10 @@ import {
 } from "../renderer";
 import { isRendererCompiledComponent } from "../integration-provider-build";
 import { pathToFileURL } from "node:url";
-import { createPreHydrationClickQueueScript } from "./prehydration-hold-script";
+import {
+  createBootClickHoldScript,
+  createPreHydrationClickQueueScript,
+} from "./prehydration-hold-script";
 import type { FarmIslandStrategy } from "../island";
 import { createDefaultErrorDiagnostics } from "./error-diagnostics";
 import {
@@ -485,6 +489,19 @@ export interface FarmNavigationFragmentInput {
   serverTree?: boolean;
   /** A refresh: also return the document that a kept layout renders (`documentShell`). */
   refresh?: boolean;
+  /**
+   * The browser can show the page before its slow content: return the HTML up to there, and the
+   * rest as React completes it. Only for server HTML that no root of the page or a layout hydrates.
+   */
+  stream?: boolean;
+}
+
+export interface FarmNavigationFragment {
+  html: string;
+  head: string;
+  documentShell?: string;
+  /** What comes after `html`, a flush at a time, with `stream`. Unset when `html` has it all. */
+  rest?: ReadableStream<string>;
 }
 
 const warnedSuppressedAsyncHydrationModules = new Set<string>();
@@ -1253,6 +1270,44 @@ export class ServerRenderer {
       : this.rendererRuntime.createElement(Layout, { ...props, ...outlets });
   }
 
+  /**
+   * Runs the layouts that the navigating browser keeps, and throws if they fail. Content below
+   * Suspense can take longer than the layouts themselves. A redirect() or notFound() in it comes
+   * late on any page, so `late` resolves with what that content ends with, or null.
+   */
+  private async renderKeptLayouts(element: unknown): Promise<{ late: Promise<unknown> }> {
+    const { renderToPipeableStream } = this.rendererRuntime;
+    if (
+      !renderToPipeableStream ||
+      !getFarmRendererStreamingCapabilitiesForRuntime(this.config.renderer, "node").node
+    ) {
+      await this.renderElementToCompleteHTML(element, { rejectLateErrors: true });
+      return { late: Promise.resolve(null) };
+    }
+    return new Promise((resolve, reject) => {
+      let shellReady = false;
+      let lateNavigation: unknown = null;
+      const late = new Promise<unknown>((finish) => {
+        renderToPipeableStream(element, {
+          nonce: _resolveCurrentCspNonce(),
+          formState: getFarmFormState(),
+          onShellReady() {
+            shellReady = true;
+            resolve({ late });
+          },
+          onAllReady: () => finish(lateNavigation),
+          onShellError: reject,
+          onError(error) {
+            if (!shellReady) reject(error);
+            else if (isFarmRedirectError(error) || isFarmNotFoundError(error)) {
+              lateNavigation ??= error;
+            }
+          },
+        });
+      });
+    });
+  }
+
   private async renderElementToCompleteHTML(
     element: unknown,
     options: {
@@ -1339,6 +1394,95 @@ export class ServerRenderer {
   }
 
   /**
+   * The HTML of a page for a navigation up to its slow content, and the `rest` as React completes
+   * it. Content that is ready with the shell is part of it. All of the page is when `fits` refuses
+   * the shell. As in a document, a late redirect() or notFound() ends the page with its recovery.
+   */
+  private async renderElementToNavigationStream(
+    element: unknown,
+    pathname: string,
+    fits: (shell: string) => boolean,
+  ): Promise<{ html: string; rest?: ReadableStream<string> }> {
+    const renderToPipeableStream = this.rendererRuntime.renderToPipeableStream!;
+    const nonce = _resolveCurrentCspNonce();
+    return await new Promise((resolve, reject) => {
+      const decoder = new StringDecoder("utf8");
+      let html = "";
+      let streaming = false;
+      let complete = false;
+      let cancelled = false;
+      let lateNavigation: unknown;
+      let controller!: ReadableStreamDefaultController<string>;
+      const rest = new ReadableStream<string>({
+        start(created) {
+          controller = created;
+        },
+        cancel(reason) {
+          cancelled = true;
+          stream.abort?.(reason);
+        },
+      });
+      const endFlush = () => {
+        if (!streaming) {
+          // A redirect() or notFound() from before anything was sent still decides the response.
+          if (complete || lateNavigation !== undefined || !fits(html)) return;
+          streaming = true;
+          resolve({ html, rest });
+        } else if (html && !cancelled) controller.enqueue(html);
+        html = "";
+      };
+      const writable = new Writable({
+        write(chunk, _encoding, callback) {
+          html += Buffer.isBuffer(chunk) ? decoder.write(chunk) : String(chunk);
+          callback();
+        },
+        final: (callback) => {
+          callback();
+          if (!streaming) return resolve({ html });
+          endFlush();
+          if (cancelled) return;
+          Promise.resolve(
+            lateNavigation === undefined
+              ? ""
+              : this.createLateNavigationRecoveryHTML(lateNavigation, pathname, nonce || ""),
+          ).then(
+            (recovery) => {
+              if (cancelled) return;
+              if (recovery) controller.enqueue(recovery);
+              controller.close();
+            },
+            (error) => controller.error(error),
+          );
+        },
+      });
+      // React calls it after each flush it writes.
+      (writable as Writable & { flush?: () => void }).flush = endFlush;
+      const stream = renderToPipeableStream(element, {
+        nonce,
+        formState: getFarmFormState(),
+        progressiveChunkSize: Number.MAX_SAFE_INTEGER,
+        onShellReady() {
+          // React reports a page without slow content as complete right after.
+          setImmediate(() => stream.pipe(writable));
+        },
+        onAllReady() {
+          complete = true;
+        },
+        onShellError: reject,
+        onError(error) {
+          if (cancelled) return;
+          if (isFarmRedirectError(error) || isFarmNotFoundError(error)) {
+            lateNavigation ??= error;
+            if (!streaming) reject(error);
+          }
+          // The browser renders the content that failed.
+          else if (streaming) logger.error(`SSR streaming error: ${error}`);
+        },
+      });
+    });
+  }
+
+  /**
    * Buffered render carrying document-head markup for renderers that emit it
    * during render (e.g. <svelte:head>). Other renderers return an empty head.
    */
@@ -1402,14 +1546,15 @@ export class ServerRenderer {
   /** The fragment and the head tags that the page and all its layouts render themselves. */
   async renderNavigationFragmentWithHead(
     input: FarmNavigationFragmentInput,
-  ): Promise<{ html: string; head: string; documentShell?: string }> {
+  ): Promise<FarmNavigationFragment> {
     await this.initialize();
     if (this.viteServer) await this.applyRendererAppSetup();
     setFarmBasePath(this.config.basePath);
     this.publishSearchPreserveRoutes();
     setFarmTrailingSlashPreference(this.config.trailingSlash);
     let element = await this.createPageElement(input.PageComponent, input.pageProps);
-    if (input.LoadingComponent) {
+    // The router shows loading.tsx, and a streamed page takes its place once it has a shell.
+    if (input.LoadingComponent && !input.stream) {
       element = this.rendererRuntime.createElement(
         this.rendererRuntime.Suspense,
         {
@@ -1527,7 +1672,16 @@ export class ServerRenderer {
     element = await this.wrapWithIntegrationProviders(element);
     let html: string;
     let head: string;
-    if (this.rendererRuntime.renderToStringWithHead) {
+    let rest: ReadableStream<string> | undefined;
+    if (input.stream) {
+      ({ html, rest } = await this.renderElementToNavigationStream(
+        element,
+        String(input.pageProps.path ?? ""),
+        // A layout can show its page inside a boundary, whose content is not in the shell.
+        (shell) => !fragmentTag || shell.includes(`<${fragmentTag}>`),
+      ));
+      head = readFarmRenderedHead(html);
+    } else if (this.rendererRuntime.renderToStringWithHead) {
       ({ html, head } = await this.renderElementToDocumentParts(element));
     } else {
       html = await this.renderElementToCompleteHTML(element, { rejectLateNavigation: true });
@@ -1540,6 +1694,7 @@ export class ServerRenderer {
         documentShell: input.refresh
           ? takeFarmDocumentShell(html, fragmentTag, keptSlotTags)
           : undefined,
+        rest,
       };
     }
     // Other renderers render no layout above the outlet, so its slots render by themselves.
@@ -1552,7 +1707,7 @@ export class ServerRenderer {
         );
       }
     }
-    return { html: html + slots, head };
+    return { html: html + slots, head, rest };
   }
 
   /** The hydration plan an app page reads its layouts from, which production bakes in. */
@@ -3009,6 +3164,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
             // here renders whole, so notFound() and redirect() answer as on any other request.
             // RFC 0007: layouts the analysis proves cannot throw or read the request skip it.
             const keptRoot = this.config.root || process.cwd();
+            let keptLate: Promise<unknown> | undefined;
             if (
               keptLayouts > 0 &&
               !layouts
@@ -3028,10 +3184,12 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               try {
                 // The markup is thrown away, so client components render as plain components:
                 // their props are not encoded for a browser that never receives them.
-                await this.renderElementToCompleteHTML(
+                const { late } = await this.renderKeptLayouts(
                   await this.wrapWithIntegrationProviders(this.wrapClientGraph(keptElement)),
-                  { rejectLateErrors: true },
                 );
+                // Only a navigation that streams can show the page before these layouts are done.
+                if (requestHeader(req, "f-stream") === "flush") keptLate = late;
+                else if (await late) keptLayouts = 0;
               } catch {
                 keptLayouts = 0;
               }
@@ -3148,6 +3306,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                       }),
                     ),
                   ),
+                keptLayouts: keptLate,
                 responseHeaders: pprHeaders,
                 routeManifest,
                 clientRoutePattern: route.pattern,
@@ -4247,12 +4406,12 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
    * The head script that holds a page's clicks and submits until it hydrates, which the client
    * replays once it has. Production writes it into the same pages, streamed or buffered.
    */
-  private renderPreHydrationHold(req: FarmRequest, bootClient: boolean): string {
+  private renderPreHydrationHold(req: FarmRequest): string {
     const hydrates =
       (req as any).__FARM_IS_CLIENT_COMPONENT__ === true ||
       (req as any).__FARM_SHOULD_HYDRATE__ === true ||
       (req as any).__FARM_HAS_HYDRATABLE_ROUTE_SLOTS__ === true;
-    if (!hydrates || bootClient) return "";
+    if (!hydrates) return "";
     return createPreHydrationClickQueueScript(this.isIslandsOnlyPage(req) ? "islands" : "document");
   }
 
@@ -4341,7 +4500,7 @@ window.__FARM_I18N__ = ${serializedI18n};
         `<script type="module" src="/@farm/client.js"></script>`,
       );
       // This document always starts with the full client entry, never the islands boot.
-      const holdScript = farmScripts(this.renderPreHydrationHold(req, false));
+      const holdScript = farmScripts(this.renderPreHydrationHold(req));
       const { html: content, head: rendererHead } = await this.renderElementToDocumentParts(
         element,
         {
@@ -4551,6 +4710,8 @@ window.__FARM_I18N__ = ${serializedI18n};
       onSuspenseHoleDetected?: () => void;
       /** The error page's markup, for a page that failed below its loading.tsx after the shell. */
       renderLateError?: (error: unknown) => Promise<string>;
+      /** The late redirect() or notFound() of the layouts that the browser keeps, or null. */
+      keptLayouts?: Promise<unknown>;
     } = {},
   ): Promise<void> {
     const runtime = this.rendererRuntime;
@@ -4712,7 +4873,9 @@ window.__FARM_I18N__ = ${serializedI18n};
         !staticShellParts &&
         resolveFarmPlatform() !== "mobile" &&
         canBootFarmIslandsClient(this.config);
-      const hydrationClickQueueScript = this.renderPreHydrationHold(req, bootClient);
+      const hydrationClickQueueScript = bootClient
+        ? createBootClickHoldScript(waitingRoot ?? "")
+        : this.renderPreHydrationHold(req);
       // What a renderer needs before it hydrates, such as Solid's hydration globals. The buffered
       // document and production write it too.
       const rendererHydrationScript = this.rendererRuntime.generateHydrationScript?.() || "";
@@ -4764,7 +4927,11 @@ window.__FARM_I18N__ = ${serializedI18n};
               await options.renderLateError!(latePageError.error),
               cspNonce || "",
             )
-          : this.createLateNavigationRecoveryHTML(req, lateNavigationError);
+          : this.createLateNavigationRecoveryHTML(
+              lateNavigationError,
+              resolveFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy }).pathname,
+              cspNonce || "",
+            );
       const earlyClient = this.startsClientEarly(req, Boolean(staticShellParts));
       const earlyClientScript = bootClient
         ? createFarmDevBootScript(waitingRoot, rootStrategy)
@@ -5007,39 +5174,45 @@ window.__FARM_I18N__ = ${serializedI18n};
               else res.write(chunk, encoding, onWrite);
             },
             final: (callback) => {
-              // React ended before the shell went out: what it held is all there is.
-              if (pendingShell) {
-                const body = releaseShell(true);
-                if (body) {
-                  htmlParts.push(body);
-                  staticShellParts?.push(body);
-                  res.write(body);
-                }
-              }
-              if (lateNavigationError || latePageError) {
-                const recovering = createLateRecovery();
-                lateNavigationError = null;
-                latePageError = null;
-                recovering.then(
-                  (recovery: string) => {
-                    const filtered = filterDocumentHTML(recovery);
-                    const secured = documentTransform
-                      ? documentTransform.write(filtered)
-                      : filtered;
-                    htmlParts.push(secured);
-                    res.write(secured);
-                    finishStream(callback);
-                  },
-                  (error: unknown) => {
-                    logger.error(`Could not recover from a late error: ${error}`);
-                    finishStream(callback);
-                  },
-                );
-                return;
-              }
-              finishStream(callback);
+              if (!options.keptLayouts) return endStream(callback);
+              // A late redirect() or notFound() in a layout that stays ends the page as its own.
+              void options.keptLayouts.then((error) => {
+                lateNavigationError ??= error;
+                endStream(callback);
+              });
             },
           });
+          const endStream = (callback: (error?: Error | null) => void) => {
+            // React ended before the shell went out: what it held is all there is.
+            if (pendingShell) {
+              const body = releaseShell(true);
+              if (body) {
+                htmlParts.push(body);
+                staticShellParts?.push(body);
+                res.write(body);
+              }
+            }
+            if (lateNavigationError || latePageError) {
+              const recovering = createLateRecovery();
+              lateNavigationError = null;
+              latePageError = null;
+              recovering.then(
+                (recovery: string) => {
+                  const filtered = filterDocumentHTML(recovery);
+                  const secured = documentTransform ? documentTransform.write(filtered) : filtered;
+                  htmlParts.push(secured);
+                  res.write(secured);
+                  finishStream(callback);
+                },
+                (error: unknown) => {
+                  logger.error(`Could not recover from a late error: ${error}`);
+                  finishStream(callback);
+                },
+              );
+              return;
+            }
+            finishStream(callback);
+          };
           const finishStream = (callback: (error?: Error | null) => void) => {
             if (cspNonceRewriter) {
               const rewritten = cspNonceRewriter.write(cspStreamDecoder!.decode(), true);
@@ -5252,18 +5425,16 @@ window.__FARM_I18N__ = ${serializedI18n};
    * the document noindex.
    */
   private async createLateNavigationRecoveryHTML(
-    req: FarmRequest,
     error: unknown,
+    pathname: string,
+    nonce: string,
   ): Promise<string> {
     if (isFarmRedirectError(error)) {
       return createLateRedirectRecovery(
         this.localizeRedirectUrl(getFarmRedirectError(error)!.url),
-        this.getCspNonce(req) || "",
+        nonce,
       );
     }
-    const pathname = resolveFarmRequestURL(req, {
-      trustProxy: this.config.server?.trustProxy,
-    }).pathname;
     // The layouts are already in the streamed shell, so only the page area is
     // replaced. A not-found page that needs context from its layout cannot
     // render on its own; recover with the built-in page instead.
@@ -5283,7 +5454,7 @@ window.__FARM_I18N__ = ${serializedI18n};
     content ??=
       DEFAULT_NOT_FOUND_STYLE_TAG +
       (await this.renderElementToCompleteHTML(this.createDefaultNotFoundElement()));
-    return createLateNotFoundRecovery(content, this.getCspNonce(req) || "");
+    return createLateNotFoundRecovery(content, nonce);
   }
 
   /**

@@ -247,7 +247,14 @@ async function clickStreamCounter(page: Page, button: Locator, expected: string)
       await expect(island).toHaveAttribute("data-farm-island-hydrated", "true");
     }
   } else {
-    await hydrated(page);
+    // React leaves its props on an element that it has hydrated.
+    await expect
+      .poll(() =>
+        button.evaluate((element) =>
+          Object.keys(element).some((key) => key.startsWith("__reactProps$")),
+        ),
+      )
+      .toBe(true);
   }
   await button.click();
   await expect(button).toHaveText(expected);
@@ -263,17 +270,14 @@ test("client components before and inside slow Suspense content both hydrate", a
     expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
   await page.goto(`/stream?hold=${token}`, { waitUntil: "commit" });
   const early = page.getByRole("button", { name: /^Early: / });
-  // Islands mode starts the client while the body streams, in development too: the Early counter
-  // works before the slow content is released. The RSC client starts once the stream ends.
-  if (mode !== "islands") await release();
+  // The client starts while the body streams, in development too: the Early counter works before
+  // the slow content is released.
   try {
     await clickStreamCounter(page, early, "Early: 1");
-    if (mode === "islands") {
-      expect(await page.evaluate(() => document.readyState)).toBe("loading");
-      expect(await page.getByTestId("slow-content").count()).toBe(0);
-    }
+    expect(await page.evaluate(() => document.readyState)).toBe("loading");
+    expect(await page.getByTestId("slow-content").count()).toBe(0);
   } finally {
-    if (mode === "islands") await release();
+    await release();
   }
 
   const late = page.getByRole("button", { name: /^Late: / });
@@ -306,6 +310,28 @@ test("every click made while the client starts counts once its island hydrates",
   await expect(early).toHaveText("Early: 0");
   await page.evaluate(() => (window as unknown as { startIslands(): void }).startIslands());
   await expect(early).toHaveText("Early: 2");
+});
+
+test("clicks made before any script has loaded count once the page hydrates", async ({ page }) => {
+  const errors = collectErrors(page);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "script") await released;
+    await route.fallback();
+  });
+  await page.goto("/stream", { waitUntil: "commit" });
+  const early = page.getByRole("button", { name: /^Early: / });
+  await early.click();
+  await early.click();
+  await expect(page.getByTestId("slow-content")).toBeVisible();
+  const late = page.getByRole("button", { name: /^Late: / });
+  await late.click();
+  await expect(early).toHaveText("Early: 0");
+  release();
+  await expect(early).toHaveText("Early: 2");
+  await expect(late).toHaveText("Late: 1");
+  expect(errors).toEqual([]);
 });
 
 async function heldStreamLink(page: Page) {

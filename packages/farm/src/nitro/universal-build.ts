@@ -151,6 +151,8 @@ import {
 import {
   FARM_EARLY_NAVIGATION_SOURCE,
   FARM_NAVIGATION_STREAM_READER_SOURCE,
+  FARM_ROOT_PAGE_STREAM_SOURCE,
+  FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "../client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "../client/refresh-fields";
@@ -3755,7 +3757,7 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   return response;
 }
 
-${streamNavigations ? FARM_NAVIGATION_STREAM_READER_SOURCE : ""}
+${streamNavigations ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}\n\n${FARM_SHARED_NAVIGATION_STREAM_SOURCE}` : ""}
 ${earlyNavigation ? FARM_EARLY_NAVIGATION_SOURCE : ""}
 
 function clearFarmPrefetchCacheOnDeploymentMismatch(router, error) {
@@ -4587,8 +4589,17 @@ ${
   },
 ${
   islandValues
-    ? ""
-    : `  // Sends the request of a navigation that still waits for the route table, unless a prefetch has
+    ? `  // The request of a page under layouts that hydrate asks for all of it.
+  settleNavigationPage: async function(html) { return html; },
+`
+    : `  // Under layouts that hydrate, only the root that renders them adds late content to a page. Without
+  // that root, the page shows when it is whole.
+  settleNavigationPage: async function(html, pathname) {
+    const container = document.getElementById("root") || document.body;
+    if (!hasHydratableLayout(pathname) || (reactRoot && reactRootContainer === container)) return html;
+    return readWholeFarmNavigation(this.takeNavigationStream(html));
+  },
+  // Sends the request of a navigation that still waits for the route table, unless a prefetch has
   // the page. The navigation takes the response, and shows the page as it streams
   // (takeFarmEarlyNavigation).
   requestPage: function(url) {
@@ -4865,8 +4876,21 @@ ${
     if (!fresh && pending && pending.deploymentId === deploymentId) {
       const cancellation = createClientCancellation(signal);
       try {
-        const html = await cancellation.run(() => pending.promise);
-        if (pending.valid && deploymentId === window.__FARM_DEPLOYMENT_ID__) return html;
+${
+  streamNavigations
+    ? `        // A navigation shows the page once its shell is there, and reads the rest with the prefetch.
+        // From then on it is a streamed page like any other: what drops the prefetch keeps it out
+        // of the cache.
+        const html = await cancellation.run(() =>
+          recover ? Promise.race([pending.promise, pending.shell]) : pending.promise);
+        if (pending.valid && deploymentId === window.__FARM_DEPLOYMENT_ID__) {
+          if (typeof html !== "function") return html;
+          this.navigationStream = html();
+          return this.navigationStream.html;
+        }`
+    : `        const html = await cancellation.run(() => pending.promise);
+        if (pending.valid && deploymentId === window.__FARM_DEPLOYMENT_ID__) return html;`
+}
       } catch (error) {
         if (signal?.aborted || !recover) throw error;
         if (error?.name === "FarmNavigationRedirect") throw error;
@@ -4884,15 +4908,16 @@ ${
     // Only speculative requests have shared ownership. Ordinary navigations
     // keep their own abort signal and cannot cancel another caller's work.
     const record = recover ? null : { valid: true, deploymentId, promise: null };
-    // A navigation (not a prefetch) streams when the router supports it: the page goes in as
-    // soon as its shell arrives, and its Suspense content follows (takeNavigationStream). A page
+    // A navigation streams when the router supports it: the page goes in as soon as its shell
+    // arrives, and its Suspense content follows (takeNavigationStream). So does a prefetch, which
+    // a navigation can take while it loads. A page
     // whose layouts hydrate, or one rendered in this page's React root, arrives whole (in the
     // default engine, the server knows which pages hydrate as a whole). So does a
     // refresh, which renders every layout again (no layout chain): like a transition, it keeps
     // the page on screen until the new one is ready, so the islands it keeps are all in it.
     const streamShell = ${
       streamNavigations
-        ? `recover && layoutChain && !interceptFrom${
+        ? `layoutChain && !interceptFrom${
             islandValues
               ? ` && !partialHeaders["F-Render"] &&
       !hasHydratableLayout(new URL(url, window.location.href).pathname)`
@@ -4925,6 +4950,13 @@ ${
           store(streamed.shell);
           return streamed.shell;
         }
+        if (record) {
+          const open = shareFarmNavigationStream(streamed);
+          record.showShell(open);
+          const html = await readWholeFarmNavigation(open());
+          store(html);
+          return html;
+        }
         this.navigationStream = {
           html: streamed.shell,
           next: streamed.next,
@@ -4942,7 +4974,7 @@ ${
       return html;
     };
     if (!record) return request();
-    record.promise = request().finally(() => {
+${streamNavigations ? "    record.shell = new Promise((resolve) => { record.showShell = resolve; });\n" : ""}    record.promise = request().finally(() => {
       if (this.pendingPrefetches.get(cacheKey) === record) this.pendingPrefetches.delete(cacheKey);
     });
     this.pendingPrefetches.set(cacheKey, record);
@@ -6202,6 +6234,8 @@ installFarmLinkPrefetch();
   const serverTreeEnabled =
     isolatedHydrationEnabled &&
     (clientPages.some((page) => page.serverTree) || statusPages.some((page) => page.serverTree));
+  // Whether a page shows before its late content under layouts that hydrate (followFarmRootPage).
+  const rootPagesStream = serverTreeEnabled && streamsNavigations && !islandValues;
   const serverTreeImports = islandValues
     ? []
     : [
@@ -6394,15 +6428,15 @@ async function hydrateFarmLayoutPageIslands(container) {
           ? `
 /*farm-root-start*/
 // A server-tree page (an async page below a hydrating layout) rebuilds in the layout's root.
-async function createFarmServerTreePageElement(source, pathname) {
+async function createFarmServerTreePageElement(source, pathname${rootPagesStream ? ", rest" : ""}) {
   try {
     return await createFarmServerTreeElement(React, source, {
       load: loadFarmIsolatedBoundary,
-      ServerHtml: FarmServerPage,
+      ServerHtml: FarmServerPage,${rootPagesStream ? "\n      rest: rest," : ""}
       // No key: the next page of the same layout updates this one in place, as React Server
       // Components do, instead of unmounting it and building every node again.
     });
-  } catch (error) {
+  } catch (error) {${rootPagesStream ? "\n    // The whole page comes next, which reports it.\n    if (rest) return null;" : ""}
     console.warn("[Farm.js] Could not rebuild the server tree of " + pathname + "; its server HTML was kept.", error);
     return null;
   }
@@ -6639,15 +6673,16 @@ function rerenderFarmTreeLayouts() {
   );
 }
 
-function prepareFarmTreeLayouts(pathname, params, source) {
+function prepareFarmTreeLayouts(pathname, params, source, rest) {
   return buildFarmTreeLayouts(
     farmTreeLayoutsOf(pathname),
     params,
     source || document.getElementById("root") || document,
-    { load: loadFarmIsolatedBoundary, onUpdate: rerenderFarmTreeLayouts },
+    { load: loadFarmIsolatedBoundary, onUpdate: rerenderFarmTreeLayouts, rest: rest },
   );
 }`
     : `function farmTreeLayoutsReady() { return true; }
+function farmTreeLayoutsWait() { return false; }
 async function prepareFarmTreeLayouts() { return true; }`
 }
 /*farm-root-end*/
@@ -6695,7 +6730,7 @@ function reviveServerPageProps(serverProps) {
     : serverProps;
 }
 
-async function createMatchedHydrationRoute(matched, pathname, searchParams, navigationPage, serverProps, layoutSource, hydrationContainer${hasLayoutSlots ? ", routeSlots = window.__FARM_ROUTE_SLOTS__" : ""}) {
+async function createMatchedHydrationRoute(matched, pathname, searchParams, navigationPage, serverProps, layoutSource, hydrationContainer${rootPagesStream ? ", rest" : ""}${hasLayoutSlots ? ", routeSlots = window.__FARM_ROUTE_SLOTS__" : ""}) {
   const hydrateLayouts = hasHydratableLayout(pathname);
   // The layouts load while the page does.
   const layoutsLoading = hydrateLayouts ? loadFarmClientLayouts(pathname) : null;
@@ -6710,7 +6745,7 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
       : ""
   }
   // Layouts rendered as server trees rebuild from the HTML that carries them.
-  if (hydrateLayouts && !(await prepareFarmTreeLayouts(pathname, params, layoutSource))) return null;
+  if (hydrateLayouts && !(await prepareFarmTreeLayouts(pathname, params, layoutSource${rootPagesStream ? ", rest" : ""}))) return null;
 
   if (matched.route.pageShouldHydrate) {
     const Component = await loadRouteComponent(matched.route);
@@ -6746,7 +6781,11 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
     // than serialized and parsed again; hydration reads the page in this document.
     const serverPage = document.getElementById("__farm_page__");
     const pageSource = navigationPage === undefined ? serverPage : navigationPage;
-    const serverTree = pageSource ? await createFarmServerTreePageElement(pageSource, pathname) : null;
+    const serverTree = pageSource ? await createFarmServerTreePageElement(pageSource, pathname${rootPagesStream ? ", rest" : ""}) : null;${
+      rootPagesStream
+        ? "\n    // Only a tree can wait for content that is still to come.\n    if (rest && !serverTree) return null;"
+        : ""
+    }
     // A payload-only page (islands mode) has no HTML to fall back to: fetch the whole document.
     if (
       !serverTree &&
@@ -6807,7 +6846,26 @@ function createFarmRouteState(page, pathname, params, includeLayouts${hasLayoutS
   };
 }
 
-function hydrateFarmRoute(container, route) {
+${
+  rootPagesStream
+    ? `// The route on screen with the not-found page of a late notFound() in its page's place, as a document
+// shows it (late-navigation-recovery.ts).
+function showFarmLateNotFound(state, route, page) {
+  const robots = document.createElement("meta");
+  robots.name = "robots";
+  robots.content = "noindex";
+  document.head.appendChild(robots);
+  return createFarmRouteState(
+    createLayoutPageBoundary(route, null, page.innerHTML),
+    state.pathname,
+    state.params,
+    true,${hasLayoutSlots ? "\n    state.layoutSlots," : ""}
+  );
+}
+
+`
+    : ""
+}function hydrateFarmRoute(container, route) {
   farmLastRouteState = route;${hasLayoutSlots ? "\n  updateFarmLayoutSlots(route.layoutSlots);" : ""}
   ${
     getFarmRendererCapabilities(renderer).hydrationFallback
@@ -7443,7 +7501,7 @@ function activateNavigationScripts(root) {
   }
 }
 
-${streamsNavigations ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}
+${streamsNavigations ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}${rootPagesStream ? `\n\n${FARM_ROOT_PAGE_STREAM_SOURCE}` : ""}
 
 // Suspense content streams, so a fresh response holds its fallback where the live DOM holds the
 // result. Compare without it.
@@ -7962,6 +8020,10 @@ ${
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         await farmClientRuntime.markNavigationLoaded(clientNavigation, html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+        if (this.navigationStream?.html === html) {
+          html = await this.settleNavigationPage(html, url.pathname);
+          if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+        }
         // Only a page whose late content still streams shows without it, and without its stylesheets.
         html = await addFarmHoistedTags(html, this.navigationStream?.html !== html);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
@@ -8174,18 +8236,44 @@ ${
       matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot &&
       isRevealed
     ) {
-      const searchParams = searchParamsToObject(targetUrl.searchParams);
+      const searchParams = searchParamsToObject(targetUrl.searchParams);${
+        rootPagesStream
+          ? `
+      const streams = () => this.streamingNavigation === stream;
+      const rest = stream
+        ? createFarmPageRest(() => { if (streams()) scroll?.loaded(); })
+        : undefined;`
+          : ""
+      }
       const routeState = await farmRoot.createMatchedHydrationRoute(
         matched,
         newPathname,
         searchParams,
         nextPage,
         nextPageProps,
-        newRoot,${hasLayoutSlots ? "\n        undefined,\n        nextRouteSlots," : ""}
+        newRoot,${
+          rootPagesStream
+            ? "\n        undefined,\n        rest,"
+            : hasLayoutSlots
+              ? "\n        undefined,"
+              : ""
+        }${hasLayoutSlots ? "\n        nextRouteSlots," : ""}
       );
       if (!isNavigationCurrent()) return false;
       if (routeState) {
-        farmRoot.renderFarmRoute(reactRoot, routeState);
+        farmRoot.renderFarmRoute(reactRoot, routeState);${
+          rootPagesStream
+            ? `
+        if (stream) {
+          this.streamingNavigation = stream;
+          void followFarmRootPage(stream, newRoot, rest, streams, farmTreeLayoutsWait, (target) => {
+            openFarmDocument(target, false);
+          }, (page) => {
+            farmRoot.renderFarmRoute(reactRoot, showFarmLateNotFound(routeState, matched.route, page));
+          });
+        }`
+            : ""
+        }
         ${
           isReactRenderer(renderer)
             ? ""
@@ -8195,7 +8283,17 @@ ${
         return true;
       }
     }
-
+${
+  rootPagesStream
+    ? `    // Without a tree that can wait for it, the page shows once its late content is there.
+    if (stream && hydrateLayouts) {
+      const page = await addFarmHoistedTags(await readWholeFarmNavigation(stream), true);
+      if (!isNavigationCurrent()) return false;
+      return this.swapContent(page, targetPath, navigation, clientNavigation, scroll);
+    }
+`
+    : ""
+}
     ${
       islandValues
         ? `// A payload-only page renders only in a React root that rebuilds it.
@@ -10500,6 +10598,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   applyFarmBasePath,
   applyFarmCspNonceToResponse,
   createFarmCspNonce,
+  createBootClickHoldScript,
   createPreHydrationClickQueueScript,
   stampFarmCspNonce,
   isDeferred,
@@ -12046,6 +12145,9 @@ function createFarmFlushToken() {
   return token;
 }
 
+// Runs the layouts that the browser keeps. Null when one fails: the navigation then renders them
+// whole. Content below Suspense can take longer than the layouts themselves. A redirect() or
+// notFound() in it comes late on any page, so \`late\` has what that content ends with.
 async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params) {
   // RFC 0007: the build proved these layouts cannot throw or read the request, so rendering them
   // again would only produce markup the browser already shows.
@@ -12053,7 +12155,8 @@ async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params)
   for (let index = 0; index < keptCount; index++) {
     if (layouts[index].skipKeptRender !== true) skip = false;
   }
-  if (skip) return true;
+  const kept = { pending: false, late: Promise.resolve(null) };
+  if (skip) return kept;
   let element = null;
   for (let index = keptCount - 1; index >= 0; index--) {
     const Layout = layouts[index].module.default;
@@ -12067,14 +12170,54 @@ async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params)
       ReactDOMServer,
       wrapWithFarmIntegrationProviders(wrapFarmRouteClientGraph(element)),
     );
+    if (rendered.streamErrors.length > 0) return null;
     if (rendered.stream) {
-      const reader = rendered.stream.getReader();
-      while (!(await reader.read()).done);
+      kept.pending = true;
+      const finish = async function() {
+        try {
+          const reader = rendered.stream.getReader();
+          while (!(await reader.read()).done);
+        } catch {}
+        kept.pending = false;
+        return rendered.streamErrors.find(function(error) {
+          return isFarmRedirectError(error) || isFarmNotFoundError(error);
+        }) || null;
+      };
+      kept.late = finish();
     }
-    return rendered.streamErrors.length === 0;
+    return kept;
   } catch {
-    return false;
+    return null;
   }
+}
+
+// Keeps the response of a page open until the layouts that the browser keeps are done. A late
+// redirect() or notFound() in one then ends the page as its own would.
+function awaitFarmKeptLayouts(rendered, kept, flushToken) {
+  const encoder = new TextEncoder();
+  const reader = rendered.stream && rendered.stream.getReader();
+  let html = rendered.html;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      if (html !== undefined) {
+        controller.enqueue(encoder.encode(html + "<!--farm-flush:" + flushToken + "-->"));
+        html = undefined;
+        return;
+      }
+      const result = reader ? await reader.read() : { done: true };
+      if (!result.done) {
+        controller.enqueue(result.value);
+        return;
+      }
+      const error = await kept.late;
+      if (error) rendered.streamErrors.push(error);
+      controller.close();
+    },
+    cancel(reason) {
+      return reader && reader.cancel(reason);
+    },
+  });
+  return { stream, shellHtml: rendered.shellHtml, streamErrors: rendered.streamErrors };
 }
 
 async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken = "") {
@@ -15670,10 +15813,11 @@ ${
         // ${
           isReactRenderer(config.renderer)
             ? `As in islands mode. A page with route slots or defer() data, or one that hydrates as a
-        // whole, arrives whole.
+        // whole, arrives whole. One that layouts render from its tree waits for its late content there.
         const farmFlushToken =
           request.headers.get("f-stream") === "flush" && farmDeferredData.records.length === 0 &&
-          routeSlotPayload.length === 0 && !route.shouldHydrate && !shouldHydrateLayout
+          routeSlotPayload.length === 0 && !route.shouldHydrate &&
+          (!shouldHydrateLayout || route.serverTree === true)
             ? createFarmFlushToken()
             : "";`
             : `Only React's stream can be split.
@@ -15681,17 +15825,27 @@ ${
         }`
         }
         const renderPageElement = async () => {
-            // The browser chooses which layouts it says it keeps, so a kept layout still runs: a
+${
+  farmIslandsMode
+    ? `            // The browser chooses which layouts it says it keeps, so a kept layout still runs: a
             // guard in it decides this request. Only its markup is left out. A layout that fails
             // here renders whole, so notFound() and redirect() answer as on any other request.
-            if (
-              farmKeptLayouts > 0 &&
-              !(await farmKeptLayoutsRender(ReactDOMServer, applicableLayouts, farmKeptLayouts, params))
-            ) {
-              farmKeptLayouts = 0;
-              pprCanCache = false;
+            let farmKeptRender = null;
+            if (farmKeptLayouts > 0) {
+              farmKeptRender = await farmKeptLayoutsRender(
+                ReactDOMServer, applicableLayouts, farmKeptLayouts, params
+              );
+              // Only a navigation that streams can show the page before these layouts are done.
+              const waits = !farmFlushToken || farmSharedCacheableRoute || pprCacheKey || getFarmI18nSnapshot();
+              if (!farmKeptRender || (waits && (await farmKeptRender.late))) {
+                farmKeptRender = null;
+                farmKeptLayouts = 0;
+                pprCanCache = false;
+              }
             }
-
+`
+    : ""
+}
             // First, render the page content
             let pageElement;
 
@@ -15851,7 +16005,14 @@ ${
           }`
               : ""
           }
-          return renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);
+          ${
+            farmIslandsMode
+              ? `const rendered = await renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);
+          return farmKeptRender && (farmKeptRender.pending || (await farmKeptRender.late))
+            ? awaitFarmKeptLayouts(rendered, farmKeptRender, farmFlushToken)
+            : rendered;`
+              : `return renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);`
+          }
         };
         // The head elements a component rendered go to the document's head (takeFarmRenderedHead).
         const renderedPage = takeFarmRenderedHead(${
@@ -16158,7 +16319,18 @@ ${
             : "false"
         };
         const renderFarmPreHydrationHoldScript = function() {
-          if (farmBootsClient) return "";
+          ${
+            farmIslandsMode
+              ? `// The boot entry holds them once it runs.
+          if (farmBootsClient) {
+            return farmNavigationRequest || !(farmHydratesRoot || html.includes("<f-island "))
+              ? ""
+              : stampFarmCspNonce(createBootClickHoldScript(
+                  farmHydratesRoot ? (shouldHydrateLayout ? "root" : "__farm_page__") : ""
+                )) + '\\n';
+          }`
+              : ""
+          }
           // An island can be painted before the entry runs, even with both renderer files
           // preloaded. A stream can still add one after the head has gone out.
           const holdIslands = ${

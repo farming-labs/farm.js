@@ -2034,7 +2034,7 @@ export function Chart() {}
 
     expect(source).toContain("const layoutComponentCache = new Map();");
     expect(source).toContain(
-      "async function loadLayoutComponents(layouts = [], params = {}, source)",
+      "async function loadLayoutComponents(layouts = [], params = {}, source, rest)",
     );
     expect(source).toContain("for (const layout of layouts)");
     expect(source).toContain(
@@ -2069,7 +2069,7 @@ export function Chart() {}
     const emittedFunction = source.slice(start, end);
 
     const layoutsLoaded = emittedFunction.indexOf(
-      "await loadLayoutComponents(layouts, params, hydrationOptions.layoutSource)",
+      "await loadLayoutComponents(layouts, params, hydrationOptions.layoutSource, hydrationOptions.rest)",
     );
     const pageImported = emittedFunction.indexOf(
       "import(/* @vite-ignore */ farmModuleUrl(modulePath))",

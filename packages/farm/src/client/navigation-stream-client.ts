@@ -59,6 +59,32 @@ function linkFarmNavigationRequest(signal) {
   };
 }`;
 
+/** Lets a navigation show a page that a prefetch still reads, as source beside the reader. */
+export const FARM_SHARED_NAVIGATION_STREAM_SOURCE = `// A page that more than one caller reads: each \`open()\` starts at the first flush after the
+// shell. Nothing cancels the response, since the prefetch keeps the page.
+function shareFarmNavigationStream(stream) {
+  const flushes = [];
+  const read = function(index) {
+    return flushes[index] ||= index ? read(index - 1).then(stream.next) : stream.next();
+  };
+  return function open() {
+    let index = 0;
+    return {
+      html: stream.shell,
+      next: function() { return read(index++); },
+      cancel: function() {},
+      release: function() {},
+    };
+  };
+}
+
+// The whole page, as a response without markers has it.
+async function readWholeFarmNavigation(stream) {
+  let html = stream.html;
+  for (let flush = await stream.next(); flush !== null; flush = await stream.next()) html += flush;
+  return html;
+}`;
+
 /**
  * Adds the flushes after a streamed navigation's shell, as source, included by both client entries
  * in islands mode. With `isolatedHydration`, the islands in that content hydrate as they appear, and
@@ -177,6 +203,61 @@ ${
   if (!queued) run();
 }`;
 }
+
+/**
+ * Adds the rest of a streamed navigation to a page that React renders in the root of its layouts, as
+ * source, included by both client entries of an app with server trees. The page's HTML never goes on
+ * screen: each flush goes into the parsed page, where the trees find what they wait for
+ * (`FarmServerTreeRest`).
+ */
+export const FARM_ROOT_PAGE_STREAM_SOURCE = `// What the trees of a page wait for, while the rest of it arrives. \`shown\` runs when some of it shows.
+function createFarmPageRest(shown) {
+  const readers = [];
+  return { readers: readers, shown: shown, follow: function(read) { readers.push(read); } };
+}
+
+// Reads the rest of a page into \`page\`, the parsed shell. \`leave\` opens the target of a late redirect(),
+// and \`showPage\` shows the page's element with the not-found page of a late notFound(). A page that
+// another one replaced is read on while \`waits\`: a layout that stayed can wait for content of it.
+async function followFarmRootPage(stream, page, rest, isCurrent, waits, leave, showPage) {
+  stream.release();
+  stream.followed = true;
+  const read = function(ended) { for (const reader of rest.readers) reader(ended); };
+  let html = stream.html;
+  try {
+    for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
+      if (!isCurrent() && !waits(rest)) {
+        stream.cancel();
+        return;
+      }
+      html += flush;
+      const doc = new DOMParser().parseFromString(
+        '<div id="root"><div id="__farm_page__"></div>' + await addFarmHoistedTags(flush, true),
+        "text/html",
+      );
+      const late = takeFarmLateNavigation(doc);
+      const added = doc.getElementById("root");
+      const marker = added.firstChild;
+      if (late) {
+        stream.cancel();
+        if (!isCurrent()) return;
+        if (typeof late === "string") leave(late);
+        else showPage(marker);
+        return;
+      }
+      marker.remove();
+      nameFarmLateContent(added, stream.lateContent);
+      page.append(...added.childNodes);
+      revealFarmStreamedContent(page);
+      read(false);
+    }
+    read(true);
+    if (stream.store) stream.store(html);
+  } catch (error) {
+    read(true);
+    console.error("[Farm.js] A streamed navigation failed:", error);
+  }
+}`;
 
 /**
  * The routers' half of the boot script's early request (islands-boot.ts, `FarmEarlyNavigation`),

@@ -127,6 +127,7 @@ export const FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE = String.raw`
 // Declared with var: a layout registry may call getFarmTreeLayoutComponent while it initializes.
 var farmTreeLayoutComponents;
 var farmTreeLayouts;
+var farmTreeLayoutCount;
 
 function getFarmTreeLayoutComponent(pattern) {
   farmTreeLayoutComponents = farmTreeLayoutComponents || new Map();
@@ -168,8 +169,14 @@ async function buildFarmTreeLayouts(layouts, params, source, options) {
         load: options.load,
         ServerHtml: FarmServerPage,
         onUpdate: options.onUpdate,
+        rest: options.rest,
       });
     } catch (error) {
+      // The whole page comes next, which reports it.
+      if (options.rest) {
+        for (const entry of built) entry.layout.dispose();
+        return false;
+      }
       console.warn("[Farm.js] Could not rebuild the server tree of layout " + layout.pattern + ".", error);
     }
     const current = farmTreeLayouts && farmTreeLayouts.get(layout.pattern);
@@ -180,11 +187,36 @@ async function buildFarmTreeLayouts(layouts, params, source, options) {
     if (tree) built.push({ pattern: layout.pattern, key: key, layout: tree });
   }
   farmTreeLayouts = farmTreeLayouts || new Map();
-  for (const entry of built) {
+  const show = function(entry) {
     const previous = farmTreeLayouts.get(entry.pattern);
     if (previous) previous.layout.dispose();
     farmTreeLayouts.set(entry.pattern, entry);
+  };
+  for (const entry of built) {
+    const whole = entry.layout.whole;
+    const current = farmTreeLayouts.get(entry.pattern);
+    // What it waits for, until it is whole.
+    entry.rest = whole && options.rest;
+    entry.order = farmTreeLayoutCount = (farmTreeLayoutCount || 0) + 1;
+    if (!whole || !current || current.key !== entry.key) show(entry);
+    if (!whole) continue;
+    // A layout that stays keeps its content, not a fallback, until the new one has all of it.
+    void whole.then(function() {
+      entry.rest = undefined;
+      const shown = farmTreeLayouts.get(entry.pattern);
+      if (shown === entry) return;
+      if (shown.key !== entry.key || shown.order > entry.order) return entry.layout.dispose();
+      show(entry);
+      options.onUpdate();
+    });
   }
   return true;
+}
+
+// Whether a layout on screen waits for content of this response (createFarmPageRest).
+function farmTreeLayoutsWait(rest) {
+  return Array.from(farmTreeLayouts ? farmTreeLayouts.values() : []).some(function(entry) {
+    return entry.rest === rest;
+  });
 }
 `;

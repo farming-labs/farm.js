@@ -78,8 +78,9 @@ export default async function DashboardPage() {
 ```
 
 With experimental React Server Components enabled, Farm.js streams HTML while inserting the styles,
-hydration payload, and client script. HTML injection preserves UTF-8 bytes across stream chunks,
-including emoji and non-ASCII content, without buffering the entire page.
+hydration payload, and client script. The script goes out with the first part of the page, so the
+page is interactive before slow `<Suspense>` content arrives. HTML injection preserves UTF-8 bytes
+across stream chunks, including emoji and non-ASCII content, without buffering the entire page.
 
 ## Static rendering
 
@@ -491,10 +492,10 @@ never ships to the client. Each eligible client boundary it renders hydrates as 
 the props the server passed it. Slow content in a `<Suspense>` boundary of the page doesn't hold up
 the client components around it: one that hydrates on load does so as soon as it has arrived.
 
-In production a link opens such a page the same way: it shows with its `<Suspense>` fallbacks as soon
-as the rest of it has arrived, and the slow content takes their place when it is ready. In
-`farm dev` the page shows when all of it has arrived. So does a page in production that hydrates as
-a whole, renders route slots, or has `defer()` data.
+A link opens such a page the same way, in `farm dev` and in production: it shows with its
+`<Suspense>` fallbacks as soon as the rest of it has arrived, and the slow content takes their place
+when it is ready. A page that hydrates as a whole, renders route slots, or has `defer()` data shows
+when all of it has arrived.
 
 This works by default in React apps; it does not need `experimental.isolatedClientHydration`. The
 same applies to a page or layout, async or not, that renders an `async` server component: all of its
@@ -534,7 +535,10 @@ references, and embeds that tree in the HTML. The browser rebuilds it in the Rea
 layouts, so the client components read their context and share their state. In that tree:
 
 - Server JSX passed to a client component, as `children` or any other prop, stays server output.
-- Suspense content streams in.
+- Suspense content streams in. A link shows the page before its slow content arrives, with the
+  fallbacks in its place. A layout that stays keeps what it shows until its own slow
+  content has arrived. In [islands mode](/docs/server-rendering/islands), such a page shows when all
+  of it has arrived.
 - The tree is rebuilt after client navigation between pages of that layout.
 
 A synchronous layout can hydrate as a whole and still render an `async` component inside
