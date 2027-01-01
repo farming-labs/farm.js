@@ -155,6 +155,8 @@ import {
   FARM_SHARED_NAVIGATION_STREAM_SOURCE,
   createFarmNavigationStreamSource,
 } from "../client/navigation-stream-client";
+import { FARM_LATE_PAGE_DIGEST } from "../navigation/late-navigation-recovery";
+import { FARM_SHELL_MARK } from "../navigation/segment-navigation";
 import { FARM_REFRESH_FIELDS_SOURCE } from "../client/refresh-fields";
 import { fileURLToPath } from "url";
 import { builtinModules, createRequire } from "module";
@@ -5582,9 +5584,6 @@ export function generateClientHydrationEntry(
   const rendererClientImports = lazyRenderer
     ? `import { holdFarmIslandInteractions, restorePagePosition, watchFarmIslandTriggers } from "@farm.js/core/internal/client-runtime";`
     : `${generateFarmRendererClientImports(renderer, root)}${isReactRenderer(renderer) ? '\nimport { restorePagePosition } from "@farm.js/core/internal/client-runtime";' : ""}`;
-  const hydrateFarmRouteCall = isReactRenderer(renderer)
-    ? "return hydrateRoot(container, route.element);"
-    : "return route.layouts.length > 0 ? hydrateRoot(container, route.element, route) : hydrateRoot(container, route.element);";
   const providerClientCode = generateFarmIntegrationProviderClientCode(
     integrationProviders,
     root,
@@ -6239,6 +6238,9 @@ installFarmLinkPrefetch();
   const serverPage = isolatedHydrationEnabled ? "FarmServerPage" : '"div"';
   const rootPagesStream =
     streamsNavigations && !islandValues && layoutRoutes.some((layout) => layout.shouldHydrate);
+  const hydrateFarmRouteCall = isReactRenderer(renderer)
+    ? `return hydrateRoot(container, route.element${rootPagesStream ? ", farmHydrationOptions" : ""});`
+    : "return route.layouts.length > 0 ? hydrateRoot(container, route.element, route) : hydrateRoot(container, route.element);";
   const serverTreeImports = islandValues
     ? []
     : [
@@ -6486,7 +6488,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createFarmNavigationScroll, createPluginlessClientRuntime, getFarmIslandValueHeaders, keepFarmPageScroll, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction, saveFarmDocumentHead } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createFarmNavigationScroll, createPluginlessClientRuntime, getFarmIslandValueHeaders, holdFarmLateClicks, keepFarmPageScroll, scrollToFarmHash, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, rememberFarmRenderedPage, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${statusPages.length > 0 ? '\nimport { createFarmStatusPageProps, readFarmStatusRoute } from "@farm.js/core/internal/client-runtime";' : ""}${pageBoundaries ? `\nimport { createFarmPageBoundaryWrapper${islandValues ? ", hasFarmPageFailed" : ""} } from "@farm.js/core/internal/client-runtime";` : ""}${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction, saveFarmDocumentHead } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -6647,7 +6649,12 @@ function createLayoutPageBoundary(route, pageElement, serverHtml${rootPagesStrea
   };
   if (typeof serverHtml === "string") {
     props.suppressHydrationWarning = true;
-    props.dangerouslySetInnerHTML = { __html: serverHtml };${rootPagesStream ? `\n    if (rest) return React.createElement(FarmArrivingPage, { ...props, key: rest.id, rest: rest, as: ${serverPage} });` : ""}
+    props.dangerouslySetInnerHTML = { __html: serverHtml };${
+      rootPagesStream
+        ? `\n    if (rest?.document) return React.createElement(FarmDocumentPage, { ...props, rest: rest, as: ${serverPage} });
+    if (rest) return React.createElement(FarmArrivingPage, { ...props, key: rest.id, rest: rest, as: ${serverPage} });`
+        : ""
+    }
     return React.createElement(${serverPage}, props);
   }
   return React.createElement("div", props, pageElement);
@@ -6858,12 +6865,14 @@ function createFarmRouteState(page, pathname, params, includeLayouts${hasLayoutS
 ${
   rootPagesStream
     ? `// The route on screen with the not-found page of a late notFound() in its page's place, as a document
-// shows it (late-navigation-recovery.ts).
-function showFarmLateNotFound(state, route, page) {
-  const robots = document.createElement("meta");
-  robots.name = "robots";
-  robots.content = "noindex";
-  document.head.appendChild(robots);
+// shows it (late-navigation-recovery.ts), which brings the tag for robots itself.
+function showFarmLateNotFound(state, route, page, ofDocument = false) {
+  if (!ofDocument) {
+    const robots = document.createElement("meta");
+    robots.name = "robots";
+    robots.content = "noindex";
+    document.head.appendChild(robots);
+  }
   return createFarmRouteState(
     createLayoutPageBoundary(route, null, page.innerHTML),
     state.pathname,
@@ -6874,7 +6883,18 @@ function showFarmLateNotFound(state, route, page) {
 
 `
     : ""
-}function hydrateFarmRoute(container, route) {
+}${
+    rootPagesStream
+      ? `// Late content with this digest is no failure (late-navigation-recovery.ts).
+const farmHydrationOptions = {
+  onRecoverableError(error) {
+    if (error?.digest === "${FARM_LATE_PAGE_DIGEST}") return;
+    (globalThis.reportError || console.error)(error);
+  },
+};
+`
+      : ""
+  }function hydrateFarmRoute(container, route) {
   farmLastRouteState = route;${hasLayoutSlots ? "\n  updateFarmLayoutSlots(route.layoutSlots);" : ""}
   ${
     getFarmRendererCapabilities(renderer).hydrationFallback
@@ -7237,9 +7257,9 @@ function resetReactRoot() {
   isHydrated = false;
 }
 
-${
-  startsEarly
-    ? `${FARM_DOCUMENT_PARSED_RUNTIME}// A deferred reference in the payload, settled by the snapshot that follows the body.
+${startsEarly || rootPagesStream ? FARM_DOCUMENT_PARSED_RUNTIME : ""}${
+    startsEarly
+      ? `// A deferred reference in the payload, settled by the snapshot that follows the body.
 function hasFarmDeferredReference(value) {
   if (!value || typeof value !== "object") return false;
   if (typeof value.$farmDeferred === "string") return true;
@@ -7247,8 +7267,13 @@ function hasFarmDeferredReference(value) {
 }
 
 `
-    : ""
-}// Hydrate client components
+      : ""
+  }// The route with the not-found page in its page's place: server HTML, which doesn't hydrate.
+function withoutFarmPage(matched) {
+  return { ...matched, route: { ...matched.route, pageShouldHydrate: false, hasIsolatedClientBoundaries: true } };
+}
+
+// Hydrate client components
 async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
   // A PPR refresh that is still retrying must not replace DOM once hydration starts.
@@ -7258,15 +7283,21 @@ async function hydrate() {
   // The route table, when the document named no entries for this URL.
   await farmClientRoutesBoot;
   const pathname = window.location.pathname;
-  const matched = matchRoute(pathname);
+  let matched = matchRoute(pathname);
   ${
-    startsEarly
-      ? `if (
+    startsEarly || rootPagesStream
+      ? `${
+          rootPagesStream
+            ? `// The layouts of a page that the server renders hydrate while it streams (createFarmDocumentRest).
+  if (matched && !matched.route.pageShouldHydrate && hasHydratableLayout(pathname)) {
+    await farmShellParsed();
+  } else `
+            : ""
+        }if (
     !matched ||
     !matched.route.hasIsolatedClientBoundaries ||
     matched.route.pageShouldHydrate ||
-    hasHydratableLayout(pathname) ||
-    hasFarmDeferredReference(window.__FARM_ROUTE_SLOTS__)
+    hasHydratableLayout(pathname)${startsEarly ? " ||\n    hasFarmDeferredReference(window.__FARM_ROUTE_SLOTS__)" : ""}
   ) {
     await farmDocumentParsed();
   }
@@ -7309,9 +7340,7 @@ ${
   // A late notFound() put the not-found page in this page's place (late-navigation-recovery.ts).
   // The page stays server HTML, so only the layouts and islands around it hydrate.
   const lateNotFound = document.documentElement.dataset.farmLateNotFound === "true";
-  if (lateNotFound) {
-    matched.route = { ...matched.route, pageShouldHydrate: false, hasIsolatedClientBoundaries: true };
-  }
+  if (lateNotFound) matched = withoutFarmPage(matched);
 
   ${
     isolatedHydrationEnabled
@@ -7385,16 +7414,43 @@ function scheduleFarmRouteHydration(
       const shouldHydrate = !isHydrated && Boolean(container.innerHTML.trim());
       // The code that renders the root loads when its strategy is due (RFC 0013).
       const farmRoot = await loadFarmRoot();
-      if (hydrationController.signal.aborted || !container.isConnected) return;
-      const routeState = await farmRoot.createMatchedHydrationRoute(
+      if (hydrationController.signal.aborted || !container.isConnected) return;${
+        rootPagesStream
+          ? `
+      let rest = shouldHydrate && document.readyState === "loading" && !matched.route.pageShouldHydrate
+        ? createFarmDocumentRest()
+        : undefined;`
+          : ""
+      }
+      ${rootPagesStream ? "let" : "const"} routeState = await farmRoot.createMatchedHydrationRoute(
         matched,
         pathname,
         searchParams,
         undefined,
         serverProps,
         undefined,
-        shouldHydrate ? container : undefined,
-      );
+        shouldHydrate ? container : undefined,${rootPagesStream ? "\n        rest," : ""}
+      );${
+        rootPagesStream
+          ? `
+      // A tree that cannot wait for content, or a page that called notFound() by now.
+      if (rest && (!routeState || document.documentElement.dataset.farmLateNotFound === "true")) {
+        await farmDocumentParsed();
+        if (hydrationController.signal.aborted || !container.isConnected) return;
+        if (document.documentElement.dataset.farmLateNotFound === "true") matched = withoutFarmPage(matched);
+        rest = undefined;
+        routeState = await farmRoot.createMatchedHydrationRoute(
+          matched,
+          pathname,
+          searchParams,
+          undefined,
+          serverProps,
+          undefined,
+          container,
+        );
+      }`
+          : ""
+      }
       if (!routeState) return;
       const hydrationSession = await farmClientRuntime.beginHydration({
         container,
@@ -7410,6 +7466,16 @@ function scheduleFarmRouteHydration(
           reactRootContainer = container;${
             islandValues
               ? "\n          farmPageRootKey = getFarmPageRootKey(matched, pathname);"
+              : ""
+          }${
+            rootPagesStream
+              ? `
+          // Late notFound(): see late-navigation-recovery.ts.
+          if (rest) window.__FARM_SHOW_LATE_PAGE__ = function(content) {
+            const page = document.createElement("div");
+            page.append(content);
+            farmRoot.renderFarmRoute(reactRoot, showFarmLateNotFound(routeState, matched.route, page, true));
+          };`
               : ""
           }
           isHydrated = true;
@@ -7693,7 +7759,7 @@ const spaRouter = {
 ${generateUniversalRouterStateProperties(streamsNavigations, islandValues)}
   prefetchCache: new Map(),
 ${
-  startsEarly && !islandValues
+  (startsEarly || rootPagesStream) && !islandValues
     ? `  // Links open documents until the one on screen has arrived. The next page then shows as it
   // streams, where a client navigation waits for all of it, and this one stops.
   documentNavigationWhileLoading: true,
@@ -12233,9 +12299,14 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
   // Written after each React flush in a streamed navigation (flushToken): the browser swaps in
   // the shell, then adds each Suspense boundary as soon as the flush that completed it ends.
   // The token is random per response and reaches the browser in the F-Flush header, so page
-  // content cannot forge a boundary.
-  const flushMarkers = Boolean(flushToken);
-  const FARM_FLUSH_MARKER = flushMarkers ? "<!--farm-flush:" + flushToken + "-->" : "";
+  // content cannot forge a boundary. "shell" marks the end of a document's shell, and no other flush.
+  let flushMarkers = Boolean(flushToken);
+  const FARM_FLUSH_MARKER = flushToken === "shell"
+    ? "${FARM_SHELL_MARK}"
+    : flushMarkers ? "<!--farm-flush:" + flushToken + "-->" : "";
+  const marked = function() {
+    if (flushToken === "shell") flushMarkers = false;
+  };
   // Islands mode: each render writes its islands' values itself, so a request that renders twice
   // (notFound(), or a synchronous attempt that suspends and streams) still sends them.
   if (typeof farmIslandsRender === "function") element = farmIslandsRender(element);
@@ -12280,7 +12351,8 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
         // request handler must still receive them to map the response status,
         // but they should not produce a misleading SSR failure log.
         streamErrors.push(error);
-        if (cancelled || isFarmRedirectError(error) || isFarmNotFoundError(error)) return;
+        if (isFarmRedirectError(error) || isFarmNotFoundError(error)) return "${FARM_LATE_PAGE_DIGEST}";
+        if (cancelled) return;
         console.error("[Farm SSR stream]", error);
       },
     });
@@ -12344,6 +12416,7 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
         controller.enqueue(normalizeChunk(result.value));
       }
       controller.enqueue(normalizeChunk(FARM_FLUSH_MARKER));
+      marked();
     };
     const replayStream = new ReadableStream({
       pull(controller) {
@@ -12354,7 +12427,9 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
           return;
         }
         if (flushMarkers) return drainFlush(controller, true);
-        return reader.read().then(
+        const read = pendingRead || reader.read();
+        pendingRead = null;
+        return read.then(
           function(result) {
             if (result.done) controller.close();
             else controller.enqueue(normalizeChunk(result.value));
@@ -12417,6 +12492,7 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
         if (!flushMarkers || !streamStarted || streamClosed || !unflushed) return;
         unflushed = false;
         streamController.enqueue(normalizeChunk(FARM_FLUSH_MARKER));
+        marked();
       },
       end() {
         if (streamClosed) return;
@@ -12469,7 +12545,8 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
       onError(error) {
         // Same control-flow guard as the readable-stream path above.
         streamErrors.push(error);
-        if (cancelled || isFarmRedirectError(error) || isFarmNotFoundError(error)) return;
+        if (isFarmRedirectError(error) || isFarmNotFoundError(error)) return "${FARM_LATE_PAGE_DIGEST}";
+        if (cancelled) return;
         console.error("[Farm SSR stream]", error);
       },
     });
@@ -12494,6 +12571,7 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
     if (flushMarkers && unflushed) {
       unflushed = false;
       streamController.enqueue(normalizeChunk(FARM_FLUSH_MARKER));
+      marked();
     }
     if (streamClosed) streamController.close();
     return resolveFarmStreamedShell(stream, chunks[0], streamErrors);
@@ -15822,12 +15900,17 @@ ${
         // ${
           isReactRenderer(config.renderer)
             ? `As in islands mode. A page with route slots or defer() data, or one that hydrates as a
-        // whole, arrives whole.
+        // whole, arrives whole. Any other request gets a document. The layouts that hydrate in it do so
+        // where its shell ends, which a mark tells the client ("shell"), so that slow content holds up
+        // nothing else. Islands that the page has without a tree hydrate at the end.
         const farmFlushToken =
-          request.headers.get("f-stream") === "flush" && farmDeferredData.records.length === 0 &&
-          routeSlotPayload.length === 0 && !route.shouldHydrate
-            ? createFarmFlushToken()
-            : "";`
+          farmDeferredData.records.length > 0 || routeSlotPayload.length > 0 || route.shouldHydrate
+            ? ""
+            : request.headers.get("f-stream") === "flush"
+              ? createFarmFlushToken()
+              : shouldHydrateLayout && !pprCacheKey && !getFarmI18nSnapshot()${startsPagesEarly ? " &&\n                (route.serverTree === true || !route.islands)" : ""}
+                ? "shell"
+                : "";`
             : `Only React's stream can be split.
         const farmFlushToken = "";`
         }`
@@ -16616,7 +16699,7 @@ ${
             headers: {
               ...responseHeaders,
               "x-farm-preload-streaming": "1",
-              ...(farmFlushToken ? { "F-Flush": farmFlushToken } : {}),
+              ...(farmFlushToken && farmFlushToken !== "shell" ? { "F-Flush": farmFlushToken } : {}),
             },
           }), middlewareHeaders);
         }

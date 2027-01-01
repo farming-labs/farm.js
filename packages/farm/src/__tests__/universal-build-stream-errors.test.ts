@@ -6,6 +6,7 @@ import React from "react";
 import * as ReactDOMServer from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isFarmNotFoundError, isFarmRedirectError, notFound, redirect } from "../navigation-errors";
+import { FARM_SHELL_MARK } from "../navigation/segment-navigation";
 import {
   markFarmRenderedHead,
   opensFarmFullDocument,
@@ -65,7 +66,8 @@ function instantiateStreamRenderer(
     "farmFormState",
     "pendingFarmDocumentPrefix",
     "markFarmRenderedHead",
-    `${source.slice(start, end)}\nreturn { renderFarmElement, renderFarmCompleteDocument };`,
+    `${source.slice(start, end).replace("${FARM_SHELL_MARK}", FARM_SHELL_MARK)}
+return { renderFarmElement, renderFarmCompleteDocument };`,
   );
   return factory(
     isFarmRedirectError,
@@ -986,6 +988,51 @@ describe("streamed navigation flush markers", () => {
     );
   });
 
+  it.each([
+    ["readable-stream", { node: false, web: true }],
+    ["pipeable", { node: true, web: false }],
+  ])("marks only the end of a document's shell on the %s path", async (_, capabilities) => {
+    let late!: ReadableStreamDefaultController<Uint8Array>;
+    const node = controlledNodeServer(["<main>", "shell</main>"], false);
+    const server = {
+      ...node,
+      renderToReadableStream: async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            late = controller;
+            controller.enqueue(encoder.encode("<main>"));
+            controller.enqueue(encoder.encode("shell</main>"));
+          },
+        });
+        return Object.assign(stream, { allReady: new Promise(() => {}) });
+      },
+    };
+    const { renderFarmElement } = instantiateStreamRenderer(capabilities);
+    const rendered = await renderFarmElement(server, null, "/stream", "shell");
+    const reader = rendered.stream!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    while (!text.endsWith(FARM_SHELL_MARK)) text += decoder.decode((await reader.read()).value);
+    expect(text).toBe(`<main>shell</main>${FARM_SHELL_MARK}`);
+    const destination = node.destination as typeof node.destination & { flush(): void };
+    for (const part of ["<p>a</p>", "<p>b</p>"]) {
+      if (capabilities.web) {
+        late.enqueue(encoder.encode(part));
+      } else {
+        destination.write(part);
+        destination.flush();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    if (capabilities.web) late.close();
+    else destination.end();
+    text = "";
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      text += decoder.decode(part.value);
+    }
+    expect(text).toBe("<p>a</p><p>b</p>");
+  });
+
   it("writes no marker unless asked", async () => {
     const server = controlledNodeServer(["<main>shell</main>"], false);
     const rendered = await instantiateStreamRenderer({ node: true, web: false }).renderFarmElement(
@@ -1018,7 +1065,10 @@ describe("streamed navigation flush markers", () => {
     expect(source).toContain(
       'request.headers.get("f-stream") === "flush" && farmDeferredData.records.length === 0\n            ? createFarmFlushToken()',
     );
-    expect(source).toContain('...(farmFlushToken ? { "F-Flush": farmFlushToken } : {})');
+    // A document marks only the end of its shell, which is no token.
+    expect(source).toContain(
+      '...(farmFlushToken && farmFlushToken !== "shell" ? { "F-Flush": farmFlushToken } : {})',
+    );
     expect(source).not.toContain('"<!--farm-flush-->"');
   });
 });
