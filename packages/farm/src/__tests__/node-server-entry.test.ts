@@ -110,8 +110,12 @@ describe("Farm production Node entry", () => {
     });
     for (const source of [node, bun]) {
       const start = source.indexOf("const farmServerConfig =");
-      const end = source.indexOf("};\n", source.indexOf("const shutdownConfig =")) + 3;
-      const settings = source.slice(start, end);
+      const shutdown = source.indexOf("const shutdownConfig =", start);
+      const end = source.indexOf("};\n", shutdown);
+      expect(start).toBeGreaterThan(-1);
+      expect(shutdown).toBeGreaterThan(start);
+      expect(end).toBeGreaterThan(shutdown);
+      const settings = source.slice(start, end + 3);
       const timeout = new Function(
         "process",
         `"use strict";\n${settings}\nreturn shutdownConfig.timeout;`,

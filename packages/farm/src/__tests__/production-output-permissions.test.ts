@@ -83,11 +83,12 @@ describe("a node-server build that may read only its own output", () => {
     const service = createServer((_request, response) => response.end("private"));
     await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
     const { port } = service.address() as AddressInfo;
-    const server = await startProductionServer(path.join(output, "server"), {
-      ...options,
-      env: { FARM_TEST_TOKEN: "secret" },
-    });
+    let server: Awaited<ReturnType<typeof startProductionServer>> | undefined;
     try {
+      server = await startProductionServer(path.join(output, "server"), {
+        ...options,
+        env: { FARM_TEST_TOKEN: "secret" },
+      });
       const page = await fetch(`${server.origin}/`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("Rendered from the output");
@@ -111,8 +112,8 @@ describe("a node-server build that may read only its own output", () => {
         writeOutput: "ERR_ACCESS_DENIED",
       });
     } finally {
-      await server.stop();
-      service.close();
+      await server?.stop();
+      await new Promise((resolve) => service.close(resolve));
     }
     return server.process;
   }

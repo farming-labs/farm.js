@@ -701,7 +701,8 @@ a stale, corrupt or missing cache compiles as before.
 
 [Ruld](https://ruld.farming-labs.dev) is a JavaScript runtime that runs Node.js programs and refuses
 every file, environment variable, and connection you don't grant. It runs the same `node` build, so
-only the start command changes:
+only the start command changes. This one is for the config above, which sets `deploy.output` to
+`".output"`. Without that setting, write `.farm/.output` in both places:
 
 ```bash
 HOST=0.0.0.0 PORT=3000 ruld start \
@@ -713,8 +714,7 @@ HOST=0.0.0.0 PORT=3000 ruld start \
 
 - **`--allow-fs-read .output`** lets the server read its code and the public files beside it, and
   write nothing. Without it, Ruld grants only `.output/server`, and the server stops at startup
-  because it can't read `.output/public`. In an app that doesn't set `deploy.output`, both paths
-  start with `.farm/.output`.
+  because it can't read `.output/public`.
 - **`--listen`** takes the port in `PORT`.
 - **`--env`** names each variable the server may read. One you don't name reads as unset, and Ruld
   prints its name.
