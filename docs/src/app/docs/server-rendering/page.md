@@ -491,6 +491,11 @@ never ships to the client. Each eligible client boundary it renders hydrates as 
 the props the server passed it. Slow content in a `<Suspense>` boundary of the page doesn't hold up
 the client components around it: one that hydrates on load does so as soon as it has arrived.
 
+In production a link opens such a page the same way: it shows with its `<Suspense>` fallbacks as soon
+as the rest of it has arrived, and the slow content takes their place when it is ready. In
+`farm dev` the page shows when all of it has arrived. So does a page in production that hydrates as
+a whole, renders route slots, or has `defer()` data.
+
 This works by default in React apps; it does not need `experimental.isolatedClientHydration`. The
 same applies to a page or layout, async or not, that renders an `async` server component: all of its
 client components hydrate as islands, inside that component and around it.
@@ -761,10 +766,10 @@ out. A `redirect()`, `notFound()` or auth check in it answers the navigation as 
 load. The build skips that run only for kept layouts it proves cannot throw or read the request;
 see [client navigation in islands mode](/docs/server-rendering/islands#client-navigation).
 
-A client navigation streams too, in production. The browser shows the page with its Suspense
-fallbacks as soon as the shell arrives, then each boundary as React completes it, and hydrates the
-client components inside. Leaving the page drops the rest of the response. A page under a layout
-that hydrates arrives whole.
+A client navigation streams too, in `farm dev` and in production. The browser shows the page with
+its Suspense fallbacks as soon as the shell arrives, then each boundary as React completes it, and
+hydrates the client components inside. Leaving the page drops the rest of the response. A page under
+a layout that hydrates arrives whole.
 
 A PPR route caches each segment under its own key next to the full page, and sends every value so
 the cached HTML suits any browser; a prerendered page always sends the whole document.

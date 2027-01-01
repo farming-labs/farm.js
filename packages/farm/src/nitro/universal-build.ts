@@ -4550,7 +4550,10 @@ function interpolateRedirectDestination(destination, params) {
 `.trim();
 }
 
-export function generateUniversalRouterStateProperties(streamNavigations = false): string {
+export function generateUniversalRouterStateProperties(
+  streamNavigations = false,
+  islandValues = streamNavigations,
+): string {
   return `
 ${
   streamNavigations
@@ -4582,7 +4585,30 @@ ${
   stopNavigationStream: function() {
     this.streamingNavigation = null;
   },
+${
+  islandValues
+    ? ""
+    : `  // Sends the request of a navigation that still waits for the route table, unless a prefetch has
+  // the page. The navigation takes the response, and shows the page as it streams
+  // (takeFarmEarlyNavigation).
+  requestPage: function(url) {
+    const { cacheKey } = this.prefetchRequest(url);
+    if (this.readFreshPrefetch(cacheKey) !== undefined || this.pendingPrefetches.has(cacheKey)) return;
+    window.__FARM_EARLY_NAVIGATION__?.controller.abort();
+    const controller = new AbortController();
+    const headers = createFarmDeploymentRequestHeaders(window.__FARM_DEPLOYMENT_ID__, {
+      "Accept": "text/html",
+      "F-Stream": "flush",
+    });
+    const response = fetch(url, { headers, signal: controller.signal, redirect: "manual" });
+    // The navigation reports a failure.
+    response.catch(function() {});
+    window.__FARM_EARLY_NAVIGATION__ = {
+      url, response, controller, headers: Object.fromEntries(headers), at: Date.now(),
+    };
+  },
 `
+}`
     : `  takeNavigationStream: function() { return null; },
   followNavigationStream: function() {},
   stopNavigationStream: function() {},
@@ -4860,13 +4886,18 @@ ${
     const record = recover ? null : { valid: true, deploymentId, promise: null };
     // A navigation (not a prefetch) streams when the router supports it: the page goes in as
     // soon as its shell arrives, and its Suspense content follows (takeNavigationStream). A page
-    // whose layouts hydrate, or one rendered in this page's React root, arrives whole. So does a
+    // whose layouts hydrate, or one rendered in this page's React root, arrives whole (in the
+    // default engine, the server knows which pages hydrate as a whole). So does a
     // refresh, which renders every layout again (no layout chain): like a transition, it keeps
     // the page on screen until the new one is ready, so the islands it keeps are all in it.
     const streamShell = ${
       streamNavigations
-        ? `recover && layoutChain && !interceptFrom && !partialHeaders["F-Render"] &&
+        ? `recover && layoutChain && !interceptFrom${
+            islandValues
+              ? ` && !partialHeaders["F-Render"] &&
       !hasHydratableLayout(new URL(url, window.location.href).pathname)`
+              : ""
+          }`
         : "false"
     };
     const request = async () => {
@@ -6155,6 +6186,8 @@ installFarmLinkPrefetch();
   const isolatedHydrationEnabled = isolatedBoundaryModules.size > 0 || hasServerTreeLayouts;
   // Whether a document can start this client before its body ends (farmEarlyClientScripts).
   const startsEarly = islandValues || (isolatedHydrationEnabled && isReactRenderer(renderer));
+  // Whether a navigation shows its page as soon as the shell arrives (followFarmNavigationStream).
+  const streamsNavigations = islandValues || isReactRenderer(renderer);
   // The lazy renderer holds interactions until it loads (loadFarmRenderer). Without it, the entry
   // holds them until it has scheduled the islands.
   const holdsInteractions = islandValues && isolatedHydrationEnabled && !lazyRenderer;
@@ -6409,7 +6442,7 @@ async function createFarmServerTreePageElement() { return null; }
 ${cssImport}
 ${lazyRoot ? "" : layoutImports}
 ${rendererClientImports}${
-    holdsInteractions
+    holdsInteractions || (streamsNavigations && !islandValues && isolatedHydrationEnabled)
       ? `\nimport { holdFarmIslandInteractions } from "@farm.js/core/internal/client-runtime";`
       : ""
   }
@@ -7121,7 +7154,7 @@ function markFarmHydrated() {
   document.documentElement.dataset.farmHydrated = "true";
 }
 
-${generateUniversalRouterStateRuntime(islandValues)}
+${generateUniversalRouterStateRuntime(streamsNavigations)}
 
 function cancelPendingPageHydration() {
   pendingPageHydrationController?.abort();
@@ -7410,7 +7443,7 @@ function activateNavigationScripts(root) {
   }
 }
 
-${islandValues ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}
+${streamsNavigations ? createFarmNavigationStreamSource(isolatedHydrationEnabled) : ""}
 
 // Suspense content streams, so a fresh response holds its fallback where the live DOM holds the
 // result. Compare without it.
@@ -7590,7 +7623,7 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}${
 
 // SPA Router
 const spaRouter = {
-${generateUniversalRouterStateProperties(islandValues)}
+${generateUniversalRouterStateProperties(streamsNavigations, islandValues)}
   prefetchCache: new Map(),
 ${
   startsEarly && !islandValues
@@ -7682,7 +7715,10 @@ ${
     // that removed it, a network error), a document navigation is the safe fallback.
     const routeTable = loadFarmClientRouteTable();
     if (routeTable) {
-      if (farmPrefetchWhileRouteTableLoads && !options.refresh) this.prefetch(url.href);
+      if (farmPrefetchWhileRouteTableLoads && !options.refresh) {
+        if (this.requestPage) this.requestPage(to);
+        else this.prefetch(url.href);
+      }
       try {
         await routeTable;
       } catch (error) {
@@ -8232,7 +8268,7 @@ ${
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "dropDetachedRouteSlotRoots();\n    hydrateInitialRouteSlots();" : ""}
     scroll?.shown();
-    ${islandValues ? "this.followNavigationStream(stream, scroll);" : ""}
+    ${streamsNavigations ? "this.followNavigationStream(stream, scroll);" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
@@ -15631,7 +15667,18 @@ ${
             : "";`
             : `const farmLayoutKeyOf = getFarmDynamicLayoutKey;
         const farmPayloadOnlyNavigation = false;
+        // ${
+          isReactRenderer(config.renderer)
+            ? `As in islands mode. A page with route slots or defer() data, or one that hydrates as a
+        // whole, arrives whole.
+        const farmFlushToken =
+          request.headers.get("f-stream") === "flush" && farmDeferredData.records.length === 0 &&
+          routeSlotPayload.length === 0 && !route.shouldHydrate && !shouldHydrateLayout
+            ? createFarmFlushToken()
+            : "";`
+            : `Only React's stream can be split.
         const farmFlushToken = "";`
+        }`
         }
         const renderPageElement = async () => {
             // The browser chooses which layouts it says it keeps, so a kept layout still runs: a
@@ -16242,8 +16289,12 @@ ${
           const farmEarlyClientScripts = ${
             farmIslandsMode
               ? "farmClientScripts(true)"
-              : startsPagesEarly
-                ? `farmShowsIslands && !farmHydratesRoot && routeSlotPayload.length === 0
+              : isReactRenderer(config.renderer)
+                ? `farmFlushToken${
+                    startsPagesEarly
+                      ? " ||\n            (farmShowsIslands && !farmHydratesRoot && routeSlotPayload.length === 0)"
+                      : ""
+                  }
             ? farmClientScripts(true)
             : ""`
                 : '""'

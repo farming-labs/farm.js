@@ -29,7 +29,7 @@ export function Waiting() {
   return Response.json(true);
 }`,
   "src/app/layout.tsx": `export default function RootLayout({ children }) {
-  return <html lang="en"><body><a href="/other">other</a>{children}</body></html>;
+  return <html lang="en"><body><a href="/">home</a><a href="/other">other</a>{children}</body></html>;
 }`,
   "src/app/page.tsx": `import { Suspense } from "react";
 import { Counter, Waiting } from "../components/client";
@@ -162,6 +162,55 @@ it.each(engines)(
     await tab.locator('button[name="sent"]').click();
     await expect.poll(() => tab.url(), { timeout: 10_000 }).toBe(`${origin}/other?sent=yes`);
     await release();
+  },
+  120_000,
+);
+
+it.each([
+  ["the default engine", "production", undefined],
+  ["islands mode", "development", true],
+  ["islands mode", "production", true],
+] as const)(
+  "shows a page that a link opens before its slow content arrives, with %s in %s",
+  async (_, mode, serverComponents) => {
+    const app = await startBrowserApp(files, mode, serverComponents);
+    if (!app) return;
+    const { tab, origin, documents } = app;
+    const errors: string[] = [];
+    tab.on("pageerror", (error) => errors.push(error.message));
+    const click = async (name: string) => {
+      await tab.locator(`button[name="${name}"]`).click({ timeout: 10_000 });
+      await expect.poll(() => tab.locator(`button[name="${name}"]`).innerText()).toBe("1");
+    };
+    const waiting = () => tab.evaluate(() => document.documentElement.dataset.waiting);
+
+    await tab.goto(`${origin}/other`, { waitUntil: "networkidle" });
+    documents.length = 0;
+    await tab.locator('a[href="/"]').click();
+    await click("before");
+    await click("after");
+    await expect.poll(waiting).toBe("yes");
+    expect(new URL(tab.url()).pathname).toBe("/");
+    expect(await tab.locator("p").innerText()).toBe("waiting");
+
+    await fetch(`${origin}/api/finish`);
+    await click("late");
+    await expect.poll(waiting).toBe("no");
+    expect(await tab.locator("button").allInnerTexts()).toEqual(["1", "1", "1"]);
+
+    // The rest of a page that was left changes nothing on the next one.
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    await tab.locator('a[href="/"]').click();
+    await click("before");
+    await tab.locator('a[href="/other"]').click();
+    await click("other");
+    await fetch(`${origin}/api/finish`);
+    await tab.waitForLoadState("networkidle");
+    expect(await tab.locator("h1").innerText()).toBe("other");
+    expect(await tab.locator('button[name="other"]').innerText()).toBe("1");
+    expect(documents).toEqual([]);
+    expect(errors).toEqual([]);
   },
   120_000,
 );
