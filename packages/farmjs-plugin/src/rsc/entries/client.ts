@@ -200,6 +200,9 @@ setServerCallback(async (id, args) => {
     'x-farm-action-id': id,
     'Accept': 'text/x-component',
   });
+  // Made by useServerQuery, fetchServerQuery or prefetchServerQuery: the answer has no page.
+  const onlyReads = serverQueryInvocation.owner !== undefined;
+  if (onlyReads) headers.set('x-farm-server-query', '1');
   if (typeof body === 'string') headers.set('Content-Type', 'text/plain; charset=utf-8');
   else if (!(body instanceof FormData)) headers.set('Content-Type', 'application/octet-stream');
   const sentFrom = location.pathname + location.search;
@@ -226,13 +229,15 @@ setServerCallback(async (id, args) => {
     console.error('[Farm.js] Failed to deserialize action response:', e);
     throw e;
   }
-  const hasContent = p && (typeof p.root !== 'undefined' || typeof p.rootContent !== 'undefined');
+  const hasContent = p && (onlyReads || typeof p.root !== 'undefined' || typeof p.rootContent !== 'undefined');
   if (!hasContent) {
     console.error('[Farm.js] Action response missing payload.root / payload.rootContent');
     return;
   }
   if (shouldApplyFarmServerQueryActionResult(serverQueryInvocation)) {
-    if (sentFrom === location.pathname + location.search) {
+    if (onlyReads) {
+      // Nothing changed on the page.
+    } else if (sentFrom === location.pathname + location.search) {
       setPayloadRef.current?.(p);
     } else if (!p.returnValue?.redirect?.url) {
       // The payload is the page the action was sent from, and another one is open now. That one may

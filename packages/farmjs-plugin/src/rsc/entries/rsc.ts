@@ -1804,6 +1804,16 @@ ${
           debug('Server action failed:', actionId, e);
         }
       }
+      // A server query only reads, so its page has nothing new to show: the answer is the data.
+      if (request.headers.get('x-farm-server-query') === '1') {
+        const responseHeaders = new Headers(middlewareHeaders);
+        responseHeaders.set('content-type', 'text/x-component');
+        applyActionResponseHeaders(responseHeaders, request);
+        return new Response(
+          renderToReadableStream({ returnValue }, { onError: farmRscOnError, temporaryReferences }),
+          { headers: responseHeaders },
+        );
+      }
     } else {
       // Progressive enhancement (form submitted before JS loaded)
       debug('Handling progressive enhancement form submission');

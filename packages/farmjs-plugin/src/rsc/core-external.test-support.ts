@@ -1641,18 +1641,31 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
       });
       expect(submitted.status, logs).toBe(303);
       expect(submitted.headers.get("location")).toBe("/console/fr/about");
-      const called = await fetch(origin + "/console/fr/form", {
-        method: "POST",
-        headers: {
-          origin,
-          accept: "text/x-component",
-          "content-type": "text/plain; charset=utf-8",
-          "x-farm-action-id": actionField!.slice("$ACTION_ID_".length),
-        },
-        body: "[]",
-      });
+      const callAction = (headers: Record<string, string> = {}) =>
+        fetch(origin + "/console/fr/form", {
+          method: "POST",
+          headers: {
+            origin,
+            accept: "text/x-component",
+            "content-type": "text/plain; charset=utf-8",
+            "x-farm-action-id": actionField!.slice("$ACTION_ID_".length),
+            ...headers,
+          },
+          body: "[]",
+        });
+      const called = await callAction();
       expect(called.status, logs).toBe(200);
-      expect(await called.text()).toContain('"redirect":{"url":"/console/fr/about"');
+      const answer = await called.text();
+      expect(answer).toContain('"redirect":{"url":"/console/fr/about"');
+      expect(answer).toContain('"rootContent"');
+      // The call of a server query gets its answer without a render of the page.
+      const queried = await callAction({ "x-farm-server-query": "1" });
+      expect(queried.status, logs).toBe(200);
+      expect(queried.headers.get("content-type")).toBe("text/x-component");
+      expect(queried.headers.get("cache-control")).toBe("no-store");
+      const data = await queried.text();
+      expect(data).toContain('"redirect":{"url":"/console/fr/about"');
+      expect(data).not.toContain("rootContent");
     }
     // A custom API prefix is not a server-action URL, even with actions enabled.
     const post = await fetch(`${origin}${mount}/echo`, {

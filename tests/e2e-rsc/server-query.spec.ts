@@ -2,9 +2,16 @@ import { expect, test } from "@playwright/test";
 
 test("server queries prefetch, dedupe, and refetch after invalidation", async ({ page }) => {
   let actionRequests = 0;
+  // Whether each answer brought the page again.
+  const answeredWithPage: Promise<boolean>[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.headers()["x-farm-action-id"]) {
       actionRequests++;
+      answeredWithPage.push(
+        request
+          .response()
+          .then(async (response) => (await response!.text()).includes("rootContent")),
+      );
     }
   });
 
@@ -27,4 +34,6 @@ test("server queries prefetch, dedupe, and refetch after invalidation", async ({
   await expect(first).toContainText('"queryCalls":2');
   await expect(second).toHaveText((await first.textContent()) ?? "");
   expect(actionRequests).toBe(3);
+  // The server function refreshes the page. The queries before and after it only read.
+  expect(await Promise.all(answeredWithPage)).toEqual([false, true, false]);
 });
