@@ -1256,6 +1256,44 @@ export class ServerRenderer {
       : this.rendererRuntime.createElement(Layout, { ...props, ...outlets });
   }
 
+  /**
+   * Runs the layouts that the navigating browser keeps, and throws if they fail. Content below
+   * Suspense can take longer than the layouts themselves. A redirect() or notFound() in it comes
+   * late on any page, so `late` resolves with what that content ends with, or null.
+   */
+  private async renderKeptLayouts(element: unknown): Promise<{ late: Promise<unknown> }> {
+    const { renderToPipeableStream } = this.rendererRuntime;
+    if (
+      !renderToPipeableStream ||
+      !getFarmRendererStreamingCapabilitiesForRuntime(this.config.renderer, "node").node
+    ) {
+      await this.renderElementToCompleteHTML(element, { rejectLateErrors: true });
+      return { late: Promise.resolve(null) };
+    }
+    return new Promise((resolve, reject) => {
+      let shellReady = false;
+      let lateNavigation: unknown = null;
+      const late = new Promise<unknown>((finish) => {
+        renderToPipeableStream(element, {
+          nonce: _resolveCurrentCspNonce(),
+          formState: getFarmFormState(),
+          onShellReady() {
+            shellReady = true;
+            resolve({ late });
+          },
+          onAllReady: () => finish(lateNavigation),
+          onShellError: reject,
+          onError(error) {
+            if (!shellReady) reject(error);
+            else if (isFarmRedirectError(error) || isFarmNotFoundError(error)) {
+              lateNavigation ??= error;
+            }
+          },
+        });
+      });
+    });
+  }
+
   private async renderElementToCompleteHTML(
     element: unknown,
     options: {
@@ -3012,6 +3050,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
             // here renders whole, so notFound() and redirect() answer as on any other request.
             // RFC 0007: layouts the analysis proves cannot throw or read the request skip it.
             const keptRoot = this.config.root || process.cwd();
+            let keptLate: Promise<unknown> | undefined;
             if (
               keptLayouts > 0 &&
               !layouts
@@ -3031,10 +3070,12 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               try {
                 // The markup is thrown away, so client components render as plain components:
                 // their props are not encoded for a browser that never receives them.
-                await this.renderElementToCompleteHTML(
+                const { late } = await this.renderKeptLayouts(
                   await this.wrapWithIntegrationProviders(this.wrapClientGraph(keptElement)),
-                  { rejectLateErrors: true },
                 );
+                // Only a navigation that streams can show the page before these layouts are done.
+                if (requestHeader(req, "f-stream") === "flush") keptLate = late;
+                else if (await late) keptLayouts = 0;
               } catch {
                 keptLayouts = 0;
               }
@@ -3151,6 +3192,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                       }),
                     ),
                   ),
+                keptLayouts: keptLate,
                 responseHeaders: pprHeaders,
                 routeManifest,
                 clientRoutePattern: route.pattern,
@@ -4554,6 +4596,8 @@ window.__FARM_I18N__ = ${serializedI18n};
       onSuspenseHoleDetected?: () => void;
       /** The error page's markup, for a page that failed below its loading.tsx after the shell. */
       renderLateError?: (error: unknown) => Promise<string>;
+      /** The late redirect() or notFound() of the layouts that the browser keeps, or null. */
+      keptLayouts?: Promise<unknown>;
     } = {},
   ): Promise<void> {
     const runtime = this.rendererRuntime;
@@ -5012,39 +5056,45 @@ window.__FARM_I18N__ = ${serializedI18n};
               else res.write(chunk, encoding, onWrite);
             },
             final: (callback) => {
-              // React ended before the shell went out: what it held is all there is.
-              if (pendingShell) {
-                const body = releaseShell(true);
-                if (body) {
-                  htmlParts.push(body);
-                  staticShellParts?.push(body);
-                  res.write(body);
-                }
-              }
-              if (lateNavigationError || latePageError) {
-                const recovering = createLateRecovery();
-                lateNavigationError = null;
-                latePageError = null;
-                recovering.then(
-                  (recovery: string) => {
-                    const filtered = filterDocumentHTML(recovery);
-                    const secured = documentTransform
-                      ? documentTransform.write(filtered)
-                      : filtered;
-                    htmlParts.push(secured);
-                    res.write(secured);
-                    finishStream(callback);
-                  },
-                  (error: unknown) => {
-                    logger.error(`Could not recover from a late error: ${error}`);
-                    finishStream(callback);
-                  },
-                );
-                return;
-              }
-              finishStream(callback);
+              if (!options.keptLayouts) return endStream(callback);
+              // A late redirect() or notFound() in a layout that stays ends the page as its own.
+              void options.keptLayouts.then((error) => {
+                lateNavigationError ??= error;
+                endStream(callback);
+              });
             },
           });
+          const endStream = (callback: (error?: Error | null) => void) => {
+            // React ended before the shell went out: what it held is all there is.
+            if (pendingShell) {
+              const body = releaseShell(true);
+              if (body) {
+                htmlParts.push(body);
+                staticShellParts?.push(body);
+                res.write(body);
+              }
+            }
+            if (lateNavigationError || latePageError) {
+              const recovering = createLateRecovery();
+              lateNavigationError = null;
+              latePageError = null;
+              recovering.then(
+                (recovery: string) => {
+                  const filtered = filterDocumentHTML(recovery);
+                  const secured = documentTransform ? documentTransform.write(filtered) : filtered;
+                  htmlParts.push(secured);
+                  res.write(secured);
+                  finishStream(callback);
+                },
+                (error: unknown) => {
+                  logger.error(`Could not recover from a late error: ${error}`);
+                  finishStream(callback);
+                },
+              );
+              return;
+            }
+            finishStream(callback);
+          };
           const finishStream = (callback: (error?: Error | null) => void) => {
             if (cspNonceRewriter) {
               const rewritten = cspNonceRewriter.write(cspStreamDecoder!.decode(), true);

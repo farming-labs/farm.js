@@ -198,7 +198,9 @@ A navigation fetches the page's HTML, streamed, with only the layouts the browse
 and hydrates the islands it brings.
 
 - **Kept layouts still guard the page.** A kept layout still runs on the server, so a guard in it
-  (`redirect()`, `notFound()`, an auth check) decides the navigation.
+  (`redirect()`, `notFound()`, an auth check) decides the navigation. The page does not wait for slow
+  content in the layout's `<Suspense>` boundaries. A guard in there takes effect when it is done, as
+  on a full load.
 - **The build skips layouts that cannot decide a request.** It skips that run for a kept layout
   whose modules, followed through every import, never throw, await, or read `headers()`,
   `cookies()` or another per-request value, and import no package besides React and `Link`.
