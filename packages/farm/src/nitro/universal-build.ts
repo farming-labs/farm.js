@@ -18337,6 +18337,15 @@ function shipsFarmCompileCache(preset: string, config: ResolvedFarmConfig): bool
   return preset === "node-server" && !config.desktop;
 }
 
+/**
+ * Whether the output carries the docs content, which the server reads for pages it renders on
+ * request, search, `llms.txt`, and the sitemap. An edge server has no files, so its bundle has the
+ * docs precompiled.
+ */
+function shipsFarmDocsContent(preset: string): boolean {
+  return getFarmPresetRuntime(preset) !== "edge";
+}
+
 async function buildNitroUniversal(
   config: ResolvedFarmConfig,
   routeManager: RouteManager,
@@ -20051,13 +20060,16 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       });
     });
   }
-  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRouteSet.has(pathname))) {
-    // The deployed function reads docs content, and its pages' "Last updated" dates, from the
+  if (
+    shipsFarmDocsContent(preset) &&
+    docsPrerenderPages.some((pathname) => prerenderRouteSet.has(pathname))
+  ) {
+    // The deployed server reads docs content, and its pages' "Last updated" dates, from the
     // copy bundled beside it. Give the temporary server the same copy, so a prerendered page
-    // shows the date the function would, not the time the build checked the file out.
+    // shows the date the server would, not the time the build checked the file out.
     nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
       prerenderer.hooks.hook("compiled", async () => {
-        await copyFarmDocsContentForVercel(config, root, prerenderer.options.output.serverDir, fs, {
+        await copyFarmDocsContent(config, root, prerenderer.options.output.serverDir, fs, {
           log: false,
         });
       });
@@ -20225,6 +20237,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     }
   })();
   const copyResults = await Promise.allSettled([
+    // Vercel's output gets its copy when it is post-processed. A static output has no server.
+    shipsFarmDocsContent(preset) && !isVercel && existsSync(nitroInstance.options.output.serverDir)
+      ? copyFarmDocsContent(config, root, nitroInstance.options.output.serverDir, fs)
+      : Promise.resolve(),
     prebuiltSSRFilesResult.value
       ? writeSSRBundleFiles(
           prebuiltSSRFilesResult.value,
@@ -20730,7 +20746,7 @@ async function postProcessVercelOutput(
   ).map((file) => `/${path.relative(staticDir, file).split(path.sep).join("/")}`);
 
   // Add runtime assets before cloning route-specific functions.
-  await copyFarmDocsContentForVercel(config, root, nitroFuncDir, fs);
+  await copyFarmDocsContent(config, root, nitroFuncDir, fs);
   await copyPrismaClientForVercel(root, nitroFuncDir, fs);
 
   // Update config.json routes to point to the function
@@ -20826,16 +20842,15 @@ const farmDocsBuildLastModified = new WeakMap<
   Map<string, FarmDocsLastModifiedManifest>
 >();
 
-async function copyFarmDocsContentForVercel(
+async function copyFarmDocsContent(
   config: ResolvedFarmConfig,
   root: string,
-  nitroFuncDir: string,
+  serverDir: string,
   fs: typeof import("fs/promises"),
   options: { log?: boolean } = {},
 ) {
   if (!config.docs?.enabled) return;
-  // Nitro v3 emits the SSR entry at the function root. Its docs lookup searches
-  // beside the entry and its ancestors, not the old chunks/nitro directory.
+  // The server looks beside its entry and in the two folders above it.
   let manifests = farmDocsBuildLastModified.get(config);
   if (!manifests) farmDocsBuildLastModified.set(config, (manifests = new Map()));
   const copyOptions = { ...options, manifests };
@@ -20844,13 +20859,13 @@ async function copyFarmDocsContentForVercel(
     mainRoot!,
     root,
     config.srcDir,
-    path.join(nitroFuncDir, "farm-docs-content"),
+    path.join(serverDir, "farm-docs-content"),
     fs,
     copyOptions,
   );
   const bundledRootPaths = getFarmDocsBundledRootPaths(config.docs, root, config.srcDir);
   for (const [index, docsRoot] of extraRoots.entries()) {
-    const bundledRootDir = path.join(nitroFuncDir, "farm-docs-roots", String(index));
+    const bundledRootDir = path.join(serverDir, "farm-docs-roots", String(index));
     await fs.rm(bundledRootDir, { recursive: true, force: true });
     await copyFarmDocsRootContent(
       docsRoot,
@@ -20902,7 +20917,7 @@ async function copyFarmDocsRootContent(
   );
 
   if (log) {
-    logger.info(`📚 Bundled docs content for Vercel: ${path.relative(root, docsContentDir)}`);
+    logger.info(`📚 Bundled docs content: ${path.relative(root, docsContentDir)}`);
   }
 }
 
