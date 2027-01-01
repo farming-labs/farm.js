@@ -303,6 +303,35 @@ it.each(engines)(
   120_000,
 );
 
+// The routes load with the router, in a file of their own.
+it("prefetches a page before the client has its routes, with islands mode in production", async () => {
+  const app = await startBrowserApp(files, "production", true);
+  if (!app) return;
+  const { tab, origin } = app;
+  const requests: string[] = [];
+  tab.on("request", (request) => {
+    if (request.headers()["f-stream"]) requests.push(new URL(request.url()).pathname);
+  });
+  const held: Array<() => void> = [];
+  await tab.route(/farm-client-routes/, async (route) => {
+    await new Promise<void>((resolve) => held.push(resolve));
+    await route.continue();
+  });
+
+  await tab.goto(`${origin}/other`, { waitUntil: "networkidle" });
+  await tab.waitForFunction(() => "__FARM_SPA_ROUTER__" in window);
+  await tab.evaluate(() => void (window as any).__FARM_SPA_ROUTER__.prefetch("/"));
+  await expect.poll(() => held.length, { timeout: 10_000 }).toBe(1);
+  await tab.waitForFunction(() =>
+    performance
+      .getEntriesByType("resource")
+      .some(({ name }) => name.includes("farm-client-router-")),
+  );
+  expect(requests).toEqual([]);
+  held[0]!();
+  await expect.poll(() => requests, { timeout: 10_000 }).toEqual(["/"]);
+}, 120_000);
+
 // The layout stays on screen, and the server runs it again.
 it.each(engines)(
   "shows a page before the slow content of a layout that stays, with %s in %s",
