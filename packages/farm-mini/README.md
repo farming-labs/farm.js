@@ -2,12 +2,18 @@
 
 **Serve public docs and blog posts on Node.js with one page module per URL.**
 
-This private Farm.js experiment has no runtime dependencies, Markdown parser, client
-script, hydration or streaming. It leaves `@farm.js/core` unchanged. There is no npm release.
+This Farm.js experiment has no runtime dependencies, Markdown parser, client script,
+hydration or streaming. It leaves `@farm.js/core` unchanged. It is in beta, so the API can
+change in any release.
+
+```sh
+npm install @farm.js/mini@beta
+```
 
 ## Serve public docs on Node.js
 
-Use Node 22.13 or newer. From the repository root after installing the workspace, run
+Use Node 22.13 or newer. To try the example, install the workspace, then run from the
+repository root
 
 ```sh
 pnpm --filter @farm.js/mini build
@@ -486,7 +492,7 @@ pnpm --filter @farm.js/mini build:blood
 A local pack contains the ESM files, types, Blood source and any built addons in `dist`.
 Build for the target host before packing. The native files are named by writer, OS and
 architecture. A plain `build` clears `dist`, addons included, so run it last for a JS-only
-pack. This experiment has no binary distribution or cross-platform installation mechanism.
+pack. The npm package has no addons, so the two native entry points need a local build.
 
 ## Check the boundary
 
