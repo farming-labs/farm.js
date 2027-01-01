@@ -4212,12 +4212,16 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
   }
 
   /**
-   * Islands mode: a page whose route hydrates nothing as a root hydrates only islands, which hold
-   * their own clicks, so nothing else on it is held, as in production.
+   * A page whose route hydrates nothing as a root hydrates only islands, which hold their own
+   * clicks, so nothing else on it is held, as in production. In the default engine a page has
+   * islands when it is `async`, or renders something that is.
    */
   private isIslandsOnlyPage(req: FarmRequest): boolean {
     return (
-      this.islandValues() &&
+      (this.islandValues() ||
+        (isReactRenderer(this.config.renderer) &&
+          (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true &&
+          (req as any).__FARM_IS_CLIENT_COMPONENT__ !== true)) &&
       (req as any).__FARM_PAGE_SHOULD_HYDRATE__ !== true &&
       (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ !== true &&
       (req as any).__FARM_HAS_HYDRATABLE_ROUTE_SLOTS__ !== true
@@ -4233,12 +4237,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
     if (this.islandValues()) return true;
     const slots = (req as any).__FARM_ROUTE_SLOTS__;
     return (
-      isReactRenderer(this.config.renderer) &&
+      this.isIslandsOnlyPage(req) &&
       !capturesStaticShell &&
-      (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true &&
-      (req as any).__FARM_IS_CLIENT_COMPONENT__ !== true &&
-      (req as any).__FARM_PAGE_SHOULD_HYDRATE__ !== true &&
-      (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ !== true &&
       !(Array.isArray(slots) && slots.length > 0)
     );
   }
