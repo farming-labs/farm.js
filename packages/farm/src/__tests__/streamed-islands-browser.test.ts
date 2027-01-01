@@ -23,6 +23,16 @@ export function Waiting() {
   }, []);
   return <p>waiting</p>;
 }`,
+  "src/components/waits.tsx": `"use client";
+import { useState } from "react";
+export const island = "interaction";
+export function Waits() {
+  const [count, setCount] = useState(0);
+  return <button name="waits" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+  "src/app/waits/page.tsx": `import { Waits } from "../../components/waits";
+export const dynamic = "force-dynamic";
+export default async function Page() { return <main><h1>waits</h1><Waits /></main>; }`,
   "src/lib/slow.ts": `export const slow = () => new Promise((resolve) => { globalThis.finishSlow = resolve; });`,
   "src/app/api/finish/route.ts": `export function GET() {
   globalThis.finishSlow();
@@ -137,7 +147,7 @@ it.each(engines)(
     const { tab, origin } = app;
     const held: (() => Promise<void>)[] = [];
     let holds = true;
-    await tab.route(/farm-client-|@farm\/client\.js/, async (route) => {
+    await tab.route(/farm-client-|@farm\/client(-boot)?\.js/, async (route) => {
       if (holds) held.push(() => route.continue());
       else await route.continue();
     });
@@ -145,16 +155,18 @@ it.each(engines)(
       holds = false;
       for (const go of held.splice(0)) await go();
     };
-    const other = tab.locator('button[name="other"]');
 
-    await tab.goto(`${origin}/other`, { waitUntil: "commit" });
-    // Set by the script that holds clicks. In islands mode that can be a small module of its own.
-    await tab.waitForFunction(() => "__FARM_PREHYDRATION_CLICK_QUEUE__" in window);
-    await other.click();
-    await other.click();
-    expect(await other.innerText()).toBe("0");
-    await release();
-    await expect.poll(() => other.innerText(), { timeout: 10_000 }).toBe("2");
+    // In islands mode, a page whose components all wait starts with a small script of its own.
+    for (const name of ["other", "waits"]) {
+      const button = tab.locator(`button[name="${name}"]`);
+      holds = true;
+      await tab.goto(`${origin}/${name}`, { waitUntil: "commit" });
+      await button.click();
+      await button.click();
+      expect(await button.innerText()).toBe("0");
+      await release();
+      await expect.poll(() => button.innerText(), { timeout: 10_000 }).toBe("2");
+    }
 
     // A form outside of them needs no client.
     holds = true;

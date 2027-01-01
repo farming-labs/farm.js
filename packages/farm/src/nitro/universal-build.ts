@@ -10522,6 +10522,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   applyFarmBasePath,
   applyFarmCspNonceToResponse,
   createFarmCspNonce,
+  createBootClickHoldScript,
   createPreHydrationClickQueueScript,
   stampFarmCspNonce,
   isDeferred,
@@ -16180,7 +16181,18 @@ ${
             : "false"
         };
         const renderFarmPreHydrationHoldScript = function() {
-          if (farmBootsClient) return "";
+          ${
+            farmIslandsMode
+              ? `// The boot entry holds them once it runs.
+          if (farmBootsClient) {
+            return farmNavigationRequest || !(farmHydratesRoot || html.includes("<f-island "))
+              ? ""
+              : stampFarmCspNonce(createBootClickHoldScript(
+                  farmHydratesRoot ? (shouldHydrateLayout ? "root" : "__farm_page__") : ""
+                )) + '\\n';
+          }`
+              : ""
+          }
           // An island can be painted before the entry runs, even with both renderer files
           // preloaded. A stream can still add one after the head has gone out.
           const holdIslands = ${

@@ -229,7 +229,10 @@ import {
 } from "../renderer";
 import { isRendererCompiledComponent } from "../integration-provider-build";
 import { pathToFileURL } from "node:url";
-import { createPreHydrationClickQueueScript } from "./prehydration-hold-script";
+import {
+  createBootClickHoldScript,
+  createPreHydrationClickQueueScript,
+} from "./prehydration-hold-script";
 import type { FarmIslandStrategy } from "../island";
 import { createDefaultErrorDiagnostics } from "./error-diagnostics";
 import {
@@ -4247,12 +4250,12 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
    * The head script that holds a page's clicks and submits until it hydrates, which the client
    * replays once it has. Production writes it into the same pages, streamed or buffered.
    */
-  private renderPreHydrationHold(req: FarmRequest, bootClient: boolean): string {
+  private renderPreHydrationHold(req: FarmRequest): string {
     const hydrates =
       (req as any).__FARM_IS_CLIENT_COMPONENT__ === true ||
       (req as any).__FARM_SHOULD_HYDRATE__ === true ||
       (req as any).__FARM_HAS_HYDRATABLE_ROUTE_SLOTS__ === true;
-    if (!hydrates || bootClient) return "";
+    if (!hydrates) return "";
     return createPreHydrationClickQueueScript(this.isIslandsOnlyPage(req) ? "islands" : "document");
   }
 
@@ -4341,7 +4344,7 @@ window.__FARM_I18N__ = ${serializedI18n};
         `<script type="module" src="/@farm/client.js"></script>`,
       );
       // This document always starts with the full client entry, never the islands boot.
-      const holdScript = farmScripts(this.renderPreHydrationHold(req, false));
+      const holdScript = farmScripts(this.renderPreHydrationHold(req));
       const { html: content, head: rendererHead } = await this.renderElementToDocumentParts(
         element,
         {
@@ -4712,7 +4715,9 @@ window.__FARM_I18N__ = ${serializedI18n};
         !staticShellParts &&
         resolveFarmPlatform() !== "mobile" &&
         canBootFarmIslandsClient(this.config);
-      const hydrationClickQueueScript = this.renderPreHydrationHold(req, bootClient);
+      const hydrationClickQueueScript = bootClient
+        ? createBootClickHoldScript(waitingRoot ?? "")
+        : this.renderPreHydrationHold(req);
       // What a renderer needs before it hydrates, such as Solid's hydration globals. The buffered
       // document and production write it too.
       const rendererHydrationScript = this.rendererRuntime.generateHydrationScript?.() || "";

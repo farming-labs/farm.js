@@ -280,9 +280,7 @@ export function startFarmIslandsBoot(
     cleanups.push(() => document.removeEventListener(type, handler, capture));
   };
 
-  const hold = (event: Event, target: Element, kind: FarmIslandReplayKind) => {
-    event.preventDefault();
-    event.stopImmediatePropagation();
+  const queueInteraction = (target: Element, kind: FarmIslandReplayKind) => {
     // Every click is replayed, so two on a counter count two. A form is submitted once: a repeat
     // is held so it never posts natively ahead of the replay, and not queued again.
     if (!submitsForm(target, kind) || !queue.some((item) => item.target === target)) {
@@ -294,6 +292,11 @@ export function startFarmIslandsBoot(
     }
     void start();
     forTarget(target);
+  };
+  const hold = (event: Event, target: Element, kind: FarmIslandReplayKind) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    queueInteraction(target, kind);
   };
 
   listen(
@@ -318,6 +321,11 @@ export function startFarmIslandsBoot(
     },
     true,
   );
+
+  // The clicks from before this script ran (createBootClickHoldScript).
+  const early = (window as Window & { __FARM_EARLY_CLICKS__?: () => Element[] })
+    .__FARM_EARLY_CLICKS__;
+  for (const target of early?.() ?? []) queueInteraction(target, "click");
 
   // Observed, not held: these start loading and the interaction goes through. An island activates
   // on a press or focus, as its scheduler does, and so does a form, which then posts without a

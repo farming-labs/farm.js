@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createBootClickHoldScript } from "../server/prehydration-hold-script";
 import { createPreHydrationClickQueueScript } from "../server/renderer";
 
 type HoldWindow = typeof window & {
@@ -49,6 +50,48 @@ it("only holds interactions an island can replay on an islands-only page", () =>
   expect(state.__FARM_PREHYDRATION_CLICK_QUEUE__).toEqual([
     expect.objectContaining({ target: doc.querySelector("f-island button"), kind: "click" }),
   ]);
+});
+
+it("keeps clicks for the boot script until it takes them", () => {
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = `
+    <button id="outside">Native</button>
+    <div id="root"><button id="page">Page</button><form><button id="post">Post</button></form></div>
+    <f-island src="/counter.js">
+      <button id="count"><span>Count</span></button>
+      <a href="/next"><span role="button">Link</span></a>
+      <form><button id="save">Save</button><button id="add" type="button">Add</button></form>
+    </f-island>`;
+  const run = (script: string) => {
+    const state = {} as { __FARM_EARLY_CLICKS__: () => Element[] };
+    new Function("window", "document", script.replace(/^<script>/, "").replace(/<\/script>$/, ""))(
+      state,
+      doc,
+    );
+    return () => state.__FARM_EARLY_CLICKS__().map((target) => target.id);
+  };
+  doc.addEventListener("submit", (event) => event.preventDefault());
+  const click = (selector: string, init: MouseEventInit = {}) =>
+    doc
+      .querySelector(selector)!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+
+  const take = run(createBootClickHoldScript());
+  for (const native of ["#outside", "#page", "a span", "#save"]) expect(click(native)).toBe(true);
+  expect(click("#count", { metaKey: true })).toBe(true);
+  expect(click("#count span")).toBe(false);
+  expect(click("#count")).toBe(false);
+  expect(click("#add")).toBe(false);
+  expect(take()).toEqual(["count", "count", "add"]);
+  // The boot script holds them from here on.
+  expect(click("#count")).toBe(true);
+
+  // A page that hydrates as one root holds all of its own.
+  const takeRoot = run(createBootClickHoldScript("root"));
+  expect(click("#outside")).toBe(true);
+  expect(click("#page")).toBe(false);
+  expect(click("#post")).toBe(false);
+  expect(takeRoot()).toEqual(["page", "post"]);
 });
 
 describe("inline pre-hydration hold script", () => {

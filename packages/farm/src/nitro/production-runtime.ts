@@ -78,7 +78,10 @@ export {
   _getRequestQueryReadCount,
   _resolveCurrentCspNonce,
 } from "../server/request-bridge";
-export { createPreHydrationClickQueueScript } from "../server/prehydration-hold-script";
+export {
+  createBootClickHoldScript,
+  createPreHydrationClickQueueScript,
+} from "../server/prehydration-hold-script";
 export { _setFarmSearchPreserveRoutes } from "../client/search-preserve-routes";
 export { createFarmNativeTreeResponse } from "../mobile/native-tree";
 export { fetchFarmExternalRewrite } from "../server/response";

@@ -25,3 +25,15 @@ export function createPreHydrationClickQueueScript(
       : "";
   return `<script>(function(){if(window.__FARM_PREHYDRATION_CLICK_QUEUE__)return;var queue=[];window.__FARM_PREHYDRATION_CLICK_QUEUE__=queue;window.__FARM_HYDRATED__=false;document.documentElement.dataset.farmHydrated="false";function isModified(event){return !!(event.metaKey||event.altKey||event.ctrlKey||event.shiftKey)}function skip(node){return !!(node&&node.closest&&(${passThrough}node.closest('[data-farm-island-hydrated="true"]')))}function closestQueuedTarget(target){while(target&&target!==document.documentElement){if(target.matches&&target.matches(${selector}))return target;target=target.parentElement}return null}function announce(target,kind){document.dispatchEvent(new CustomEvent("farm:island-interaction",{detail:{target:target,kind:kind||null}}))}function submits(target,kind){return kind==="submit"||!!(target.form&&target.type==="submit")}function hold(event,target,kind){if(!(submits(target,kind)&&queue.some(function(item){return item.target===target}))){queue.push({target:target,kind:kind,createdAt:Date.now()});announce(target,kind)}event.preventDefault();event.stopImmediatePropagation()}document.addEventListener("click",function(event){if(window.__FARM_HYDRATED__)return;if(event.defaultPrevented||event.button!==0||isModified(event))return;var target=closestQueuedTarget(event.target);if(!target||target.closest&&target.closest("a[href]")||skip(target))return;hold(event,target,"click")},true);document.addEventListener("submit",function(event){if(window.__FARM_HYDRATED__)return;if(event.defaultPrevented)return;var form=event.target;if(!form||form.nodeName!=="FORM"||skip(form))return;hold(event,form,"submit")},true);function observe(event){if(window.__FARM_HYDRATED__)return;var target=event.target;if(!(target&&target.closest)||skip(target))return;announce(target,null)}document.addEventListener("pointerdown",observe,true);document.addEventListener("focusin",observe,true);})();</script>`;
 }
+
+/**
+ * For a document that starts with the boot script (client/islands-boot.ts), which holds clicks by
+ * itself once it runs: keeps the clicks on islands from before, for the boot to take. `rootId`
+ * names a root that waits like an island. Small, as every such document has it.
+ */
+export function createBootClickHoldScript(rootId = ""): string {
+  // As above, a form inside an island stays native: it must post when the client never loads.
+  const native = rootId ? "" : '||t.form&&t.type!=="button"';
+  const inside = JSON.stringify(`f-island[src]${rootId && `,#${rootId}`}`);
+  return `<script>(function(d,q){function h(e){var t=e.target;t=t.closest&&t.closest(${JSON.stringify(FARM_ISLAND_REPLAYABLE_SELECTOR)});if(!t||e.defaultPrevented||e.button||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey${native}||t.closest("a[href]")||!t.closest(${inside}))return;e.preventDefault();e.stopImmediatePropagation();q.push(t)}d.addEventListener("click",h,true);window.__FARM_EARLY_CLICKS__=function(){d.removeEventListener("click",h,true);return q}})(document,[])</script>`;
+}
