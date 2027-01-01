@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   # Native simulator checks run in the background, never on pull requests.
   schedule:
-    - cron: '37 4 * * *'
+    - cron: "37 4 * * *"
 
 permissions:
   contents: read

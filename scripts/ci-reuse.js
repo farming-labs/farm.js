@@ -55,7 +55,10 @@ async function findVerifiedRun({
       continue;
 
     const isPR = run.event === "pull_request";
-    if (!isPR && (run.head_branch !== "main" || !["push", "workflow_dispatch", "schedule"].includes(run.event)))
+    if (
+      !isPR &&
+      (run.head_branch !== "main" || !["push", "workflow_dispatch", "schedule"].includes(run.event))
+    )
       continue;
     if (run.head_commit?.tree_id !== tree) {
       if (!isPR) continue;

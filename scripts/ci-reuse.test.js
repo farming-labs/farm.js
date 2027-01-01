@@ -202,7 +202,10 @@ test("CI is scheduled/manual and no workflow runs automatically on a PR", () => 
 test("a scheduled full run may be reused, but a skipped scheduled run never certifies a tree", async () => {
   const f = fixture("schedule");
   // Scheduled runs no longer have a PR attribution job.
-  f.jobs.splice(f.jobs.findIndex((job) => job.name === "Commit Attribution"), 1);
+  f.jobs.splice(
+    f.jobs.findIndex((job) => job.name === "Commit Attribution"),
+    1,
+  );
   f.listing.total_count = f.jobs.length;
   assert.equal(await findVerifiedRun(f.options), 100);
   f.jobs.find((job) => job.name === "Type Check").conclusion = "skipped";
