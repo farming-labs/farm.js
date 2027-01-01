@@ -71,6 +71,12 @@ export interface FarmDocsHandlerOptions {
    * server runs; development leaves it unset so new and renamed pages show up live.
    */
   cachePageList?: boolean;
+  /**
+   * @internal The app's own favicon as the build found it, or `null` when it has none. A deployed
+   * server may not have the app's public directory, or may not be allowed to read it, so
+   * production sets this; development leaves it unset and looks in `root`.
+   */
+  publicFavicon?: string | null;
 }
 
 export interface FarmDocsPage {
@@ -125,7 +131,11 @@ function resolveFarmDocsFavicon(
     return configuredFavicon.trim();
   }
 
-  return findFarmPublicFavicon(options.root) ?? FARM_DOCS_FALLBACK_FAVICON;
+  const publicFavicon =
+    options.publicFavicon === undefined
+      ? findFarmPublicFavicon(options.root)
+      : options.publicFavicon;
+  return publicFavicon ?? FARM_DOCS_FALLBACK_FAVICON;
 }
 
 function renderFarmDocsFaviconLink(faviconHref: string): string {

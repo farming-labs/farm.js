@@ -629,16 +629,19 @@ process.env.FARM_DESKTOP_DATA_DIR = options.dataDir;`
   }
 
 const farmServerConfig = ${serverConfig};
-if (!process.env.NITRO_SHUTDOWN_TIMEOUT) {
-  process.env.NITRO_SHUTDOWN_TIMEOUT = String(farmServerConfig.gracefulShutdownTimeout);
-}
 const shutdownConfig = {
   disabled: Boolean(process.env.NITRO_SHUTDOWN_DISABLED),
   signals: (process.env.NITRO_SHUTDOWN_SIGNALS || "SIGTERM SIGINT")
     .split(" ")
     .map((signal) => signal.trim())
     .filter(Boolean),
-  timeout: Number.parseInt(process.env.NITRO_SHUTDOWN_TIMEOUT || "", 10) || 30000,
+  // Read, never written back: a runtime with a permission model, such as Ruld, refuses a write
+  // to a variable it was not told to grant, and the server would stop before it listened.
+  timeout:
+    Number.parseInt(
+      process.env.NITRO_SHUTDOWN_TIMEOUT || String(farmServerConfig.gracefulShutdownTimeout),
+      10,
+    ) || 30000,
   forceExit: !process.env.NITRO_SHUTDOWN_NO_FORCE_EXIT,
 };
 

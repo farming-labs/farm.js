@@ -181,6 +181,21 @@ jobs:
         with:
           deno-version: "2.4.0"
 
+      # Core's output permissions test starts the built server with Ruld and skips that case
+      # without it. This is the version the deployment docs name.
+      - name: Setup Ruld
+        if: runner.os == 'Linux'
+        run: |
+          release="https://github.com/farming-labs/ruld-releases/releases/download/$RULD_VERSION"
+          name="ruld-$RULD_VERSION-x86_64-unknown-linux-gnu"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --fail-early --retry 3 -O "$release/$name.tar.gz" -O "$release/SHA256SUMS"
+          sha256sum --check --strict --ignore-missing SHA256SUMS
+          tar xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+        env:
+          RULD_VERSION: v0.1.0-beta.6
+
       # No pnpm store cache: on Linux the cache steps and the install took 54s,
       # and installing without a cache takes about 30s.
       - name: Install dependencies
