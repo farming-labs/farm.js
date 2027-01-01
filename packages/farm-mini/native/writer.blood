@@ -1,0 +1,70 @@
+namespace mini
+
+priv fn write_body(mut out: std.bytes.Bytes, body: str, trusted: bool) {
+    if trusted {
+        out.push_str(body)
+    } else {
+        html.escape_text_into(body, mut out)
+    }
+}
+
+/// Only the configured renderer can supply head and body markup.
+pub fn render(lang: str, title: str, description: Option<str>, head: str, body: str, trusted: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(192 + lang.len() + title.len() + head.len() + body.len())
+    out.push_str("<!doctype html><html lang=\"")
+    html.escape_attr_into(lang, mut out)
+    out.push_str("\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
+    html.escape_text_into(title, mut out)
+    out.push_str("</title>")
+    if description is .Some(value) {
+        out.push_str("<meta name=\"description\" content=\"")
+        html.escape_attr_into(value, mut out)
+        out.push_str("\">")
+    }
+    out.push_str(head)
+    out.push_str("</head><body>")
+    write_body(mut out, body, trusted)
+    out.push_str("</body></html>")
+    out.into_vec()
+}
+
+/// @js name=renderShell
+pub fn render_shell(title: str, description: str, literals: [u8], layout: [u32], head: str, body: str, trusted: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(literals.len() + title.len() + description.len() + head.len() + body.len())
+    let start = 0u64
+    let i = 0u64
+    while i < layout.len() {
+        let end = layout[i].to_u64()
+        let field = layout[i + 1u64]
+        out.push_bytes(literals[start..end])
+        match field {
+            0 => out.push_str(title)
+            1 => out.push_str(description)
+            2 => out.push_str(head)
+            _ => {
+                assert field == 3u32
+                write_body(mut out, body, trusted)
+            }
+        }
+        start = end
+        i += 2u64
+    }
+    out.push_bytes(literals[start..])
+    out.into_vec()
+}
+
+test "text stays text beside renderer markup" {
+    let page = render("en", "A & B", .Some("\""), "", "<h1>", false)
+    let html_text = std.bytes.to_str(page)?
+    assert html_text.contains("<title>A &amp; B</title>")
+    assert html_text.contains("content=\"&quot;\">")
+    assert html_text.contains("<body>&lt;h1&gt;</body>")
+}
+
+test "a host shell accepts adjacent fields and escapes a text body" {
+    let literals = [65u8, 66u8]
+    let layout = [1u32, 0u32, 1u32, 3u32]
+    let page = render_shell("t", "", literals, layout, "", "<", false)
+    let html_text = std.bytes.to_str(page)?
+    assert html_text == "At&lt;B"
+}

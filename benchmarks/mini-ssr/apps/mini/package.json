@@ -1,0 +1,16 @@
+{
+  "name": "mini-ssr-mini",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild page.tsx --outfile=page-react.js --format=esm --jsx=automatic && esbuild page.tsx --outfile=page-preact.js --format=esm --jsx=automatic --jsx-import-source=preact"
+  },
+  "dependencies": {
+    "@farm.js/mini": "file:../mini.tgz",
+    "esbuild": "0.28.2",
+    "preact": "11.3.0",
+    "preact-render-to-string": "6.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

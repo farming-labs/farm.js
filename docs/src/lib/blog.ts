@@ -450,10 +450,34 @@ export const byocSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const miniPost: BlogPost = {
+  href: "/blog/farmjs-mini",
+  title: "Farm.js Mini. Lightweight SSR, the fastest we've measured.",
+  description:
+    "A 38 KB server renderer for docs, blogs, and live pages. It used less CPU than the seven frameworks I measured it against, and it serves your sitemap, Markdown, llms.txt, and MCP from the same files.",
+  ...AUTHOR,
+  date: "Jan 2027",
+  dateTime: "2027-01-01",
+  category: "Engineering",
+};
+
+export const miniSections = [
+  ["the-short-version", "The short version"],
+  ["measured-not-claimed", "Measured, not claimed"],
+  ["one-file-is-the-page", "One file", "One file is the page"],
+  ["what-each-reader-gets", "Every reader", "What each reader gets"],
+  ["bring-your-own-html", "Your HTML", "Bring your own HTML"],
+  ["refresh-a-page-or-export-the-site", "Refresh or export", "Refresh a page, or export the site"],
+  ["a-mistake-names-its-page", "Errors", "A mistake names its page"],
+  ["when-you-need-the-full-framework", "Mini or the framework", "When you need the full framework"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: miniPost, sections: miniSections },
   { post: infraMcpPost, sections: infraMcpSections },
   { post: byocPost, sections: byocSections },
   { post: mcpfsPost, sections: mcpfsSections },

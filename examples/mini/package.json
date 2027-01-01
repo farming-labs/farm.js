@@ -1,0 +1,28 @@
+{
+  "name": "farm-mini-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node example.mjs",
+    "build:server": "pnpm --filter @farm.js/mini build:rust && node build-server.mjs",
+    "serve": "node node.mjs",
+    "test": "pnpm --filter @farm.js/mini build && pnpm run test:node",
+    "test:node": "node --no-addons --test node.test.mjs",
+    "serve:native": "node server.mjs",
+    "serve:links": "node server.mjs --links",
+    "test:links": "pnpm run build:server && node --test links.test.mjs",
+    "test:server": "pnpm run build:server && node --test server.test.mjs",
+    "export:files": "node export-files.mjs",
+    "export:static": "node export-static.mjs",
+    "serve:static": "cargo run --manifest-path server/Cargo.toml --release --locked -- .farm/public.json",
+    "test:static": "pnpm --filter @farm.js/mini build:rust && cargo build --manifest-path server/Cargo.toml --release --locked && node --test static.test.mjs"
+  },
+  "dependencies": {
+    "@farm.js/mini": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0"
+  }
+}

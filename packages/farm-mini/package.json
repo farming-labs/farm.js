@@ -1,0 +1,58 @@
+{
+  "name": "@farm.js/mini",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Experimental buffered HTML responses for Farm.js docs and blogs",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "native/package.blood",
+    "native/package.lock",
+    "native/writer.blood"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    },
+    "./rust": {
+      "types": "./dist/rust.d.ts",
+      "import": "./dist/rust.js"
+    },
+    "./blood": {
+      "types": "./dist/blood.d.ts",
+      "import": "./dist/blood.js"
+    },
+    "./writer.blood": "./native/writer.blood"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "build:rust": "tsc && node build-native.mjs rust",
+    "build:blood": "tsc && node build-native.mjs blood",
+    "build:native": "tsc && node build-native.mjs rust && node build-native.mjs blood",
+    "type-check": "tsc --noEmit",
+    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/mcp.test.mjs test/core.test.mjs test/pack.test.mjs",
+    "test:native": "pnpm build:native && node --test test/native.test.mjs test/pack-native.test.mjs",
+    "test:renderers": "node --test test/renderers.test.mjs",
+    "bench": "node bench.mjs"
+  },
+  "devDependencies": {
+    "@farm.js/core": "workspace:*",
+    "@types/node": "^22.20.5",
+    "preact": "10.29.8",
+    "preact-render-to-string": "6.7.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

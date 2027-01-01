@@ -1,0 +1,130 @@
+import { createServer } from "node:http";
+import {
+  createApp,
+  createHandler,
+  defineConfig,
+  renderFiles,
+  type Metadata,
+  type PublicPage,
+} from "@farm.js/mini/node";
+
+const site = { metadataBase: "https://example.org" };
+const metadata = { title: "Guide" };
+const page: PublicPage = { metadata, default: () => "Hello", markdown: "# Guide" };
+const app = createApp(defineConfig({ shell: "<main>{{farm:bodyHtml}}</main>" }));
+const body: Buffer = await app.renderDocument(page);
+if (!Buffer.isBuffer(body) || body.toString() !== "<main>Hello</main>") {
+  throw new Error("Expected a Node Buffer containing the page.");
+}
+const live = createApp({ renderer: { renderToString: (n: number) => "<p>" + n + "</p>" } });
+const result: Buffer = await live.renderDocument(
+  { metadata, default: ({ n }: { n: number }) => n },
+  { n: 7 },
+);
+if (!result.includes("<p>7</p>")) throw new Error("Expected the custom renderer output.");
+const handler = await createHandler({
+  metadata: {
+    metadataBase: new URL("https://example.org"),
+    title: { default: "Example docs", template: "%s | Example docs" },
+    description: "Guides.",
+    openGraph: { siteName: "Example", images: [{ url: "/og.png", width: 1200, height: 630 }] },
+    twitter: { card: "summary_large_image" },
+    icons: { icon: "/icon.svg" },
+    robots: { index: true, "max-image-preview": "large" },
+  },
+  pages: {
+    "/": page,
+    "/dated": { metadata: { ...metadata, lastModified: new Date() }, default: () => "" },
+    "/post": {
+      generateMetadata: async () => ({
+        title: { absolute: "Post" },
+        alternates: { canonical: "./", languages: { de: "/de/post" } },
+        openGraph: { type: "article", tags: ["news"] },
+        jsonLd: { "@type": "Article" },
+      }),
+      default: () => "",
+    },
+  },
+  notFound: { metadata, default: () => "Not here" },
+  redirects: { "/old": "/" },
+  robotsTxt: "User-agent: *\n",
+  mcp: false,
+});
+const server = createServer(handler);
+if (server.listening) throw new Error("The host owns the socket.");
+await handler.revalidatePath("/", { metadata, default: () => "Updated" });
+await handler.revalidatePath("/");
+
+const numbers = await createHandler({
+  metadata: site,
+  renderer: { renderToString: (n: number) => n.toString() },
+  pages: { "/guide": { metadata, default: () => 42 } },
+  notFound: { metadata, default: () => 404 },
+});
+await numbers.revalidatePath("/guide", { metadata, default: () => 43 });
+
+const files: Map<string, Buffer> = await renderFiles({
+  metadata: site,
+  renderer: { renderToString: (n: number) => n.toString() },
+  pages: { "/guide": { metadata, default: () => 42 } },
+});
+if (!files.get("guide.html")?.includes("42")) throw new Error("Expected a file for the page.");
+
+export async function checkTypes() {
+  // @ts-expect-error Live pages must match the renderer's input.
+  await live.renderDocument(page);
+  // @ts-expect-error A plain handler only accepts text pages.
+  await handler.revalidatePath("/", { metadata, default: () => 123 });
+  // @ts-expect-error A replacement must match the original renderer.
+  await numbers.revalidatePath("/guide", page);
+  await createHandler({
+    metadata: site,
+    renderer: { name: "preact", server: "@farm.js/preact/server" },
+    pages: { "/": { metadata, default: () => ({ type: "article" }) } },
+  });
+  // @ts-expect-error Public pages need a trusted origin.
+  await createHandler({ pages: { "/": page } });
+  const layout: Metadata = { ...site, title: "Docs" };
+  await createHandler({ metadata: layout, pages: { "/": page } });
+  await createHandler({
+    // @ts-expect-error Each field has the type it has in @farm.js/core.
+    metadata: { ...site, openGraph: { sitename: "Example" } },
+    pages: { "/": page },
+  });
+  // @ts-expect-error Structured return values require a renderer.
+  await createHandler({ metadata: site, pages: { "/": { metadata, default: () => 42 } } });
+  // @ts-expect-error The renderer expects a number.
+  await createHandler({
+    metadata: site,
+    renderer: { renderToString: (n: number) => n.toString() },
+    pages: { "/": page },
+  });
+  await createHandler({
+    metadata: site,
+    renderer: { renderToString: (n: number) => n.toString() },
+    pages: { "/": { metadata, default: () => 42 } },
+    // @ts-expect-error The not-found page uses the same renderer.
+    notFound: { metadata, default: () => "Not here" },
+  });
+  await createHandler({
+    metadata: site,
+    pages: { "/": page },
+    // @ts-expect-error Mini answers a missing Markdown page itself.
+    notFound: { metadata, default: () => "", markdown: "# Lost" },
+  });
+  await createHandler({
+    metadata: site,
+    pages: { "/": page },
+    // @ts-expect-error A 404 is never indexed or dated.
+    notFound: { metadata: { title: "Lost", robots: { index: true } }, default: () => "" },
+  });
+  // @ts-expect-error Without a renderer every page returns text.
+  await createHandler<number>({ metadata: site, pages: { "/": page } });
+  await createHandler({
+    metadata: site,
+    // @ts-expect-error A date is a Date or an ISO 8601 string.
+    pages: { "/": { metadata: { ...metadata, lastModified: 1 }, default: () => "" } },
+  });
+  // @ts-expect-error A static host needs its own redirects.
+  await renderFiles({ metadata: site, pages: { "/": page }, redirects: { "/old": "/" } });
+}

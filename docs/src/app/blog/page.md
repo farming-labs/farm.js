@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
+## [Farm.js Mini. Lightweight SSR, the fastest we've measured.](/blog/farmjs-mini)
+
+A 38 KB server renderer for docs, blogs, and live pages. It used less CPU than the seven frameworks I measured it against, and it serves your sitemap, Markdown, `llms.txt`, and MCP from the same files.
+
 ## [Infra, from your agent. Deploy, debug, and preview from any MCP client.](/blog/infra-from-your-agent)
 
 Farm.js Infra has an MCP server. Connect Claude Code, Cursor, or any MCP client, approve once, and your agent can deploy, roll back, read logs, change settings, and manage previews.

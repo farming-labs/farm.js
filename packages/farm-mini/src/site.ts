@@ -1,0 +1,369 @@
+import {
+  createDocumentRenderer,
+  type FarmConfig,
+  type FarmRenderer,
+  type Metadata,
+  type MiniRenderer,
+  type RouteModule,
+} from "./app.js";
+import { linkText, oneLine, withoutFrontMatter, type Markdown } from "./markdown.js";
+import { describeMcp, MCP_DESCRIPTION } from "./mcp.js";
+import {
+  list,
+  nest,
+  readBase,
+  readDate,
+  readRobots,
+  readTitle,
+  type Placement,
+} from "./metadata.js";
+import { loadNodeWriter } from "./node-writer.js";
+import { publicFile, type PublicFile } from "./response.js";
+import { escapeText, MiniError, record, text } from "./text.js";
+
+interface PublicMetadata extends Metadata {
+  /** When the content last changed, as a Date or an ISO 8601 date. Mini never guesses it. */
+  lastModified?: string | Date;
+}
+
+export type PublicPage<T = string> = RouteModule<T, Record<string, never>, PublicMetadata> & {
+  /** Authored, public Markdown. Defaults to the page path plus .md, or /index.md for /. */
+  markdown?: string | { path: string; content: string };
+};
+
+/** The body of every 404. Mini never indexes it and answers Markdown requests itself. */
+type NotFoundPage<T = string> = RouteModule<
+  T,
+  Record<string, never>,
+  Metadata & { robots?: never; lastModified?: never }
+> & { markdown?: never };
+
+export type SiteOptions<T = unknown> = Omit<FarmConfig, "metadata" | "renderer"> & {
+  /**
+   * The site's metadata with a `metadataBase`, as a root layout exports it. Every page's own goes
+   * over it. Its name and description also open llms.txt, structured data and MCP.
+   */
+  metadata: Metadata;
+  /** Serve an existing public index instead of generating one. */
+  llmsTxt?: string;
+  /** Replace the generated rules. They allow every crawler and link the sitemap. */
+  robotsTxt?: string;
+} & (
+    | { renderer?: never; pages: Readonly<Record<string, PublicPage>>; notFound?: NotFoundPage }
+    | {
+        renderer: FarmRenderer | MiniRenderer<T>;
+        pages: Readonly<Record<string, PublicPage<NoInfer<T>>>>;
+        notFound?: NotFoundPage<NoInfer<T>>;
+      }
+  );
+
+/** A page that search engines and agents may list. */
+export interface Listing {
+  path: string;
+  url: string;
+  title: string;
+  description: string | undefined;
+  lastModified: string | undefined;
+  markdown: Markdown | undefined;
+}
+
+export type ReadableListing = Listing & { markdown: Markdown };
+
+interface Entry {
+  file: PublicFile;
+  alternate?: PublicFile | undefined;
+}
+
+interface Snapshot extends Entry {
+  listing?: Listing | undefined;
+}
+
+export interface Site {
+  base: string;
+  name: string;
+  /** The served pages and Markdown files. */
+  paths(): Iterable<string>;
+  find(path: string): Entry | undefined;
+  missing: Entry;
+  readable(): ReadableListing[];
+  revalidatePath(path: string, page?: PublicPage<unknown>): Promise<void>;
+}
+
+export const GENERATED = ["/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt"];
+const MCP_PATHS = [
+  "/mcp",
+  "/mcp/server-card",
+  "/.well-known/ai-catalog.json",
+  "/.well-known/ard.json",
+];
+
+export function isPublicPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(path) &&
+    !/\/\.{1,2}(?:\/|$)/.test(path)
+  );
+}
+
+function readMarkdown(path: string, base: string, source: PublicPage["markdown"]) {
+  if (source === undefined) return;
+  const { path: target, content } =
+    typeof source === "string"
+      ? { path: path === "/" ? "/index.md" : path + ".md", content: source }
+      : (source ?? {});
+  if (!isPublicPath(target) || !target.endsWith(".md")) {
+    throw new MiniError("INVALID_INPUT", "Provide a local `markdown.path` such as /docs/guide.md.");
+  }
+  return { path: target, url: base + target, content: text(content, "markdown.content") };
+}
+
+/** Whether a page asks crawlers to leave it out, by the same rule as @farm.js/core. */
+function isHidden(robots: unknown) {
+  return readRobots(robots)
+    .split(",")
+    .some((rule) => /^\s*(?:noindex|none)\s*$/i.test(rule));
+}
+
+/** A site has many pages, so an error about one says where to look. */
+async function named<T>(source: string, work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    if (!(error instanceof MiniError)) throw error;
+    throw new MiniError(error.code, `${error.message} Check ${source}.`, { cause: error });
+  }
+}
+
+/** Render every page and derive the files that search engines and agents look for. */
+export async function createSite(options: SiteOptions, mcp: boolean): Promise<Site> {
+  if (!record(options) || !record(options.pages) || !Object.keys(options.pages).length) {
+    throw new MiniError("INVALID_OPTIONS", "Pass a nonempty `pages` object keyed by public path.");
+  }
+  const { pages, notFound, llmsTxt, robotsTxt, ...config } = options;
+  const { metadata, lang = "en" } = config;
+  const base = readBase(metadata?.metadataBase, "INVALID_OPTIONS");
+  if (llmsTxt !== undefined) text(llmsTxt, "llmsTxt", "INVALID_OPTIONS");
+  if (robotsTxt !== undefined) text(robotsTxt, "robotsTxt", "INVALID_OPTIONS");
+  const render = createDocumentRenderer<unknown, Buffer<ArrayBuffer>>(config, loadNodeWriter);
+  const siteName = metadata.openGraph?.siteName ?? readTitle(metadata.title);
+  const name = siteName ?? new URL(base).hostname;
+  const heading = ["# " + oneLine(name)];
+  if (metadata.description) heading.push("> " + oneLine(metadata.description));
+  const reserved = new Set(mcp ? [...GENERATED, ...MCP_PATHS] : GENERATED);
+
+  /** Structured data for a page, in front of any the app adds. */
+  function webPage({ title, description, lastModified }: Listing, url: string) {
+    return {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      name: title,
+      description,
+      url,
+      inLanguage: lang,
+      dateModified: lastModified,
+      isPartOf: siteName && {
+        "@type": "WebSite",
+        name: siteName,
+        description: metadata.description,
+        url: base + "/",
+      },
+    };
+  }
+
+  async function prepare(path: string, page: PublicPage<unknown>): Promise<Snapshot> {
+    const url = base + path;
+    let canonical = url;
+    let listing: Listing | undefined;
+    const complete: Placement["complete"] = (merged, own, pageUrl) => {
+      const lastModified = readDate(own.lastModified, "metadata.lastModified");
+      const markdown = readMarkdown(path, base, page.markdown);
+      const openGraph = nest({ siteName }, merged.openGraph);
+      if (isHidden(merged.robots)) return { ...merged, openGraph };
+
+      const alternates = nest({}, merged.alternates);
+      if (record(alternates)) {
+        canonical = pageUrl(alternates.canonical ?? url, "alternates.canonical") || url;
+        alternates.canonical = canonical;
+        if (markdown) alternates.types = nest({ "text/markdown": markdown.url }, alternates.types);
+      }
+      const title = readTitle(own.title) ?? readTitle(metadata.title) ?? "";
+      const description = own.description as string | undefined;
+      listing = { path, url, title, description, lastModified, markdown };
+      return {
+        ...merged,
+        openGraph: nest({ url: canonical }, openGraph),
+        alternates,
+        jsonLd: [webPage(listing, canonical), ...list(merged.jsonLd)],
+      };
+    };
+    const document = await render(page, {}, { path, complete });
+    const markdown = listing?.markdown;
+    if (!markdown) return { listing, file: publicFile(document, "text/html") };
+    return {
+      listing,
+      file: publicFile(document, "text/html", {
+        Vary: "Accept",
+        Link: `<${markdown.url}>; rel="alternate"; type="text/markdown"`,
+      }),
+      alternate: {
+        ...publicFile(markdown.content, "text/markdown", {
+          Vary: "Accept",
+          Link: `<${canonical}>; rel="canonical"`,
+        }),
+        markdown,
+      },
+    };
+  }
+
+  function renderNotFound(page: PublicPage<unknown>) {
+    const complete: Placement["complete"] = (merged, own) => {
+      const ignored = Object.entries({
+        markdown: page.markdown,
+        "metadata.robots": own.robots,
+        "metadata.lastModified": own.lastModified,
+      }).find(([, value]) => value !== undefined);
+      if (ignored) {
+        throw new MiniError(
+          "INVALID_INPUT",
+          `Remove \`${ignored[0]}\`. A 404 is never indexed, dated or served as Markdown.`,
+        );
+      }
+      text(readTitle(own.title), "metadata.title");
+      const openGraph = nest({ siteName }, merged.openGraph);
+      return { ...merged, openGraph, alternates: undefined, robots: "noindex" };
+    };
+    return render(page, {}, { complete });
+  }
+
+  const files = new Map<string, Entry>();
+  const routes = new Map<string, { page: PublicPage<unknown>; snapshot: Snapshot }>();
+  const listings = () => [...routes.values()].flatMap(({ snapshot }) => snapshot.listing ?? []);
+  const readable = () => listings().filter((page): page is ReadableListing => !!page.markdown);
+
+  const generated: Record<string, () => PublicFile | undefined> = {
+    "/robots.txt": () =>
+      publicFile(
+        robotsTxt ?? `User-agent: *\nAllow: /\n\nSitemap: ${base}/sitemap.xml\n`,
+        "text/plain",
+      ),
+    "/sitemap.xml"() {
+      const urls = listings().map(({ url, lastModified }) => {
+        const date = lastModified ? `<lastmod>${lastModified}</lastmod>` : "";
+        return `<url><loc>${escapeText(url)}</loc>${date}</url>`;
+      });
+      return publicFile(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+          urls.join("\n") +
+          "\n</urlset>\n",
+        "application/xml",
+      );
+    },
+    "/llms.txt"() {
+      if (llmsTxt !== undefined) return publicFile(llmsTxt, "text/plain");
+      const links = listings().map(({ title, description, url, markdown }) => {
+        const summary = description ? ": " + linkText(description) : "";
+        return `- [${linkText(title)}](${markdown?.url ?? url})${summary}`;
+      });
+      const blocks = [...heading, "## Pages", links.join("\n")];
+      if (mcp && readable().length) {
+        blocks.push("## MCP", `- [${linkText(name)}](${base}/mcp): ${MCP_DESCRIPTION}`);
+      }
+      return publicFile(blocks.join("\n\n") + "\n", "text/plain");
+    },
+    "/llms-full.txt"() {
+      const blocks = readable().map(({ title, description, markdown }) => {
+        const block = ["## " + oneLine(title), "URL: " + markdown.url];
+        if (description) block.push(oneLine(description));
+        // The --- lines around front matter would read as a page separator.
+        block.push(withoutFrontMatter(markdown.content).trim());
+        return block.join("\n\n");
+      });
+      if (!blocks.length) return;
+      return publicFile([...heading, blocks.join("\n\n---\n\n")].join("\n\n") + "\n", "text/plain");
+    },
+  };
+  if (mcp) {
+    for (const [path, create] of Object.entries(describeMcp(base, name))) {
+      generated[path] = () => (readable().length ? create() : undefined);
+    }
+  }
+
+  function find(path: string) {
+    const ready = files.get(path);
+    if (ready || !Object.hasOwn(generated, path)) return ready;
+    const file = generated[path]!();
+    if (!file) return;
+    const entry = { file };
+    files.set(path, entry);
+    return entry;
+  }
+
+  function publish(path: string, page: PublicPage<unknown>, snapshot: Snapshot) {
+    const previous = routes.get(path)?.snapshot.listing?.markdown?.path;
+    const next = snapshot.listing?.markdown?.path;
+    // Another page can claim the same alternate while the renderer is awaiting data.
+    if (next && next !== previous && files.has(next)) {
+      throw new MiniError("INVALID_INPUT", "Choose a unique Markdown path for " + path + ".");
+    }
+    if (previous && previous !== next) files.delete(previous);
+    if (next) files.set(next, { file: snapshot.alternate! });
+    files.set(path, snapshot);
+    routes.set(path, { page, snapshot });
+    // The generated files are written again when somebody asks for them.
+    for (const name of Object.keys(generated)) files.delete(name);
+  }
+
+  for (const [path, page] of Object.entries(pages)) {
+    const source = JSON.stringify(path);
+    if (!isPublicPath(path) || path.endsWith(".md") || reserved.has(path)) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        `Provide an unreserved public page path such as /docs/guide without a query, fragment or trailing slash. Check ${source}.`,
+      );
+    }
+    publish(path, page, await named(source, prepare(path, page)));
+  }
+
+  const pending = new Map<string, Promise<void>>();
+  return {
+    base,
+    name,
+    find,
+    readable,
+    paths: () => [...files.keys()],
+    missing: {
+      file:
+        notFound === undefined
+          ? publicFile("Page not found.\n", "text/plain", { Vary: "Accept" })
+          : publicFile(await named("`notFound`", renderNotFound(notFound)), "text/html", {
+              Vary: "Accept",
+            }),
+      alternate: publicFile(
+        `# Page not found\n\nFind every page in [llms.txt](${base}/llms.txt).\n`,
+        "text/markdown",
+        { Vary: "Accept" },
+      ),
+    },
+    async revalidatePath(path, replacement) {
+      const route = routes.get(path);
+      if (!route) {
+        throw new MiniError(
+          "INVALID_INPUT",
+          "Pass a registered HTML path from `pages` to `revalidatePath`.",
+        );
+      }
+      const refresh = async () => {
+        const page = replacement === undefined ? routes.get(path)!.page : replacement;
+        publish(path, page, await named(JSON.stringify(path), prepare(path, page)));
+      };
+      // Each caller sees its own error. A failed edit must not block the next one.
+      const update = (pending.get(path) ?? Promise.resolve()).then(refresh, refresh);
+      pending.set(path, update);
+      try {
+        await update;
+      } finally {
+        if (pending.get(path) === update) pending.delete(path);
+      }
+    },
+  };
+}

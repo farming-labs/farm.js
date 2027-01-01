@@ -1049,6 +1049,146 @@ flag does not require an application boundary component or a direct Strata depen
 The current Strata runtime uses a native Node binding. Keep this experiment on Node deployments
 until a Wasm or JavaScript fallback is available for edge and Cloudflare worker targets.
 
+## Standalone HTML responses (local experiment)
+
+If your server already handles routing and content, `@farm.js/mini` can turn one page
+module into a Web `Response`. This private workspace experiment uses the Farm.js page
+and config conventions. It adds no client script or build step to existing apps.
+
+```ts
+// src/app/docs/start/page.ts
+export const metadata = { title: "Pages & layouts" };
+export const markdown = "# Pages & layouts\n\nCreate a `page.tsx` file.";
+
+export default function Page() {
+  return "Create a page.tsx file.";
+}
+```
+
+For a fixed set of public docs, let Node.js serve the pages. Mini renders each one
+at startup. The same metadata supplies the canonical URL, Open Graph tags, WebPage
+JSON-LD, `/sitemap.xml`, `/robots.txt`, `/llms.txt` and `/llms-full.txt`. Mini has no
+layouts, so pass the `metadata` your root layout would export. It takes the same fields,
+and each page's own go over it. Use your public origin for `metadataBase`.
+
+```ts
+// server.ts
+import { createServer } from "node:http";
+import { createHandler } from "@farm.js/mini/node";
+import * as start from "./src/app/docs/start/page";
+
+const docs = await createHandler({
+  metadata: {
+    metadataBase: new URL("https://example.org"),
+    title: { default: "Example docs", template: "%s | Example docs" },
+    openGraph: { images: "/og.png" },
+  },
+  pages: { "/docs/start": start },
+});
+
+createServer(docs).listen(3000, "127.0.0.1");
+```
+
+An exported `markdown` string adds a discoverable `/docs/start.md` alternate. A reader
+can request the same text from `/docs/start` with `Accept: text/markdown`, or through
+the read-only MCP server at `/mcp`. `/docs/start.md?outline` lists the headings, and
+`?section=<id>` returns one section. Omit `markdown` to serve HTML alone. To preserve
+existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the text
+of an existing index in `llmsTxt` to keep it.
+
+Add `notFound` for the page behind every 404 and `redirects` for paths that moved.
+`robotsTxt` serves your own rules, and `mcp: false` removes the MCP server. A page's
+`metadata.lastModified` dates its sitemap entry. Mini compresses pages and generated files
+from 1 KiB up for clients that accept Brotli or gzip, once per encoding. For a static host,
+`renderFiles` from the same entry takes the same page options and returns file names with
+their bytes.
+
+Keep private pages out of `pages`. Setting `metadata.robots` to `{ index: false }`
+keeps a public page out of the generated lists and suppresses its Markdown alternate.
+The page stays accessible. The host owns access control, any other routes and shutdown.
+Mini leaves out Markdown split by token budget, per-crawler policies, generated social
+images and localized routes. Use the full framework for those.
+
+After saving a guide, call `await docs.revalidatePath("/docs/start")` in trusted
+server code to render that page again. Pass a new page module as the second
+argument when replacing its exports. The previous HTML and Markdown stay available
+until the update succeeds. Mini also refreshes the generated lists if their entries
+change. This affects only the current handler. Refresh dependent pages separately
+and recreate the handler for a new shell, asset URLs or route list.
+
+For live requests, use `createApp` and render the page on demand.
+
+```ts
+import { createApp } from "@farm.js/mini";
+import * as start from "./src/app/docs/start/page";
+
+const app = createApp();
+export function GET() {
+  return app.renderPage(start);
+}
+```
+
+Without a renderer, Mini escapes page text and metadata. For components, pass a config
+such as `defineConfig({ renderer: preact() })` using `@farm.js/mini` and
+`@farm.js/preact`. Mini trusts the renderer's HTML, including head markup. Sanitize
+untrusted content before returning markup.
+
+Run `pnpm --filter @farm.js/mini build` followed by
+`pnpm --filter farm-mini-example serve` to try both paths without native dependencies.
+Open the printed URL and request `/live` for the React example. To use a native writer
+for individual pages, build Rust for `@farm.js/mini/rust` or Blood for `@farm.js/mini/blood`.
+Missing bindings fail at app creation. See `packages/farm-mini/README.md` for commands.
+
+For a Node.js HTTP server, import `createApp` from `@farm.js/mini/node`.
+`await app.renderDocument(start)` returns a UTF-8 `Buffer` ready for `res.end`.
+Use its `length` for `Content-Length`. Your host sets the status and
+`Content-Type: text/html; charset=utf-8`. The `@farm.js/mini` entry returns an HTML string.
+Both run the same page, renderer, validation and escaping on each call.
+
+If your build already owns the HTML around each page, pass a trusted `shell`.
+Create the app once and reuse it across pages. The Node writer encodes the fixed
+parts of the shell once and writes each new article directly into its own UTF-8
+buffer. Each call still runs the page and renderer with the props you supply.
+
+```ts
+import { createApp } from "@farm.js/mini/node";
+import * as start from "./src/app/docs/start/page";
+
+const app = createApp({
+  shell: `<!doctype html><html lang="{{farm:lang}}">
+    <head><meta charset="utf-8"><title>{{farm:title}}</title>{{farm:headHtml}}</head>
+    <body><main>{{farm:bodyHtml}}</main></body>
+  </html>`,
+});
+const html = await app.renderDocument(start);
+```
+
+Use `{{farm:bodyHtml}}` once. Put `{{farm:headHtml}}` before it if the renderer emits head
+markup. You can repeat the language, title and `{{farm:description}}` slots in text
+or quoted attributes. Provide a description if the shell uses it. Keep these values
+out of scripts, styles, event handlers and URLs. Mini trusts the shell itself.
+
+When using a shell with `createHandler`, put `{{farm:headHtml}}` in the head even
+with a plain renderer. Mini inserts the public metadata there. Keep any existing
+styles, scripts, title and description. Remove duplicate canonical and alternate links.
+
+To try the separate Rust listener, run `pnpm --filter farm-mini-example build:server`
+and `pnpm --filter farm-mini-example serve:native`. Open `/live` at the printed address.
+Rust handles HTTP, routing and document output. Node runs React DOM in the same
+process on each request. The example also serves a fixed public page at
+`/docs/start` directly from Rust memory. Restart to refresh that page.
+
+To try in-page navigation, use `pnpm --filter farm-mini-example serve:links`.
+Follow **Run locally**, then go back. The example fetches fresh HTML for those two
+pages and lets the host update the visible content. Browsers without the Navigation
+API or JavaScript follow ordinary links. Mini itself ships no browser runtime.
+
+For a static-only site, the optional Rust example serves an explicit JSON export
+from memory. Build the Rust writer as above, then run `pnpm --filter farm-mini-example export:static`
+and `pnpm --filter farm-mini-example serve:static` with Rust installed. Open
+`/docs/start` at the printed address. The listener has no live routes. Only export
+trusted public content. Rebuild the export and restart the listener after changes.
+
 ## Choosing a mode
 
 | Need                                   | Use                                     |
