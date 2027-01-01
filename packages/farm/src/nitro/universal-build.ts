@@ -9861,13 +9861,15 @@ function generateVirtualEntryCode(
     !config.docs.configPath.endsWith(".json")
       ? config.docs.configPath
       : undefined;
+  // Found at build time: a deployed server may not have the app's public directory.
+  const docsPublicFavicon =
+    config.docs?.enabled && !hasPrecompiledDocs
+      ? findFarmPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
+      : undefined;
   const adapterHandler = generateFarmDocsAdapterHandlerArguments(
     config.docs,
     docsConfigModulePath,
-    // Found at build time: a deployed server may not have the app's public directory.
-    adapterOwnsDocsRuntime
-      ? findFarmPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
-      : undefined,
+    adapterOwnsDocsRuntime ? docsPublicFavicon : undefined,
   );
   const rendererStreamingCapabilities = getFarmRendererStreamingCapabilitiesForRuntime(
     config.renderer,
@@ -11641,6 +11643,7 @@ const farmDocsAppRenderer = ${
   isPathGuarded: isFarmDocsPathGuarded,
   basePath: ${JSON.stringify(config.basePath)},
   cachePageList: true,
+  publicFavicon: ${JSON.stringify(docsPublicFavicon ?? null)},
 })`
       : "null"
   };
