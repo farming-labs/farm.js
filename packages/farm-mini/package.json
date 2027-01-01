@@ -41,7 +41,7 @@
     "./writer.blood": "./native/writer.blood"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "build:rust": "tsc && node build-native.mjs rust",
     "build:blood": "tsc && node build-native.mjs blood",
     "build:native": "tsc && node build-native.mjs rust && node build-native.mjs blood",
