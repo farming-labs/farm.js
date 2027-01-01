@@ -166,6 +166,7 @@ code.
 - Production assets land in Nitro's public directory, including the separate Vercel static output.
 - Debug worker files are omitted from production unless `debug: true` is explicit.
 - The bootstrap is an external same-origin script rather than plugin-owned inline JavaScript.
+- Static pages stay files: the build adds the bootstrap to their HTML.
 - Bootstrap injection is idempotent when an actual script carries `data-farm-partytown`; matching
   text elsewhere in the document does not suppress it.
 

@@ -71,7 +71,7 @@ export function farmPluginMayAffectRuntimePath(plugin: FarmPlugin, pathname: str
     runtime?.after ||
     runtime?.error ||
     plugin.router ||
-    plugin.render ||
+    (plugin.render && plugin.render.static !== true) ||
     plugin.beforeRouteMatch ||
     plugin.afterRouteMatch ||
     plugin.beforeRender ||

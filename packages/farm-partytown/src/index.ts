@@ -49,6 +49,8 @@ export function partytown(options: PartytownOptions = {}) {
     },
 
     render: {
+      // The same script tag in each page, so static pages can stay files.
+      static: true,
       html(html, _render, context) {
         const basePath = normalizeBasePath(context.config.basePath ?? configuredBasePath);
         return injectPartytownBootstrap(html, partytownAssetUrl(PARTYTOWN_BOOTSTRAP, basePath));

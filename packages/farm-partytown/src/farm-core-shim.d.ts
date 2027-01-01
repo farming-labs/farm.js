@@ -20,6 +20,7 @@ declare module "@farm.js/core/plugin" {
     enforce?: "pre" | "post";
     configure?(config: FarmConfig, context: FarmPluginContext): FarmConfig | void;
     render?: {
+      static?: boolean;
       html?(
         html: string,
         render: { pathname: string; [key: string]: unknown },

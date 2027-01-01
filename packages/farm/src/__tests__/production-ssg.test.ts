@@ -428,6 +428,14 @@ export default {
       }],
       close() {},
     },
+  }, {
+    name: "static-render-test",
+    render: {
+      static: true,
+      html(html, { pathname }) {
+        return html.replace("<main>", "<main data-rendered='" + pathname + "'>");
+      },
+    },
   }],
 };
 `.trim(),
@@ -943,16 +951,19 @@ describe("production SSG output", () => {
     }
   }, 180_000);
 
-  it("serves plugin endpoints without making unrelated SSG routes dynamic", async () => {
+  it("keeps SSG routes static with plugin endpoints and a static render hook", async () => {
     const root = await createRuntimeEndpointFixture();
     let production: Awaited<ReturnType<typeof startProductionServer>> | undefined;
 
     try {
       const config = await loadFixtureConfig(root);
       await build(config, { root, preset: "node-server" });
-      await expect(
-        fs.readFile(path.join(root, ".farm", ".output", "public", "static", "index.html"), "utf8"),
-      ).resolves.toContain("endpoint-plugin-static-page");
+      const file = await fs.readFile(
+        path.join(root, ".farm", ".output", "public", "static", "index.html"),
+        "utf8",
+      );
+      expect(file).toContain("endpoint-plugin-static-page");
+      expect(file).toContain("<main data-rendered='/static'>");
 
       production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
       const health = await fetch(`${production.origin}/health/ready`);
@@ -962,7 +973,7 @@ describe("production SSG output", () => {
 
       const staticPage = await fetch(`${production.origin}/static`);
       expect(staticPage.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
-      await expect(staticPage.text()).resolves.toContain("endpoint-plugin-static-page");
+      expect(await staticPage.text()).toBe(file);
     } finally {
       await production?.stop();
       await fs.rm(root, { recursive: true, force: true });
