@@ -229,19 +229,20 @@ setServerCallback(async (id, args) => {
     console.error('[Farm.js] Failed to deserialize action response:', e);
     throw e;
   }
-  const hasContent = p && (onlyReads || typeof p.root !== 'undefined' || typeof p.rootContent !== 'undefined');
-  if (!hasContent) {
-    console.error('[Farm.js] Action response missing payload.root / payload.rootContent');
+  const hasPage = p && (typeof p.root !== 'undefined' || typeof p.rootContent !== 'undefined');
+  if (!hasPage && !p?.returnValue) {
+    console.error('[Farm.js] Action response has neither a result nor a page');
     return;
   }
   if (shouldApplyFarmServerQueryActionResult(serverQueryInvocation)) {
     if (onlyReads) {
       // Nothing changed on the page.
-    } else if (sentFrom === location.pathname + location.search) {
+    } else if (hasPage && sentFrom === location.pathname + location.search) {
       setPayloadRef.current?.(p);
     } else if (!p.returnValue?.redirect?.url) {
       // The payload is the page the action was sent from, and another one is open now. That one may
-      // show what the action changed.
+      // show what the action changed. Or there is no payload, since that page no longer renders:
+      // asked for on its own, it answers with its redirect, not-found page or error page.
       void farmRefetchRef.current?.(location.href);
     }
     applyFarmCacheInvalidations(p.returnValue?.invalidations);

@@ -1560,7 +1560,15 @@ async function resolveFarmRequest(farmCacheGuard, request, context${configRoutes
   let isInitialApiRequest = false;
   let errorData = new Map();
   let errorContext = new Map();
-  let errorHeaders = new Headers();${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}
+  let errorHeaders = new Headers();${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}${
+    ctx.actionsEnabled
+      ? `
+  // Set once a server function called from the browser has run: its answer, without the page.
+  let answerActionCall;
+  // Whether a form posted before JavaScript loaded has run its server function.
+  let formActionRan = false;`
+      : ""
+  }
   try {
   debug('Handling request:', request.method, url.pathname);
 ${
@@ -1804,8 +1812,7 @@ ${
           debug('Server action failed:', actionId, e);
         }
       }
-      // A server query only reads, so its page has nothing new to show: the answer is the data.
-      if (request.headers.get('x-farm-server-query') === '1') {
+      answerActionCall = () => {
         const responseHeaders = new Headers(middlewareHeaders);
         responseHeaders.set('content-type', 'text/x-component');
         applyActionResponseHeaders(responseHeaders, request);
@@ -1813,7 +1820,9 @@ ${
           renderToReadableStream({ returnValue }, { onError: farmRscOnError, temporaryReferences }),
           { headers: responseHeaders },
         );
-      }
+      };
+      // A server query only reads, so its page has nothing new to show: the answer is the data.
+      if (request.headers.get('x-farm-server-query') === '1') return answerActionCall();
     } else {
       // Progressive enhancement (form submitted before JS loaded)
       debug('Handling progressive enhancement form submission');
@@ -1837,6 +1846,7 @@ ${
       
       try {
         const result = await runWithServerActionRequest(request, () => decoded());
+        formActionRan = true;
         formState = await decodeFormState(result, formData);
       } catch (e) {
         if (request.signal.aborted) {
@@ -1905,7 +1915,7 @@ ${
   matchedPage = matched;
   
   if (!matched) {
-    debug('404 - No route found for:', url.pathname);
+    debug('404 - No route found for:', url.pathname);${ctx.actionsEnabled ? "\n    if (answerActionCall) return answerActionCall();" : ""}
     // Agents that read in Markdown get a Markdown 404, as in core's server.
     if (farmMarkdownConfig.enabled && farmRequestWantsMarkdown(url.pathname, request.headers.get('accept'))) {
       return new Response(createFarmMarkdownErrorBody(404, url.pathname), {
@@ -2199,7 +2209,17 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     `
         : ""
     }const redirect = getFarmRedirectError(err);
-    if (redirect) return new Response(null, { status: redirect.status, headers: { location: ${i18n ? "localizeFarmRedirectUrl(redirect.url)" : "redirect.url"}, 'cache-control': 'no-store' } });
+    ${
+      ctx.actionsEnabled
+        ? `// The page cannot come with the answer: what the function changed may have removed it, or may
+    // send the visitor elsewhere. The function has run all the same, and the browser loads the page.
+    if (answerActionCall && !request.signal.aborted) {
+      if (!redirect && !isFarmNotFoundError(err)) console.error('[RSC] Handler error:', err);
+      return answerActionCall();
+    }
+    `
+        : ""
+    }${ctx.actionsEnabled ? "// A 307 or 308 would have the browser post the form, and run its function, again at the target.\n    " : ""}if (redirect) return new Response(null, { status: ${ctx.actionsEnabled ? "formActionRan ? 303 : " : ""}redirect.status, headers: { location: ${i18n ? "localizeFarmRedirectUrl(redirect.url)" : "redirect.url"}, 'cache-control': 'no-store' } });
     if (isFarmNotFoundError(err)) {
       const notFoundPage = await _runWithCurrentRequest(request, () =>
         _runWithMiddlewareData(errorData, () =>
@@ -2231,7 +2251,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       if (request.signal.aborted) {
         return new Response(null, { status: 499, headers: { 'Cache-Control': 'no-store' } });
       }
-      return new Response('Server function failed', {
+      ${ctx.actionsEnabled ? "// After a form's function, it is the page that failed, and it gets its error page.\n      if (!formActionRan) " : ""}return new Response('Server function failed', {
         status: 500,
         headers: {
           'Cache-Control': 'no-store',

@@ -558,6 +558,30 @@ export async function goAbout() { redirect("/about"); }`,
         `import { goAbout } from "./actions";
 export default function Page() { return <form action={goAbout}><button type="submit">Go</button></form>; }`,
       );
+      // A page that cannot render any more once its server function has run.
+      writeRoute(
+        "finish/actions.ts",
+        `"use server";
+export async function finish(input) {
+  const item = typeof input === "string" ? input : input.get("item");
+  (globalThis.finished ??= new Set()).add(item);
+  return "finished " + item;
+}`,
+      );
+      writeRoute(
+        "finish/[item]/page.tsx",
+        `import { notFound, redirect } from "@farm.js/core/navigation";
+import { finish } from "../actions";
+export const dynamic = "force-dynamic";
+export default async function Page({ params }) {
+  if (globalThis.finished?.has(params.item)) {
+    if (params.item.startsWith("deleted")) notFound();
+    if (params.item.startsWith("signed-out")) redirect("/about");
+    throw new Error("nothing left to show");
+  }
+  return <form action={finish}><input type="hidden" name="item" value={params.item} /><button type="submit">Finish</button></form>;
+}`,
+      );
       writeRoute(
         "api/locale/route.ts",
         `import { getLocale, getLocaleSource } from "@farm.js/core/i18n/server";
@@ -1666,6 +1690,53 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
       const data = await queried.text();
       expect(data).toContain('"redirect":{"url":"/console/fr/about"');
       expect(data).not.toContain("rootContent");
+
+      // The function's result arrives although its page does not render after it, or never did.
+      const finishForm = await (await get("/console/fr/finish/new")).text();
+      const finishField = /name="(\$ACTION_ID_[^"]+)"/.exec(finishForm)?.[1];
+      expect(finishField, finishForm).toBeDefined();
+      for (const [pathname, item] of [
+        ["/console/fr/finish/deleted-called", "deleted-called"],
+        ["/console/fr/finish/signed-out-called", "signed-out-called"],
+        ["/console/fr/finish/broken-called", "broken-called"],
+        ["/console/fr/no-such-page", "nowhere"],
+      ]) {
+        const finished = await fetch(origin + pathname, {
+          method: "POST",
+          headers: {
+            origin,
+            accept: "text/x-component",
+            "content-type": "text/plain; charset=utf-8",
+            "x-farm-action-id": finishField!.slice("$ACTION_ID_".length),
+          },
+          body: JSON.stringify([item]),
+          redirect: "manual",
+        });
+        expect(finished.status, `${pathname} ${logs}`).toBe(200);
+        const result = await finished.text();
+        expect(result, pathname).toContain(`finished ${item}`);
+        expect(result, pathname).not.toContain("rootContent");
+      }
+      // Without JavaScript, the browser follows the page: its redirect as a GET, so that the form
+      // is not posted again, its not-found page or its error page.
+      for (const [item, status, location, text] of [
+        ["signed-out-posted", 303, "/console/fr/about", ""],
+        ["deleted-posted", 404, null, "404"],
+        ["broken-posted", 500, null, "500 - Internal Server Error"],
+      ] as const) {
+        const fields = new FormData();
+        fields.set(finishField!, "");
+        fields.set("item", item);
+        const posted = await fetch(`${origin}/console/fr/finish/${item}`, {
+          method: "POST",
+          headers: { origin, accept: "text/html" },
+          body: fields,
+          redirect: "manual",
+        });
+        expect(posted.status, `${item} ${logs}`).toBe(status);
+        expect(posted.headers.get("location"), item).toBe(location);
+        expect(await posted.text(), item).toContain(text);
+      }
     }
     // A custom API prefix is not a server-action URL, even with actions enabled.
     const post = await fetch(`${origin}${mount}/echo`, {
