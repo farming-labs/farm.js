@@ -2,17 +2,23 @@ import { expect, test } from "@playwright/test";
 
 test("server queries prefetch, dedupe, and refetch after invalidation", async ({ page }) => {
   let actionRequests = 0;
-  // Whether each answer brought the page again.
-  const answeredWithPage: Promise<boolean>[] = [];
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.headers()["x-farm-action-id"]) {
-      actionRequests++;
-      answeredWithPage.push(
-        request
-          .response()
-          .then(async (response) => (await response!.text()).includes("rootContent")),
-      );
-    }
+    if (request.method() === "POST" && request.headers()["x-farm-action-id"]) actionRequests++;
+  });
+  // Whether each answer brought the page again. Read in the page: Chromium does not always keep the
+  // body of an answer for Playwright's response.text().
+  await page.addInitScript(() => {
+    const answers: Promise<boolean>[] = [];
+    const { fetch } = window;
+    Object.assign(window, { answeredWithPage: answers });
+    window.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (new Headers(init?.headers).has("x-farm-action-id")) {
+        const answer = response.clone().text();
+        answers.push(answer.then((text) => text.includes("rootContent")));
+      }
+      return response;
+    };
   });
 
   await page.goto("/server-query");
@@ -35,5 +41,8 @@ test("server queries prefetch, dedupe, and refetch after invalidation", async ({
   await expect(second).toHaveText((await first.textContent()) ?? "");
   expect(actionRequests).toBe(3);
   // The server function refreshes the page. The queries before and after it only read.
-  expect(await Promise.all(answeredWithPage)).toEqual([false, true, false]);
+  const answeredWithPage = await page.evaluate(() =>
+    Promise.all((window as unknown as { answeredWithPage: Promise<boolean>[] }).answeredWithPage),
+  );
+  expect(answeredWithPage).toEqual([false, true, false]);
 });
