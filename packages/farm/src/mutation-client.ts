@@ -10,6 +10,7 @@ import {
   type ClientOptions,
 } from "./api/client";
 import { notifyFarmCacheInvalidation } from "./cache-invalidation";
+import { dropFarmFetchedPages } from "./client/page-router";
 import { isNavigatorOnline, subscribeOnline } from "./client-network-status";
 import { notifyClientObserver } from "./client-observers";
 import { invokeMutationWithRetry } from "./mutation-retry";
@@ -271,7 +272,7 @@ export function useMutationLifecycle<
                   currentOptions.request?.retry,
                   // A reset disowns this submission; stop scheduling retries then.
                   () => requestId >= lastResetIdRef.current,
-                );
+                ).finally(dropFarmFetchedPages);
             data = unwrapMutationResult<TData, TError>(rawResult, isAPITarget);
             break;
           } catch (cause) {

@@ -656,9 +656,11 @@ export class SPARouter {
 
   /**
    * Re-render the active route and its layouts from the server while preserving the document,
-   * client runtime, and browser history entry.
+   * client runtime, and browser history entry. What changed may show on other pages too, so the
+   * ones fetched ahead go.
    */
   refresh(options: Omit<FarmNavigateOptions, "replace" | "refresh"> = {}): Promise<void> {
+    this.clearCache();
     return this.navigate(window.location.href, {
       ...options,
       replace: true,
@@ -1540,9 +1542,7 @@ export class SPARouter {
     );
   }
 
-  /**
-   * Clear the page cache
-   */
+  /** Drops the pages fetched ahead or visited, and what is still on its way. */
   clearCache(): void {
     this.cacheGeneration += 1;
     this.cache.clear();

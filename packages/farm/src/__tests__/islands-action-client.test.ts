@@ -15,6 +15,22 @@ import { FARM_SERVER_QUERY_RESULT_VERSION } from "../server-query-protocol";
 
 const call = { id: "action-id", args: [] };
 
+/** Makes a call as the server query of `key` does. */
+function callAsQuery<T>(key: string, makeCall: () => T): T {
+  const serverQueryGlobal = globalThis as Record<
+    symbol,
+    { active?: { provisionalKey: string; owner: object }[] } | undefined
+  >;
+  const state = (serverQueryGlobal[Symbol.for("farm.serverQueryClientState")] ??= { active: [] });
+  const active = (state.active ??= []);
+  active.push({ provisionalKey: key, owner: {} });
+  try {
+    return makeCall();
+  } finally {
+    active.pop();
+  }
+}
+
 describe.each([
   ["islands mode's action interceptor", farmIslandsLazyActionInterceptor],
   ["the action interceptor other renderers install", farmIslandsActionInterceptor],
@@ -67,6 +83,18 @@ describe.each([
       name: "ServerActionError",
       message: "Server function failed",
     });
+  });
+
+  it("drops the pages fetched before an action failed, and keeps them after a query", async () => {
+    const clearCache = vi.fn();
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { clearCache });
+    const fail = async () => {
+      throw new Error("Server action failed: 500");
+    };
+    await expect(interceptor(call, fail)).rejects.toThrow();
+    expect(clearCache).toHaveBeenCalledTimes(1);
+    await expect(callAsQuery("todos", () => interceptor(call, fail))).rejects.toThrow();
+    expect(clearCache).toHaveBeenCalledTimes(1);
   });
 
   it("drops the keys an action invalidated before it failed", async () => {
@@ -141,14 +169,6 @@ describe.each([
   });
 
   it("takes the server query making the call when it is made, not when its result arrives", async () => {
-    const serverQueryGlobal = globalThis as Record<
-      symbol,
-      { active?: { provisionalKey: string; owner: object }[] } | undefined
-    >;
-    const state = (serverQueryGlobal[Symbol.for("farm.serverQueryClientState")] ??= {
-      active: [],
-    });
-    const active = (state.active ??= []);
     const result = (data: string[]) => ({
       __farmAction: { invalidations: [] },
       value: {
@@ -163,14 +183,10 @@ describe.each([
     });
 
     // A query that a newer one has replaced: what its call returns does not fill the cache.
-    active.push({ provisionalKey: "todos", owner: {} });
     let respond!: (value: unknown) => void;
-    let pending: Promise<unknown>;
-    try {
-      pending = interceptor(call, () => new Promise((resolve) => (respond = resolve)));
-    } finally {
-      active.pop();
-    }
+    const pending = callAsQuery("todos", () =>
+      interceptor(call, () => new Promise((resolve) => (respond = resolve))),
+    );
     respond(result(["stale"]));
     expect(await pending).toEqual(["stale"]);
     expect(getFarmClientDataCache().get("todos")).toBeUndefined();

@@ -11,6 +11,7 @@ import {
   decodeFarmCacheInvalidations,
   FARM_CACHE_INVALIDATION_HEADER,
 } from "./cache-invalidation";
+import { dropFarmFetchedPages } from "./client/page-router";
 import { createFarmDeploymentMismatchError, isFarmDeploymentMismatchResponse } from "./deployment";
 import { isFarmIslandsActionResult } from "./islands-action-protocol";
 import { getFarmIslandsActionRequest, getFarmPageDeploymentId } from "./islands-action-request";
@@ -72,6 +73,8 @@ export async function completeFarmIslandsAction(
   try {
     result = await response;
   } catch (error) {
+    // No refresh follows, and the action may have changed something before it failed.
+    if (invocation.owner === undefined) dropFarmFetchedPages();
     const refused = (error as Partial<ActionResponseError> | undefined)?.response;
     const mismatch = refused && reportDeploymentMismatch(refused);
     if (mismatch) throw mismatch;

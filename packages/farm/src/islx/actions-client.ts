@@ -10,9 +10,8 @@ import {
   setActionInterceptor,
   setActionNavigator,
 } from "@farm.js/islx/client";
+import { dropFarmFetchedPages, followFarmActionRedirect } from "../client/page-router";
 import { farmIslandsActionInterceptor } from "../islands-action-client";
-
-type Router = { navigate?(href: string): Promise<void> };
 
 let installed = false;
 
@@ -20,13 +19,11 @@ function installActions(): void {
   if (installed) return;
   installed = true;
   setActionInterceptor(farmIslandsActionInterceptor);
-  // No `refresh`: the page has no server tree to fetch again, so a component shows what an action
-  // changed from the result it returns.
   setActionNavigator({
-    navigate(href) {
-      const router = (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
-      return router?.navigate ? router.navigate(href) : location.assign(href);
-    },
+    // The page has no server tree to fetch again, so a component shows what an action changed from
+    // the result it returns. Pages fetched before the action ran do not show it.
+    refresh: dropFarmFetchedPages,
+    navigate: followFarmActionRedirect,
   });
 }
 
