@@ -190,7 +190,7 @@ export function useRow<TRow extends SyncRow = SyncRow>(
   const rows = useSyncExternalStore(
     subscribe,
     () => store.getRows(),
-    () => store.getRows(),
+    () => EMPTY_ROWS,
   );
   return useMemo(
     () => (rows as TRow[]).find((row) => String(row[store.descriptor.key]) === String(key)),
