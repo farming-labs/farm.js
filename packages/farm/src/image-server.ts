@@ -44,6 +44,7 @@ export interface CreateFarmImageHandlerOptions {
   /** Adapter-owned origin for local asset fetches. Never derive this from request headers. @internal */
   trustedLocalOrigin?: string | URL | (() => string | URL | undefined);
   onError?: (error: unknown, request: Request) => void;
+  /** Most images to keep. By default only their size counts. */
   cacheEntries?: number;
 }
 
@@ -60,7 +61,9 @@ export type FarmImageHandler = (
 type OptimizedImage = FarmImageTransformResult & {
   etag: string;
   cacheControl: string;
+  /** When to read the source again. The image is kept, for when the source is still the same. */
   expiresAt: number;
+  sourceHash: string;
 };
 
 type FarmImageRequestErrorCode =
@@ -89,7 +92,7 @@ export function createFarmImageHandler(
   options: CreateFarmImageHandlerOptions,
 ): FarmImageHandler {
   const fetcher = options.fetch ?? globalThis.fetch;
-  const cache = new FarmImageMemoryCache(options.cacheEntries ?? 100);
+  const cache = new FarmImageMemoryCache(options.cacheEntries);
   // Identical concurrent misses share one fetch + transform. Without this a
   // burst for an uncached image (a new page going live, a CDN cold start)
   // fetches the origin and runs the codec once per request.
@@ -120,12 +123,7 @@ export function createFarmImageHandler(
         );
       }
 
-      const sourceUrl = await resolveImageSourceUrl(
-        requestUrl,
-        trustedLocalOrigin,
-        config,
-        options.validateRemoteUrl,
-      );
+      const sourceUrl = resolveImageSourceUrl(requestUrl, trustedLocalOrigin, config);
       const width = parseAllowedInteger(requestUrl.searchParams.get("w"), allowedWidths, "width");
       const quality = parseAllowedInteger(
         requestUrl.searchParams.get("q"),
@@ -141,7 +139,8 @@ export function createFarmImageHandler(
       // and force an uncached fetch and transform each time.
       const negotiatedFormat = selectOutputFormat(accept, config.formats) ?? "";
       const cacheKey = `${sourceUrl.href}\n${width}\n${quality}\n${negotiatedFormat}`;
-      let optimized = cache.get(cacheKey);
+      const kept = cache.get(cacheKey);
+      let optimized = kept && kept.expiresAt > Date.now() ? kept : undefined;
 
       if (!optimized) {
         optimized = await runCoalesced(inflight, cacheKey, request.signal, async (signal) => {
@@ -161,7 +160,15 @@ export function createFarmImageHandler(
           );
           const sourceType = detectImageContentType(source);
           validateSourceType(sourceType, config);
+          const expiresAt = Date.now() + config.minimumCacheTTL * 1_000;
+          const sourceHash = await hashImageSource(source);
           throwIfAborted(signal);
+          // Encoding takes far longer than reading the source, and most sources never change.
+          if (kept?.sourceHash === sourceHash) {
+            const entry = { ...kept, expiresAt };
+            cache.set(cacheKey, entry);
+            return entry;
+          }
 
           const result = await options.transform({
             source,
@@ -184,7 +191,8 @@ export function createFarmImageHandler(
               config.minimumCacheTTL,
               60,
             )}`,
-            expiresAt: Date.now() + config.minimumCacheTTL * 1_000,
+            expiresAt,
+            sourceHash,
           };
           cache.set(cacheKey, entry);
           return entry;
@@ -322,12 +330,11 @@ function parseAllowedInteger(
   return value;
 }
 
-async function resolveImageSourceUrl(
+function resolveImageSourceUrl(
   requestUrl: URL,
   trustedLocalOrigin: string | undefined,
   config: ResolvedFarmImageConfig,
-  validateRemoteUrl: CreateFarmImageHandlerOptions["validateRemoteUrl"],
-): Promise<URL> {
+): URL {
   const raw = requestUrl.searchParams.get("url");
   if (!raw || raw.length > 4096 || raw.startsWith("//")) {
     throw new FarmImageRequestError("INVALID_PARAMETER", 400, "Invalid image source URL");
@@ -342,23 +349,16 @@ async function resolveImageSourceUrl(
     throw new FarmImageRequestError("INVALID_PARAMETER", 400, "Invalid image source URL");
   }
 
-  await validateImageSourceUrl(
-    sourceUrl,
-    requestUrl.origin,
-    trustedLocalOrigin,
-    config,
-    validateRemoteUrl,
-  );
+  validateImageSourceUrl(sourceUrl, requestUrl.origin, trustedLocalOrigin, config);
   return sourceUrl;
 }
 
-async function validateImageSourceUrl(
+function validateImageSourceUrl(
   sourceUrl: URL,
   requestOrigin: string,
   trustedLocalOrigin: string | undefined,
   config: ResolvedFarmImageConfig,
-  validateRemoteUrl: CreateFarmImageHandlerOptions["validateRemoteUrl"],
-): Promise<void> {
+): void {
   if (sourceUrl.protocol !== "http:" && sourceUrl.protocol !== "https:") {
     throw new FarmImageRequestError("DISALLOWED_SOURCE", 400, "Unsupported image protocol");
   }
@@ -389,9 +389,6 @@ async function validateImageSourceUrl(
   if (!config.dangerouslyAllowLocalIP && isPrivateAddress(sourceUrl.hostname)) {
     throw new FarmImageRequestError("PRIVATE_SOURCE", 400, "Private image source is not allowed");
   }
-  if (!config.dangerouslyAllowLocalIP) {
-    await validateRemoteUrl?.(sourceUrl);
-  }
 }
 
 async function fetchImageSource(
@@ -409,6 +406,8 @@ async function fetchImageSource(
   for (let redirectCount = 0; ; redirectCount += 1) {
     throwIfAborted(signal);
     const isTrustedLocal = currentUrl.origin === trustedLocalOrigin;
+    // Resolves the hostname, so only before a request to it, not for an image that is kept.
+    if (!isTrustedLocal && !config.dangerouslyAllowLocalIP) await validateRemoteUrl?.(currentUrl);
     const sourceFetcher = isTrustedLocal ? fetcher : (fetchRemote ?? fetcher);
     const response = await sourceFetcher(currentUrl, {
       method: "GET",
@@ -450,13 +449,7 @@ async function fetchImageSource(
     }
     await cancelResponseBody(response);
     currentUrl = new URL(location, currentUrl);
-    await validateImageSourceUrl(
-      currentUrl,
-      requestOrigin,
-      trustedLocalOrigin,
-      config,
-      validateRemoteUrl,
-    );
+    validateImageSourceUrl(currentUrl, requestOrigin, trustedLocalOrigin, config);
   }
 }
 
@@ -791,6 +784,11 @@ function createImageEtag(bytes: Uint8Array): string {
   return `W/"farm-${bytes.byteLength.toString(16)}-${(hash >>> 0).toString(16)}"`;
 }
 
+async function hashImageSource(bytes: Uint8Array): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) {
     throw signal.reason instanceof Error
@@ -803,31 +801,45 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
+/** Room for several hundred large images, or thousands of small ones. */
+const MAXIMUM_CACHE_BYTES = 50_000_000;
+
+/** Keeps the images that were used last, also when they expired. */
 class FarmImageMemoryCache {
   private readonly entries = new Map<string, OptimizedImage>();
+  private bytes = 0;
 
-  constructor(private readonly capacity: number) {}
+  constructor(private readonly capacity: number = Infinity) {}
 
   get(key: string): OptimizedImage | undefined {
     const value = this.entries.get(key);
     if (!value) return undefined;
-    if (value.expiresAt <= Date.now()) {
-      this.entries.delete(key);
-      return undefined;
-    }
     this.entries.delete(key);
     this.entries.set(key, value);
     return value;
   }
 
   set(key: string, value: OptimizedImage): void {
-    if (this.capacity <= 0) return;
-    this.entries.delete(key);
+    this.delete(key);
+    const size = getCachedSize(key, value);
+    if (this.capacity <= 0 || size > MAXIMUM_CACHE_BYTES) return;
     this.entries.set(key, value);
-    while (this.entries.size > this.capacity) {
-      const oldestKey = this.entries.keys().next().value as string | undefined;
-      if (oldestKey === undefined) break;
-      this.entries.delete(oldestKey);
+    this.bytes += size;
+    for (const oldest of this.entries.keys()) {
+      if (this.entries.size <= this.capacity && this.bytes <= MAXIMUM_CACHE_BYTES) break;
+      this.delete(oldest);
     }
   }
+
+  private delete(key: string): void {
+    const value = this.entries.get(key);
+    if (!value) return;
+    this.entries.delete(key);
+    this.bytes -= getCachedSize(key, value);
+  }
+}
+
+function getCachedSize(key: string, value: OptimizedImage): number {
+  // The key and the other fields count, too, so that many tiny images stay within the limit.
+  return value.body.byteLength + key.length + 1_000;
 }
