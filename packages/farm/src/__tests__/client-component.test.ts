@@ -1115,6 +1115,55 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
     ]);
   });
 
+  it("keeps a page that needs the request on the server, with islands for its client components", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-client-request-read-"));
+    tempDirs.push(root);
+    const appDir = path.join(root, "src", "app");
+    fs.mkdirSync(appDir, { recursive: true });
+    const button = path.join(appDir, "star-button.tsx");
+    fs.writeFileSync(
+      button,
+      '"use client";\nexport function StarButton() { return <button>Star</button>; }\n',
+    );
+    fs.writeFileSync(
+      path.join(appDir, "session.ts"),
+      'import { cookies as read } from "@farm.js/core/headers";\nexport const session = () => read().get("session");\n',
+    );
+    const planPage = (imports: string, layout = false) => {
+      const page = path.join(appDir, "page.tsx");
+      fs.writeFileSync(
+        page,
+        `${imports}\nimport { StarButton } from "./star-button";\nexport default function Page() { return <StarButton />; }\n`,
+      );
+      return getClientModuleHydrationPlan(page, root, "off", { asyncOwnerIslands: true, layout });
+    };
+
+    for (const imports of [
+      'import { getCurrentRequest } from "@farm.js/core";',
+      'import { getTheme } from "@farm.js/core/theme/server";',
+      'import { getMiddlewareContext } from "@farm.js/core/middleware";',
+      'import { session } from "./session";',
+      'import { unwrapMiddleware } from "@farm.js/core";',
+      'import * as farm from "@farm.js/core";\nconst session = () => farm.cookies().get("session");',
+      'export { getTheme } from "@farm.js/core/theme/server";',
+    ]) {
+      const plan = planPage(imports);
+      expect(plan, imports).toMatchObject({ shouldHydrate: false, asyncOwnerIslands: true });
+      expect(plan.isolatedBoundaries.map((boundary) => boundary.modulePath)).toEqual([button]);
+      expect(planPage(imports, true), imports).toMatchObject({ runsOnServer: true });
+    }
+    // The browser has its own version of these, or no code of them at all.
+    for (const imports of [
+      'import { Link, notFound } from "@farm.js/core";',
+      'import { getLocale } from "@farm.js/core/i18n/server";',
+      'import type { cookies } from "@farm.js/core";',
+      'import { type cookies, Link } from "@farm.js/core";',
+      'import * as farm from "@farm.js/core";\nconst Home = () => <farm.Link href="/">Home</farm.Link>;',
+    ]) {
+      expect(planPage(imports), imports).toMatchObject({ shouldHydrate: true });
+    }
+  });
+
   it("renders an async page through the server tree when an island defers its hydration", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-client-async-deferred-"));
     tempDirs.push(root);
