@@ -583,14 +583,13 @@ function resolveMeterFeatureId(meter: AutumnBillingMeter | null | undefined): st
 }
 
 async function listPlansById(sdk: AutumnSDK): Promise<Map<string, Plan>> {
+  // The list holds complete plans, prices and items included, so none has to be fetched again.
   const response = await sdk.plans.list();
   const byId = new Map<string, Plan>();
 
-  for (const summary of response.list ?? []) {
-    const plan = await sdk.plans.get({
-      planId: summary.id,
-    });
-    byId.set(plan.id, plan);
+  for (const plan of response.list ?? []) {
+    const other = byId.get(plan.id);
+    if (!other || other.version < plan.version) byId.set(plan.id, plan);
   }
 
   return byId;
