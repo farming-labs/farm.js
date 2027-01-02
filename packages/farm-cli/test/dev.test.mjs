@@ -219,3 +219,34 @@ test("`farm dev` keeps running after an error that the app does not catch", asyn
     assert.deepEqual(await request("next"), { kind: "next" });
   }
 });
+
+test("`farm dev` ends when an uncaught error comes before the server listens", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-cli-dev-early-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, "node_modules", "@farm.js"), { recursive: true });
+  await fs.symlink(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../farm"),
+    path.join(dir, "node_modules", "@farm.js", "core"),
+    "junction",
+  );
+  await fs.writeFile(path.join(dir, "package.json"), '{"name":"app","type":"module"}');
+  // The start waits for the config, which never loads.
+  await fs.writeFile(
+    path.join(dir, "farm.config.mjs"),
+    'setTimeout(() => { throw new Error("no answer from the config service"); });\n' +
+      "const keepAlive = setInterval(() => {}, 1000);\n" +
+      "await new Promise(() => {});\n",
+  );
+
+  await assert.rejects(
+    execFileAsync(process.execPath, [cliBin, "dev", "--root", dir], {
+      env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+      timeout: 30_000,
+    }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /Uncaught exception: Error: no answer from the config service/);
+      return true;
+    },
+  );
+});

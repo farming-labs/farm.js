@@ -296,6 +296,7 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
     }));
 
   const { startDevServer } = await import("@farm.js/core/server");
+  const devServerStarted = keepRunningAfterUncaughtErrors();
   // A config edit starts a new server on the same port, so the window keeps its URL and session.
   let server: Awaited<ReturnType<typeof startDevServer>> = await startDevServer(
     { root },
@@ -317,7 +318,7 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
       },
     },
   );
-  keepRunningAfterUncaughtErrors();
+  devServerStarted();
   const stop = () =>
     (stopping ||= (async () => {
       await relaunching;

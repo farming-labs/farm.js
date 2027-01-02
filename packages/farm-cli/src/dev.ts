@@ -23,7 +23,7 @@ export async function startDevServer(
   const { startDevServer: startFarmDevServer } = await importCoreServer(
     path.resolve(config.root ?? process.cwd()),
   );
-  const server = await startFarmDevServer(config, port, {
+  return startFarmDevServer(config, port, {
     host,
     restartOnConfigChange: restart !== undefined,
     onRestart: restart?.onRestart,
@@ -34,27 +34,29 @@ export async function startDevServer(
       return ensureFarmRscPackages(userConfig as Record<string, any>, root);
     },
   });
-  keepRunningAfterUncaughtErrors();
-  return server;
 }
-
-let reportsUncaughtErrors = false;
 
 /**
  * Logs an error that nothing in the app caught, and keeps the dev server running, as a built
  * server does. Node otherwise ends the process for one rejected promise that nobody waits for.
- * Call it once the server is up: an error before that ends the start. The process belongs to
- * `farm dev`, which ends it with the server, so the listeners stay.
+ *
+ * For the `farm dev` commands, which own the process. They call it before the start, because the
+ * server answers requests a little earlier than the start ends. While no server listens, such an
+ * error still ends the process, since the start may never end. The returned function says that it
+ * has: a restart after a config edit then has no listening server for a moment.
  */
-export function keepRunningAfterUncaughtErrors(): void {
-  if (reportsUncaughtErrors) return;
-  reportsUncaughtErrors = true;
-  process.on("uncaughtException", (error) => {
-    console.error("[farm] Uncaught exception:", error);
+export function keepRunningAfterUncaughtErrors(): () => void {
+  let started = false;
+  process.on("uncaughtException", (error, origin) => {
+    const kind =
+      origin === "unhandledRejection" ? "Unhandled promise rejection" : "Uncaught exception";
+    console.error(`[farm] ${kind}:`, error);
+    started ||= process.getActiveResourcesInfo().includes("TCPServerWrap");
+    if (!started) process.exit(1);
   });
-  process.on("unhandledRejection", (reason) => {
-    console.error("[farm] Unhandled promise rejection:", reason);
-  });
+  return () => {
+    started = true;
+  };
 }
 
 interface InstalledCore {
