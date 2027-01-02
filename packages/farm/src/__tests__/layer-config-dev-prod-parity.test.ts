@@ -14,7 +14,7 @@ const directory = (root: string, name: string) => JSON.stringify(path.join(root,
 
 const files = (root: string, appOptions: string) => {
   // Development runs in this process, so each app counts its own.
-  const state = `(globalThis[${JSON.stringify(root)}] ??= { events: 0, writes: 0 })`;
+  const state = `(globalThis[${JSON.stringify(root)}] ??= { events: 0, keys: [] })`;
   return {
     "layers/base/farm.config.ts": `
 import { createElement } from "react";
@@ -24,7 +24,7 @@ export default {
     adapter: {
       name: "layer-adapter",
       async get(key) { return entries.get(key) ?? null; },
-      async set(key, entry) { ${state}.writes++; entries.set(key, entry); },
+      async set(key, entry) { ${state}.keys.push(key); entries.set(key, entry); },
       async delete(key) { entries.delete(key); },
     },
   },
@@ -95,7 +95,7 @@ describe.each(["development", "production"] as const)("the config of a layer in 
 
     const state = await (await fetch(`${origin}/api/state`)).json();
     expect(state.adapter).toBe("layer-adapter");
-    expect(state.writes).toBeGreaterThan(0);
+    expect(state.keys).toEqual([expect.stringContaining("app")]);
     expect(state.events).toBeGreaterThan(0);
     expect((await fs.readdir(path.join(root, "data"))).sort()).toEqual(["app", "layer"]);
 
