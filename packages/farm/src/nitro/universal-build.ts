@@ -8910,7 +8910,9 @@ async function buildSSRInMemory(
     hasPluginRoutes ||
     hasServerCacheConfig ||
     hasFarmServerStorageConfig(config.storage) ||
-    hasIntegrationProviders
+    hasIntegrationProviders ||
+    // The app's config can turn off what a layer's sets.
+    config.layers.some((layer) => layer.configFile)
       ? (findFarmConfigFile(root) ?? null)
       : null;
   const hasRuntimeConfigModule = hasFarmRuntimeConfigModule(config, configModulePath);
@@ -11048,7 +11050,7 @@ import { fileURLToPath as farmDocsFileURLToPath } from "node:url";`
     : undefined;
   const integrationImports = `
 ${configModulePath ? `import * as FarmUserConfigModule from ${toVirtualEntryImportSpecifier(configModulePath)};` : ""}
-${layerConfigImports}
+${layerConfigImports && `${layerConfigImports}\nimport { mergeFarmLayerConfigs } from "@farm.js/core/internal/production-runtime";`}
 ${integrationRuntimeImport}
 ${nativeAuth.importSource}
 ${nativeMCP.importSource}
@@ -11261,7 +11263,12 @@ const farmUserConfig = ${
     configModulePath ? "(FarmUserConfigModule.default || FarmUserConfigModule)" : "null"
   };
 const farmRuntimeConfigs = [${[...layerConfigValues, "farmUserConfig"].join(", ")}].filter(Boolean);
-const farmResolvedRuntimeConfig = Object.assign({}, ...farmRuntimeConfigs);
+// The functions and objects of the config, which the JSON in this file leaves out.
+const farmResolvedRuntimeConfig = ${
+    layerConfigValues.length > 0
+      ? `mergeFarmLayerConfigs([${layerConfigValues.join(", ")}], farmUserConfig || {})`
+      : "farmUserConfig || {}"
+  };
 
 function createFarmDefaultNotFoundElement() {
   return createDefaultNotFoundElement(
@@ -11408,16 +11415,7 @@ function watchFarmStaticPageQuery(value, onRead) {
       : ""
   }
 ${nativeMCP.registerSource}
-// Config middleware from layers is appended in layer order ahead of the
-// project's, the same merge development applies (mergeFarmLayerConfig).
-// Object.assign above would keep only the last config's middleware.
-const farmMiddlewareConfig = farmRuntimeConfigs.reduce((merged, runtimeConfig) => {
-  const value = runtimeConfig?.middleware;
-  if (value === undefined) return merged;
-  if (merged === undefined) return value;
-  const toList = (entry) => (entry == null ? [] : Array.isArray(entry) ? entry : [entry]);
-  return [...toList(merged), ...toList(value)];
-}, undefined);
+const farmMiddlewareConfig = farmResolvedRuntimeConfig.middleware;
 setFarmBasePath(${JSON.stringify(config.basePath)});
 setFarmTrailingSlashPreference(${JSON.stringify(config.trailingSlash)});
 const hasConfiguredRouteContext = typeof farmResolvedRuntimeConfig.context === "function";
@@ -11475,7 +11473,7 @@ const serverRuntimeIntegrations = Object.fromEntries(
     integration && typeof integration === "object" && integration.serverRuntime !== false
   ),
 );
-const integrationRuntimeConfig = Object.assign({}, ...farmRuntimeConfigs, {
+const integrationRuntimeConfig = Object.assign({}, farmResolvedRuntimeConfig, {
   integrations: configuredIntegrations,
   ${JSON.stringify(FARM_INTEGRATION_API_BASE_PATH_KEY)}: ${JSON.stringify(resolveFarmAPIServerBasePath(config.api))},
 });
@@ -11539,7 +11537,7 @@ const farmPluginRuntime = ${
       ? `configuredPlugins.length > 0
   ? (() => {
       const manager = new PluginManager({
-        config: { ...(farmUserConfig || {}), basePath: ${JSON.stringify(config.basePath)} },
+        config: { ...farmResolvedRuntimeConfig, basePath: ${JSON.stringify(config.basePath)} },
         isDev: false,
         isProd: true,
       });
@@ -11610,7 +11608,7 @@ const farmMdxConfig = ${JSON.stringify({
     ...config.mdx,
     components: typeof config.mdx?.components === "string" ? config.mdx.components : undefined,
   })};
-const configuredFarmMdxComponents = farmUserConfig?.mdx?.components;
+const configuredFarmMdxComponents = farmResolvedRuntimeConfig.mdx?.components;
 ${
   config.agent?.noindexPreviews
     ? `// agent.noindexPreviews: the runtime environment decides, falling back to the
@@ -11627,7 +11625,7 @@ const farmMdxComponents = ${
       ? `(FarmMdxComponentsModule.components || Reflect.get(FarmMdxComponentsModule, "default") || {})`
       : `(configuredFarmMdxComponents && typeof configuredFarmMdxComponents === "object" ? configuredFarmMdxComponents : {})`
   };
-const farmObservabilityConfig = farmUserConfig?.observability ?? ${JSON.stringify(
+const farmObservabilityConfig = farmResolvedRuntimeConfig.observability ?? ${JSON.stringify(
     config.observability ?? false,
   )};
 configureFarmObservability(farmObservabilityConfig);

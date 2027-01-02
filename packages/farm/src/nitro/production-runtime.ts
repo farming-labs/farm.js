@@ -30,6 +30,7 @@ export {
   resolveRouteSharedCacheControl,
 } from "../route-rendering";
 export { materializeSSGRoutePath } from "../ssg-paths";
+export { mergeFarmLayerConfigs } from "../layer-config";
 export type { FarmServerConfig } from "../server-http";
 export {
   bufferFarmRequestBody,
