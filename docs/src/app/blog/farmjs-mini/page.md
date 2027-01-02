@@ -1,6 +1,6 @@
 ---
 title: "Farm.js Mini. Lightweight SSR, the fastest."
-description: "A 45 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build."
+description: "A 40 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build."
 ---
 
 export const dynamic = "force-static";
@@ -20,7 +20,7 @@ The part you needed is small: call a function, get HTML, send it.
 ## The short version
 
 - **Fast.** Next.js used 25× the CPU to render the same page. Hono, the runner-up, used 1.7×.
-- **Small.** 45 KB packed, no dependencies, and no JavaScript in the browser.
+- **Small.** 40 KB packed, no dependencies, and no JavaScript in the browser.
 - **No app build.** Run `node server.ts`.
 - **One file per page.** The sitemap, `llms.txt`, Markdown for agents, and a read-only MCP server all come from it.
 - **Metadata like the full framework.** One object holds the title template, Open Graph, Twitter cards, icons, and JSON-LD.

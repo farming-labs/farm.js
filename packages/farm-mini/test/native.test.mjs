@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { createApp as js } from "@farm.js/mini";
 import { createApp as rust } from "@farm.js/mini/rust";
 import { createApp as blood } from "@farm.js/mini/blood";
@@ -120,4 +122,31 @@ test("all writers return identical, independent UTF-8 documents", async () => {
       assert.deepEqual(Buffer.from(await app.renderDocument(page)), expected);
     }
   }
+});
+
+test("a built writer fails when Node.js runs with --no-addons", () => {
+  const script = `
+    import assert from "node:assert/strict";
+    for (const name of ["rust", "blood"]) {
+      const { createApp } = await import("@farm.js/mini/" + name);
+      assert.throws(
+        () => createApp(),
+        (error) =>
+          error.code === "WRITER_UNAVAILABLE" && error.cause.code === "ERR_DLOPEN_DISABLED",
+      );
+    }
+  `;
+  execFileSync(process.execPath, ["--no-addons", "--input-type=module", "-e", script], {
+    cwd: new URL("../", import.meta.url),
+    stdio: "inherit",
+  });
+});
+
+test("the native entries keep the types of the portable one", () => {
+  const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+  const options = ["--noEmit", "--strict", "--skipLibCheck", "--module", "NodeNext"];
+  const file = fileURLToPath(new URL("native-consumer.mts", import.meta.url));
+  execFileSync(process.execPath, [tsc, ...options, "--target", "ES2024", file], {
+    stdio: "inherit",
+  });
 });

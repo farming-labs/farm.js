@@ -17,9 +17,9 @@
   },
   "files": [
     "dist",
-    "native/package.blood",
-    "native/package.lock",
-    "native/writer.blood"
+    "!dist/blood*",
+    "!dist/native*",
+    "!dist/rust*"
   ],
   "type": "module",
   "sideEffects": false,
@@ -40,11 +40,20 @@
     "./blood": {
       "types": "./dist/blood.d.ts",
       "import": "./dist/blood.js"
-    },
-    "./writer.blood": "./native/writer.blood"
+    }
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "import": "./dist/node.js"
+      }
+    }
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
@@ -53,7 +62,7 @@
     "build:native": "tsc && node build-native.mjs rust && node build-native.mjs blood",
     "type-check": "tsc --noEmit",
     "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/fetch.test.mjs test/mcp.test.mjs test/core.test.mjs test/runtimes.test.mjs test/pack.test.mjs",
-    "test:native": "pnpm build:native && node --test test/native.test.mjs test/pack-native.test.mjs",
+    "test:native": "pnpm build:native && node --test test/native.test.mjs",
     "test:renderers": "node --test test/renderers.test.mjs",
     "bench": "node bench.mjs"
   },

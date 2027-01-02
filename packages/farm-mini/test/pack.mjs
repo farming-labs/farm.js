@@ -28,27 +28,25 @@ export function pack(t) {
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   assert.equal(manifest.private, undefined);
   assert.equal(manifest.publishConfig.access, "public");
+  assert.deepEqual(Object.keys(manifest.exports), [".", "./node"]);
   for (const key of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     assert.deepEqual(Object.keys(manifest[key] ?? {}), []);
   }
-  for (const file of ["package.blood", "package.lock", "writer.blood"]) {
-    assert.ok(statSync(join(dir, "native", file)).isFile());
-  }
+  // An addon only works on the platform it was compiled for, and the package ships none.
+  const native = /blood|native|rust|\.node$/;
+  assert.deepEqual(
+    readdirSync(dir, { recursive: true }).filter((file) => native.test(file)),
+    [],
+  );
   t.diagnostic("Packed " + statSync(join(cwd, tarball)).size + " bytes.");
   const node = (...args) => execFileSync(process.execPath, args, { cwd, stdio: "inherit" });
   function compile(file, ...options) {
     copyFileSync(new URL(file, import.meta.url), join(cwd, file));
-    node(
-      fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
-      "--strict",
-      "--exactOptionalPropertyTypes",
-      "--module",
-      "NodeNext",
-      "--target",
-      "ES2024",
-      ...options,
-      file,
-    );
+    const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+    const common = ["--strict", "--module", "NodeNext", "--target", "ES2024", ...options, file];
+    // An app checks our declarations with its own flags, so none of them may depend on this one.
+    node(tsc, "--noEmit", ...common);
+    node(tsc, "--exactOptionalPropertyTypes", ...common);
   }
   return { dir, node, compile };
 }
