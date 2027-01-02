@@ -1670,18 +1670,19 @@ async function createStripeUpcomingInvoicePreviewFromSdk(input: {
   subscriptionId: string;
   product: ResolvedStripeProduct | null;
 }): Promise<StripeUpcomingInvoicePreview> {
-  const basePriceId = input.product
-    ? ((await resolveStripePriceReference(input.stripe, input.product))?.priceId ?? null)
-    : null;
+  const [basePrice, preview] = await Promise.all([
+    input.product ? resolveStripePriceReference(input.stripe, input.product) : null,
+    input.stripe.invoices.createPreview({
+      customer: input.customerId,
+      subscription: input.subscriptionId,
+    }),
+  ]);
+  const basePriceId = basePrice?.priceId ?? null;
   const meterKeyByPriceId = new Map<string, string>(
     Object.entries(input.product?.meterPriceIds ?? {}).flatMap(([key, priceId]) =>
       typeof priceId === "string" && priceId ? [[priceId, key] as const] : [],
     ),
   );
-  const preview = await input.stripe.invoices.createPreview({
-    customer: input.customerId,
-    subscription: input.subscriptionId,
-  });
   const totals: StripeBillingUpcomingInvoiceTotalsResult = {
     recurring: 0,
     prorations: 0,
@@ -2593,7 +2594,7 @@ function alignIsoToMinuteTimestamp(value: string, mode: "floor" | "ceil"): numbe
   return Math.floor(aligned / 1000);
 }
 
-async function ensureConfiguredMeterItemsAttached(input: {
+interface ConfiguredMeterItemsInput {
   owner: StripeBillingOwner;
   snapshot: StripeBillingSnapshot;
   product: ResolvedStripeProduct | null;
@@ -2602,7 +2603,18 @@ async function ensureConfiguredMeterItemsAttached(input: {
   persistence: ReturnType<typeof resolveBillingPersistence>;
   stripeSdk: Stripe | null;
   instance: StripeIntegrationAdapter;
-}): Promise<StripeBillingSnapshot> {
+}
+
+async function ensureConfiguredMeterItemsAttached(
+  input: ConfiguredMeterItemsInput,
+): Promise<StripeBillingSnapshot> {
+  return (await attachConfiguredMeterItems(input)).snapshot;
+}
+
+/** `subscription` is the one Stripe has now, or `null` when this call did not read or changed it. */
+async function attachConfiguredMeterItems(
+  input: ConfiguredMeterItemsInput,
+): Promise<{ snapshot: StripeBillingSnapshot; subscription: Stripe.Subscription | null }> {
   const { owner, snapshot, product, billing, products, persistence, stripeSdk, instance } = input;
 
   let nextSnapshot = snapshot;
@@ -2613,7 +2625,7 @@ async function ensureConfiguredMeterItemsAttached(input: {
     !snapshot.stripeSubscriptionId ||
     typeof instance.updateSubscription !== "function"
   ) {
-    return nextSnapshot;
+    return { snapshot: nextSnapshot, subscription: null };
   }
 
   const subscription = await stripeSdk.subscriptions.retrieve(snapshot.stripeSubscriptionId, {
@@ -2621,7 +2633,7 @@ async function ensureConfiguredMeterItemsAttached(input: {
   });
 
   if ("deleted" in subscription && subscription.deleted) {
-    return nextSnapshot;
+    return { snapshot: nextSnapshot, subscription };
   }
 
   const inferredProduct = inferConfiguredProductForSnapshot(products, nextSnapshot, subscription);
@@ -2643,7 +2655,7 @@ async function ensureConfiguredMeterItemsAttached(input: {
     !nextProduct.meterPriceIds ||
     Object.keys(nextProduct.meterPriceIds).length === 0
   ) {
-    return nextSnapshot;
+    return { snapshot: nextSnapshot, subscription };
   }
 
   const missingMeterPriceIds = Object.values(nextProduct.meterPriceIds).filter(
@@ -2651,7 +2663,7 @@ async function ensureConfiguredMeterItemsAttached(input: {
   );
 
   if (missingMeterPriceIds.length === 0) {
-    return nextSnapshot;
+    return { snapshot: nextSnapshot, subscription };
   }
 
   const desiredQuantity = resolveDesiredSubscriptionQuantity(nextSnapshot, billing, nextProduct);
@@ -2663,7 +2675,7 @@ async function ensureConfiguredMeterItemsAttached(input: {
   );
   const subscriptionId = nextSnapshot.stripeSubscriptionId;
   if (!subscriptionId) {
-    return nextSnapshot;
+    return { snapshot: nextSnapshot, subscription };
   }
   try {
     const updated = await instance.updateSubscription({
@@ -2686,12 +2698,12 @@ async function ensureConfiguredMeterItemsAttached(input: {
       message.includes("already using that Price") ||
       message.includes("already has this price")
     ) {
-      return nextSnapshot;
+      return { snapshot: nextSnapshot, subscription: null };
     }
 
     throw error;
   }
-  return nextSnapshot;
+  return { snapshot: nextSnapshot, subscription: null };
 }
 
 async function prepareStripeMeterContext(input: {
@@ -2705,7 +2717,7 @@ async function prepareStripeMeterContext(input: {
   instance: StripeIntegrationAdapter;
 }): Promise<StripePreparedMeterContext> {
   const { owner, key, billing, products, persistence, stripeSdk, instance } = input;
-  const nextSnapshot = await ensureConfiguredMeterItemsAttached({
+  const attachedItems = await attachConfiguredMeterItems({
     owner,
     snapshot: input.snapshot,
     product: findConfiguredProduct(products, input.snapshot.productId),
@@ -2715,6 +2727,7 @@ async function prepareStripeMeterContext(input: {
     stripeSdk,
     instance,
   });
+  const nextSnapshot = attachedItems.snapshot;
   const product = findConfiguredProduct(products, nextSnapshot.productId);
   const attachedPriceId = product?.meterPriceIds?.[key] ?? null;
 
@@ -2735,9 +2748,11 @@ async function prepareStripeMeterContext(input: {
     };
   }
 
-  const subscription = await stripeSdk.subscriptions.retrieve(nextSnapshot.stripeSubscriptionId, {
-    expand: ["items.data.price.product"],
-  });
+  const subscription =
+    attachedItems.subscription ??
+    (await stripeSdk.subscriptions.retrieve(nextSnapshot.stripeSubscriptionId, {
+      expand: ["items.data.price.product"],
+    }));
 
   if ("deleted" in subscription && subscription.deleted) {
     return {
@@ -2752,9 +2767,15 @@ async function prepareStripeMeterContext(input: {
     };
   }
 
+  const attachedItem = attachedPriceId
+    ? subscription.items.data.find((item) => item.price.id === attachedPriceId)
+    : undefined;
   let meterId: string | null = null;
   if (attachedPriceId) {
-    const price = await stripeSdk.prices.retrieve(attachedPriceId);
+    // An attached price comes with the subscription, complete with its meter.
+    const price = attachedItem?.price.recurring
+      ? attachedItem.price
+      : await stripeSdk.prices.retrieve(attachedPriceId);
     if (!("deleted" in price && price.deleted)) {
       meterId = price.recurring?.meter ?? null;
     }
@@ -2778,9 +2799,7 @@ async function prepareStripeMeterContext(input: {
       nextSnapshot.currentPeriodEnd?.toISOString() ??
       null,
     meterId,
-    attached: attachedPriceId
-      ? subscription.items.data.some((item) => item.price.id === attachedPriceId)
-      : false,
+    attached: attachedItem !== undefined,
   };
 }
 
