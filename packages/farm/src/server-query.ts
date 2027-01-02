@@ -171,12 +171,12 @@ export function createServerQuery(options: AnyServerQueryOptions): ServerQuery<u
         updatedAt = Date.now();
       } else {
         const cache = getFarmDataCache();
-        data = await cache.getOrSet(cacheKey, producer, {
+        const settled = await cache.getOrSetResult(cacheKey, producer, {
           tags: [createRouteDataCacheTag(routeKey)],
           revalidate: staleTime === false ? false : staleTime / 1000,
         });
-        updatedAt =
-          (await cache.getEntryAsync(cacheKey, { allowStale: true }))?.createdAt ?? Date.now();
+        data = settled.value;
+        updatedAt = settled.createdAt;
         // Route data and other queries can store a value under the same key. A value this query
         // did not produce still passes its output schema before it reaches the browser, so the
         // schema keeps out fields another producer stored (a route's full database row).

@@ -350,10 +350,15 @@ interface FarmCacheStaleEntry {
   revalidate?: number | false;
 }
 
+interface FarmCacheValue<T> {
+  value: T;
+  createdAt: number;
+}
+
 export class FarmDataCache {
   private entries = new Map<string, InternalFarmCacheEntry>();
   /** Fills new readers may join; invalidating one of a fill's tags removes it. */
-  private inflight = new Map<string, { promise: Promise<unknown>; tags: readonly string[] }>();
+  private inflight = new Map<string, { promise: Promise<FarmCacheValue<unknown>>; tags: readonly string[] }>();
   /** Local entries by tag, so tag counts and pruning never scan unrelated entries. */
   private entriesByTag = new Map<string, Set<InternalFarmCacheEntry>>();
   private invalidatedTagVersions = new Map<string, number>();
@@ -816,16 +821,28 @@ export class FarmDataCache {
     producer: () => Promise<T> | T,
     options: FarmCacheOptions = {},
   ): Promise<T> {
+    return (await this.getOrSetResult(key, producer, options)).value;
+  }
+
+  /**
+   * `getOrSet`, plus the timestamp of the entry that served the value.
+   * Callers used to load the entry again only for `createdAt`.
+   */
+  async getOrSetResult<T>(
+    key: string,
+    producer: () => Promise<T> | T,
+    options: FarmCacheOptions = {},
+  ): Promise<FarmCacheValue<T>> {
     normalizeRevalidate(options.revalidate);
     const cached = await this.getEntryAsync<T>(key);
     if (cached) {
-      return cached.value;
+      return { value: cached.value, createdAt: cached.createdAt };
     }
 
     const inflight = this.inflight.get(key);
     if (inflight) {
       emitFarmEvent({ type: "cache.dedupe", key });
-      return inflight.promise as Promise<T>;
+      return inflight.promise as Promise<FarmCacheValue<T>>;
     }
 
     const tags = Array.from(normalizeCacheOptionsTags(options));
@@ -851,7 +868,7 @@ export class FarmDataCache {
     options: FarmCacheOptions,
     tags: readonly string[],
     generation: number,
-  ): Promise<T> {
+  ): Promise<FarmCacheValue<T>> {
     const adapter = this.adapter;
     const namespace = this.namespace;
     const lease = { ...this.lease };
@@ -870,7 +887,7 @@ export class FarmDataCache {
         );
         if (shared) {
           emitFarmEvent({ type: "cache.dedupe", key });
-          return shared.value;
+          return { value: shared.value, createdAt: shared.createdAt };
         }
         if (generation === this.generation) {
           leaseToken = await adapter.acquireLease(leaseKey, lease.ttlMs);
@@ -888,10 +905,19 @@ export class FarmDataCache {
     try {
       const initialTagVersions = await this.getAdapterTagVersions(tags, adapter, namespace);
       const value = await producer();
+      let createdAt: number | undefined;
       if (generation === this.generation) {
-        await this.writeAsync(key, value, options, initialTagVersions, initialCreatedVersion);
+        createdAt = (
+          await this.writeAsync(key, value, options, initialTagVersions, initialCreatedVersion)
+        ).createdAt;
       }
-      return value;
+      // The cache was reconfigured while the value was produced, so this result was not stored.
+      // A stale entry left behind still owns the timestamp, matching a follow-up allowStale read.
+      if (createdAt === undefined) {
+        createdAt =
+          (await this.getEntryAsync<T>(key, { allowStale: true }))?.createdAt ?? Date.now();
+      }
+      return { value, createdAt };
     } finally {
       this.activeGenerations.delete(activeGeneration);
       this.pruneInvalidatedTagVersions(activeGeneration.tags);
