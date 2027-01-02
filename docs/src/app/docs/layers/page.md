@@ -112,16 +112,17 @@ Ensure the published package includes `farm.config.*` and its source directory. 
 
 ## Configuration composition
 
-| Configuration                      | Behavior                                                        |
-| ---------------------------------- | --------------------------------------------------------------- |
-| Scalar values                      | The later layer or project value wins.                          |
-| Plain objects                      | Deeply merged; later keys win.                                  |
-| `plugins`                          | Appended from the lowest layer through the project.             |
-| `middleware` config                | Appended in layer order.                                        |
-| `redirects`, `rewrites`, `headers` | Results are appended in layer order.                            |
-| Other arrays                       | Replaced by the later value.                                    |
-| Integrations                       | Merged by integration name; later definitions win.              |
-| Environment schemas                | Merged by server/public key; project definitions win conflicts. |
+| Configuration                            | Behavior                                                        |
+| ---------------------------------------- | --------------------------------------------------------------- |
+| Scalar values                            | The later layer or project value wins.                          |
+| Plain objects                            | Deeply merged; later keys win.                                  |
+| `plugins`                                | Appended from the lowest layer through the project.             |
+| `middleware` config                      | Appended in layer order.                                        |
+| `redirects`, `rewrites`, `headers`       | Results are appended in layer order.                            |
+| Other arrays                             | Replaced by the later value.                                    |
+| Integrations                             | Merged by integration name; later definitions win.              |
+| Cache adapter and storage driver objects | Replaced as a whole by the later definition.                    |
+| Environment schemas                      | Merged by server/public key; project definitions win conflicts. |
 
 The resolved package or directory root and its layer-local `srcDir` locate that layer's files. Build ownership stays with the project, so layers cannot replace project `root`, `outDir`, `distDir`, deployment target, output mode, public directory, preset, or build ID generator.
 

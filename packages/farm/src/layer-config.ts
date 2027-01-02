@@ -57,7 +57,17 @@ function mergeFarmLayerConfig(
     }
 
     if (isPlainObject(output[key]) && isPlainObject(value)) {
-      const merged = mergePlainObjects(output[key], value);
+      const merged = mergePlainObjects(
+        output[key],
+        value,
+        // A later integration, cache adapter or storage driver replaces an earlier one. With the
+        // methods that only the earlier one has, it would be a mix of two providers.
+        key === "integrations"
+          ? () => false
+          : key === "cache" || key === "storage"
+            ? (value) => !Object.values(value).some((member) => typeof member === "function")
+            : undefined,
+      );
       if (key === "storage" && isPlainObject(value.mounts) && isPlainObject(output[key].mounts)) {
         for (const [name, mount] of Object.entries(value.mounts)) {
           const previous = output[key].mounts[name];
@@ -106,13 +116,17 @@ function keepEnvParseOverrides(
   }
 }
 
-function mergePlainObjects(base: Record<string, any>, override: Record<string, any>) {
+function mergePlainObjects(
+  base: Record<string, any>,
+  override: Record<string, any>,
+  canMerge: (value: Record<string, any>) => boolean = () => true,
+) {
   const output: Record<string, any> = { ...base };
   for (const [key, value] of Object.entries(override)) {
     if (value === undefined) continue;
     output[key] =
-      isPlainObject(output[key]) && isPlainObject(value)
-        ? mergePlainObjects(output[key], value)
+      isPlainObject(output[key]) && isPlainObject(value) && canMerge(output[key]) && canMerge(value)
+        ? mergePlainObjects(output[key], value, canMerge)
         : value;
   }
   return output;
