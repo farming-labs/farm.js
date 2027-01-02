@@ -436,10 +436,10 @@ const app = createApp({
 A Farm.js adapter works too. Use the same `renderer` setting as in a Farm.js app.
 
 ```ts
-import { defineConfig } from "@farm.js/mini";
+import { createApp } from "@farm.js/mini";
 import { preact } from "@farm.js/preact";
 
-export default defineConfig({ renderer: preact() });
+const app = createApp({ renderer: preact() });
 ```
 
 Mini resolves the adapter's `server` entry from `root` (default `process.cwd()`) with Node's

@@ -32,7 +32,7 @@ export function pack(t) {
   for (const key of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     assert.deepEqual(Object.keys(manifest[key] ?? {}), []);
   }
-  // The native writers need a compiler on the machine that runs them, so they stay in the repository.
+  // An addon only works on the platform it was compiled for, and the package ships none.
   const native = /blood|native|rust|\.node$/;
   assert.deepEqual(
     readdirSync(dir, { recursive: true }).filter((file) => native.test(file)),

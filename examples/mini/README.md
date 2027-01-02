@@ -54,9 +54,15 @@ Run `pnpm --filter farm-mini-example test:server` to exercise the listener.
 
 ## Try in-page navigation
 
-Run `pnpm --filter farm-mini-example serve:links`. Open the printed URL and follow
-**Run locally**. Use Back to return to the first page. Both URLs work directly and
-without JavaScript. No page is prefetched.
+This demo runs on the Rust listener, so build that first.
+
+```sh
+pnpm --filter farm-mini-example build:server
+pnpm --filter farm-mini-example serve:links
+```
+
+Open the printed URL and follow **Run locally**. Use Back to return to the first page.
+Both URLs work directly and without JavaScript. No page is prefetched.
 
 The [example browser helper](./links.mjs) uses the Navigation API
 only for the two listed public paths. They share one layout, set of scripts and
@@ -89,8 +95,14 @@ uses the Rust writer. The [server](./server/src/main.rs) accepts the
 same UTF-8 output from any renderer. Decode native writer bytes with
 `new TextDecoder("utf-8", { fatal: true }).decode(bytes)` before writing the JSON.
 
-The command builds a standalone binary and runs it with `.farm/public.json` from the
-example. To serve your own export, run `mini-static <file.json>` with an array like this.
+`serve:static` builds a standalone binary and runs it with `.farm/public.json` from the
+example. To serve your own export, pass your file instead.
+
+```sh
+cargo run --manifest-path examples/mini/server/Cargo.toml --release --locked -- <file.json>
+```
+
+The file holds an array like this.
 
 ```json
 [

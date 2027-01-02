@@ -2,8 +2,9 @@
 
 **Rust and Blood versions of the step that assembles Mini's HTML document.**
 
-They are experiments for this repository. Each needs a compiler on the machine that runs it, so the
-npm package leaves them out.
+They are experiments for this repository. Each one is an addon that only works on the operating
+system and CPU type it was compiled for. The npm package ships no addons, so it leaves these
+entries out.
 
 The Node handler always uses JavaScript. For individual pages the entry point selects
 the writer. Pages and renderer config stay the same. JavaScript runs the page, validates

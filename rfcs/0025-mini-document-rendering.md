@@ -352,9 +352,9 @@ Blood available for comparisons behind an
 lockfile. Blood needs a separate binding tool.
 
 Publish the two JavaScript entries to npm on their own version line, starting at
-`0.1.0-beta.0`. A native import could never work from there, because it needs a compiler on
-the machine that runs it. Leave those entries and their sources out of the package, and
-check that on the packed tarball.
+`0.1.0-beta.0`. An addon only works on the platform it was compiled for, and this package
+ships none, so a native import could never work from there. Leave those entries and their
+sources out of the package, and check that on the packed tarball.
 
 For the Rust writer, encode the body directly in the document buffer. Node-API
 can report the UTF-16 length without first encoding the entire string as UTF-8.
