@@ -47,6 +47,13 @@ export interface APIRoute extends FarmRouteRuntimeConfig {
   openapi?: Record<string, RouteOpenAPIConfig>;
 }
 
+/** The module export that handles one method of a route. */
+export interface APIRouteEndpointSource {
+  method: string;
+  filePath: string;
+  exportName: string;
+}
+
 export interface APIRouteManagerOptions {
   plugins?: readonly FarmPlugin[];
   throwOnLoadError?: boolean;
@@ -109,8 +116,10 @@ export class APIRouteManager {
     version: number;
     match: (pathname: string) => APIRouteMatch<APIRoute> | null;
   } | null = null;
-  private endpointSources: Map<string, Map<string, { appDir: string; filePath: string }>> =
-    new Map();
+  private endpointSources: Map<
+    string,
+    Map<string, { appDir: string; filePath: string; exportName: string }>
+  > = new Map();
   private routeShapes = new Map<string, APIRouteShapeSource<string>>();
   private viteServer?: ViteDevServer;
   private appDirs: string[];
@@ -155,6 +164,14 @@ export class APIRouteManager {
       }
     }
     return files;
+  }
+
+  /** Where the handlers of a route come from: layers and routes files can each add methods. */
+  getEndpointSources(routePath: string): APIRouteEndpointSource[] {
+    return Array.from(
+      this.endpointSources.get(routePath) ?? [],
+      ([method, { filePath, exportName }]) => ({ method, filePath, exportName }),
+    );
   }
 
   /**
@@ -313,7 +330,7 @@ export class APIRouteManager {
         });
         const nextSources = new Map(existingSources);
         for (const method of availableMethods) {
-          nextSources.set(method, { appDir, filePath });
+          nextSources.set(method, { appDir, filePath, exportName: method });
         }
         this.endpointSources.set(routePath, nextSources);
       }
@@ -334,7 +351,7 @@ export class APIRouteManager {
     try {
       const routesModule = await this.loadModule(routesFile);
 
-      for (const exportValue of Object.values(routesModule)) {
+      for (const [exportName, exportValue] of Object.entries(routesModule)) {
         const endpoint = exportValue as any;
         if (!endpoint?.__path) {
           continue;
@@ -342,7 +359,7 @@ export class APIRouteManager {
 
         const method = String(endpoint.__method || "GET").toUpperCase();
         this.registerRouteShape(endpoint.__path, routesFile, appDir);
-        this.addEndpoint(endpoint.__path, routesFile, method, endpoint, appDir);
+        this.addEndpoint(endpoint.__path, routesFile, method, endpoint, appDir, exportName);
       }
     } catch (error) {
       this.handleLoadError(`Error loading root API routes ${routesFile}`, error);
@@ -425,6 +442,7 @@ export class APIRouteManager {
     method: string,
     endpoint: any,
     appDir: string,
+    exportName: string,
     runtimeConfig: FarmRouteRuntimeConfig = {},
   ): void {
     const normalizedMethod = method.toUpperCase();
@@ -448,7 +466,7 @@ export class APIRouteManager {
       delete existingRoute.openapi?.[normalizedMethod];
       Object.assign(existingRoute, runtimeConfig);
       const sources = this.endpointSources.get(routePath) ?? new Map();
-      sources.set(normalizedMethod, { appDir, filePath });
+      sources.set(normalizedMethod, { appDir, filePath, exportName });
       this.endpointSources.set(routePath, sources);
       return;
     }
@@ -460,7 +478,10 @@ export class APIRouteManager {
       endpoints: { [normalizedMethod]: endpoint },
       ...runtimeConfig,
     });
-    this.endpointSources.set(routePath, new Map([[normalizedMethod, { appDir, filePath }]]));
+    this.endpointSources.set(
+      routePath,
+      new Map([[normalizedMethod, { appDir, filePath, exportName }]]),
+    );
   }
 
   private addProgrammaticApiRoute(
@@ -472,7 +493,7 @@ export class APIRouteManager {
     const runtimeConfig = normalizeFarmRouteRuntimeConfig(route, `API route "${route.path}"`);
     for (const [method, endpoint] of Object.entries(route.methods)) {
       if (endpoint) {
-        this.addEndpoint(route.path, modulePath, method, endpoint, appDir, runtimeConfig);
+        this.addEndpoint(route.path, modulePath, method, endpoint, appDir, method, runtimeConfig);
       }
     }
   }

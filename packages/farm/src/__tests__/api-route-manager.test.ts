@@ -650,7 +650,7 @@ describe("APIRouteManager", () => {
 
     expect(source).toContain("const endpoint = resolveAPIRouteEndpoint(route, method);");
     expect(source).toContain('"Allow": getAllowedAPIRouteMethods(route).join(", ")');
-    expect(source).toContain("endpoints: ${varName}");
+    expect(source).toContain('endpoints: { ${endpoints.join(", ")} }');
     expect(source).not.toContain("const endpoint = route.handlers[method];");
   });
 
