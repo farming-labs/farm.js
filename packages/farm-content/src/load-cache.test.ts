@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { imageSize } from "image-size";
@@ -36,18 +36,27 @@ it("reads images and parses Markdown again only once they change", async () => {
   await write("a.svg", svg(10));
   await write("b.svg", svg(20));
 
+  const parse = vi.fn((value: unknown) => value as { title: string });
+  const transform = vi.fn(({ data }: { data: { title: string } }) => ({ ...data }));
   const collections = {
     posts: collection({
       source: files("content/*.md"),
-      schema: { parse: (value: unknown) => value as { title: string } },
+      schema: { parse },
       assets: true,
+      transform,
     }),
   };
   const cache = createContentLoadCache();
   const load = async () => {
     vi.mocked(imageSize).mockClear();
     vi.mocked(fromMarkdown).mockClear();
+    parse.mockClear();
+    transform.mockClear();
     const loaded = await loadContentCollections(root, collections, new Set(), cache);
+    // The app's own code runs for every post each time: it can depend on more than the file.
+    const posts = loaded.collections.posts!.length;
+    expect(parse).toHaveBeenCalledTimes(posts);
+    expect(transform).toHaveBeenCalledTimes(posts);
     return {
       posts: loaded.collections.posts!.map(({ data, body, bodyAssets }) => ({
         title: (data as { title: string }).title,
@@ -85,4 +94,10 @@ it("reads images and parses Markdown again only once they change", async () => {
     images: 1,
     bodies: 1,
   });
+
+  // Files that are gone leave the cache too.
+  await unlink(path.join(root, "content", "b.md"));
+  expect((await load()).posts).toHaveLength(1);
+  expect([...cache.destinations.keys()]).toEqual(["content/a.md"]);
+  expect([...cache.images.keys()].map((file) => path.basename(file))).toEqual(["a.svg"]);
 });

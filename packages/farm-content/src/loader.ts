@@ -54,12 +54,27 @@ export async function loadContentCollections(
     );
     loaded[name] = Object.freeze(entries);
   }
+  if (cache) forgetUnusedFiles(cache, root, sourceFiles);
 
   return {
     collections: Object.freeze(loaded),
     sourceFiles,
     assetImports,
   };
+}
+
+/** A branch switch can remove files, which the cache would otherwise keep until the server stops. */
+function forgetUnusedFiles(
+  cache: ContentLoadCache,
+  root: string,
+  sourceFiles: ReadonlySet<string>,
+): void {
+  for (const file of cache.images.keys()) {
+    if (!sourceFiles.has(file)) cache.images.delete(file);
+  }
+  for (const file of cache.destinations.keys()) {
+    if (!sourceFiles.has(path.resolve(root, file))) cache.destinations.delete(file);
+  }
 }
 
 export async function writeContentServerModule(
