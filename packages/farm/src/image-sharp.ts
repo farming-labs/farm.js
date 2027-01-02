@@ -1,3 +1,4 @@
+import type { Sharp } from "sharp";
 import type { ResolvedFarmImageConfig } from "./image-config";
 import {
   FarmImageRequestError,
@@ -15,6 +16,15 @@ type NodeImageDnsLookup = (
     addresses: Array<{ address: string; family: number }>,
   ) => void,
 ) => void;
+
+/**
+ * AVIF keeps the detail of a WebP image at a lower quality number, and with Sharp's default effort
+ * one large photo takes seconds. So the files are usually smaller than the WebP ones of the same
+ * `quality`, closer to the source, and ready several times sooner.
+ */
+function encodeAvif(pipeline: Sharp, quality: number): Sharp {
+  return pipeline.avif({ quality: Math.max(quality - 20, 1), effort: 3 });
+}
 
 export function createSharpImageTransformer(): FarmImageTransformer {
   return async ({ source, sourceType, width, quality, accept, formats, signal }) => {
@@ -37,7 +47,7 @@ export function createSharpImageTransformer(): FarmImageTransformer {
     // that preserved neither transparency nor the truth of the content type.
     let encodedType: string;
     if (outputFormat === "image/avif") {
-      pipeline = pipeline.avif({ quality });
+      pipeline = encodeAvif(pipeline, quality);
       encodedType = "image/avif";
     } else if (outputFormat === "image/webp") {
       pipeline = pipeline.webp({ quality });
@@ -52,7 +62,7 @@ export function createSharpImageTransformer(): FarmImageTransformer {
       pipeline = pipeline.webp({ quality });
       encodedType = "image/webp";
     } else if (sourceType === "image/avif") {
-      pipeline = pipeline.avif({ quality });
+      pipeline = encodeAvif(pipeline, quality);
       encodedType = "image/avif";
     } else {
       pipeline = pipeline.jpeg({ quality });
