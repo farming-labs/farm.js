@@ -157,8 +157,8 @@ export default defineConfig({
 | `path`                | Root-relative optimizer endpoint used by `Image` and the server runtime. URLs, dot segments, backslashes, and encoded separators are rejected.                                                                                                     |
 | `deviceSizes`         | Responsive viewport widths accepted by the endpoint.                                                                                                                                                                                               |
 | `imageSizes`          | Smaller fixed image widths accepted by the endpoint.                                                                                                                                                                                               |
-| `qualities`           | Quality allowlist. `Image` selects the nearest configured value.                                                                                                                                                                                   |
-| `formats`             | Preferred modern output formats, negotiated through the request `Accept` header and its quality values.                                                                                                                                            |
+| `qualities`           | Quality allowlist. `Image` selects the nearest configured value. Sharp encodes AVIF with up to 20 less, which still shows more detail than WebP.                                                                                                   |
+| `formats`             | Preferred modern output formats, negotiated through the request `Accept` header and its quality values. The default is WebP. AVIF files are usually smaller, but the first visitor of an image waits longer.                                       |
 | `minimumCacheTTL`     | Seconds for which browsers and the server use an optimized image as it is. Then the server reads the source again, and encodes it again if it changed. Browsers may show the image they have for as long again, at least a minute, while they ask. |
 | `maximumResponseBody` | Maximum source and transformed body size. Accepts bytes or values such as `"10mb"`.                                                                                                                                                                |
 | `maximumRedirects`    | Maximum remote redirects; every destination is checked again.                                                                                                                                                                                      |
@@ -200,6 +200,9 @@ SVG optimization and private-network sources are disabled by default. Each has a
 ## Deployment providers
 
 - Node, Vercel, and Netlify use Sharp. Farm.js packages the app's installed native runtime with production output.
+  With the four threads that Node.js starts with, it encodes up to three images at once, so that scripts and
+  pages do not wait for them. A server with more processors can encode more when you start it with a larger
+  `UV_THREADPOOL_SIZE`, such as `16`.
 - Cloudflare presets use the platform image transform API and do not include Sharp.
 - Development uses Sharp so local behavior is deterministic across deployment targets, so a
   Cloudflare app installs Sharp too when it wants optimized images in `farm dev`.

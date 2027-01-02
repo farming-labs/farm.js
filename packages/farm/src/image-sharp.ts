@@ -1,3 +1,5 @@
+import { availableParallelism } from "node:os";
+import type { Sharp } from "sharp";
 import type { ResolvedFarmImageConfig } from "./image-config";
 import {
   FarmImageRequestError,
@@ -15,6 +17,61 @@ type NodeImageDnsLookup = (
     addresses: Array<{ address: string; family: number }>,
   ) => void,
 ) => void;
+
+/**
+ * @internal Sharp encodes on the thread pool with which Node.js also reads files and resolves
+ * hostnames. A page asks for its images and its scripts at the same time, so an image on every
+ * thread makes the scripts wait for the images. One thread stays free, and no more images are
+ * encoded at once than there are processors for.
+ */
+export function _getMaximumConcurrentTransforms(
+  processors: number = availableParallelism(),
+  threads: number = Number(process.env.UV_THREADPOOL_SIZE) || 4,
+): number {
+  return Math.max(1, Math.min(processors, threads - 1));
+}
+
+let runningTransforms = 0;
+const waitingTransforms: Array<() => void> = [];
+
+async function runTransform<T>(signal: AbortSignal, transform: () => Promise<T>): Promise<T> {
+  throwIfAborted(signal);
+  if (runningTransforms < _getMaximumConcurrentTransforms()) runningTransforms += 1;
+  else await waitForTurn(signal);
+  try {
+    return await transform();
+  } finally {
+    const next = waitingTransforms.shift();
+    // The next image takes over the place of this one.
+    if (next) next();
+    else runningTransforms -= 1;
+  }
+}
+
+function waitForTurn(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      signal.removeEventListener("abort", leave);
+      resolve();
+    };
+    // Nobody wants this image any more, so its source does not stay in memory until its turn.
+    const leave = () => {
+      waitingTransforms.splice(waitingTransforms.indexOf(start), 1);
+      reject(getAbortError(signal));
+    };
+    waitingTransforms.push(start);
+    signal.addEventListener("abort", leave, { once: true });
+  });
+}
+
+/**
+ * AVIF keeps the detail of a WebP image at a lower quality number, and with Sharp's default effort
+ * one large photo takes seconds. So the files are usually smaller than the WebP ones of the same
+ * `quality`, closer to the source, and ready several times sooner.
+ */
+function encodeAvif(pipeline: Sharp, quality: number): Sharp {
+  return pipeline.avif({ quality: Math.max(quality - 20, 1), effort: 3 });
+}
 
 export function createSharpImageTransformer(): FarmImageTransformer {
   return async ({ source, sourceType, width, quality, accept, formats, signal }) => {
@@ -37,7 +94,7 @@ export function createSharpImageTransformer(): FarmImageTransformer {
     // that preserved neither transparency nor the truth of the content type.
     let encodedType: string;
     if (outputFormat === "image/avif") {
-      pipeline = pipeline.avif({ quality });
+      pipeline = encodeAvif(pipeline, quality);
       encodedType = "image/avif";
     } else if (outputFormat === "image/webp") {
       pipeline = pipeline.webp({ quality });
@@ -52,14 +109,14 @@ export function createSharpImageTransformer(): FarmImageTransformer {
       pipeline = pipeline.webp({ quality });
       encodedType = "image/webp";
     } else if (sourceType === "image/avif") {
-      pipeline = pipeline.avif({ quality });
+      pipeline = encodeAvif(pipeline, quality);
       encodedType = "image/avif";
     } else {
       pipeline = pipeline.jpeg({ quality });
       encodedType = "image/jpeg";
     }
 
-    const body = await pipeline.toBuffer();
+    const body = await runTransform(signal, () => pipeline.toBuffer());
     throwIfAborted(signal);
     return {
       body,
@@ -156,9 +213,11 @@ function toImageRequestError(error: unknown): unknown {
 }
 
 function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new DOMException("The image request was aborted", "AbortError");
-  }
+  if (signal.aborted) throw getAbortError(signal);
+}
+
+function getAbortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The image request was aborted", "AbortError");
 }
