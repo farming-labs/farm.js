@@ -200,6 +200,9 @@ SVG optimization and private-network sources are disabled by default. Each has a
 ## Deployment providers
 
 - Node, Vercel, and Netlify use Sharp. Farm.js packages the app's installed native runtime with production output.
+  With the four threads that Node.js starts with, it encodes up to three images at once, so that scripts and
+  pages do not wait for them. A server with more processors can encode more when you start it with a larger
+  `UV_THREADPOOL_SIZE`, such as `16`.
 - Cloudflare presets use the platform image transform API and do not include Sharp.
 - Development uses Sharp so local behavior is deterministic across deployment targets, so a
   Cloudflare app installs Sharp too when it wants optimized images in `farm dev`.
