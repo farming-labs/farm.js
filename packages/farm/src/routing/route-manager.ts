@@ -670,13 +670,10 @@ export class RouteManager {
     }
 
     if (!matchedRoute) {
-      for (const routeEntry of this.dynamicRoutes) {
-        const match = matchRouteParts(pathParts, routeEntry.route.segments);
-        if (match.matches) {
-          matchedRoute = routeEntry;
-          params = match.params;
-          break;
-        }
+      const dynamicMatch = this.matchDynamicRoute(pathParts);
+      if (dynamicMatch) {
+        matchedRoute = dynamicMatch.route;
+        params = dynamicMatch.params;
       }
     }
 
@@ -2409,8 +2406,23 @@ export class RouteManager {
   private matchPageRoute(pathnameParts: readonly string[]): RouteEntry | null {
     const staticMatch = this.getStaticRoute(pathnameParts);
     if (staticMatch) return staticMatch;
+    return this.matchDynamicRoute(pathnameParts)?.route ?? null;
+  }
+
+  /**
+   * A dynamic route whose first segment is a literal cannot match a path that starts with
+   * something else. Parameter and catch-all heads still run, in the ranked order, so a
+   * root `[[...slug]]` keeps winning only when it is already the first match.
+   */
+  private matchDynamicRoute(
+    pathParts: readonly string[],
+  ): { route: RouteEntry; params: Record<string, string> } | null {
+    const head = pathParts[0];
     for (const routeEntry of this.dynamicRoutes) {
-      if (matchRouteParts(pathnameParts, routeEntry.route.segments).matches) return routeEntry;
+      const first = routeEntry.route.segments[0];
+      if (first && !first.isDynamic && first.segment !== head) continue;
+      const match = matchRouteParts(pathParts, routeEntry.route.segments);
+      if (match.matches) return { route: routeEntry, params: match.params };
     }
     return null;
   }

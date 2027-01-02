@@ -1560,4 +1560,38 @@ describe("RouteManager static route index", () => {
     expect(manager.matchRoute("/a/b/c").route).toBeNull();
     expect(vi.mocked(matchRouteParts)).toHaveBeenCalledTimes(1);
   });
+
+  it("skips dynamic routes whose first literal cannot match, in registration order", async () => {
+    const { globFiles } = await import("../utils");
+    const docsPages = Array.from({ length: 40 }, (_, i) => `docs/section-${i}/[slug]/page.tsx`);
+    vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
+      if (pattern.includes("page")) {
+        return ["[[...slug]]/page.tsx", ...docsPages, "blog/[slug]/page.tsx"];
+      }
+      return [];
+    });
+
+    const manager = new RouteManager({
+      root: TEST_ROOT,
+      srcDir: "src",
+    } as Required<FarmConfig>);
+    await manager.discoverRoutes();
+
+    expect(manager.matchRoute("/blog/hello")).toMatchObject({
+      route: { pattern: "/blog/[slug]" },
+      params: { slug: "hello" },
+    });
+    expect(manager.matchRoute("/docs/section-0/post")).toMatchObject({
+      route: { pattern: "/docs/section-0/[slug]" },
+      params: { slug: "post" },
+    });
+    expect(manager.matchRoute("/other/x").route?.pattern).toBe("/[[...slug]]");
+
+    vi.mocked(matchRouteParts).mockClear();
+    expect(manager.matchRoute("/blog/hello").route?.pattern).toBe("/blog/[slug]");
+    const heads = vi.mocked(matchRouteParts).mock.calls.map((call) => call[1][0]?.segment);
+    expect(heads).toContain("blog");
+    expect(heads).not.toContain("docs");
+    expect(heads.length).toBeLessThan(5);
+  });
 });
