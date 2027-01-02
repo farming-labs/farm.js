@@ -82,6 +82,17 @@ describe("values in a shared cache", () => {
     });
   });
 
+  it("use the toJSON of a plain object, which finds its values unchanged", async () => {
+    const event = { at: new Date(0), toJSON: () => ({ year: event.at.getUTCFullYear() }) };
+    const self = {
+      at: new Date(0),
+      toJSON() {
+        return { year: this.at.getUTCFullYear() };
+      },
+    };
+    expect(await stored({ event, self })).toEqual({ event: { year: 1970 }, self: { year: 1970 } });
+  });
+
   it("do not change the value that the caller has", async () => {
     const value = { at: new Date(0), list: [undefined, 1n], nested: { tags: new Set(["a"]) } };
     await stored(value);

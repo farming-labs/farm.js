@@ -46,14 +46,14 @@ one second, and checks the versions of the entry's tags on every request that us
 
 ### Values in a shared cache
 
-The memory cache keeps the values your functions return. A shared adapter stores them as text, and
-Farm.js reads back the same plain objects and lists, with every `Date`, `Map`, `Set`, `BigInt`,
-`URL`, `RegExp`, `ArrayBuffer` and typed array in them. So the rows of a database query work the same
-in development and behind Redis.
+The memory cache keeps the values your functions return. Redis and the storage adapter store them as
+JSON. Farm.js also restores what JSON has no form for: every `Date`, `Map`, `Set`, `BigInt`, `URL`,
+`RegExp`, `ArrayBuffer` and typed array in plain objects and lists, and `NaN` and infinities. So the
+rows of a database query work the same in development and behind Redis.
 
-Instances of other classes come back as the data JSON keeps of them, for example a decimal number of
-a database client as a string, and functions do not come back. Return plain data from functions that
-you cache.
+Anything else is what JSON makes of it. For example, a decimal number of a database client is a
+string, a property that is `undefined` is missing, and functions do not come back. Return plain data,
+without circular references, from functions that you cache.
 
 ### Memory cache size
 
@@ -355,8 +355,9 @@ export const adapter: FarmCacheAdapter = {
 };
 ```
 
-An adapter can store an entry as JSON. Farm.js has already put what JSON cannot hold in `entry.value`
-in a form that JSON keeps, so return the value as you got it.
+An adapter can store an entry as JSON. The dates and other
+[types that Farm.js restores](#values-in-a-shared-cache) are already in a form that JSON keeps, so
+return `value` as you got it.
 
 ### Tag versions and leases
 

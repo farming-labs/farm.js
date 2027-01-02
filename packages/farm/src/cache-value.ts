@@ -9,7 +9,8 @@ import {
 /**
  * Values in a shared cache. Adapters store text, and JSON turns a `Date` into a string, empties a
  * `Map`, and refuses a `BigInt`. A value that has any of these is stored with the tags of
- * `island-codec.ts`, inside an object with this one key. Any other value is stored as it is.
+ * `island-codec.ts`, inside an object with this one key. Any other value is stored as it is, so
+ * entries from before this encoding have no such key.
  */
 const ENCODED_VALUE = "$farm.value";
 
@@ -51,8 +52,11 @@ function encodeValue(value: unknown, parents: Set<object>): unknown {
   if (typeof value !== "object") return value;
   const isList = Array.isArray(value);
   const isCollection = value instanceof Map || value instanceof Set;
-  // JSON calls the `toJSON` of a class instance, such as a decimal number of a database client.
-  if (!isList && !isCollection && !isPlainObject(value)) return value;
+  // JSON calls `toJSON`, which class instances often have: a decimal number of a database client,
+  // for example. It has to find the values that the object came with.
+  if (!isList && !isCollection && (!isPlainObject(value) || typeof value.toJSON === "function")) {
+    return value;
+  }
   if (parents.has(value)) throw new CircularValueError();
   parents.add(value);
   const encode = (entry: unknown) => encodeValue(entry, parents);
