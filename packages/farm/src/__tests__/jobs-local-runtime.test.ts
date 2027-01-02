@@ -664,6 +664,29 @@ describe("local() jobs runtime", () => {
       await dispose(jobsHarness);
     });
 
+    it("also pauses when a due run cannot be claimed", async () => {
+      vi.useFakeTimers({ toFake: [...toFake] });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { storage, listings } = slowStorage(500);
+      let started = 0;
+      const jobsHarness = harness(defineTasks({ note: task({ run: () => void (started += 1) }) }), {
+        storage,
+        pollIntervalMs: 1_000,
+      });
+      await jobsHarness.trigger("note", { $options: { delay: "1s" } });
+      const setItem = vi.spyOn(storage, "setItem").mockRejectedValue(new Error("storage is down"));
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(listings).toEqual([1_000]);
+      expect(started).toBe(0);
+
+      // The run is still known, so it starts once the storage works again.
+      setItem.mockRestore();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(listings).toEqual([1_000]);
+      expect(started).toBe(1);
+      await dispose(jobsHarness);
+    });
+
     it("lists on every poll while that is quick", async () => {
       vi.useFakeTimers({ toFake: [...toFake] });
       const { storage, listings } = slowStorage(1);

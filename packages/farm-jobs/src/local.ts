@@ -780,6 +780,9 @@ function createLocalRuntime(
       const startedAt = performance.now();
       const keys = await storage.getKeys(prefix);
       listingMs += performance.now() - startedAt;
+      // Before the keys are used, so that the pause also holds when a run cannot be claimed.
+      nextListingAt =
+        performance.now() + Math.min(listingMs * LISTING_PAUSE_FACTOR, MAX_LISTING_PAUSE_MS);
       return keys;
     };
 
@@ -793,8 +796,6 @@ function createLocalRuntime(
     const collectable = (await list("gc"))
       .map((key) => ({ key, parsed: parseIndexKey(key) }))
       .filter((entry) => entry.parsed && entry.parsed.at <= now);
-    nextListingAt =
-      performance.now() + Math.min(listingMs * LISTING_PAUSE_FACTOR, MAX_LISTING_PAUSE_MS);
     for (const entry of collectable) {
       const id = entry.parsed!.id;
       if (await withLock(`run:${id}`, () => removeExpiredRecord(storage, id, entry.key))) {
