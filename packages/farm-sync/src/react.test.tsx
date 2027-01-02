@@ -2,10 +2,10 @@
 
 import React from "react";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getSyncStore, startSyncRuntime } from "./client.js";
-import { useLiveQuery } from "./react.js";
+import { useLiveQuery, useRow } from "./react.js";
 
 type Row = { id: string; status: string };
 
@@ -70,5 +70,29 @@ describe("useLiveQuery freshness", () => {
 
     await act(async () => setLimit(3));
     expect(container.querySelector("output")?.textContent).toBe("3");
+  });
+});
+
+describe("useRow", () => {
+  // The server has no rows. In the browser, another island or the page before can have loaded them.
+  it("hydrates the server's HTML when the rows are already loaded", async () => {
+    function Status() {
+      const task = useRow("tasks" as never, "2") as Row | undefined;
+      return <output>{task ? task.status : "none"}</output>;
+    }
+    await act(async () => root.unmount());
+    container.innerHTML = "<output>none</output>";
+    const serverElement = container.firstElementChild;
+    const errors: unknown[] = [];
+
+    await act(async () => {
+      root = hydrateRoot(container, <Status />, {
+        onRecoverableError: (error) => errors.push(error),
+      });
+    });
+
+    expect(errors).toEqual([]);
+    expect(container.firstElementChild).toBe(serverElement);
+    expect(container.textContent).toBe("done");
   });
 });
