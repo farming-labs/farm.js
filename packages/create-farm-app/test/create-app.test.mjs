@@ -887,7 +887,7 @@ test("Better Auth starter trusts the dev server's own origin and requires BETTER
     // Run the generated module with stand-ins for its SDKs: betterAuth() returns its options.
     for (const [name, source] of [
       ["better-auth", "export const betterAuth = (options) => options;\n"],
-      ["pg", "export class Pool {}\n"],
+      ["pg", 'export class Pool extends (await import("node:events")).EventEmitter {}\n'],
     ]) {
       const dir = path.join(generatedDir, "node_modules", name);
       await mkdir(dir, { recursive: true });
@@ -898,7 +898,9 @@ test("Better Auth starter trusts the dev server's own origin and requires BETTER
       await writeFile(path.join(dir, "index.js"), source);
     }
     const probe = `
-const { auth } = await import("./src/lib/auth.ts");
+const { auth, authDatabase } = await import("./src/lib/auth.ts");
+// The pool emits this when the server closes an idle connection. Without a listener it throws.
+authDatabase.emit("error", new Error("terminating connection"));
 const trusted = typeof auth.trustedOrigins === "function"
   ? (url) => auth.trustedOrigins(new Request(url + "/api/auth/sign-in/email"))
   : () => auth.trustedOrigins;
