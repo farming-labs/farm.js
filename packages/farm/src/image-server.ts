@@ -72,6 +72,7 @@ type FarmImageRequestErrorCode =
   | "INVALID_METHOD"
   | "INVALID_PARAMETER"
   | "PRIVATE_SOURCE"
+  | "SOURCE_UNAVAILABLE"
   | "TOO_MANY_REDIRECTS"
   | "UNSUPPORTED_IMAGE";
 
@@ -99,6 +100,14 @@ export function createFarmImageHandler(
   const inflight = new Map<string, InflightOptimization>();
   const allowedWidths = new Set([...config.deviceSizes, ...config.imageSizes]);
   const allowedQualities = new Set(config.qualities);
+  const reportError = (error: unknown, request: Request) => {
+    if (error instanceof FarmImageRequestError || isAbortError(error)) return;
+    try {
+      options.onError?.(error, request);
+    } catch {
+      // Error reporting must not replace the optimizer's sanitized response.
+    }
+  };
 
   return async function handleFarmImage(request, context): Promise<Response | null> {
     const requestUrl = new URL(request.url);
@@ -145,69 +154,77 @@ export function createFarmImageHandler(
 
       if (!optimized) {
         optimized = await runCoalesced(inflight, cacheKey, request.signal, async (signal) => {
-          const fetchedSource = await fetchImageSource(
-            sourceUrl,
-            requestUrl.origin,
-            trustedLocalOrigin,
-            config,
-            fetcher,
-            options.fetchRemote,
-            options.validateRemoteUrl,
-            signal,
-          );
-          const source = await readResponseWithLimit(
-            fetchedSource.response,
-            config.maximumResponseBody,
-          );
-          const sourceType = detectImageContentType(source);
-          validateSourceType(sourceType, config);
-          const sourceHash = await hashImageSource(source);
-          throwIfAborted(signal);
-          // Encoding takes far longer than reading the source, and most sources never change.
-          if (kept?.sourceHash === sourceHash) {
-            const entry = { ...kept, expiresAt: getExpiry(config) };
+          try {
+            const fetchedSource = await fetchImageSource(
+              sourceUrl,
+              requestUrl.origin,
+              trustedLocalOrigin,
+              config,
+              fetcher,
+              options.fetchRemote,
+              options.validateRemoteUrl,
+              signal,
+            );
+            const source = await readResponseWithLimit(
+              fetchedSource.response,
+              config.maximumResponseBody,
+            );
+            const sourceType = detectImageContentType(source);
+            validateSourceType(sourceType, config);
+            const sourceHash = await hashImageSource(source);
+            throwIfAborted(signal);
+            // Encoding takes far longer than reading the source, and most sources never change.
+            if (kept?.sourceHash === sourceHash) {
+              const entry = { ...kept, expiresAt: getExpiry(config) };
+              cache.set(cacheKey, entry);
+              return entry;
+            }
+
+            const result = await options.transform({
+              source,
+              sourceUrl: fetchedSource.url,
+              sourceType,
+              width,
+              quality,
+              accept,
+              formats: config.formats,
+              signal,
+              maximumResponseBody: config.maximumResponseBody,
+            });
+            throwIfAborted(signal);
+            validateTransformedResult(result, config);
+
+            const entry = {
+              ...result,
+              etag: createImageEtag(result.body),
+              cacheControl: `public, max-age=${config.minimumCacheTTL}, stale-while-revalidate=${Math.max(
+                config.minimumCacheTTL,
+                60,
+              )}`,
+              expiresAt: getExpiry(config),
+              sourceHash,
+            };
+            cache.set(cacheKey, entry);
+            return entry;
+          } catch (error) {
+            if (!kept || signal.aborted) throw error;
+            // An answer about the image counts. After any other failure, such as a host that is
+            // down, the image that is kept is better than none.
+            if (error instanceof FarmImageRequestError && error.code !== "SOURCE_UNAVAILABLE") {
+              cache.delete(cacheKey);
+              throw error;
+            }
+            reportError(error, request);
+            const entry = { ...kept, expiresAt: getRetryTime(config) };
             cache.set(cacheKey, entry);
             return entry;
           }
-
-          const result = await options.transform({
-            source,
-            sourceUrl: fetchedSource.url,
-            sourceType,
-            width,
-            quality,
-            accept,
-            formats: config.formats,
-            signal,
-            maximumResponseBody: config.maximumResponseBody,
-          });
-          throwIfAborted(signal);
-          validateTransformedResult(result, config);
-
-          const entry = {
-            ...result,
-            etag: createImageEtag(result.body),
-            cacheControl: `public, max-age=${config.minimumCacheTTL}, stale-while-revalidate=${Math.max(
-              config.minimumCacheTTL,
-              60,
-            )}`,
-            expiresAt: getExpiry(config),
-            sourceHash,
-          };
-          cache.set(cacheKey, entry);
-          return entry;
         });
       }
 
       return createOptimizedImageResponse(request, optimized);
     } catch (error) {
-      if (!(error instanceof FarmImageRequestError) && !isAbortError(error)) {
-        try {
-          options.onError?.(error, request);
-        } catch {
-          // Error reporting must not replace the optimizer's sanitized response.
-        }
-      }
+      reportError(error, request);
       return createFarmImageErrorResponse(error);
     }
   };
@@ -251,7 +268,7 @@ export function createCloudflareImageTransformer(
 
     if (!response.ok) {
       throw new FarmImageRequestError(
-        "UNSUPPORTED_IMAGE",
+        getSourceErrorCode(response.status),
         response.status === 404 ? 404 : 502,
         "Cloudflare could not transform the source image",
       );
@@ -440,7 +457,7 @@ async function fetchImageSource(
       if (!response.ok) {
         await cancelResponseBody(response);
         throw new FarmImageRequestError(
-          "UNSUPPORTED_IMAGE",
+          getSourceErrorCode(response.status),
           response.status === 404 ? 404 : 502,
           "Could not fetch source image",
         );
@@ -457,7 +474,7 @@ async function fetchImageSource(
       );
     }
     const location = response.headers.get("location");
-    if (!location) {
+    if (!location || !URL.canParse(location, currentUrl)) {
       await cancelResponseBody(response);
       throw new FarmImageRequestError("UNSUPPORTED_IMAGE", 502, "Invalid image redirect");
     }
@@ -465,6 +482,15 @@ async function fetchImageSource(
     currentUrl = new URL(location, currentUrl);
     validateImageSourceUrl(currentUrl, requestOrigin, trustedLocalOrigin, config);
   }
+}
+
+// Request Timeout, Too Early and Too Many Requests. Any other 4xx is an answer about the image.
+const TEMPORARY_STATUSES = new Set([408, 425, 429]);
+
+function getSourceErrorCode(status: number): "SOURCE_UNAVAILABLE" | "UNSUPPORTED_IMAGE" {
+  return status >= 500 || TEMPORARY_STATUSES.has(status)
+    ? "SOURCE_UNAVAILABLE"
+    : "UNSUPPORTED_IMAGE";
 }
 
 const FARM_IMAGE_SOURCE_HEADER = "x-farm-image-source";
@@ -802,6 +828,11 @@ function getExpiry(config: ResolvedFarmImageConfig): number {
   return Date.now() + config.minimumCacheTTL * 1_000;
 }
 
+/** When to ask for a source again that could not be read: in a minute, or sooner. */
+function getRetryTime(config: ResolvedFarmImageConfig): number {
+  return Math.min(getExpiry(config), Date.now() + 60_000);
+}
+
 async function hashImageSource(bytes: Uint8Array): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -849,7 +880,7 @@ class FarmImageMemoryCache {
     }
   }
 
-  private delete(key: string): void {
+  delete(key: string): void {
     const value = this.entries.get(key);
     if (!value) return;
     this.entries.delete(key);

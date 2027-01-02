@@ -143,7 +143,7 @@ export function createNodeImageUrlValidator(config: ResolvedFarmImageConfig) {
       addresses = await lookup(url.hostname, { all: true, verbatim: true });
     } catch {
       throw new FarmImageRequestError(
-        "PRIVATE_SOURCE",
+        "SOURCE_UNAVAILABLE",
         400,
         "Could not safely resolve the image source",
       );
