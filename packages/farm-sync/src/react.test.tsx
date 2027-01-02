@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getSyncStore, startSyncRuntime } from "./client.js";
-import { useLiveQuery, useRow } from "./react.js";
+import { type LiveQueryOptions, useLiveQuery, useRow } from "./react.js";
 
 type Row = { id: string; status: string };
 
@@ -70,6 +70,47 @@ describe("useLiveQuery freshness", () => {
 
     await act(async () => setLimit(3));
     expect(container.querySelector("output")?.textContent).toBe("3");
+  });
+});
+
+describe("useLiveQuery order", () => {
+  type SortRow = { id: string; value?: string | Date | null };
+
+  async function order(
+    values: SortRow["value"][],
+    orderBy: LiveQueryOptions<SortRow>["orderBy"],
+    direction?: "asc" | "desc",
+  ) {
+    getSyncStore("tasks").applyServerRows(
+      values.map((value, index) => ({ id: String(index), value })),
+      { full: true, cursor: null },
+    );
+    function List() {
+      const tasks = useLiveQuery<SortRow>("tasks" as never, undefined, { orderBy, direction });
+      return <output>{tasks.rows.map((row) => row.id).join(",")}</output>;
+    }
+    await act(async () => root.render(<List />));
+    return container.querySelector("output")?.textContent;
+  }
+
+  it("keeps the other rows in order when some have no value", async () => {
+    const values = ["2026-03", "2026-01", null, "2026-05", "2026-02", undefined, "2026-04"];
+    const orderBy = (row: SortRow) => row.value;
+
+    expect(await order(values, orderBy)).toBe("1,4,0,6,3,2,5");
+    expect(await order(values, orderBy, "desc")).toBe("2,5,3,6,0,4,1");
+
+    const dates = values.map((value) => value && new Date(value));
+    expect(await order(dates, orderBy)).toBe("1,4,0,6,3,2,5");
+    expect(await order(dates, orderBy, "desc")).toBe("2,5,3,6,0,4,1");
+  });
+
+  it("keeps rows with the same date in their order in both directions", async () => {
+    const values = ["2026-01-01", "2026-01-01", "2026-01-01"];
+    const orderBy = (row: SortRow) => new Date(row.value as string);
+
+    expect(await order(values, orderBy)).toBe("0,1,2");
+    expect(await order(values, orderBy, "desc")).toBe("0,1,2");
   });
 });
 
