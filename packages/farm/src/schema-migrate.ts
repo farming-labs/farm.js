@@ -349,7 +349,7 @@ async function describeQualifiedTable(
 ): Promise<FarmSchemaTableDescription | undefined> {
   const rows = await executor.query(
     dialect === "mysql"
-      ? "select column_name, column_type as type, is_nullable from information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position"
+      ? "select column_name, column_type as type, is_nullable, collation_name, version() as server_version from information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position"
       : "select column_name, data_type as type, is_nullable from information_schema.columns where table_schema = $1 and table_name = $2 order by ordinal_position",
     [schema, table],
   );
@@ -357,7 +357,9 @@ async function describeQualifiedTable(
   return {
     columns: rows.map((row) => ({
       name: String(readRowValue(row, "column_name")),
-      type: normalizeColumnType(dialect, String(readRowValue(row, "type"))),
+      type: isMariaDbJsonColumn(row, readRowValue(row, "type"))
+        ? "json"
+        : normalizeColumnType(dialect, String(readRowValue(row, "type"))),
       nullable: String(readRowValue(row, "is_nullable")).toUpperCase() === "YES",
       primaryKey: false,
     })),
@@ -401,7 +403,7 @@ async function describeTable(
   const [sql, params]: [string, unknown[]] =
     dialect === "mysql"
       ? [
-          "select column_name, data_type, column_type, is_nullable, column_default from information_schema.columns where table_name = ? and table_schema = database() order by ordinal_position",
+          "select column_name, data_type, column_type, is_nullable, column_default, collation_name, version() as server_version from information_schema.columns where table_name = ? and table_schema = database() order by ordinal_position",
           [table],
         ]
       : [
@@ -411,19 +413,19 @@ async function describeTable(
   const rows = await executor.query(sql, params);
   if (rows.length === 0) return undefined;
 
-  const columns: DescribedColumn[] = rows.map((row) => ({
-    name: String(readRowValue(row, "column_name")),
-    type: normalizeColumnType(
-      dialect,
-      String(
-        readRowValue(row, dialect === "mysql" ? "column_type" : "data_type") ??
-          readRowValue(row, "data_type"),
-      ),
-    ),
-    nullable: String(readRowValue(row, "is_nullable")).toUpperCase() === "YES",
-    rawDefault: nullableString(readRowValue(row, "column_default")),
-    primaryKey: false,
-  }));
+  const columns: DescribedColumn[] = rows.map((row) => {
+    const type =
+      readRowValue(row, dialect === "mysql" ? "column_type" : "data_type") ??
+      readRowValue(row, "data_type");
+    const rawDefault = nullableString(readRowValue(row, "column_default"));
+    return {
+      name: String(readRowValue(row, "column_name")),
+      type: isMariaDbJsonColumn(row, type) ? "json" : normalizeColumnType(dialect, String(type)),
+      nullable: String(readRowValue(row, "is_nullable")).toUpperCase() === "YES",
+      rawDefault: isMariaDbRow(row) ? readMariaDbDefault(rawDefault) : rawDefault,
+      primaryKey: false,
+    };
+  });
   const indexes = await describeServerIndexes(executor, dialect, table);
   const primaryColumns = new Set(
     indexes
@@ -651,11 +653,45 @@ function actualColumnDefinition(
 function expectedDefault(field: ResolvedSchemaField): string | null {
   if (field.default === undefined) return null;
   if (field.type === "datetime" && field.default === "now") return "CURRENT_TIMESTAMP";
+  if (field.type === "json" && typeof field.default === "string") {
+    return canonicalJson(field.default);
+  }
   if (typeof field.default === "string") return JSON.stringify(field.default);
   if (typeof field.default === "number" || typeof field.default === "boolean") {
     return String(field.default);
   }
   return null;
+}
+
+/** MariaDB answers through the same driver as MySQL; only its version tells them apart. */
+function isMariaDbRow(row: Record<string, unknown>): boolean {
+  return /mariadb/iu.test(String(readRowValue(row, "server_version") ?? ""));
+}
+
+/** MariaDB has no JSON type: `JSON` creates a `LONGTEXT` with this collation. */
+function isMariaDbJsonColumn(row: Record<string, unknown>, type: unknown): boolean {
+  return (
+    isMariaDbRow(row) &&
+    String(type).toLowerCase() === "longtext" &&
+    String(readRowValue(row, "collation_name")).toLowerCase() === "utf8mb4_bin"
+  );
+}
+
+const MARIADB_STRING_ESCAPES: Record<string, string> = { "0": "\0", n: "\n", r: "\r" };
+
+/**
+ * MySQL reports the value of a default, and no default as null. MariaDB reports
+ * the SQL for it: a quoted literal, and `NULL` for a nullable column without one.
+ */
+function readMariaDbDefault(value: string | null): string | null {
+  if (value === null || value.toUpperCase() === "NULL") return null;
+  const literal = /^'([\s\S]*)'$/u.exec(value);
+  if (!literal) return value;
+  return literal[1]!.replace(
+    /\\([\s\S])|''/gu,
+    (_match, escaped?: string) =>
+      (escaped === undefined ? "'" : MARIADB_STRING_ESCAPES[escaped]) ?? escaped!,
+  );
 }
 
 function normalizeDatabaseDefault(
@@ -670,7 +706,7 @@ function normalizeDatabaseDefault(
   }
   if (
     field.type === "datetime" &&
-    /^(?:current_timestamp(?:\(\d+\))?|now\(\))$/iu.test(normalized)
+    /^(?:current_timestamp(?:\(\d*\))?|now\(\))$/iu.test(normalized)
   ) {
     return "CURRENT_TIMESTAMP";
   }
@@ -680,12 +716,33 @@ function normalizeDatabaseDefault(
     if (["0", "false", "f", "b'0'"].includes(booleanValue)) return "false";
   }
   if (field.type === "integer" || field.type === "number") {
-    return stripSqlQuotes(normalized);
+    // Databases spell a number their own way: 1e-7 comes back as 0.0000001.
+    const literal = stripSqlQuotes(normalized);
+    const number = literal === "" ? Number.NaN : Number(literal);
+    return Number.isFinite(number) ? String(number) : literal;
   }
   if (["id", "uuid", "string", "text", "enum", "datetime"].includes(field.type)) {
+    // MySQL reports the value itself, so quotes or parentheses in it belong to it.
+    if (dialect === "mysql") return JSON.stringify(value);
     return JSON.stringify(stripSqlQuotes(normalized).replace(/''/gu, "'"));
   }
+  if (field.type === "json") {
+    return canonicalJson(stripSqlQuotes(normalized).replace(/''/gu, "'"));
+  }
   return normalized.toUpperCase();
+}
+
+/** One spelling for equal JSON: Postgres stores `jsonb` with its own spacing and key order. */
+function canonicalJson(value: string): string {
+  try {
+    return JSON.stringify(JSON.parse(value), (_key, entry) =>
+      entry && typeof entry === "object" && !Array.isArray(entry)
+        ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1)))
+        : entry,
+    );
+  } catch {
+    return value;
+  }
 }
 
 function normalizeColumnType(dialect: FarmSqlDialect, value: string): string {
