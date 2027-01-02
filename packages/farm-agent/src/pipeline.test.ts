@@ -295,6 +295,24 @@ describe("the agent API runs through Farm's request pipeline", () => {
     await expectRunsThroughGuards(origin);
   }, 120_000);
 
+  it("in development, once an agent that was broken at startup is fixed", async () => {
+    const root = await createApp("farm-agent-dev-broken-");
+    const agentFile = path.join(root, "src/agents/refund.ts");
+    await fs.writeFile(agentFile, "export default nothing(;");
+    const server = await createServer({ root });
+    cleanups.push(() => server.close());
+    await server.listen(await availablePort());
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Missing dev server address");
+    const origin = `http://localhost:${address.port}`;
+
+    const broken = await fetch(`${origin}/api/agent/manifest.json`, { headers: PASS });
+    expect(broken.status).toBe(500);
+
+    await fs.writeFile(agentFile, FILES["src/agents/refund.ts"]!);
+    await expectRunsThroughGuards(origin);
+  }, 120_000);
+
   it("in a production node server", async ({ onTestFailed }) => {
     const root = await createApp("farm-agent-prod-");
     const resolved = await resolveConfig(

@@ -95,11 +95,20 @@ export function createAgentPlugin(config: AgentUnitConfig & { basePath: string }
   let devHandler: Promise<DevHandler> | undefined;
 
   const buildConfig = (): AgentUnitConfig => ({ ...config, agentsDir });
-  const startDev = () =>
-    (devHandler ??= loadBuildOnly<typeof import("agent-unit/build")>("agent-unit/build").then(
+  const startDev = () => {
+    if (devHandler) return devHandler;
+    const starting = loadBuildOnly<typeof import("agent-unit/build")>("agent-unit/build").then(
       ({ createDevHandler }) =>
         createDevHandler({ root: root ?? process.cwd(), config: buildConfig() }),
-    ));
+    );
+    devHandler = starting;
+    // agent-unit watches the agents only once it runs, so after a failed start the next request
+    // starts it again: the file that broke it may be fixed by then.
+    starting.catch(() => {
+      if (devHandler === starting) devHandler = undefined;
+    });
+    return starting;
+  };
   const closeDev = async () => {
     const pending = devHandler;
     devHandler = undefined;
@@ -188,7 +197,12 @@ export function createAgentPlugin(config: AgentUnitConfig & { basePath: string }
     },
     dev: {
       server(_viteServer, { lifecycle }) {
-        void startDev().catch(() => {});
+        startDev().catch((error) => {
+          console.error(
+            "[farm:agent] The agents did not start. A request starts them again.",
+            error,
+          );
+        });
         lifecycle.onShutdown(closeDev);
       },
     },
