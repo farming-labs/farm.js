@@ -166,7 +166,11 @@ export class SyncModelStore {
     this.invalidate();
   }
 
-  /** Whether the cursor column shows that a listed row is later than this client's version. */
+  /**
+   * Whether the cursor column shows that a listed row is later than this client's version. A row
+   * that this client deleted stays gone: a later cursor then only says that someone changed it
+   * before the delete, which the server read before it too.
+   */
   private isLater(listed: SyncRow, own: SyncRow | undefined): boolean {
     const field = this.descriptor.cursor;
     if (!field || !own) return false;

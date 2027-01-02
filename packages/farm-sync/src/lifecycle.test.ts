@@ -462,6 +462,7 @@ describe("a write while a list is on its way", () => {
     // Someone else changed the first row before the server read this list.
     rows[0] = { id: "1", title: "theirs", updatedAt: "2026-01-03T00:00:00.000Z" };
     const refreshed = mod.loadModel("tasks");
+    await mod.db.tasks.update({ id: "1", title: "ours, with an older cursor" });
     await mod.db.tasks.update({ id: "2", title: "ours again" });
     await lists[2]!.answer();
     await refreshed;
