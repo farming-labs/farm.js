@@ -44,6 +44,17 @@ one second, and checks the versions of the entry's tags on every request that us
 - After `clearAsync()`, or when something else removes or replaces an entry in the shared store,
   another server can serve its copy for up to one second more.
 
+### Values in a shared cache
+
+The memory cache keeps the values your functions return. Redis and the storage adapter store them as
+JSON. Farm.js also restores what JSON has no form for: every `Date`, `Map`, `Set`, `BigInt`, `URL`,
+`RegExp`, `ArrayBuffer` and typed array in plain objects and lists, and `NaN` and infinities. So the
+rows of a database query work the same in development and behind Redis.
+
+Anything else is what JSON makes of it. For example, a decimal number of a database client is a
+string, a property that is `undefined` is missing, and functions do not come back. Return plain data,
+without circular references, from functions that you cache.
+
 ### Memory cache size
 
 The memory cache retains at most 1,024 entries by default and evicts the least recently used entry
@@ -343,6 +354,10 @@ export const adapter: FarmCacheAdapter = {
   },
 };
 ```
+
+An adapter can store an entry as JSON. The dates and other
+[types that Farm.js restores](#values-in-a-shared-cache) are already in a form that JSON keeps, so
+return `value` as you got it.
 
 ### Tag versions and leases
 
