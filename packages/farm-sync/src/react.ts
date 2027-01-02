@@ -26,8 +26,14 @@ function resolveModelName(model: SyncModelRef): string {
   return typeof model === "string" ? model : model.__farmSyncModel;
 }
 
+type SortValue = string | number | Date | null | undefined;
+
 export type LiveQueryOptions<TRow> = {
-  orderBy?: (row: TRow) => string | number | Date;
+  /**
+   * The value to sort by. A row without one counts as the greatest, as in Postgres: a new row
+   * whose `updatedAt` the server has yet to set belongs with the newest.
+   */
+  orderBy?: (row: TRow) => SortValue;
   direction?: "asc" | "desc";
   limit?: number;
   offset?: number;
@@ -137,12 +143,7 @@ export function useLiveQuery<TRow extends SyncRow = SyncRow>(
     if (options.orderBy) {
       const direction = options.direction === "desc" ? -1 : 1;
       const orderBy = options.orderBy;
-      result = [...result].sort((a, b) => {
-        const left = orderBy(a);
-        const right = orderBy(b);
-        if (left === right) return 0;
-        return (left < right ? -1 : 1) * direction;
-      });
+      result = [...result].sort((a, b) => compareSortValues(orderBy(a), orderBy(b)) * direction);
     }
     if (options.offset || options.limit !== undefined) {
       const start = options.offset ?? 0;
@@ -173,6 +174,17 @@ export function useLiveQuery<TRow extends SyncRow = SyncRow>(
     isPersisted: (row) => store.isPersisted(row as SyncRow),
     failures,
   };
+}
+
+function compareSortValues(a: SortValue, b: SortValue): number {
+  // Two dates are never the same object, and neither `<` nor `>` holds for a missing value.
+  const left = a instanceof Date ? a.getTime() : a;
+  const right = b instanceof Date ? b.getTime() : b;
+  const leftMissing = left == null || Number.isNaN(left);
+  const rightMissing = right == null || Number.isNaN(right);
+  if (leftMissing || rightMissing) return Number(leftMissing) - Number(rightMissing);
+  if (left === right) return 0;
+  return left! < right! ? -1 : 1;
 }
 
 /** Subscribe to a single row by key. */

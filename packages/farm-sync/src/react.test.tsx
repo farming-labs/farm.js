@@ -73,6 +73,47 @@ describe("useLiveQuery freshness", () => {
   });
 });
 
+describe("useLiveQuery order", () => {
+  type SortRow = { value?: unknown };
+
+  async function order(
+    values: unknown[],
+    orderBy: (row: SortRow) => never,
+    direction?: "asc" | "desc",
+  ) {
+    getSyncStore("tasks").applyServerRows(
+      values.map((value, index) => ({ id: String(index), value })),
+      { full: true, cursor: null },
+    );
+    function List() {
+      const tasks = useLiveQuery("tasks" as never, undefined, { orderBy, direction });
+      return <output>{(tasks.rows as Row[]).map((row) => row.id).join(",")}</output>;
+    }
+    await act(async () => root.render(<List />));
+    return container.querySelector("output")?.textContent;
+  }
+
+  it("keeps the other rows in order when some have no value", async () => {
+    const values = ["2026-03", "2026-01", null, "2026-05", "2026-02", undefined, "2026-04"];
+    const orderBy = (row: SortRow) => row.value as never;
+
+    expect(await order(values, orderBy)).toBe("1,4,0,6,3,2,5");
+    expect(await order(values, orderBy, "desc")).toBe("2,5,3,6,0,4,1");
+
+    const dates = values.map((value) => value && new Date(value));
+    expect(await order(dates, orderBy)).toBe("1,4,0,6,3,2,5");
+    expect(await order(dates, orderBy, "desc")).toBe("2,5,3,6,0,4,1");
+  });
+
+  it("keeps rows with the same date in their order in both directions", async () => {
+    const values = ["2026-01-01", "2026-01-01", "2026-01-01"];
+    const orderBy = (row: SortRow) => new Date(row.value as string) as never;
+
+    expect(await order(values, orderBy)).toBe("0,1,2");
+    expect(await order(values, orderBy, "desc")).toBe("0,1,2");
+  });
+});
+
 describe("useRow", () => {
   // The server has no rows. In the browser, another island or the page before can have loaded them.
   it("hydrates the server's HTML when the rows are already loaded", async () => {
