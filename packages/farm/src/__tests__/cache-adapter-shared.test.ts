@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FarmDataCache, type FarmCacheAdapter, type FarmCacheEntry } from "../cache";
+import { configureFarmObservability, type FarmEvent } from "../observability";
 import { _runWithCurrentRequest } from "../server/request";
 
 /** Stores text, as Redis does, so every read is a new copy. */
@@ -225,28 +226,120 @@ describe("a read from a cache adapter", () => {
     expect(await first.getOrSet("product", produce)).toEqual({ price: "9.99" });
     expect(await second.getOrSet("product", produce)).toEqual({ price: "9.99" });
   });
+});
 
-  it("reports a failed tag read to its caller only", async () => {
-    const unhandled: unknown[] = [];
-    const listener = (reason: unknown) => void unhandled.push(reason);
-    process.on("unhandledRejection", listener);
-    try {
-      const cache = new FarmDataCache({
-        namespace: "app",
-        adapter: jsonAdapter(new Map(), {
-          getTagVersions: async () => {
-            throw new Error("The store is down");
-          },
-          invalidateTags: async () => {},
-        }),
-      });
-      await expect(cache.getOrSet("price", () => 1, { tags: ["price"] })).rejects.toThrow(
-        "The store is down",
-      );
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off("unhandledRejection", listener);
-    }
+describe("a cache adapter that is down", () => {
+  const down = () => Promise.reject(new Error("The store is down"));
+
+  function outage() {
+    const store = new Map<string, string>();
+    const calls: string[] = [];
+    let isDown = true;
+    const json = jsonAdapter(store);
+    const answer =
+      <TArgs extends unknown[], TResult>(
+        name: string,
+        work: (...args: TArgs) => Promise<TResult>,
+      ) =>
+      (...args: TArgs): Promise<TResult> => {
+        calls.push(name);
+        return isDown ? down() : work(...args);
+      };
+    const cache = new FarmDataCache({
+      namespace: "app",
+      adapter: {
+        get: answer("get", json.get) as FarmCacheAdapter["get"],
+        set: answer("set", json.set),
+        delete: answer("delete", json.delete),
+        getTagVersions: answer("getTagVersions", async (tags: readonly string[]) =>
+          Object.fromEntries(tags.map((tag) => [tag, 0])),
+        ),
+        invalidateTags: answer("invalidateTags", async () => {}),
+        acquireLease: answer("acquireLease", async () => "token"),
+        releaseLease: answer("releaseLease", async () => {}),
+      },
+    });
+    return { cache, calls, store, setDown: (value: boolean) => void (isDown = value) };
+  }
+
+  let logged: ReturnType<typeof vi.spyOn>;
+  let errors: FarmEvent[];
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Away from the previous test: the message is written once in a while only.
+    vi.setSystemTime(Date.now() + Math.random() * 1e12);
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    errors = [];
+    configureFarmObservability({
+      onEvent: (event) => {
+        if (event.type === "cache.error") errors.push(event);
+      },
+    });
+  });
+  afterEach(() => {
+    configureFarmObservability(undefined);
+    logged.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("computes the value, and stores it again once the adapter answers", async () => {
+    const { cache, calls, setDown } = outage();
+    let runs = 0;
+    const read = () => cache.getOrSet("price", () => ++runs, { tags: ["price"] });
+
+    expect([await read(), await read()]).toEqual([1, 2]);
+    // One failed read each. It does not wait for a lease, a tag version or a write as well.
+    expect(calls).toEqual(["get", "get"]);
+    expect(errors).toEqual([
+      expect.objectContaining({ key: "price", operation: "get" }),
+      expect.objectContaining({ key: "price", operation: "get" }),
+    ]);
+    expect(logged).toHaveBeenCalledTimes(1);
+
+    setDown(false);
+    expect([await read(), await read()]).toEqual([3, 3]);
+  });
+
+  it.each(["acquireLease", "getTagVersions", "set"])(
+    "answers when only %s fails, and keeps nothing",
+    async (method) => {
+      const unhandled: unknown[] = [];
+      const listener = (reason: unknown) => void unhandled.push(reason);
+      process.on("unhandledRejection", listener);
+      try {
+        const { cache, setDown, store } = outage();
+        setDown(false);
+        vi.spyOn((cache as any).adapter, method).mockImplementation(down);
+        let runs = 0;
+        const read = () => cache.getOrSet("price", () => ++runs, { tags: ["price"] });
+
+        expect([await read(), await read()]).toEqual([1, 2]);
+        expect(store.size).toBe(0);
+        expect(errors).toHaveLength(2);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", listener);
+      }
+    },
+  );
+
+  it("does not store an entry that it starts before its value is known", async () => {
+    const { cache, store, setDown } = outage();
+    const write = await cache.startWriteAsync({ tags: ["ppr"] });
+    setDown(false);
+    expect(await write.commit("shell", "<p>1</p>")).toBeUndefined();
+
+    const next = await cache.startWriteAsync({ tags: ["ppr"] });
+    setDown(true);
+    expect(await next.commit("shell", "<p>2</p>")).toBeUndefined();
+    expect(store.size).toBe(0);
+  });
+
+  it("still fails what has to reach the adapter", async () => {
+    const { cache } = outage();
+    await expect(cache.revalidateTagAsync("price")).rejects.toThrow("The store is down");
+    await expect(cache.setAsync("price", 1)).rejects.toThrow("The store is down");
+    await expect(cache.deleteAsync("price")).rejects.toThrow("The store is down");
   });
 });

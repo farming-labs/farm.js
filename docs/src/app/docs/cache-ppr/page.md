@@ -44,6 +44,20 @@ one second, and checks the versions of the entry's tags on every request that us
 - After `clearAsync()`, or when something else removes or replaces an entry in the shared store,
   another server can serve its copy for up to one second more.
 
+### When the shared cache is down
+
+An adapter that fails does not fail the request. Farm.js computes the value or renders the page
+again, answers with it, and stores nothing until the adapter works. It writes a `cache.error` event
+for every failure and an error to the server log about twice a minute.
+
+What changes the cache still needs the adapter: `revalidateTag`, `revalidatePath`, `invalidate`,
+`setAsync()`, `deleteAsync()` and `clearAsync()` reject, so a mutation can tell that other servers
+may still have the old value.
+
+Each request waits until the client gives up. `ioredis` tries 20 times by default, which takes about
+ten seconds, so give it a lower limit, such as
+`new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: 1 })`.
+
 ### Values in a shared cache
 
 The memory cache keeps the values your functions return. Redis and the storage adapter store them as
@@ -583,7 +597,8 @@ Subscribe in `farm.config.ts` when debugging refresh behavior.
 
 - Use one namespace per application or intentionally shared cache domain.
 - Do not share authenticated values unless the cache key partitions by user or tenant.
-- Treat adapter failures as production errors; declared mutations wait for invalidation.
+- Treat adapter failures as production errors: watch for `cache.error`. Pages are still served, but
+  every request does the work again. Declared mutations wait for invalidation.
 - Use tags for data families, such as `products` or `billing`.
 - Use paths for route-level invalidation, such as `/pricing`.
 - Do not cache user-specific secrets in shared keys.
