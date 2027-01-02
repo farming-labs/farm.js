@@ -1,20 +1,44 @@
 # @farm.js/webhooks
 
-**Verify webhooks from any sender, and sign the ones you send.**
+**Send signed Standard Webhooks events to your users, and verify and deduplicate incoming webhooks from any sender.**
 
 ```ts
-import { verifyWebhook } from "@farm.js/webhooks";
+import { defineEvents, event, github, webhooks } from "@farm.js/webhooks";
+import { z } from "zod";
 
-const event = await verifyWebhook(request, { secret: process.env.WEBHOOK_SECRET! });
+export const events = defineEvents({
+  invoicePaid: event({
+    type: "invoice.paid",
+    schema: z.object({ id: z.string(), amountCents: z.number(), paidAt: z.string() }),
+  }),
+});
+
+export const appIntegrations = {
+  webhooks: webhooks({
+    events,
+    storage: "webhooks",
+    async authorize(request) {
+      const session = await getSession(request);
+      if (!session) return new Response("Sign in first", { status: 401 });
+      return { owner: session.teamId };
+    },
+    receive: {
+      github: {
+        path: "/api/hooks/github",
+        scheme: github(),
+        secret: process.env.GITHUB_WEBHOOK_SECRET,
+        async onEvent(event) {},
+      },
+    },
+  }),
+} as const;
 ```
 
-- Standard Webhooks, which Svix-based senders such as Clerk, Resend and Autumn use, and GitHub.
-- Any other scheme plugs in as a plain object.
-- Typed payloads from any Standard Schema validator.
-- `signWebhook` for webhooks you send. Any Standard Webhooks library verifies them when the secret is a `whsec_` secret.
-- Web Crypto and the Fetch API only, no Node modules. Tested on Node and Bun.
-
-It doesn't store endpoints, queue deliveries, retry them or dedupe event ids yet. Dedupe on `event.id` yourself.
+- Typed `defineEvents` + `event` + `webhooks(...)` Farm.js integration with `api.webhooks.<event>.send`.
+- Built-in storage-backed delivery: first attempt in `after()`, exponential-backoff retries from a cron-driven retry route, endpoint CRUD, rotation with dual-secret signing, auto-disable lifecycle (`onEndpointDisabled`), delivery log & replay, and retention pruning.
+- SSRF destination guard (blocks private, loopback, and link-local addresses and never follows redirects; requires explicit `allowLocalUrls: true`).
+- Standalone `verifyWebhook`, `signWebhook`, `standardWebhooks()`, and `github()` helpers using Web Crypto only.
+- Tested on Node and Cloudflare Workers (`workerd`).
 
 This package is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. See [Stability and Support](https://farmjs.dev/docs/stability).
 

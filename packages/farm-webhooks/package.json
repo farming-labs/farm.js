@@ -36,13 +36,20 @@
     "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
+  "dependencies": {
+    "@farm.js/integration-utils": "workspace:*"
+  },
   "devDependencies": {
+    "@farm.js/core": "workspace:*",
     "@types/node": "^22.20.5",
     "standardwebhooks": "1.0.0",
     "typescript": "^5.3.3",
     "vite": "8.4.1",
     "vitest": "5.0.5",
     "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@farm.js/core": ">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0"
   },
   "engines": {
     "node": ">=22.13.0"
