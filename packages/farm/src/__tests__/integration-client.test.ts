@@ -307,6 +307,40 @@ describe("integration client", () => {
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
   });
 
+  it("drops the pages fetched before an operation that writes, also when it gets no answer", async () => {
+    stubBrowser();
+    const clearCache = vi.fn();
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { clearCache });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockRejectedValueOnce(new Error("expected"));
+    (window as any).__FARM_INTEGRATION_API_MANIFEST__ = {
+      localDemo: {
+        data: endpoint.route(
+          "/api/local-demo/data",
+          endpoint.get<{ ok: boolean }>({ responseFormat: "json" }),
+          endpoint.post<{ ok: boolean }>({ responseFormat: "json" }),
+        ),
+      },
+    };
+    const { apiClient } = createIntegrations<{
+      localDemo: {
+        data: {
+          get: ReturnType<typeof endpoint.get<{ ok: boolean }>>;
+          post: ReturnType<typeof endpoint.post<{ ok: boolean }>>;
+        };
+      };
+    }>();
+
+    await apiClient.localDemo.data.get();
+    expect(clearCache).not.toHaveBeenCalled();
+    await apiClient.localDemo.data.post();
+    expect(clearCache).toHaveBeenCalledTimes(1);
+    expect((await apiClient.localDemo.data.post()).error).not.toBeNull();
+    expect(clearCache).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects oversized integration data before browser fetches", async () => {
     stubBrowser();
 

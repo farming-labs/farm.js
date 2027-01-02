@@ -137,6 +137,35 @@ describe("useMutation", () => {
     expect(container.textContent).toBe("success:Farm");
   });
 
+  it("drops the pages fetched before a function ran, when its callbacks run", async () => {
+    const clearCache = vi.fn();
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { clearCache });
+    const save = async (fails: boolean) => {
+      if (fails) throw new Error("expected");
+      return "saved";
+    };
+    const dropped: number[] = [];
+    const callback = () => dropped.push(clearCache.mock.calls.length);
+    let mutation!: UseMutationReturn<typeof save>;
+    function View() {
+      mutation = useMutation(save, {
+        onSuccess: callback,
+        onError: callback,
+        onSettled: callback,
+      });
+      return null;
+    }
+    try {
+      root = createRoot(container);
+      await act(async () => root?.render(createElement(View)));
+      await act(async () => mutation.mutateAsync(false));
+      await act(async () => mutation.mutateAsync(true).catch(() => {}));
+      expect(dropped).toEqual([1, 1, 2, 2]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("infers declared server function failures", () => {
     const removeProduct = createServerFn({
       input: z.object({ id: z.string() }),

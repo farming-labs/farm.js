@@ -125,7 +125,7 @@ describe("SPA router page-data cache eviction", () => {
     router.destroy();
   });
 
-  it("asks for every layout but the document's own on a refresh, and drops older data", async () => {
+  it("asks for every layout but the document's own on a refresh, and drops every page", async () => {
     document.documentElement.setAttribute("data-farm-document-layouts", '["/"]');
     document.body.innerHTML = `<div data-farm-layout-boundary="true" data-farm-layout-pattern="/shop"></div>`;
     const router = new SPARouter({ scrollRestoration: false, cacheMaxAge: 30_000 });
@@ -136,14 +136,11 @@ describe("SPA router page-data cache eviction", () => {
     const path = window.location.pathname + window.location.search;
     const cache = (router as unknown as { cache: Map<string, unknown> }).cache;
     cache.set(`${path}\nlayouts:["/","/shop"]`, { data: {}, timestamp: Date.now() });
-    cache.set(`${path}-other\nlayouts:["/","/shop"]`, { data: {}, timestamp: Date.now() });
+    cache.set(`/other\nlayouts:["/","/shop"]`, { data: {}, timestamp: Date.now() });
 
     await router.refresh();
     expect(requested()).toEqual(['["/"]']);
-    expect([...cache.keys()]).toEqual([
-      `${path}-other\nlayouts:["/","/shop"]`,
-      `${path}\nlayouts:["/"]`,
-    ]);
+    expect([...cache.keys()]).toEqual([`${path}\nlayouts:["/"]`]);
     document.documentElement.removeAttribute("data-farm-document-layouts");
     document.body.innerHTML = "";
   });
