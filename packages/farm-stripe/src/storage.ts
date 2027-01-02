@@ -827,42 +827,40 @@ export function prismaStorageAdapter(options: PrismaStorageOptions): StripeBilli
   });
 }
 
+/** Keeps what `connect` gives, but not a failure: the database may only be starting. */
+function onceConnected<T>(connect: () => Promise<T>): () => Promise<T> {
+  let connected: Promise<T> | undefined;
+  return () => {
+    connected ??= connect().catch((error: unknown) => {
+      connected = undefined;
+      throw error;
+    });
+    return connected;
+  };
+}
+
 export function ormStorageAdapter(options: StripeOrmStorageOptions): StripeBillingStorageAdapter {
   const modelName = options.model ?? "billingAccount";
   const checkoutSessionModelName =
     options.checkoutSessionModel === false
       ? null
       : (options.checkoutSessionModel ?? "billingCheckoutSession");
-  let ormPromise: Promise<unknown> | undefined;
-  let modelPromise: Promise<StripeOrmModelClient> | undefined;
-  let checkoutSessionModelPromise: Promise<StripeOrmModelClient | null> | undefined;
-
-  function getOrm() {
-    ormPromise ??= Promise.resolve(typeof options.orm === "function" ? options.orm() : options.orm);
-    return ormPromise;
-  }
-
-  async function getModel(): Promise<StripeOrmModelClient> {
-    modelPromise ??= getOrm().then((orm) =>
+  const getOrm = onceConnected(async () =>
+    typeof options.orm === "function" ? options.orm() : options.orm,
+  );
+  const getModel = onceConnected(
+    async (): Promise<StripeOrmModelClient> =>
       requireOrmModel({
-        orm,
+        orm: await getOrm(),
         model: modelName,
       }),
-    );
-
-    return modelPromise;
-  }
-
-  async function getCheckoutSessionModel(): Promise<StripeOrmModelClient | null> {
-    if (!checkoutSessionModelName) {
-      return null;
-    }
-
-    checkoutSessionModelPromise ??= getOrm().then((orm) =>
-      getOptionalOrmModel(orm, checkoutSessionModelName),
-    );
-    return checkoutSessionModelPromise;
-  }
+  );
+  const getCheckoutSessionModel = onceConnected(
+    async (): Promise<StripeOrmModelClient | null> =>
+      checkoutSessionModelName
+        ? getOptionalOrmModel(await getOrm(), checkoutSessionModelName)
+        : null,
+  );
 
   async function findByOwner(owner: StripeBillingOwner) {
     const model = await getModel();

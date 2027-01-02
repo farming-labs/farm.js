@@ -178,4 +178,18 @@ describe("stripe ensureCustomer race", () => {
     expect(fakeOrm.checkoutSessionRows).toHaveLength(0);
     await expect(adapter.claimCheckoutSession?.(claim)).resolves.toBe(true);
   });
+
+  it("connects again after the first connection failed", async () => {
+    const fakeOrm = createFakeOrm();
+    const orm = vi.fn(async () => fakeOrm.orm);
+    orm.mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
+    const adapter = ormStorageAdapter({ orm });
+    const owner = { kind: "user" as const, id: "user_5" };
+    const claim = { sessionId: "cs_later", owner, stripeCustomerId: "cus_5" };
+
+    await expect(adapter.claimCheckoutSession?.(claim)).rejects.toThrow("ECONNREFUSED");
+    await expect(adapter.claimCheckoutSession?.(claim)).resolves.toBe(true);
+    await expect(adapter.getBillingAccount(owner)).resolves.toBeNull();
+    expect(orm).toHaveBeenCalledTimes(2);
+  });
 });

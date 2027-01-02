@@ -475,6 +475,35 @@ describe("sync production runtime hook", () => {
     });
   });
 
+  it("connects again after the first connection failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { orm } = makeOrm([{ id: "1", title: "mine", listId: "list-a" }]);
+    const client = vi.fn(async () => orm);
+    client.mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
+    const plugin = sync({
+      schema: schema as any,
+      client,
+      models: { tasks: "read" },
+      where: false,
+    });
+    const list = async () => {
+      const response = await plugin.runtime!.before!({
+        request: new Request("https://app.test/_farm/sync", {
+          method: "POST",
+          body: JSON.stringify({ model: "tasks", operation: "list" }),
+          headers: { "content-type": "application/json", origin: "https://app.test" },
+        }),
+      } as any);
+      return (response as Response).status;
+    };
+
+    expect(await list()).toBe(500);
+    expect(await list()).toBe(200);
+    expect(await list()).toBe(200);
+    expect(client).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
+  });
+
   it("falls through to the Node adapter when the runtime Request has no body", async () => {
     // The development server invokes runtime hooks with a Request built from
     // headers only; the Node stream is readable solely by the legacy

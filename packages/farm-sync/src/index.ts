@@ -119,7 +119,11 @@ export function sync<const TMiddleware extends readonly SyncMiddleware[]>(
 
   let ormPromise: Promise<SyncOrmClient> | undefined;
   const resolveOrm = (): Promise<SyncOrmClient> => {
-    ormPromise ??= resolveSyncClient(options, models);
+    ormPromise ??= resolveSyncClient(options, models).catch((error: unknown) => {
+      // The database may only be starting. The next request connects again.
+      ormPromise = undefined;
+      throw error;
+    });
     return ormPromise;
   };
 
