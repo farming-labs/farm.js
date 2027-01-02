@@ -8,7 +8,16 @@ import {
   resolveFarmPerformanceConfig,
   type FarmPreloadMode,
 } from "../preload";
-import { applyFarmCspNonceToResponse, resolveFarmSecurityConfig } from "../security";
+import {
+  applyFarmCspNonceToResponse,
+  filterFarmCspNonces,
+  getFarmSecurityHeader,
+  resolveFarmSecurityConfig,
+} from "../security";
+
+const nonceSecurity = resolveFarmSecurityConfig({
+  csp: { policy: "script-src 'self'", nonce: true },
+});
 
 function runtime(mode: FarmPreloadMode = "enforce") {
   const config = resolveFarmPerformanceConfig({
@@ -22,14 +31,20 @@ function runtime(mode: FarmPreloadMode = "enforce") {
     "manageFarmLinkHeaderPreloads",
     "farmPreloadConfig",
     "reportFarmPreloadWarnings",
+    "applyFarmCspNonceToResponse",
+    "filterFarmCspNonces",
+    "getFarmSecurityHeader",
     "Headers",
-    `${generatePreloadResponseRuntimeSource()}; return { getFarmBufferedPreloadMarker, rememberFarmBufferedHtml, getFarmOwnedBufferedHtml, applyFarmPreloadBudget };`,
+    `${generatePreloadResponseRuntimeSource()}; return { getFarmBufferedPreloadMarker, rememberFarmBufferedHtml, getFarmOwnedBufferedHtml, farmOwnedHtmlResponse, useFarmNodePageResponse, applyFarmPreloadBudget, applyFarmPageCspNonce };`,
   )(
     hasFarmHtmlPreloadToken,
     manageFarmDocumentPreloads,
     manageFarmLinkHeaderPreloads,
     config,
     report,
+    applyFarmCspNonceToResponse,
+    filterFarmCspNonces,
+    getFarmSecurityHeader,
     new Proxy(Headers, {
       construct(target, args) {
         headerCopies();
@@ -40,7 +55,14 @@ function runtime(mode: FarmPreloadMode = "enforce") {
     getFarmBufferedPreloadMarker(html: unknown): string;
     rememberFarmBufferedHtml(response: Response, html: string): Response;
     getFarmOwnedBufferedHtml(response: Response): string | undefined;
+    farmOwnedHtmlResponse(html: string, init: ResponseInit): Response;
+    useFarmNodePageResponse(ResponseClass: typeof Response): void;
     applyFarmPreloadBudget(response: Response, pathname: string): Promise<Response>;
+    applyFarmPageCspNonce(
+      response: Response,
+      security: typeof nonceSecurity,
+      nonce: string,
+    ): Response;
   };
   return {
     ...generated,
@@ -346,18 +368,67 @@ describe("production preload response processing", () => {
     const original = r.response(
       '<script nonce="abc123">hello()</script><p>🌱</p><script>x()</script>',
     );
-    const secured = applyFarmCspNonceToResponse(
-      original,
-      resolveFarmSecurityConfig({
-        csp: { policy: "script-src 'self'", nonce: true },
-      }),
-      "abc123",
-    );
+    const secured = applyFarmCspNonceToResponse(original, nonceSecurity, "abc123");
     const output = await r.applyFarmPreloadBudget(secured, "/");
     expect(output.body).toBe(secured.body);
     expect(await output.text()).toBe(
       '<script nonce="abc123">hello()</script><p>🌱</p><script>x()</script>',
     );
+  });
+
+  it.each(["web", "node-server"])("filters a buffered %s page as text", async (target) => {
+    const r = runtime();
+    if (target === "node-server") {
+      // As srvx's Response, which makes a body only when something reads it. Nothing may.
+      r.useFarmNodePageResponse(
+        class extends Response {
+          override get body(): never {
+            throw new Error("The page's body was read.");
+          }
+        },
+      );
+    }
+    const policy = "script-src 'self' 'nonce-abc123'";
+    const html = '<script nonce="abc123">hello()</script><p>🌱</p><script>x()</script>';
+    const own = r.farmOwnedHtmlResponse(html, {
+      status: 404,
+      headers: { "content-type": "text/html; charset=utf-8", "content-length": "9" },
+    });
+    const kept = r.applyFarmPageCspNonce(own, nonceSecurity, "abc123");
+    // Nothing to remove, so the response Farm already made goes out.
+    expect(kept).toBe(own);
+    expect(kept.status).toBe(404);
+    expect(kept.headers.get("content-security-policy")).toBe(policy);
+    expect(kept.headers.has("content-length")).toBe(false);
+    expect(r.getFarmOwnedBufferedHtml(kept)).toBe(html);
+
+    const injected = r.farmOwnedHtmlResponse(html + '<script nonce="old">bad()</script>', {
+      statusText: "Fine",
+      headers: {
+        "content-type": "text/html",
+        "x-page": "1",
+        "x-farm-preload-buffered": r.getFarmBufferedPreloadMarker(html),
+      },
+    });
+    const filtered = r.applyFarmPageCspNonce(injected, nonceSecurity, "abc123");
+    expect(r.getFarmOwnedBufferedHtml(filtered)).toBe(html + "<script>bad()</script>");
+    expect(filtered.statusText).toBe("Fine");
+    expect(filtered.headers.get("x-page")).toBe("1");
+    expect(filtered.headers.get("content-security-policy")).toBe(policy);
+    const output = await r.applyFarmPreloadBudget(filtered, "/");
+    expect(await output.text()).toBe(html + "<script>bad()</script>");
+  });
+
+  it("filters a page Farm does not hold as a stream", async () => {
+    const r = runtime();
+    const page = new Response('<script nonce="old">bad()</script>', {
+      headers: { "content-type": "text/html" },
+    });
+    const filtered = r.applyFarmPageCspNonce(page, nonceSecurity, "abc123");
+    expect(r.getFarmOwnedBufferedHtml(filtered)).toBeUndefined();
+    expect(await filtered.text()).toBe("<script>bad()</script>");
+    const json = Response.json({ ok: true });
+    expect(r.applyFarmPageCspNonce(json, nonceSecurity, "abc123")).toBe(json);
   });
 
   it("forwards cancellation and late errors without eagerly consuming streams", async () => {
