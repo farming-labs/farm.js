@@ -714,10 +714,9 @@ function isSameDefault(
 ): boolean {
   if (expected === actual) return true;
   if (dialect !== "mysql" || expected === null || actual === null) return false;
-  const parts = expected.split(/[\u{10000}-\u{10ffff}]/u);
-  if (parts.length === 1) return false;
-  const literals = parts.map((part) => part.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&"));
-  return new RegExp(`^${literals.join("\\?(?:\\?{3})?")}$`, "u").test(actual);
+  return ["?", "????"].some(
+    (mark) => expected.replace(/[\u{10000}-\u{10ffff}]/gu, mark) === actual,
+  );
 }
 
 function normalizeDatabaseDefault(
