@@ -9,6 +9,7 @@ import {
   resolveContentAssetFields,
   splitContentAssetInput,
   type ContentAssetImport,
+  type ContentLoadCache,
 } from "./assets.js";
 import { isSupportedContentFile } from "./config.js";
 import { resolveMarkdownAssets } from "./markdown-assets.js";
@@ -34,6 +35,7 @@ export async function loadContentCollections(
   root: string,
   collections: ContentCollections,
   sourceFiles: Set<string> = new Set(),
+  cache?: ContentLoadCache,
 ): Promise<LoadedContent> {
   const loaded: Record<string, readonly ContentEntry<any>[]> = Object.create(null);
   const assetImports = new Map<string, ContentAssetImport>();
@@ -48,15 +50,31 @@ export async function loadContentCollections(
       definition,
       sourceFiles,
       assetImports,
+      cache,
     );
     loaded[name] = Object.freeze(entries);
   }
+  if (cache) forgetUnusedFiles(cache, root, sourceFiles);
 
   return {
     collections: Object.freeze(loaded),
     sourceFiles,
     assetImports,
   };
+}
+
+/** A branch switch can remove files, which the cache would otherwise keep until the server stops. */
+function forgetUnusedFiles(
+  cache: ContentLoadCache,
+  root: string,
+  sourceFiles: ReadonlySet<string>,
+): void {
+  for (const file of cache.images.keys()) {
+    if (!sourceFiles.has(file)) cache.images.delete(file);
+  }
+  for (const file of cache.destinations.keys()) {
+    if (!sourceFiles.has(path.resolve(root, file))) cache.destinations.delete(file);
+  }
 }
 
 export async function writeContentServerModule(
@@ -134,6 +152,7 @@ async function loadCollection(
   definition: ContentCollection<any>,
   sourceFiles: Set<string>,
   assetImports: Map<string, ContentAssetImport>,
+  cache: ContentLoadCache | undefined,
 ): Promise<ContentEntry<any>[]> {
   const source = definition.source;
   if (source.kind === "remote") {
@@ -187,6 +206,7 @@ async function loadCollection(
       sourceFile: relativeFile,
       sourceFiles,
       imports: assetImports,
+      cache,
     };
     const typedAssets =
       definition.assets && definition.assets !== true ? definition.assets : undefined;

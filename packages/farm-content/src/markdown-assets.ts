@@ -1,5 +1,9 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { resolveContentAsset, type ContentAssetContext } from "./assets.js";
+import {
+  resolveContentAsset,
+  type ContentAssetContext,
+  type MarkdownAssetDestination,
+} from "./assets.js";
 import type { ContentAssetValue } from "./types.js";
 
 interface MarkdownPosition {
@@ -22,9 +26,7 @@ interface MarkdownAssetCandidate {
   readonly definition: boolean;
 }
 
-interface MarkdownReplacement extends MarkdownAssetCandidate {
-  readonly start: number;
-  readonly end: number;
+interface MarkdownReplacement extends MarkdownAssetDestination {
   readonly asset: ContentAssetValue;
 }
 
@@ -36,6 +38,37 @@ export async function resolveMarkdownAssets(
 ): Promise<{ body: string; assets: readonly ContentAssetValue[] }> {
   if (!body) return { body, assets: Object.freeze([]) };
 
+  const known = context.cache?.destinations.get(context.sourceFile);
+  let destinations = known?.body === body ? known.found : undefined;
+  if (!destinations) {
+    destinations = await findAssetDestinations(body, context);
+    context.cache?.destinations.set(context.sourceFile, { body, found: destinations });
+  }
+
+  const replacements: MarkdownReplacement[] = [];
+  for (const destination of destinations) {
+    const resolved = await resolveContentAsset(destination.url, destination.kind, context, [
+      `body:${destination.line}:${destination.column}`,
+    ]);
+    replacements.push({ ...destination, asset: resolved });
+  }
+
+  let output = body;
+  for (const replacement of [...replacements].sort((left, right) => right.start - left.start)) {
+    output = `${output.slice(0, replacement.start)}${replacement.asset.src}${output.slice(replacement.end)}`;
+  }
+
+  const uniqueAssets = new Map<string, ContentAssetValue>();
+  for (const replacement of replacements) {
+    uniqueAssets.set(`${replacement.asset.kind}:${replacement.asset.src}`, replacement.asset);
+  }
+  return { body: output, assets: Object.freeze([...uniqueAssets.values()]) };
+}
+
+async function findAssetDestinations(
+  body: string,
+  context: ContentAssetContext,
+): Promise<MarkdownAssetDestination[]> {
   let tree: MarkdownNode;
   try {
     if (context.sourceFile.toLowerCase().endsWith(".mdx")) {
@@ -58,31 +91,16 @@ export async function resolveMarkdownAssets(
     );
   }
 
-  const candidates = collectCandidates(tree);
-  const replacements: MarkdownReplacement[] = [];
-  for (const candidate of candidates) {
+  return collectCandidates(tree).map((candidate) => {
+    const { line, column } = candidate.position.start;
     const range = findDestinationRange(body, candidate);
     if (!range) {
       throw new Error(
-        `[farm:content] Could not locate the asset destination at ${context.sourceFile}:${candidate.position.start.line}:${candidate.position.start.column}`,
+        `[farm:content] Could not locate the asset destination at ${context.sourceFile}:${line}:${column}`,
       );
     }
-    const resolved = await resolveContentAsset(candidate.url, candidate.kind, context, [
-      `body:${candidate.position.start.line}:${candidate.position.start.column}`,
-    ]);
-    replacements.push({ ...candidate, ...range, asset: resolved });
-  }
-
-  let output = body;
-  for (const replacement of [...replacements].sort((left, right) => right.start - left.start)) {
-    output = `${output.slice(0, replacement.start)}${replacement.asset.src}${output.slice(replacement.end)}`;
-  }
-
-  const uniqueAssets = new Map<string, ContentAssetValue>();
-  for (const replacement of replacements) {
-    uniqueAssets.set(`${replacement.asset.kind}:${replacement.asset.src}`, replacement.asset);
-  }
-  return { body: output, assets: Object.freeze([...uniqueAssets.values()]) };
+    return { kind: candidate.kind, url: candidate.url, line, column, ...range };
+  });
 }
 
 function collectCandidates(tree: MarkdownNode): MarkdownAssetCandidate[] {

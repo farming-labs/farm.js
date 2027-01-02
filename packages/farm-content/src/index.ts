@@ -2,7 +2,7 @@ import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { definePlugin } from "@farm.js/core/plugin";
 import fg from "fast-glob";
-import { asset } from "./assets.js";
+import { asset, createContentLoadCache } from "./assets.js";
 import { collection, files, isSupportedContentFile } from "./config.js";
 import { loadContentCollections, writeContentServerModule } from "./loader.js";
 import { invalidateFileModules, type ContentModuleGraph } from "./module-graph.js";
@@ -68,6 +68,7 @@ export function content<const TCollections extends ContentCollections>(
   let root = process.cwd();
   let generatedFile = "";
   let sourceFiles = new Set<string>();
+  const loadCache = createContentLoadCache();
 
   const plugin = definePlugin({
     name: "farm:content",
@@ -105,7 +106,12 @@ export function content<const TCollections extends ContentCollections>(
     const attemptedSourceFiles = new Set<string>();
     try {
       await assertGeneratedOutputInsideRoot(root, generatedFile);
-      const loaded = await loadContentCollections(root, options.collections, attemptedSourceFiles);
+      const loaded = await loadContentCollections(
+        root,
+        options.collections,
+        attemptedSourceFiles,
+        loadCache,
+      );
       const changed = await writeContentServerModule(
         generatedFile,
         loaded.collections,
@@ -146,21 +152,19 @@ export function content<const TCollections extends ContentCollections>(
         return generatedFile;
       },
       configureServer(server: ContentViteDevServer) {
+        let changes: ContentFileChange[] = [];
         const onFile = (event: string, filePath: string) => {
           if (event !== "add" && event !== "change" && event !== "unlink") return;
-          const absoluteFile = path.resolve(filePath);
+          changes.push({ event, filePath: path.resolve(filePath) });
+          // Switching branches changes many files at once. A rebuild reads them all, so the one
+          // that waits for its turn covers every change until it starts.
+          if (changes.length > 1) return;
 
           rebuildQueue = rebuildQueue
             .then(async () => {
-              if (
-                !(await shouldRebuildForFile(
-                  root,
-                  absoluteFile,
-                  event,
-                  sourceFiles,
-                  options.collections,
-                ))
-              ) {
+              const covered = changes;
+              changes = [];
+              if (!(await shouldRebuildFor(root, covered, sourceFiles, options.collections))) {
                 return;
               }
               await rebuild();
@@ -309,24 +313,32 @@ interface ContentViteDevServer {
   } | null;
 }
 
-async function shouldRebuildForFile(
+interface ContentFileChange {
+  readonly event: "add" | "change" | "unlink";
+  readonly filePath: string;
+}
+
+async function shouldRebuildFor(
   root: string,
-  filePath: string,
-  event: string,
+  changes: readonly ContentFileChange[],
   sourceFiles: Set<string>,
   collections: ContentCollections,
 ): Promise<boolean> {
-  if (sourceFiles.has(filePath)) return true;
-  const relative = path.relative(root, filePath);
-  if (
-    event !== "add" ||
-    relative === "" ||
-    relative.startsWith("..") ||
-    path.isAbsolute(relative) ||
-    !isSupportedContentFile(filePath)
-  ) {
-    return false;
+  if (changes.some(({ filePath }) => sourceFiles.has(filePath))) return true;
+  const added = new Set<string>();
+  for (const { event, filePath } of changes) {
+    const relative = path.relative(root, filePath);
+    if (
+      event === "add" &&
+      relative !== "" &&
+      !relative.startsWith("..") &&
+      !path.isAbsolute(relative) &&
+      isSupportedContentFile(filePath)
+    ) {
+      added.add(filePath);
+    }
   }
+  if (added.size === 0) return false;
 
   for (const definition of Object.values(collections)) {
     if (definition.source.kind !== "files") continue;
@@ -339,7 +351,7 @@ async function shouldRebuildForFile(
       followSymbolicLinks: false,
       ignore: [...definition.source.ignore],
     });
-    if (matches.some((candidate) => path.resolve(candidate) === filePath)) return true;
+    if (matches.some((candidate) => added.has(path.resolve(candidate)))) return true;
   }
   return false;
 }

@@ -29,6 +29,29 @@ describe("content server runtime", () => {
     });
   });
 
+  it("looks up only the assets that a string mentions", () => {
+    const token = (index: number) => `__FARM_CONTENT_ASSET_${String(index).padStart(20, "0")}__`;
+    const urls = Object.fromEntries(
+      Array.from({ length: 50 }, (_, index) => [token(index), `/assets/${index}.png`]),
+    );
+    const looked: string[] = [];
+    // An app with many posts has many strings and many assets, and decodes them all as it starts.
+    const assetUrls = new Proxy(urls, {
+      get: (target, key: string) => (looked.push(key), target[key]),
+      ownKeys: () => {
+        throw new Error("Went through every asset");
+      },
+    });
+    const body = `![A](${token(3)}?v=1) ![B](${token(40)}) ![C](${token(3)})`;
+
+    expect(decodeContentValue(["array", ["A title", body, token(999)]], assetUrls)).toEqual([
+      "A title",
+      "![A](/assets/3.png?v=1) ![B](/assets/40.png) ![C](/assets/3.png)",
+      token(999),
+    ]);
+    expect(looked).toEqual([token(3), token(40), token(3), token(999)]);
+  });
+
   it("reads collections and entries without depending on method binding", async () => {
     const runtime = createContentRuntime({ posts: Object.freeze([hello]) });
     const getEntryOrThrow = runtime.getEntryOrThrow;

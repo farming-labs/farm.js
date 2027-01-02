@@ -20,6 +20,38 @@ export interface ContentAssetContext {
   readonly sourceFile: string;
   readonly sourceFiles: Set<string>;
   readonly imports: Map<string, ContentAssetImport>;
+  readonly cache?: ContentLoadCache;
+}
+
+/**
+ * What earlier loads found out. In development every edit loads all the content again, and most
+ * of that time goes into reading images and parsing Markdown that did not change.
+ */
+export interface ContentLoadCache {
+  /** Image sizes by file, for as long as the file stays as it was. */
+  readonly images: Map<string, { readonly version: string; readonly size: ImageSize }>;
+  /** Asset destinations by content file, for as long as its body stays the same. */
+  readonly destinations: Map<
+    string,
+    { readonly body: string; readonly found: readonly MarkdownAssetDestination[] }
+  >;
+}
+
+export interface MarkdownAssetDestination {
+  readonly kind: "image" | "file";
+  readonly url: string;
+  /** Where the link or image starts, for error messages. */
+  readonly line: number;
+  readonly column: number;
+  /** The part of the body that holds the destination. */
+  readonly start: number;
+  readonly end: number;
+}
+
+type ImageSize = ReturnType<typeof imageSize>;
+
+export function createContentLoadCache(): ContentLoadCache {
+  return { images: new Map(), destinations: new Map() };
 }
 
 type RuntimeAssetField = ContentAssetField<any, any>;
@@ -253,13 +285,12 @@ export async function resolveContentAsset(
     throw assetError(context, diagnosticPath, `Asset ${JSON.stringify(reference)} is not a file`);
   }
 
-  const bytes = await readFile(actualPath);
   const token = registerAssetImport(actualPath, actualRoot, context.imports);
   const common = {
     src: `${token}${parsed.suffix}`,
     source: reference,
     name: path.basename(actualPath),
-    bytes: bytes.byteLength,
+    bytes: fileStats.size,
   } as const;
 
   if (expectedKind === "file") {
@@ -270,16 +301,24 @@ export async function resolveContentAsset(
     });
   }
 
-  let dimensions: ReturnType<typeof imageSize>;
-  try {
-    dimensions = imageSize(bytes);
-  } catch (error) {
-    throw assetError(
-      context,
-      diagnosticPath,
-      `Asset ${JSON.stringify(reference)} is not a supported image with intrinsic dimensions`,
-      error,
-    );
+  const version = `${fileStats.size}:${fileStats.mtimeMs}:${fileStats.ctimeMs}:${fileStats.ino}`;
+  const known = context.cache?.images.get(actualPath);
+  let dimensions: ImageSize;
+  if (known?.version === version) {
+    dimensions = known.size;
+  } else {
+    const bytes = await readFile(actualPath);
+    try {
+      dimensions = imageSize(bytes);
+    } catch (error) {
+      throw assetError(
+        context,
+        diagnosticPath,
+        `Asset ${JSON.stringify(reference)} is not a supported image with intrinsic dimensions`,
+        error,
+      );
+    }
+    context.cache?.images.set(actualPath, { version, size: dimensions });
   }
   if (!dimensions.width || !dimensions.height || !dimensions.type) {
     throw assetError(
