@@ -71,6 +71,37 @@ describe("Farm layers", () => {
     expect(config.storage.mounts).toHaveProperty("keep.schema.models.legacy");
   });
 
+  it("does not mix an adapter, a driver or an integration of a layer with the app's", async () => {
+    const root = createProject();
+    createLayer(root, "base", {
+      config: `const implementation = { name: "layer", get() {}, onlyInLayer() {} };
+        export default {
+          cache: { adapter: implementation, maxEntries: 5 },
+          integrations: { auth: { type: "layer", provider: "layer" }, mail: { type: "mail" } },
+          storage: {
+            mounts: { files: { driver: "fs-lite", base: "./files" }, own: { driver: implementation, base: "layer" } },
+          },
+        };`,
+    });
+    const own = { name: "app", get() {} };
+    const { config } = await resolveFarmLayers(
+      {
+        extends: ["./layers/base"],
+        cache: { adapter: own, namespace: "app" },
+        integrations: { auth: { type: "app" } },
+        storage: { mounts: { files: { base: "./data" }, own: { driver: own } } },
+      },
+      { root, mode: "development" },
+    );
+
+    expect(config.cache).toEqual({ adapter: own, maxEntries: 5, namespace: "app" });
+    expect(config.integrations).toEqual({ auth: { type: "app" }, mail: { type: "mail" } });
+    expect(config.storage.mounts).toEqual({
+      files: { driver: "fs-lite", base: "./data" },
+      own: { driver: own, base: "layer" },
+    });
+  });
+
   it("keeps an app's parse-only env override over a layer's Standard Schema", async () => {
     const root = createProject();
     createLayer(root, "base", {

@@ -1,7 +1,7 @@
 import { FARM_ROOT_NEUTRAL_ENTRY } from "./client-root-exports";
+import { mergeFarmLayerConfigs } from "./layer-config";
 import { normalizeFarmServerComponentsConfig } from "./server-components-mode";
 import { findFarmAppPackageDir } from "./server-components-status";
-import { hasManagedMountSchema } from "./storage/mount-schema";
 import { logger } from "./utils";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, unlink } from "node:fs/promises";
@@ -104,18 +104,6 @@ export function formatMissingFarmConfigMessage(root: string): string {
   return `No Farm.js config found in ${root}. Farm.js looks for ${FARM_CONFIG_FILENAMES.join(", ")}.`;
 }
 
-const LAYER_LOCAL_CONFIG_KEYS = new Set([
-  "root",
-  "srcDir",
-  "outDir",
-  "distDir",
-  "deploy",
-  "output",
-  "preset",
-  "publicDir",
-  "generateBuildId",
-]);
-
 type LoadedLayer = ResolvedFarmLayer & {
   config: Record<string, any>;
 };
@@ -195,15 +183,13 @@ export async function resolveFarmLayers<TConfig extends Record<string, any>>(
     await visit(source, projectRoot, []);
   }
 
-  let mergedConfig: Record<string, any> = {};
-  for (const layer of loadedLayers) {
-    // A layer's deprecated `experimental.serverComponents` moves up before merging, like the app's.
-    const config = normalizeFarmServerComponentsConfig(layer.config, (message) =>
-      logger.warn(message),
-    );
-    mergedConfig = mergeFarmLayerConfig(mergedConfig, getLayerDefaults(config));
-  }
-  mergedConfig = mergeFarmLayerConfig(mergedConfig, projectConfig);
+  const mergedConfig = mergeFarmLayerConfigs(
+    loadedLayers.map((layer) =>
+      // A layer's deprecated `experimental.serverComponents` moves up before merging, like the app's.
+      normalizeFarmServerComponentsConfig(layer.config, (message) => logger.warn(message)),
+    ),
+    projectConfig,
+  );
   options.checkUserConfig?.(
     mergedConfig,
     new Set([
@@ -749,121 +735,6 @@ function normalizeLayerSrcDir(value: unknown): string {
     throw new TypeError("A Farm layer srcDir cannot leave the layer root");
   }
   return normalized;
-}
-
-function getLayerDefaults(config: Record<string, any>): Record<string, any> {
-  return Object.fromEntries(
-    Object.entries(config).filter(
-      ([key, value]) =>
-        key !== "extends" && value !== undefined && !LAYER_LOCAL_CONFIG_KEYS.has(key),
-    ),
-  );
-}
-
-function mergeFarmLayerConfig(
-  base: Record<string, any>,
-  override: Record<string, any>,
-): Record<string, any> {
-  const output: Record<string, any> = { ...base };
-
-  for (const [key, value] of Object.entries(override)) {
-    if (value === undefined || key === "layers") continue;
-
-    if (key === "plugins") {
-      output[key] = [...toArray(output[key]), ...toArray(value)];
-      continue;
-    }
-
-    if (key === "middleware" && output[key] !== undefined) {
-      output[key] = [...toArray(output[key]), ...toArray(value)];
-      continue;
-    }
-
-    if ((key === "redirects" || key === "rewrites" || key === "headers") && output[key]) {
-      output[key] = mergeConfigListResolvers(output[key], value);
-      continue;
-    }
-
-    if (isPlainObject(output[key]) && isPlainObject(value)) {
-      const merged = mergePlainObjects(output[key], value);
-      if (key === "storage" && isPlainObject(value.mounts) && isPlainObject(output[key].mounts)) {
-        for (const [name, mount] of Object.entries(value.mounts)) {
-          const previous = output[key].mounts[name];
-          // A mount owns its ORM schema. Replacing it must not inherit another driver's models.
-          if (
-            mount !== undefined &&
-            (hasManagedMountSchema(previous) || hasManagedMountSchema(mount))
-          ) {
-            merged.mounts[name] = mount;
-          }
-        }
-      }
-      if (key === "env") keepEnvParseOverrides(output[key], value, merged);
-      output[key] = merged;
-      continue;
-    }
-
-    output[key] = value;
-  }
-
-  return output;
-}
-
-/**
- * Env resolution prefers a parser's Standard Schema `~standard` over its `parse()`. When an app
- * overrides a layer's plain-object parser with a parse-only one, the deep merge would otherwise
- * keep the layer's `~standard` and skip the app's `parse()`.
- */
-function keepEnvParseOverrides(
-  base: Record<string, any>,
-  override: Record<string, any>,
-  merged: Record<string, any>,
-): void {
-  for (const scope of ["server", "public"] as const) {
-    if (!isPlainObject(base[scope]) || !isPlainObject(override[scope])) continue;
-    for (const [name, parser] of Object.entries(override[scope])) {
-      if (
-        isPlainObject(parser) &&
-        isPlainObject(base[scope][name]) &&
-        typeof parser.parse === "function" &&
-        !("~standard" in parser)
-      ) {
-        delete merged[scope][name]["~standard"];
-      }
-    }
-  }
-}
-
-function mergePlainObjects(base: Record<string, any>, override: Record<string, any>) {
-  const output: Record<string, any> = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    if (value === undefined) continue;
-    output[key] =
-      isPlainObject(output[key]) && isPlainObject(value)
-        ? mergePlainObjects(output[key], value)
-        : value;
-  }
-  return output;
-}
-
-function mergeConfigListResolvers(base: unknown, override: unknown) {
-  return async () => [...(await resolveConfigList(base)), ...(await resolveConfigList(override))];
-}
-
-async function resolveConfigList(value: unknown): Promise<any[]> {
-  const resolved = typeof value === "function" ? await value() : value;
-  return toArray(resolved);
-}
-
-function toArray(value: unknown): any[] {
-  if (value === undefined || value === null) return [];
-  return Array.isArray(value) ? value : [value];
-}
-
-function isPlainObject(value: unknown): value is Record<string, any> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function isPathLayerSource(source: string): boolean {
