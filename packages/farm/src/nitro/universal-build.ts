@@ -16840,11 +16840,11 @@ ${
               emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
             }
           } else {
-            await pprShellWrite?.commit(pprCacheKey, {
+            const storedShell = await pprShellWrite?.commit(pprCacheKey, {
               html: fullHtml,
               ...(shellReadCookies ? {} : { cookieIndependent: true }),
             });
-            if (hasActiveFarmEvents()) {
+            if (storedShell && hasActiveFarmEvents()) {
               emitFarmEvent({
                 type: "ppr.shell.cached",
                 route: pathname,

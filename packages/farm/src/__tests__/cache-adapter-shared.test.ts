@@ -251,6 +251,7 @@ describe("a cache adapter that is down", () => {
         get: answer("get", json.get) as FarmCacheAdapter["get"],
         set: answer("set", json.set),
         delete: answer("delete", json.delete),
+        clear: answer("clear", async () => store.clear()),
         getTagVersions: answer("getTagVersions", async (tags: readonly string[]) =>
           Object.fromEntries(tags.map((tag) => [tag, 0])),
         ),
@@ -336,10 +337,29 @@ describe("a cache adapter that is down", () => {
     expect(store.size).toBe(0);
   });
 
+  it("still rejects a mistake in the options or the value of an entry", async () => {
+    const { cache, setDown } = outage();
+    setDown(false);
+    const write = await cache.startWriteAsync({ tags: ["ppr"], revalidate: -1 });
+    await expect(write.commit("shell", "<p></p>")).rejects.toThrow(/revalidate/i);
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await expect(cache.getOrSet("circular", () => circular)).rejects.toThrow(/circular/i);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
   it("still fails what has to reach the adapter", async () => {
     const { cache } = outage();
-    await expect(cache.revalidateTagAsync("price")).rejects.toThrow("The store is down");
-    await expect(cache.setAsync("price", 1)).rejects.toThrow("The store is down");
-    await expect(cache.deleteAsync("price")).rejects.toThrow("The store is down");
+    for (const change of [
+      () => cache.revalidateTagAsync("price"),
+      () => cache.revalidateTagAsync("price", { source: "updateTag" }),
+      () => cache.revalidatePathAsync("/price"),
+      () => cache.setAsync("price", 1),
+      () => cache.deleteAsync("price"),
+      () => cache.clearAsync(),
+    ]) {
+      await expect(change()).rejects.toThrow("The store is down");
+    }
   });
 });

@@ -419,6 +419,7 @@ function logAdapterFailure(name: string | undefined, error: unknown): void {
   );
 }
 
+/** Whether JSON takes a value. It leaves out functions and `undefined`, as a working store does. */
 function isJsonValue(value: unknown): boolean {
   try {
     JSON.stringify(encodeCacheValue(value));
@@ -705,7 +706,8 @@ export class FarmDataCache {
     options: FarmCacheSetOptions = {},
     tagVersions?: Readonly<Record<string, number>>,
   ): Promise<FarmCacheEntry<T>> {
-    return this.writeAsync(key, value, options, tagVersions);
+    // Without `bestEffort`, a write either stores the entry or rejects.
+    return (await this.writeAsync(key, value, options, tagVersions))!;
   }
 
   /**
@@ -744,10 +746,8 @@ export class FarmDataCache {
             options,
             tagVersions,
             activeGeneration.createdVersion,
+            true,
           );
-        } catch (error) {
-          this.reportAdapterWriteFailure(key, value, error);
-          return undefined;
         } finally {
           release();
         }
@@ -756,13 +756,19 @@ export class FarmDataCache {
     };
   }
 
+  /**
+   * Store an entry. With `bestEffort`, for a value that is served either way, an adapter that
+   * fails is reported and the result is undefined. A value that JSON cannot hold still rejects:
+   * that is a mistake in the app, and no store would take it.
+   */
   private async writeAsync<T>(
     key: string,
     value: T,
     options: FarmCacheSetOptions,
     tagVersions?: Readonly<Record<string, number>>,
     createdVersion?: number,
-  ): Promise<FarmCacheEntry<T>> {
+    bestEffort = false,
+  ): Promise<FarmCacheEntry<T> | undefined> {
     const revalidate = normalizeRevalidate(options.revalidate);
     const tags = normalizeCacheOptionsTags(options);
     const capturedVersions =
@@ -794,6 +800,10 @@ export class FarmDataCache {
           ...entry,
           value: encodeCacheValue(value),
         });
+      } catch (error) {
+        if (!bestEffort || !isJsonValue(value)) throw error;
+        this.reportAdapterFailure("set", key, error);
+        return undefined;
       } finally {
         this.forgetAdapterEntry(key);
       }
@@ -1078,14 +1088,15 @@ export class FarmDataCache {
       if (adapterFailed) return { value, createdAt: Date.now() };
       let createdAt: number | undefined;
       if (generation === this.generation) {
-        try {
-          createdAt = (
-            await this.writeAsync(key, value, options, initialTagVersions, initialCreatedVersion)
-          ).createdAt;
-        } catch (error) {
-          this.reportAdapterWriteFailure(key, value, error);
-          return { value, createdAt: Date.now() };
-        }
+        const stored = await this.writeAsync(
+          key,
+          value,
+          options,
+          initialTagVersions,
+          initialCreatedVersion,
+          true,
+        );
+        createdAt = stored?.createdAt ?? Date.now();
       }
       // The cache was reconfigured while the value was produced, so this result was not stored.
       // A stale entry left behind still owns the timestamp, matching a follow-up allowStale read.
@@ -1269,12 +1280,6 @@ export class FarmDataCache {
   ): void {
     emitFarmEvent({ type: "cache.error", key, operation, error });
     logAdapterFailure(this.adapter?.name, error);
-  }
-
-  /** A value that no store can hold is a mistake in the app, and still fails. */
-  private reportAdapterWriteFailure(key: string, value: unknown, error: unknown): void {
-    if (!this.adapter || !isJsonValue(value)) throw error;
-    this.reportAdapterFailure("set", key, error);
   }
 
   private createAdapterKey(key: string): string {

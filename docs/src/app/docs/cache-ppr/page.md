@@ -46,13 +46,13 @@ one second, and checks the versions of the entry's tags on every request that us
 
 ### When the shared cache is down
 
-An adapter that fails does not fail the request. Farm.js computes the value or renders the page
-again, answers with it, and stores nothing until the adapter works. It writes a `cache.error` event
-for every failure and an error to the server log about twice a minute.
+An adapter that cannot read or store a value does not fail the request. Farm.js computes the value
+or renders the page again, answers with it, and stores nothing until the adapter works. It emits a
+`cache.error` event each time and writes an error to the server log about twice a minute.
 
-What changes the cache still needs the adapter: `revalidateTag`, `revalidatePath`, `invalidate`,
-`setAsync()`, `deleteAsync()` and `clearAsync()` reject, so a mutation can tell that other servers
-may still have the old value.
+What changes the cache still needs the adapter: `revalidateTag`, `updateTag`, `revalidatePath`,
+`invalidate`, `setAsync()`, `deleteAsync()` and `clearAsync()` reject, so a mutation can tell that
+other servers may still have the old value.
 
 Each request waits until the client gives up. `ioredis` tries 20 times by default, which takes about
 ten seconds, so give it a lower limit, such as
@@ -598,7 +598,8 @@ Subscribe in `farm.config.ts` when debugging refresh behavior.
 - Use one namespace per application or intentionally shared cache domain.
 - Do not share authenticated values unless the cache key partitions by user or tenant.
 - Treat adapter failures as production errors: watch for `cache.error`. Pages are still served, but
-  every request does the work again. Declared mutations wait for invalidation.
+  nothing is reused except by requests that wait for the same value at the same time. Declared
+  mutations wait for invalidation.
 - Use tags for data families, such as `products` or `billing`.
 - Use paths for route-level invalidation, such as `/pricing`.
 - Do not cache user-specific secrets in shared keys.
