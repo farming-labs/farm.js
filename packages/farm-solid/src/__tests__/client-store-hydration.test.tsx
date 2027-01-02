@@ -1,6 +1,6 @@
 import { sharedConfig, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FarmClientStore } from "@farm.js/core/renderer-client";
+import { createStore, type FarmClientStore } from "@farm.js/core/renderer-client";
 import type { ServerQuery } from "@farm.js/core/server-query";
 import { useRouter, useServerQuery, useStore } from "../bindings";
 import { createElement, createRoot, hydrateRoot } from "../client";
@@ -86,6 +86,30 @@ describe("Farm stores while Solid hydrates", () => {
     expect(container.textContent).toBe("open");
     root.unmount();
     window.history.replaceState(null, "");
+  });
+
+  // Another island, or the page before this one, can change a store before its reader hydrates.
+  it("catches up with a store that changed before the component hydrated", async () => {
+    const cart = createStore({ open: false });
+    function Cart() {
+      const state = useStore(cart);
+      return (
+        <main>
+          <Show when={state().open} fallback={<i>closed</i>}>
+            <b>open</b>
+          </Show>
+        </main>
+      );
+    }
+    container.innerHTML = '<main data-hk="00"><i data-hk="010">closed</i></main>';
+    const serverElement = container.querySelector("main");
+    await Promise.resolve();
+    cart.open.set(true);
+
+    const root = hydrateRoot(container, createElement(Cart));
+    expect(container.querySelector("main")).toBe(serverElement);
+    expect(container.textContent).toBe("open");
+    root.unmount();
   });
 
   it("starts from the server's snapshot and moves on once mounted", () => {

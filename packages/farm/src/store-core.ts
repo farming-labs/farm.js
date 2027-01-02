@@ -18,7 +18,15 @@ type StoreSubscription<T extends StoreState> = {
   notify: (state: T, previousState: T) => void;
 };
 
-type ReservedStoreKey = "use" | "get" | "getSnapshot" | "set" | "replace" | "reset" | "subscribe";
+type ReservedStoreKey =
+  | "use"
+  | "get"
+  | "getSnapshot"
+  | "getServerSnapshot"
+  | "set"
+  | "replace"
+  | "reset"
+  | "subscribe";
 
 type FieldAccessor<T extends StoreState, K extends keyof T> = {
   /** Reads the field's current value. */
@@ -41,6 +49,11 @@ export interface StoreApi<T extends StoreState> extends FarmClientStore<T> {
   get<K extends keyof T>(key: K): T[K];
   /** The whole state. Its identity changes only when a value changes. */
   getSnapshot(): T;
+  /**
+   * The state to hydrate with: in the browser, the state as the code that creates the store leaves
+   * it. The store may have changed since, by a click in another island or on the page before.
+   */
+  getServerSnapshot(): T;
   set<K extends keyof T>(key: K, value: StoreValueUpdater<T[K]>): T[K];
   set(patch: StorePatch<T>): T;
   replace(nextState: T | ((state: T) => T)): T;
@@ -66,6 +79,7 @@ const RESERVED_STORE_KEYS = new Set<ReservedStoreKey>([
   "use",
   "get",
   "getSnapshot",
+  "getServerSnapshot",
   "set",
   "replace",
   "reset",
@@ -127,6 +141,13 @@ export function createStoreInstance<
   const initialSnapshot = cloneState(initialState);
   let state = cloneState(initialState);
   const subscriptions = new Set<StoreSubscription<T>>();
+
+  // The server renders the state it has. The browser keeps the one its page started from, which
+  // a store filled by the code that creates it has only once that code is done.
+  let pageSnapshot: T | undefined;
+  const getServerSnapshot = () =>
+    typeof window === "undefined" ? state : (pageSnapshot ??= state);
+  if (typeof window !== "undefined") queueMicrotask(getServerSnapshot);
 
   const addSubscription = (
     keys: readonly (keyof T)[] | null,
@@ -236,6 +257,7 @@ export function createStoreInstance<
   const store = {
     get: getState,
     getSnapshot: () => state,
+    getServerSnapshot,
     set: setState,
     replace: replaceState,
     reset: () => replaceState(cloneState(initialSnapshot)),

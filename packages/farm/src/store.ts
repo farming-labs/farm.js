@@ -57,11 +57,12 @@ const bindReactUse: StoreUseBinding = (store) => (keyOrKeys) => {
 
       return lastSlice;
     };
+    let serverSlice: StoreState | undefined;
 
     return useSyncExternalStore(
       (notify) => store.subscribe(keys, () => notify()),
       getSnapshot,
-      getSnapshot,
+      () => (serverSlice ??= pickStoreState(store.getServerSnapshot(), keys)),
     );
   }
 
@@ -71,14 +72,14 @@ const bindReactUse: StoreUseBinding = (store) => (keyOrKeys) => {
     return useSyncExternalStore(
       (notify) => store.subscribe(key, () => notify()),
       () => store.get(key),
-      () => store.get(key),
+      () => store.getServerSnapshot()[key],
     );
   }
 
   return useSyncExternalStore(
     (notify) => store.subscribe(() => notify()),
     store.getSnapshot,
-    store.getSnapshot,
+    store.getServerSnapshot,
   );
 };
 

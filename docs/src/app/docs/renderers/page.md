@@ -249,6 +249,10 @@ described in [React](/docs/renderers/react#shared-client-state).
 A store defined at module scope is shared by every request on the server. Keep request-specific
 data out of it.
 
+A component hydrates with the state its page started from, then moves on to the current one. So
+another component can change the store first, without a hydration mismatch. Fill a store in the
+code that creates it, as the browser doesn't count a value set while a component renders.
+
 ## Renderer modules
 
 A renderer descriptor names three modules by package specifier. Farm.js resolves each one from the
@@ -369,9 +373,12 @@ import { useEffect, useState } from "my-renderer";
 import { createRendererRouter, type FarmClientStore } from "@farm.js/core/renderer-client";
 
 export function useFarmStore<T>(store: FarmClientStore<T>): T {
-  const [snapshot, setSnapshot] = useState(() => store.getSnapshot());
+  // Start from what the server rendered, so the first render matches its HTML.
+  const [snapshot, setSnapshot] = useState(() =>
+    store.getServerSnapshot ? store.getServerSnapshot() : store.getSnapshot(),
+  );
   useEffect(() => {
-    // Catch a change between the first render and the subscription.
+    // Move on to the current state, which may have changed before the subscription.
     setSnapshot(store.getSnapshot());
     return store.subscribe(() => setSnapshot(store.getSnapshot()));
   }, [store]);
@@ -388,9 +395,10 @@ export function useRouter() {
 - `getSnapshot()` returns the same value until the state changes, so an identity check is enough to
   skip an update.
 - `getServerSnapshot()` returns what the server rendered, where that can differ from
-  `getSnapshot()` in the browser: a query that hasn't loaded, a prerendered page's theme, or the
-  router on a [rewritten](/docs/configuration#request-order) page or one with page state. Render it
-  while a component hydrates, and subscribe after that, so the first render matches the HTML.
+  `getSnapshot()` in the browser: a query that hasn't loaded, a prerendered page's theme, a
+  `createStore` store that has changed since the page loaded, or the router on a
+  [rewritten](/docs/configuration#request-order) page or one with page state. Render it while a
+  component hydrates, and subscribe after that, so the first render matches the HTML.
 - Call `dispose()` on a query store when its component unmounts.
 - For an action form, call `submitRendererActionForm(action, event)` from the form's `submit`
   listener. It does what the [action forms](#action-forms) above do: it cancels the browser's
