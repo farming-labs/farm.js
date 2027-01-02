@@ -146,7 +146,8 @@ export interface FarmCacheAdapter {
   get<T = unknown>(key: string): Promise<FarmCacheEntry<T> | null | undefined>;
   set<T = unknown>(key: string, entry: FarmCacheEntry<T>): Promise<void>;
   delete(key: string): Promise<void>;
-  clear?(): Promise<void>;
+  /** Remove the entries whose key starts with `keyPrefix`: those of this app's namespace. */
+  clear?(keyPrefix?: string): Promise<void>;
   getTagVersions?(tags: readonly string[]): Promise<Readonly<Record<string, number>>>;
   invalidateTags?(tags: readonly string[]): Promise<void>;
   /** Atomically acquire a short-lived regeneration lease. */
@@ -803,7 +804,7 @@ export class FarmDataCache {
     const adapter = this.adapter;
     if (!adapter?.clear) return;
     try {
-      await adapter.clear();
+      await adapter.clear(`${this.namespace}:entry:`);
     } finally {
       // Entries and tag versions read while the adapter was being cleared.
       this.forgetAdapterReads();

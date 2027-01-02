@@ -54,6 +54,15 @@ describe("a cache adapter shared by two servers", () => {
     expect([await read(first), await read(second)]).toEqual([2, 2]);
   });
 
+  it("asks the adapter to clear the entries of the app's namespace", async () => {
+    const clear = vi.fn(async (_keyPrefix?: string) => {});
+    await new FarmDataCache({
+      adapter: jsonAdapter(new Map(), { clear }),
+      namespace: "shop",
+    }).clearAsync();
+    expect(clear.mock.calls).toEqual([["shop:entry:"]]);
+  });
+
   it("sees an entry the other server replaces or deletes", async () => {
     const { first, second } = twoServers();
     await first.setAsync("price", 1);

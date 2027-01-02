@@ -111,8 +111,12 @@ rejected instead of being treated as an indefinite cache lifetime.
 `clear()` invalidates entries and any fills already in progress. Existing callers still receive
 their result, but an older fill cannot repopulate the cache after it has been cleared.
 
-With a cache adapter, `await clearAsync()` also removes the entries the adapter stores; with
-`storageCacheAdapter`, every key under its `base` is removed and other keys in the store stay.
+With a cache adapter, `await clearAsync()` also removes the entries the adapter stores:
+
+- **`redisCache`** removes the entries of the configured `namespace`. In a Redis Cluster, it reaches
+  only those on one node.
+- **`storageCacheAdapter`** removes every key under its `base`. Other keys in the store stay.
+- **An adapter without `clear`** keeps its entries.
 
 ## Memoize a function
 
@@ -345,6 +349,10 @@ export const adapter: FarmCacheAdapter = {
   },
   async delete(key) {
     await backend.delete(key);
+  },
+  async clear(keyPrefix) {
+    // Optional, for `clearAsync()`. The entries of this app's namespace start with `keyPrefix`.
+    await backend.deleteByPrefix(keyPrefix);
   },
   async getTagVersions(tags) {
     return backend.getTagVersions(tags);

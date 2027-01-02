@@ -45,6 +45,17 @@ end
 return 0
 `;
 
+// One page of keys per call, so that a large database stays responsive. The adapter's prefix is a
+// key, so that a client with a prefix of its own (ioredis `keyPrefix`) adds that here, too.
+const CLEAR_SCRIPT = `
+local start = string.gsub(KEYS[1], "[%*%?%[%]\\\\]", "\\\\%0")
+local page = redis.call("SCAN", ARGV[1], "MATCH", start .. ARGV[2], "COUNT", 1000)
+for _, key in ipairs(page[2]) do
+  redis.call("UNLINK", key)
+end
+return page[1]
+`;
+
 const INCREMENT_RATE_LIMIT_SCRIPT = `
 local count = redis.call("INCR", KEYS[1])
 local ttl = redis.call("PTTL", KEYS[1])
@@ -120,6 +131,16 @@ export function redisCache(options: RedisCacheOptions): FarmCacheAdapter {
     },
     async delete(cacheKey: string): Promise<void> {
       await (await getClient()).del(key(cacheKey));
+    },
+    // The tag versions stay. They count up, so after a reset, an entry that is being written with
+    // the old count would look newer than the next invalidations.
+    async clear(keyPrefix?: string): Promise<void> {
+      const client = await getClient();
+      const entries = keyPrefix === undefined ? "*:entry:*" : `${escapeGlob(keyPrefix)}*`;
+      let cursor = "0";
+      do {
+        cursor = String(await client.eval(CLEAR_SCRIPT, 1, key(""), cursor, entries));
+      } while (cursor !== "0");
     },
     async getTagVersions(tags: readonly string[]) {
       if (tags.length === 0) return {};
@@ -200,6 +221,10 @@ function normalizePrefix(value: string, owner: string): string {
   const prefix = value.trim().replace(/:+$/g, "");
   if (!prefix) throw new TypeError(`${owner} prefix cannot be empty.`);
   return prefix;
+}
+
+function escapeGlob(value: string): string {
+  return value.replace(/[*?[\]\\]/g, "\\$&");
 }
 
 function normalizeVersion(value: string | null | undefined): number {
