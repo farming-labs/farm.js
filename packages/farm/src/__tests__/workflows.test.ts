@@ -430,7 +430,7 @@ describe("Farm workflows", () => {
     });
 
     const branchStart = handlerSource.indexOf("    let payload;", readPayloadEnd);
-    const branchEnd = handlerSource.indexOf("    const result = await runTask", branchStart);
+    const branchEnd = handlerSource.indexOf("    const { default: task } = await", branchStart);
     expect(branchStart).toBeGreaterThan(readPayloadEnd);
     expect(branchEnd).toBeGreaterThan(branchStart);
     const executeGeneratedPayloadBranch = AsyncFunction(
@@ -564,12 +564,12 @@ describe("Farm workflows", () => {
     });
     const handlerSource = await fs.readFile(prepared.handlerPath!, "utf8");
 
-    // The per-id branch must call verifySecret(event) before workflowIds.has(id)
+    // The per-id branch must call verifySecret(event) before workflowTasks.has(id)
     // so an unauthenticated caller cannot distinguish existing from missing ids.
     const perIdStart = handlerSource.indexOf('.all(route + "/:id"');
     expect(perIdStart).toBeGreaterThan(-1);
     const verifySecretIndex = handlerSource.indexOf("verifySecret(event)", perIdStart);
-    const hasIdIndex = handlerSource.indexOf("workflowIds.has(id)", perIdStart);
+    const hasIdIndex = handlerSource.indexOf("workflowTasks.has(id)", perIdStart);
     expect(verifySecretIndex).toBeGreaterThan(perIdStart);
     expect(hasIdIndex).toBeGreaterThan(perIdStart);
     expect(verifySecretIndex).toBeLessThan(hasIdIndex);
@@ -586,14 +586,14 @@ describe("Farm workflows", () => {
       "event",
       "decodeRouteSegment",
       "verifySecret",
-      "workflowIds",
+      "workflowTasks",
       "json",
       `${handlerSource.slice(branchStart, branchEnd)}; return undefined;`,
     ) as (
       event: { req: Request; url: URL; context: { params?: Record<string, string> } },
       decodeRouteSegment: (segment: string) => string,
       verifySecret: (event: { req: Request }) => Response | null,
-      workflowIds: { has: (id: string) => boolean },
+      workflowTasks: { has: (id: string) => boolean },
       json: (value: unknown, status?: number) => Response,
     ) => Promise<Response | null | undefined>;
 
@@ -639,7 +639,7 @@ describe("Farm workflows", () => {
     });
 
     // Authenticated request to an existing id: verifySecret passes and the
-    // branch falls through to the payload/runTask section (returns undefined).
+    // branch falls through to the payload section (returns undefined).
     const existing = await generatedBranch(
       eventFor("sync"),
       decode,

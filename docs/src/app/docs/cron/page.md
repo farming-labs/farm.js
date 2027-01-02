@@ -495,7 +495,7 @@ For existing workflow-module applications:
 
 - **HTTP trigger.** It parses `application/json` and `application/*+json` bodies as JSON, wraps
   other non-empty bodies as `{ text }`, and rejects malformed JSON consistently in development and
-  production.
+  production. Each trigger is a run of its own, also while an earlier one still runs.
 - **Development.** `farm dev` lists a workflow module added, edited, or removed while it runs
   without a restart.
 - **Secret.** The generated production route also fails closed when no workflow secret is
