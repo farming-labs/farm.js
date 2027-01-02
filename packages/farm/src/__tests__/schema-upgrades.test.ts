@@ -232,6 +232,40 @@ describe.each(databases)("upgrading a plugin's tables on %s", (_name, open) => {
     expect((await checkSchema(again.config)).issues).toEqual([]);
   });
 
+  it("gives text and JSON columns their default, in new tables and ones with rows", async () => {
+    const db = await database();
+    const note = 'it\'s a \\ "note"\nin é 中 📄';
+    const settings = { theme: "it's dark", sizes: [1, 2] };
+    const columns = {
+      note: { type: "text", default: note },
+      empty: { type: "text", default: "" },
+      settings: { type: "json", default: JSON.stringify(settings) },
+    } as const;
+    const withText = defineSchema({
+      models: {
+        member: { fields: { ...v1.models.member.fields, ...columns } },
+        page: { fields: { id: { type: "string", primaryKey: true }, ...columns } },
+      },
+    });
+    await teams(db, v1, "1.0.0").migrate(true);
+    await db.run(
+      `INSERT INTO ${db.quote("member")} (${db.quote("id")}, ${db.quote("name")}) VALUES ('m1', 'Ada')`,
+    );
+
+    const upgraded = teams(db, withText, "1.1.0");
+    const result = await upgraded.migrate(true);
+    expect(result.applied).toEqual(["page", "member.note", "member.empty", "member.settings"]);
+
+    await db.run(`INSERT INTO ${db.quote("page")} (${db.quote("id")}) VALUES ('p1')`);
+    for (const table of ["member", "page"]) {
+      const [row] = await db.rows(`SELECT * FROM ${db.quote(table)}`);
+      expect(row).toMatchObject({ note, empty: "" });
+      const stored = row!.settings;
+      expect(typeof stored === "string" ? JSON.parse(stored) : stored).toEqual(settings);
+    }
+    expect((await checkSchema(upgraded.config)).issues).toEqual([]);
+  });
+
   it("lists removals and redefinitions, and never applies them", async () => {
     const db = await database();
     await teams(db, v11, "1.1.0").migrate(true);

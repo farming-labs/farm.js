@@ -1359,7 +1359,7 @@ describe("dialect-specific introspection", () => {
     });
     const settingsModels = () => collectSchemaModels([["app", settings]]);
     type Column = [name: string, type: string, nullable: boolean, value: string | null];
-    const serverWith = (version: string, columns: Column[]) =>
+    const serverWith = (version: string, columns: Column[], extra = "") =>
       recordingExecutor((sql) => {
         if (sql.includes("information_schema.columns")) {
           return columns.map(([name, type, nullable, value]) => ({
@@ -1368,6 +1368,7 @@ describe("dialect-specific introspection", () => {
             column_type: type,
             is_nullable: nullable ? "YES" : "NO",
             column_default: value,
+            extra: value === null ? "" : extra,
             collation_name: type === "longtext" ? "utf8mb4_bin" : "utf8mb4_general_ci",
             server_version: version,
           }));
@@ -1422,6 +1423,43 @@ describe("dialect-specific introspection", () => {
         expect(plan.upToDate).toEqual(["settings"]);
       },
     );
+
+    it("reads the expression MySQL reports for a text or JSON default", async () => {
+      const page = (body: string, data: string) =>
+        collectSchemaModels([
+          [
+            "app",
+            defineSchema({
+              models: {
+                page: {
+                  fields: {
+                    id: { type: "uuid", primaryKey: true },
+                    body: { type: "text", default: body },
+                    data: { type: "json", default: data },
+                  },
+                },
+              },
+            }),
+          ],
+        ]);
+      const declared = page("it's \\ é 中", '{"a":[1,"q\\""]}');
+      expect(generateSqlStatements(declared, "mysql")[0]!.sql).toContain(
+        "`body` TEXT NOT NULL DEFAULT ('it''s \\\\ é 中')",
+      );
+
+      // MySQL escapes the expression once more, and reports each byte of it as a character.
+      const bytes = Buffer.from("é 中").toString("latin1");
+      const rows: Column[] = [
+        ["id", "varchar(255)", false, null],
+        ["body", "text", false, `_utf8mb4\\'it\\\\\\'s \\\\\\\\ ${bytes}\\'`],
+        ["data", "json", false, `_utf8mb4\\'{"a":[1,"q\\\\\\\\""]}\\'`],
+      ];
+      const executor = serverWith("8.0.46", rows, "DEFAULT_GENERATED");
+
+      expect((await planSchemaMigration(declared, "mysql", executor)).drift).toEqual([]);
+      const other = await planSchemaMigration(page("it's", "{}"), "mysql", executor);
+      expect(other.drift[0]!.changedColumns.map(({ column }) => column)).toEqual(["body", "data"]);
+    });
 
     it("still reports defaults and types that differ on MariaDB", async () => {
       const changed = mariaDbColumns.map((column): Column => {
