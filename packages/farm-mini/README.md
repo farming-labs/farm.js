@@ -7,12 +7,6 @@
 
 ## Install
 
-To try file routing before it ships, use the workspace package. Run `pnpm install` and
-`pnpm --filter farm-mini-example dev` from the Farm.js repository. The example includes
-both JSX and TSX pages.
-
-For the published beta, use these commands.
-
 ```sh
 npm install @farm.js/mini@beta
 npm pkg set type=module
@@ -21,8 +15,7 @@ npm pkg set type=module
 The second command makes Node.js treat your files as ES modules. Mini needs Node.js 22.13 or newer
 and has no dependencies. It also runs on [Cloudflare, Bun and Deno](#serve-the-docs-from-cloudflare-bun-or-deno).
 
-The following examples use the workspace build. Write a page. Its directory gives it
-the URL `/docs/start`.
+Write a page. Its directory gives it the URL `/docs/start`.
 
 ```ts
 // src/app/docs/start/page.ts
