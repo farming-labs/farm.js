@@ -405,6 +405,30 @@ function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags?: readonly 
   else for (const tag of physicalTags) inflight?.delete(tag);
 }
 
+const ADAPTER_FAILURE_LOG_INTERVAL_MS = 30_000;
+let lastAdapterFailureLog = Number.NEGATIVE_INFINITY;
+
+/** One line now and then: a store that is down fails every request. */
+function logAdapterFailure(name: string | undefined, error: unknown): void {
+  const now = Date.now();
+  if (Math.abs(now - lastAdapterFailureLog) < ADAPTER_FAILURE_LOG_INTERVAL_MS) return;
+  lastAdapterFailureLog = now;
+  console.error(
+    `[Farm.js] The cache adapter${name ? ` "${name}"` : ""} failed. Values are computed again and not stored until it answers.`,
+    error,
+  );
+}
+
+/** Whether JSON takes a value. It leaves out functions and `undefined`, as a working store does. */
+function isJsonValue(value: unknown): boolean {
+  try {
+    JSON.stringify(encodeCacheValue(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class FarmDataCache {
   private entries = new Map<string, InternalFarmCacheEntry>();
   /** Fills new readers may join; invalidating one of a fill's tags removes it. */
@@ -552,20 +576,43 @@ export class FarmDataCache {
     key: string,
     options: GetFarmCacheEntryOptions = {},
   ): Promise<FarmCacheEntry<T> | undefined> {
+    return (await this.lookUpEntry<T>(key, options)).entry;
+  }
+
+  /**
+   * An entry, or whether the adapter failed to answer. That counts as a miss: a store that is
+   * down makes the app compute its values again, and does not take it down as well.
+   */
+  private async lookUpEntry<T>(
+    key: string,
+    options: GetFarmCacheEntryOptions = {},
+  ): Promise<{ entry?: FarmCacheEntry<T>; adapterFailed?: boolean }> {
     if (this.local) {
       const localEntry = this.getEntry<T>(key, options);
-      if (localEntry) return localEntry;
+      if (localEntry) return { entry: localEntry };
     }
 
     if (!this.adapter) {
-      return this.local ? undefined : this.getEntry<T>(key, options);
+      return this.local ? {} : { entry: this.getEntry<T>(key, options) };
     }
 
+    try {
+      return { entry: await this.readAdapterEntry<T>(this.adapter, key, options) };
+    } catch (error) {
+      this.reportAdapterFailure("get", key, error);
+      return { adapterFailed: true };
+    }
+  }
+
+  private async readAdapterEntry<T>(
+    adapter: FarmCacheAdapter,
+    key: string,
+    options: GetFarmCacheEntryOptions,
+  ): Promise<FarmCacheEntry<T> | undefined> {
     const remembered = await this.matchAdapterMemory<T>(key, options);
     if (remembered) return remembered;
 
     const generation = this.generation;
-    const adapter = this.adapter;
     const namespace = this.namespace;
     const writes = this.adapterWrites;
     // From the start: what a slow adapter answers can be as old as the request for it.
@@ -659,7 +706,8 @@ export class FarmDataCache {
     options: FarmCacheSetOptions = {},
     tagVersions?: Readonly<Record<string, number>>,
   ): Promise<FarmCacheEntry<T>> {
-    return this.writeAsync(key, value, options, tagVersions);
+    // Without `bestEffort`, a write either stores the entry or rejects.
+    return (await this.writeAsync(key, value, options, tagVersions))!;
   }
 
   /**
@@ -667,7 +715,7 @@ export class FarmDataCache {
    * As for a `getOrSet` producer, an invalidation of its tags or paths between now and `commit`
    * leaves the stored entry stale, so the next read regenerates it instead of serving a value
    * read before the change. Call `release()` on every path that does not commit (it is safe to
-   * call after `commit`).
+   * call after `commit`). When the adapter fails, nothing is stored and `commit` returns undefined.
    */
   async startWriteAsync(options: FarmCacheSetOptions = {}): Promise<FarmCacheWrite> {
     const tags = Array.from(normalizeCacheOptionsTags(options));
@@ -686,7 +734,7 @@ export class FarmDataCache {
       tagVersions = await this.getAdapterTagVersions(tags);
     } catch (error) {
       release();
-      throw error;
+      this.reportAdapterFailure("get", undefined, error);
     }
     return {
       commit: async <T>(key: string, value: T) => {
@@ -698,6 +746,7 @@ export class FarmDataCache {
             options,
             tagVersions,
             activeGeneration.createdVersion,
+            true,
           );
         } finally {
           release();
@@ -707,13 +756,19 @@ export class FarmDataCache {
     };
   }
 
+  /**
+   * Store an entry. With `bestEffort`, for a value that is served either way, an adapter that
+   * fails is reported and the result is undefined. A value that JSON cannot hold still rejects:
+   * that is a mistake in the app, and no store would take it.
+   */
   private async writeAsync<T>(
     key: string,
     value: T,
     options: FarmCacheSetOptions,
     tagVersions?: Readonly<Record<string, number>>,
     createdVersion?: number,
-  ): Promise<FarmCacheEntry<T>> {
+    bestEffort = false,
+  ): Promise<FarmCacheEntry<T> | undefined> {
     const revalidate = normalizeRevalidate(options.revalidate);
     const tags = normalizeCacheOptionsTags(options);
     const capturedVersions =
@@ -745,6 +800,10 @@ export class FarmDataCache {
           ...entry,
           value: encodeCacheValue(value),
         });
+      } catch (error) {
+        if (!bestEffort || !isJsonValue(value)) throw error;
+        this.reportAdapterFailure("set", key, error);
+        return undefined;
       } finally {
         this.forgetAdapterEntry(key);
       }
@@ -933,7 +992,7 @@ export class FarmDataCache {
     options: FarmCacheOptions = {},
   ): Promise<FarmCacheValue<T>> {
     normalizeRevalidate(options.revalidate);
-    const cached = await this.getEntryAsync<T>(key);
+    const { entry: cached, adapterFailed } = await this.lookUpEntry<T>(key);
     if (cached) {
       return { value: cached.value, createdAt: cached.createdAt };
     }
@@ -946,7 +1005,14 @@ export class FarmDataCache {
 
     const tags = Array.from(normalizeCacheOptionsTags(options));
     const generation = this.generation;
-    const promise = this.fillCacheEntry(key, producer, options, tags, generation)
+    // Without an answer to the read, do not wait for the adapter three more times.
+    const promise = (
+      adapterFailed
+        ? Promise.resolve()
+            .then(producer)
+            .then((value) => ({ value, createdAt: Date.now() }))
+        : this.fillCacheEntry(key, producer, options, tags, generation)
+    )
       .catch((error) => {
         emitFarmEvent({ type: "cache.error", key, operation: "set", error });
         throw error;
@@ -973,24 +1039,30 @@ export class FarmDataCache {
     const lease = { ...this.lease };
     const leaseKey = `${namespace}:lease:${key}`;
     let leaseToken: string | null | undefined;
+    let adapterFailed = false;
 
     if (adapter?.acquireLease && adapter.releaseLease && lease.enabled) {
-      leaseToken = await adapter.acquireLease(leaseKey, lease.ttlMs);
-      if (!leaseToken) {
-        const shared = await this.waitForAdapterEntry<T>(
-          key,
-          adapter,
-          namespace,
-          lease,
-          generation,
-        );
-        if (shared) {
-          emitFarmEvent({ type: "cache.dedupe", key });
-          return { value: shared.value, createdAt: shared.createdAt };
+      try {
+        leaseToken = await adapter.acquireLease(leaseKey, lease.ttlMs);
+        if (!leaseToken) {
+          const shared = await this.waitForAdapterEntry<T>(
+            key,
+            adapter,
+            namespace,
+            lease,
+            generation,
+          );
+          if (shared) {
+            emitFarmEvent({ type: "cache.dedupe", key });
+            return { value: shared.value, createdAt: shared.createdAt };
+          }
+          if (generation === this.generation) {
+            leaseToken = await adapter.acquireLease(leaseKey, lease.ttlMs);
+          }
         }
-        if (generation === this.generation) {
-          leaseToken = await adapter.acquireLease(leaseKey, lease.ttlMs);
-        }
+      } catch (error) {
+        adapterFailed = true;
+        this.reportAdapterFailure("get", key, error);
       }
     }
 
@@ -1002,13 +1074,29 @@ export class FarmDataCache {
     this.activeGenerations.add(activeGeneration);
 
     try {
-      const initialTagVersions = await this.getAdapterTagVersions(tags, adapter, namespace);
+      let initialTagVersions: Readonly<Record<string, number>> = {};
+      if (!adapterFailed) {
+        try {
+          initialTagVersions = await this.getAdapterTagVersions(tags, adapter, namespace);
+        } catch (error) {
+          adapterFailed = true;
+          this.reportAdapterFailure("get", key, error);
+        }
+      }
       const value = await producer();
+      // Without the versions from before, an entry could hide an invalidation, so none is stored.
+      if (adapterFailed) return { value, createdAt: Date.now() };
       let createdAt: number | undefined;
       if (generation === this.generation) {
-        createdAt = (
-          await this.writeAsync(key, value, options, initialTagVersions, initialCreatedVersion)
-        ).createdAt;
+        const stored = await this.writeAsync(
+          key,
+          value,
+          options,
+          initialTagVersions,
+          initialCreatedVersion,
+          true,
+        );
+        createdAt = stored?.createdAt ?? Date.now();
       }
       // The cache was reconfigured while the value was produced, so this result was not stored.
       // A stale entry left behind still owns the timestamp, matching a follow-up allowStale read.
@@ -1183,6 +1271,15 @@ export class FarmDataCache {
       }
       this.invalidatedTagVersions.delete(tag);
     }
+  }
+
+  private reportAdapterFailure(
+    operation: "get" | "set",
+    key: string | undefined,
+    error: unknown,
+  ): void {
+    emitFarmEvent({ type: "cache.error", key, operation, error });
+    logAdapterFailure(this.adapter?.name, error);
   }
 
   private createAdapterKey(key: string): string {

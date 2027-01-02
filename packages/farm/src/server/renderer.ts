@@ -2116,11 +2116,11 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       options.locale,
       options.origin,
     );
-    await (
+    const stored = await (
       write ??
       (await this.dataCache.pprShellCache.startWriteAsync(this.getPPRShellWriteOptions(options)))
     ).commit(key, { html, ...(cookieIndependent ? { cookieIndependent: true } : {}) });
-    if (hasActiveFarmEvents()) {
+    if (stored && hasActiveFarmEvents()) {
       emitFarmEvent({
         type: "ppr.shell.cached",
         route: options.pathname,

@@ -38,8 +38,12 @@ async function createFixture(): Promise<string> {
     `
 const writes = (globalThis.__farmTestCacheWrites ??= []);
 const entries = new Map();
+const answer = () => {
+  if (globalThis.__farmTestCacheDown) throw new Error("The store is down");
+};
 
 export default {
+  experimental: { ppr: true },
   srcDir: "src",
   images: { provider: "none" },
   cache: {
@@ -47,9 +51,11 @@ export default {
     adapter: {
       name: "config-adapter",
       async get(key) {
+        answer();
         return entries.get(key) ?? null;
       },
       async set(key, entry) {
+        answer();
         writes.push(key);
         entries.set(key, entry);
       },
@@ -69,6 +75,20 @@ export default {
     path.join(root, "src", "app", "page.tsx"),
     `export default function HomePage() { return <main>home</main>; }`,
   );
+  await fs.mkdir(path.join(root, "src", "app", "shell"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "src", "app", "shell", "page.tsx"),
+    `export const experimental_ppr = true;
+export default function ShellPage() { return <main>shell</main>; }`,
+  );
+  await fs.mkdir(path.join(root, "src", "app", "cached"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "src", "app", "cached", "page.tsx"),
+    `import { unstable_cache } from "@farm.js/core/cache";
+export const dynamic = "force-dynamic";
+const load = unstable_cache(async () => "loaded", ["page"], { tags: ["page"] });
+export default async function CachedPage() { return <main>{await load()}</main>; }`,
+  );
   await fs.writeFile(
     path.join(root, "src", "app", "api", "cache", "route.ts"),
     `
@@ -84,11 +104,19 @@ export async function GET() {
     writes: globalThis.__farmTestCacheWrites ?? [],
   });
 }
+
+export async function POST(request) {
+  globalThis.__farmTestCacheDown = (await request.json()).down;
+  return Response.json({ ok: true });
+}
 `.trim(),
   );
 
   return root;
 }
+
+const mainText = async (response: Response) =>
+  /<main>(.*?)<\/main>/s.exec(await response.text())?.[1];
 
 describe("production cache config", () => {
   it("bundles the config module only for server-side cache settings", () => {
@@ -128,6 +156,33 @@ describe("production cache config", () => {
       expect(body.adapter).toBe("config-adapter");
       expect(body.writes).toHaveLength(1);
       expect(body.writes[0]).toMatch(/^config-namespace:entry:/);
+
+      // Pages that use the cache keep working while the adapter is down.
+      const { origin } = production;
+      const setDown = (down: boolean) =>
+        fetch(`${origin}/api/cache`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ down }),
+        });
+      const pages = async () => {
+        const shell = await fetch(`${origin}/shell`);
+        const cached = await fetch(`${origin}/cached`);
+        return {
+          shell: [shell.status, shell.headers.get("x-farm-ppr"), await mainText(shell)],
+          cached: [cached.status, await mainText(cached)],
+        };
+      };
+      await pages();
+      const up = { shell: [200, "hit", "shell"], cached: [200, "loaded"] };
+      expect(await pages()).toEqual(up);
+
+      expect((await setDown(true)).status).toBe(200);
+      const down = { shell: [200, "miss", "shell"], cached: [200, "loaded"] };
+      expect([await pages(), await pages()]).toEqual([down, down]);
+
+      await setDown(false);
+      expect(await pages()).toEqual(up);
     } finally {
       await production?.stop();
       await fs.rm(root, { recursive: true, force: true });
