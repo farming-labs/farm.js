@@ -228,6 +228,9 @@ discovery, the hydration plan, API routes, and middleware. A request that arrive
 that setup and then gets its normal response. If setup fails, the server reports the error once,
 closes, and exits, as before.
 
+Once it runs, an error that your server code doesn't catch, such as a rejected promise that nothing
+waits for, is logged and the server keeps running, as a built Node server does.
+
 ## Framework migrations
 
 ```bash

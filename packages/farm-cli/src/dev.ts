@@ -23,7 +23,7 @@ export async function startDevServer(
   const { startDevServer: startFarmDevServer } = await importCoreServer(
     path.resolve(config.root ?? process.cwd()),
   );
-  return startFarmDevServer(config, port, {
+  const server = await startFarmDevServer(config, port, {
     host,
     restartOnConfigChange: restart !== undefined,
     onRestart: restart?.onRestart,
@@ -33,6 +33,26 @@ export async function startDevServer(
       const { ensureFarmRscPackages } = await import("./rsc-packages");
       return ensureFarmRscPackages(userConfig as Record<string, any>, root);
     },
+  });
+  keepRunningAfterUncaughtErrors();
+  return server;
+}
+
+let reportsUncaughtErrors = false;
+
+/**
+ * Logs an error that nothing in the app caught, and keeps the dev server running, as a built
+ * server does. Node otherwise ends the process for one rejected promise that nobody waits for.
+ * Call it once the server is up: an error before that ends the start.
+ */
+export function keepRunningAfterUncaughtErrors(): void {
+  if (reportsUncaughtErrors) return;
+  reportsUncaughtErrors = true;
+  process.on("uncaughtException", (error) => {
+    console.error("[farm] Uncaught exception:", error);
+  });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[farm] Unhandled promise rejection:", reason);
   });
 }
 

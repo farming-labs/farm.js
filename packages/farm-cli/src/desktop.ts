@@ -11,6 +11,7 @@ import type {
   ResolvedFarmDesktopConfig,
 } from "@farm.js/core/desktop";
 import { withProductionNodeEnv } from "@farm.js/core/internal/production-node-env";
+import { keepRunningAfterUncaughtErrors } from "./dev";
 import { detectFarmPackageManager } from "./upgrade";
 
 export type FarmDesktopErrorCode =
@@ -316,6 +317,7 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
       },
     },
   );
+  keepRunningAfterUncaughtErrors();
   const stop = () =>
     (stopping ||= (async () => {
       await relaunching;
