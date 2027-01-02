@@ -18,6 +18,30 @@ function bind<T>(store: FarmClientStore<T>) {
 }
 
 describe("the renderer-neutral createStore", () => {
+  it("hydrates with the state its page started from", async () => {
+    vi.stubGlobal("window", globalThis);
+    try {
+      const cart = createStore({ items: [] as string[] });
+      // Code that creates a store can fill it, as the server did.
+      cart.items.set(["tea"]);
+      await Promise.resolve();
+      const rendered = cart.getSnapshot();
+      cart.items.set(["tea", "milk"]);
+
+      expect(cart.getServerSnapshot()).toBe(rendered);
+      expect(cart.getSnapshot()).toEqual({ items: ["tea", "milk"] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders the state it has on the server", async () => {
+    const cart = createStore({ items: [] as string[] });
+    await Promise.resolve();
+    cart.items.set(["tea"]);
+    expect(cart.getServerSnapshot()).toBe(cart.getSnapshot());
+  });
+
   it("reads, writes, and notifies without a renderer", () => {
     const cart = createStore({ items: [] as string[], open: false }, (store) => ({
       add(item: string) {

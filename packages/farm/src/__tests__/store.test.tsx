@@ -1,8 +1,9 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { act, createElement, useState } from "react";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createStore } from "../store";
 
@@ -106,6 +107,53 @@ describe("createStore", () => {
     expect(rootListener).toHaveLength(3);
     expect(sidebarListener).toEqual([true]);
     expect(pairListener).toEqual(["light:true", "dark:true"]);
+  });
+
+  /** Hydrates `html` and returns what React had to recover from. */
+  const hydrate = (html: string, component: () => React.ReactNode) => {
+    container.innerHTML = html;
+    const errors: unknown[] = [];
+    act(() => {
+      root = hydrateRoot(container, createElement(component), {
+        onRecoverableError: (error) => errors.push(error),
+      });
+    });
+    return errors;
+  };
+
+  it("hydrates what the server rendered after the store has changed", async () => {
+    const store = createStore({ theme: "light", sidebar: false });
+    function App() {
+      const { theme, sidebar } = store.use(["theme", "sidebar"]);
+      return createElement(
+        "p",
+        null,
+        `${theme} ${String(sidebar)} ${store.theme()} ${store.use().theme}`,
+      );
+    }
+    const html = renderToString(createElement(App));
+    await Promise.resolve();
+    // By a click in another island, or on the page before this one.
+    store.set({ theme: "dark", sidebar: true });
+
+    const errors = hydrate(html, App);
+    expect(errors).toEqual([]);
+    expect(container.textContent).toBe("dark true dark dark");
+  });
+
+  it("hydrates a component that fills the store it creates", () => {
+    function App() {
+      const [store] = useState(() => {
+        const created = createStore({ items: [] as string[] });
+        created.items.set(["one", "two"]);
+        return created;
+      });
+      return createElement("p", null, store.items().join(" "));
+    }
+    const html = renderToString(createElement(App));
+    expect(html).toBe("<p>one two</p>");
+    expect(hydrate(html, App)).toEqual([]);
+    expect(container.textContent).toBe("one two");
   });
 
   it("rerenders only components subscribed to the changed keys", () => {

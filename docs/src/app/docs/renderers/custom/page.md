@@ -541,9 +541,10 @@ export function useServerQuery(query, input, options) {
 - `getSnapshot()` returns the same value until the state changes, so an identity check is enough to
   skip an update.
 - `getServerSnapshot()` returns what the server rendered, where that can differ from
-  `getSnapshot()` in the browser: a query that hasn't loaded, a prerendered page's theme, or the
-  router on a [rewritten](/docs/configuration#request-order) page or one with page state. Render it
-  while a component hydrates, and subscribe after that, so the first render matches the HTML.
+  `getSnapshot()` in the browser: a query that hasn't loaded, a prerendered page's theme, a
+  `createStore` store that has changed since the page loaded, or the router on a
+  [rewritten](/docs/configuration#request-order) page or one with page state. Render it while a
+  component hydrates, and subscribe after that, so the first render matches the HTML.
 - Call `dispose()` on a query store when its component unmounts.
 - On the server, the router store reads the request's URL, so a component renders the same path,
   search params, and route params there as in the browser. This ships in the release after 0.1.81;
