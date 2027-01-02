@@ -111,10 +111,12 @@ rejected instead of being treated as an indefinite cache lifetime.
 `clear()` invalidates entries and any fills already in progress. Existing callers still receive
 their result, but an older fill cannot repopulate the cache after it has been cleared.
 
-With a cache adapter, `await clearAsync()` also removes the entries the adapter stores. With
-`redisCache`, those are the entries of the configured `namespace`. With `storageCacheAdapter`, every key
-under its `base` is removed and other keys in the store stay. An adapter without `clear` keeps its
-entries.
+With a cache adapter, `await clearAsync()` also removes the entries the adapter stores:
+
+- **`redisCache`** removes the entries of the configured `namespace`. In a Redis Cluster, it reaches
+  only those on one node.
+- **`storageCacheAdapter`** removes every key under its `base`. Other keys in the store stay.
+- **An adapter without `clear`** keeps its entries.
 
 ## Memoize a function
 

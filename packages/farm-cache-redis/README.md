@@ -37,7 +37,8 @@ plus one more `revalidate` window of stale serving (at least 60 seconds). Entrie
 `revalidate` have no expiry and stay until they are replaced or invalidated.
 
 `await getFarmDataCache().clearAsync()` removes all entries of the configured `namespace` from Redis.
-Entries of other namespaces and other data in the same database stay.
+Entries of other namespaces and other data in the same database stay. In a Redis Cluster, it reaches
+only the entries on one node.
 
 Use a distinct namespace for each application or deployment environment. Do not put
 user-specific values in shared keys unless the key includes the user or tenant identity.

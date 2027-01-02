@@ -62,7 +62,7 @@ describe("redisCache", () => {
 });
 
 describe("redisCache clear", () => {
-  const entry = (key: string) => ({ key, value: 1, tags: [], createdAt: Date.now() });
+  const entry = (key: string) => ({ key, value: 1, tags: [], createdAt: 1 });
 
   it("removes the entries of a namespace, and nothing else", async () => {
     const client = new FakeRedis();
@@ -81,6 +81,22 @@ describe("redisCache clear", () => {
       "shop:tag:products": 1,
     });
     await expect(client.get("session:1")).resolves.toBe("other data");
+  });
+
+  it("removes the entries of every namespace when it gets no prefix", async () => {
+    const client = new FakeRedis();
+    const adapter = redisCache({ client, prefix: "test" });
+    await adapter.set("shop:entry:a", entry("shop:entry:a"));
+    await adapter.set("blog:entry:a", entry("blog:entry:a"));
+    await adapter.invalidateTags?.(["shop:tag:products"]);
+
+    await adapter.clear?.();
+
+    await expect(adapter.get("shop:entry:a")).resolves.toBeNull();
+    await expect(adapter.get("blog:entry:a")).resolves.toBeNull();
+    await expect(adapter.getTagVersions?.(["shop:tag:products"])).resolves.toEqual({
+      "shop:tag:products": 1,
+    });
   });
 
   it("takes the characters of a pattern literally", async () => {
