@@ -342,7 +342,8 @@ export const db = createOrm({ schema, driver: createPgPoolDriver(pool) });
 
 The module creates one pool per server process. Import `db` only from server code so the
 connection string stays off the client. Keep the `error` listener: when the server closes an idle
-connection, the pool opens another one, but an event without a listener is an uncaught exception.
+connection, the pool opens another one for a later query, but an event without a listener is an
+uncaught exception.
 
 Switching databases changes only the driver:
 
