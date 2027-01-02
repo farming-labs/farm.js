@@ -109,7 +109,12 @@ export function matchRoute(
 
 /** Decode a pathname once when it will be tested against multiple route chains. */
 export function splitRoutePath(url: string): string[] {
-  return url.split("/").filter(Boolean).map(decodeRouteSegment);
+  const parts = url.split("/").filter(Boolean);
+  // decodeURIComponent is the identity for a segment with no escape. Almost every request
+  // is in that set, so it does not pay for a try/catch per segment. A `%` still goes through
+  // decodeRouteSegment, and a malformed escape stays literal.
+  if (!url.includes("%")) return parts;
+  return parts.map(decodeRouteSegment);
 }
 
 /** Match an already decoded pathname so route-table scans do not repeatedly split it. */
