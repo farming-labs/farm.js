@@ -36,6 +36,9 @@ Entries with a finite `revalidate` are written with a Redis `PX` expiry that cov
 plus one more `revalidate` window of stale serving (at least 60 seconds). Entries without a
 `revalidate` have no expiry and stay until they are replaced or invalidated.
 
+`await getFarmDataCache().clearAsync()` removes all entries of the configured `namespace` from Redis.
+Entries of other namespaces and other data in the same database stay.
+
 Use a distinct namespace for each application or deployment environment. Do not put
 user-specific values in shared keys unless the key includes the user or tenant identity.
 

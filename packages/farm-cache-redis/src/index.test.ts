@@ -61,6 +61,41 @@ describe("redisCache", () => {
   });
 });
 
+describe("redisCache clear", () => {
+  const entry = (key: string) => ({ key, value: 1, tags: [], createdAt: Date.now() });
+
+  it("removes the entries of a namespace, and nothing else", async () => {
+    const client = new FakeRedis();
+    const adapter = redisCache({ client, prefix: "test" });
+    const removed = Array.from({ length: 5 }, (_, index) => `shop:entry:/p/${index}`);
+    const kept = ["shop2:entry:a", "blog:entry:a"];
+    for (const key of [...removed, ...kept]) await adapter.set(key, entry(key));
+    await adapter.invalidateTags?.(["shop:tag:products"]);
+    await client.set("session:1", "other data");
+
+    await adapter.clear?.("shop:entry:");
+
+    for (const key of removed) await expect(adapter.get(key)).resolves.toBeNull();
+    for (const key of kept) await expect(adapter.get(key)).resolves.toEqual(entry(key));
+    await expect(adapter.getTagVersions?.(["shop:tag:products"])).resolves.toEqual({
+      "shop:tag:products": 1,
+    });
+    await expect(client.get("session:1")).resolves.toBe("other data");
+  });
+
+  it("takes the characters of a pattern literally", async () => {
+    const client = new FakeRedis();
+    const adapter = redisCache({ client, prefix: "te[s]t*" });
+    await adapter.set("sh?p:entry:a", entry("sh?p:entry:a"));
+    await adapter.set("shop:entry:a", entry("shop:entry:a"));
+
+    await adapter.clear?.("sh?p:entry:");
+
+    await expect(adapter.get("sh?p:entry:a")).resolves.toBeNull();
+    await expect(adapter.get("shop:entry:a")).resolves.toMatchObject({ value: 1 });
+  });
+});
+
 describe("redisRateLimitStorage", () => {
   it("increments and initializes expiry in one Redis script operation", async () => {
     const client = new FakeRedis();
@@ -157,6 +192,20 @@ class FakeRedis implements FarmRedisClient {
   async eval(script: string, numberOfKeys: number, ...args: string[]): Promise<unknown> {
     this.evalCalls.push({ script, numberOfKeys, args });
     const [key, arg] = args;
+    if (script.includes('redis.call("SCAN"')) {
+      // Two keys a page. As in Redis, a backslash makes the next character of a pattern literal.
+      const pattern = key.replace(/[*?[\]\\]/g, "\\$&") + args[2];
+      const matcher = new RegExp(
+        `^${pattern.replace(/\\.|[\s\S]/g, (part) =>
+          part === "*" ? "[\\s\\S]*" : `\\u{${part.slice(-1).codePointAt(0)!.toString(16)}}`,
+        )}$`,
+        "u",
+      );
+      const matches = [...this.values.keys()].filter((candidate) => matcher.test(candidate));
+      for (const match of matches.slice(0, 2)) await this.del(match);
+      return matches.length > 2 ? "7" : "0";
+    }
+
     if (script.includes('redis.call("INCR"')) {
       const count = Number(this.read(key) ?? 0) + 1;
       this.values.set(key, String(count));
