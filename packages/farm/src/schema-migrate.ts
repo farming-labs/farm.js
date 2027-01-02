@@ -679,7 +679,13 @@ function isMariaDbJsonColumn(row: Record<string, unknown>, type: unknown): boole
   );
 }
 
-const MARIADB_STRING_ESCAPES: Record<string, string> = { "0": "\0", n: "\n", r: "\r" };
+// The server writes only these, `\'` and a doubled backslash; a tab or `%` is reported as it is.
+const MARIADB_STRING_ESCAPES: Record<string, string> = {
+  "0": "\0",
+  n: "\n",
+  r: "\r",
+  Z: "\x1a",
+};
 
 /**
  * MySQL reports the value of a default, and no default as null. MariaDB reports
