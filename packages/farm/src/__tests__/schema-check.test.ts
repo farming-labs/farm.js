@@ -346,6 +346,36 @@ describe.each(databases)("farm schema check on %s", (_name, open) => {
     ]);
   });
 
+  it("still reports another type that SQLite treats the same as the ORM's", async () => {
+    const db = await database();
+    if (db.dialect !== "sqlite") return;
+    const table = unique("numeric");
+    await createTable(
+      db,
+      table,
+      '"id" TEXT NOT NULL PRIMARY KEY, "active" DECIMAL NOT NULL, "data" BOOLEAN, "at" JSONB',
+    );
+    const schema = defineSchema({
+      models: {
+        item: {
+          name: table,
+          fields: {
+            id: { type: "uuid", primaryKey: true },
+            active: { type: "boolean" },
+            data: { type: "json", nullable: true },
+            at: { type: "datetime", nullable: true },
+          },
+        },
+      },
+    });
+    const report = await checkSchema({ plugins: [plugin("items", schema, db.client)] });
+    expect(report.issues.map((issue) => [issue.code, issue.column])).toEqual([
+      ["column-type", "active"],
+      ["column-type", "data"],
+      ["column-type", "at"],
+    ]);
+  });
+
   it("reports a table that was never created, with the command that creates it", async () => {
     const db = await database();
     const table = unique("missing");

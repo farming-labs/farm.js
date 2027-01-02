@@ -70,6 +70,8 @@ export type FarmSchemaReferenceDefinition = {
 type DescribedColumn = Omit<FarmSchemaColumnDefinition, "default"> & {
   name: string;
   rawDefault: string | null;
+  /** SQLite only: the type as `CREATE TABLE` spelled it. */
+  declaredType?: string;
 };
 
 type DescribedIndex = FarmSchemaIndexDefinition & {
@@ -176,7 +178,7 @@ export async function planSchemaMigration(
       const differences: FarmSchemaColumnDrift["differences"] = [];
       if (
         expectedDefinition.type !== actualDefinition.type &&
-        !isOrmColumnType(field, actualDefinition.type, dialect)
+        !isOrmColumnType(field, actualColumn.declaredType ?? actualDefinition.type, dialect)
       ) {
         differences.push("type");
       }
@@ -471,6 +473,7 @@ async function describeSqliteTable(
     return {
       name: String(readRowValue(row, "name")),
       type: normalizeColumnType("sqlite", String(readRowValue(row, "type") ?? "")),
+      declaredType: String(readRowValue(row, "type") ?? "").trim(),
       nullable: !primaryKey && Number(readRowValue(row, "notnull") ?? 0) === 0,
       rawDefault: nullableString(readRowValue(row, "dflt_value")),
       primaryKey,
@@ -691,11 +694,11 @@ const ORM_COLUMN_TYPES: Record<FarmSqlDialect, Partial<Record<FarmSchemaFieldTyp
     text: ORM_TEXT_TYPE,
     uuid: ORM_TEXT_TYPE,
   },
-  // As `normalizeColumnType` reads Drizzle's `integer` and Prisma's `DATETIME`, `BOOLEAN`, `JSONB`.
+  // SQLite keeps the type as it was written, and `numeric` stands for most of them.
   sqlite: {
-    boolean: /^numeric$/u,
-    datetime: /^(?:integer|numeric)$/u,
-    json: /^numeric$/u,
+    boolean: /^boolean$/iu,
+    datetime: /^(?:integer|datetime)$/iu,
+    json: /^jsonb$/iu,
   },
 };
 
