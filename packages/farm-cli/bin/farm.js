@@ -187,10 +187,11 @@ program
       }
       // The flag alone picks the platform; a stale FARM_PLATFORM never turns a web build desktop.
       delete process.env.FARM_PLATFORM;
-      const { startDevServer } = require("../dist/dev.js");
+      const { keepRunningAfterUncaughtErrors, startDevServer } = require("../dist/dev.js");
       let cron;
       // The server the last config edit started, if one did.
       let restarted;
+      const devServerStarted = keepRunningAfterUncaughtErrors();
       const server = await startDevServer(
         {
           root: options.root,
@@ -205,6 +206,7 @@ program
           },
         },
       );
+      devServerStarted();
       if (options.cron) {
         const { startFarmDevCronScheduler } = require("../dist/index.js");
         cron = await startFarmDevCronScheduler(server, { root: options.root });

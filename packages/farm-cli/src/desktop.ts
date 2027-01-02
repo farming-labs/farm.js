@@ -11,6 +11,7 @@ import type {
   ResolvedFarmDesktopConfig,
 } from "@farm.js/core/desktop";
 import { withProductionNodeEnv } from "@farm.js/core/internal/production-node-env";
+import { keepRunningAfterUncaughtErrors } from "./dev";
 import { detectFarmPackageManager } from "./upgrade";
 
 export type FarmDesktopErrorCode =
@@ -295,6 +296,7 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
     }));
 
   const { startDevServer } = await import("@farm.js/core/server");
+  const devServerStarted = keepRunningAfterUncaughtErrors();
   // A config edit starts a new server on the same port, so the window keeps its URL and session.
   let server: Awaited<ReturnType<typeof startDevServer>> = await startDevServer(
     { root },
@@ -316,6 +318,7 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
       },
     },
   );
+  devServerStarted();
   const stop = () =>
     (stopping ||= (async () => {
       await relaunching;

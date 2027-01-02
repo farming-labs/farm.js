@@ -36,6 +36,33 @@ export async function startDevServer(
   });
 }
 
+/**
+ * Logs an error that nothing in the app caught, and keeps the dev server running, as a built
+ * server does. Node otherwise ends the process for one rejected promise that nobody waits for.
+ *
+ * For the `farm dev` commands, which own the process. They call it before the start, because the
+ * server answers requests a little earlier than the start ends. While no server listens, such an
+ * error still ends the process, since the start may never end. The returned function says that it
+ * has: a restart after a config edit then has no listening server for a moment.
+ *
+ * Any listening server counts, also one that a plugin opened for itself. The start then goes on
+ * with the error in the log. With `--unhandled-rejections=warn` Node itself reports a rejection
+ * and goes on, so this listener does not see it.
+ */
+export function keepRunningAfterUncaughtErrors(): () => void {
+  let started = false;
+  process.on("uncaughtException", (error, origin) => {
+    const kind =
+      origin === "unhandledRejection" ? "Unhandled promise rejection" : "Uncaught exception";
+    console.error(`[farm] ${kind}:`, error);
+    started ||= process.getActiveResourcesInfo().includes("TCPServerWrap");
+    if (!started) process.exit(1);
+  });
+  return () => {
+    started = true;
+  };
+}
+
 interface InstalledCore {
   directory: string;
   manifest: { version?: string; exports?: Record<string, unknown> };

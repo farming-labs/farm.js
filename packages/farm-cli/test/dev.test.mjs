@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire, register } from "node:module";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -138,6 +139,113 @@ test("`farm dev` reports a failed start once", async (t) => {
       // Core used to log "Failed to create server" before the CLI reported the same error.
       assert.equal(output.match(/Failed to (?:create|start)/g)?.length, 1, output);
       assert.match(output, /^Failed to start development server: .*DATABASE_URL is required/m);
+      return true;
+    },
+  );
+});
+
+test("`farm dev` keeps running after an error that the app does not catch", async (t) => {
+  const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-cli-dev-errors-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  await fs.mkdir(path.join(dir, "node_modules", "@farm.js"), { recursive: true });
+  for (const [name, target] of [
+    ["@farm.js/core", path.join(packages, "farm")],
+    ["react", path.join(packages, "farm", "node_modules", "react")],
+    ["react-dom", path.join(packages, "farm", "node_modules", "react-dom")],
+  ]) {
+    await fs.symlink(
+      await fs.realpath(target),
+      path.join(dir, "node_modules", ...name.split("/")),
+      "junction",
+    );
+  }
+  await fs.writeFile(path.join(dir, "package.json"), '{"name":"app","type":"module"}');
+  await fs.mkdir(path.join(dir, "src", "app", "api", "work"), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "src", "app", "api", "work", "route.ts"),
+    `export function GET(request: Request) {
+  const kind = new URL(request.url).searchParams.get("kind");
+  if (kind === "reject") void Promise.reject(new Error("nobody waits for this promise"));
+  if (kind === "throw") setTimeout(() => { throw new Error("nobody catches this timer"); });
+  return Response.json({ kind });
+}
+`,
+  );
+
+  const port = await new Promise((resolve) => {
+    const server = net.createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  const child = spawn(process.execPath, [cliBin, "dev", "--root", dir, "--port", String(port)], {
+    env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  t.after(async () => {
+    child.kill();
+    await exited;
+  });
+
+  const waitFor = async (check) => {
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline; ) {
+      if (child.exitCode !== null) break;
+      if (await check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(
+      `The dev server ${child.exitCode === null ? "did not answer" : "ended"}:\n${output}`,
+    );
+  };
+  const request = (kind) =>
+    fetch(`http://127.0.0.1:${port}/api/work?kind=${kind}`).then((response) => response.json());
+
+  await waitFor(() =>
+    request("start").then(
+      () => true,
+      () => false,
+    ),
+  );
+  for (const [kind, message] of [
+    ["reject", /Unhandled promise rejection: Error: nobody waits for this promise/],
+    ["throw", /Uncaught exception: Error: nobody catches this timer/],
+  ]) {
+    assert.deepEqual(await request(kind), { kind });
+    await waitFor(() => message.test(output));
+    assert.deepEqual(await request("next"), { kind: "next" });
+  }
+});
+
+test("`farm dev` ends when an uncaught error comes before the server listens", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-cli-dev-early-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, "node_modules", "@farm.js"), { recursive: true });
+  await fs.symlink(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../farm"),
+    path.join(dir, "node_modules", "@farm.js", "core"),
+    "junction",
+  );
+  await fs.writeFile(path.join(dir, "package.json"), '{"name":"app","type":"module"}');
+  // The start waits for the config, which never loads.
+  await fs.writeFile(
+    path.join(dir, "farm.config.mjs"),
+    'setTimeout(() => { throw new Error("no answer from the config service"); });\n' +
+      "const keepAlive = setInterval(() => {}, 1000);\n" +
+      "await new Promise(() => {});\n",
+  );
+
+  await assert.rejects(
+    execFileAsync(process.execPath, [cliBin, "dev", "--root", dir], {
+      env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+      timeout: 30_000,
+    }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /Uncaught exception: Error: no answer from the config service/);
       return true;
     },
   );

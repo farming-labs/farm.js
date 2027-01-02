@@ -335,7 +335,7 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
       ? await loadFarmNativeBuild(root)
       : undefined;
 
-  const { startDevServer } = await import("./dev");
+  const { keepRunningAfterUncaughtErrors, startDevServer } = await import("./dev");
   type DevServer = Awaited<ReturnType<typeof startDevServer>>;
   let metro: { close(): Promise<void> } | undefined;
   // What the running Metro serves, without its port. Metro starts again only when this changes.
@@ -450,6 +450,7 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
       }
     }));
 
+  const devServerStarted = keepRunningAfterUncaughtErrors();
   // A config edit starts a new server on the same port, unless it edits `vite.server.port`.
   let server: DevServer = await startDevServer({ root }, options.port, options.host, {
     onRestart(next) {
@@ -463,6 +464,7 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
       void updateApp();
     },
   });
+  devServerStarted();
   stopMetroWith(server);
   try {
     const address = server.httpServer?.address();
