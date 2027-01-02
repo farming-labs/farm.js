@@ -942,3 +942,10 @@ export function matchSSGPage(urlPath: string, ssgPages: SSGPage[]): SSGPage | un
   const normalizedPath = urlPath === "/" ? "/" : urlPath.replace(/\/$/, "");
   return ssgPages.find((page) => page.urlPath === normalizedPath);
 }
+
+/** One lookup per request instead of a scan of every prerendered page. */
+export function indexSSGPages(pages: readonly SSGPage[]): Map<string, SSGPage> {
+  const index = new Map<string, SSGPage>();
+  for (const page of pages) index.set(page.urlPath, page);
+  return index;
+}

@@ -8,6 +8,8 @@ import { createFarmMarkdownRouteModuleFromFile } from "../app-markdown";
 import {
   analyzeStaticRouteCandidate,
   collectSSGPages,
+  indexSSGPages,
+  matchSSGPage,
   parseRouteRenderingDirective,
   resolveRouteRenderingConfig,
   createRouteRenderingConfigResolver,
@@ -769,5 +771,19 @@ describe("dynamic SSG path materialization", () => {
     expect(await resolve(firstModule, pagePath, { experimentalPPR: true })).toMatchObject({
       ssg: false,
     });
+  });
+});
+
+describe("SSG page lookup", () => {
+  it("indexes a trailing slash to the same page a scan finds", () => {
+    const pages = [
+      { urlPath: "/docs", filePath: "docs.tsx", params: {} },
+      { urlPath: "/", filePath: "page.tsx", params: {} },
+    ];
+    const index = indexSSGPages(pages);
+    expect(index.get("/docs")).toBe(pages[0]);
+    expect(index.get("/")).toBe(pages[1]);
+    expect(matchSSGPage("/docs/", pages)).toBe(pages[0]);
+    expect(index.get("/docs")).toBe(matchSSGPage("/docs/", pages));
   });
 });

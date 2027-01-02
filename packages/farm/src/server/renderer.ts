@@ -69,7 +69,7 @@ import {
 } from "../middleware/server";
 import { farmPathGuardCoversPage } from "../middleware/may-handle";
 import { getRequestContextSnapshot } from "../request-context";
-import { createRouteRenderingConfigResolver, matchSSGPage } from "../ssg";
+import { createRouteRenderingConfigResolver, indexSSGPages } from "../ssg";
 import {
   FARM_MARKDOWN_CONTENT_TYPE,
   createFarmMarkdownErrorBody,
@@ -876,6 +876,7 @@ export class ServerRenderer {
   private config: FarmRendererResolvedConfig;
   private routeManager: RouteManager;
   private ssgManifest: SSGPage[] = [];
+  private ssgPages = new Map<string, SSGPage>();
   private dataCache = getFarmDataCache();
   private i18nRuntime?: FarmI18nRuntime;
   private viteServer?: ViteDevServer;
@@ -2032,6 +2033,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
     }
 
     this.ssgManifest = parseSSGManifest(content, manifestPath);
+    this.ssgPages = indexSSGPages(this.ssgManifest);
     logger.info(`Loaded SSG manifest: ${this.ssgManifest.length} pages`);
   }
 
@@ -2039,7 +2041,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
    * Check if a path should be served from SSG cache
    */
   private async shouldServeSSG(pathname: string): Promise<SSGPage | null> {
-    const ssgPage = matchSSGPage(pathname, this.ssgManifest);
+    const ssgPage = this.ssgPages.get(pathname === "/" ? "/" : pathname.replace(/\/$/, ""));
     if (!ssgPage) return null;
 
     const cached = await this.getCachedSSGPage(pathname);
