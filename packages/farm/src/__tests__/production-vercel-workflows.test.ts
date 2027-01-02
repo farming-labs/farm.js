@@ -32,7 +32,19 @@ for (const [secret, pathname, headers] of JSON.parse(process.argv[3])) {
   await response.text();
   results.push({ pathname, status: response.status, ran: runs() > before });
 }
-console.log(JSON.stringify(results));
+const report = async (team) => {
+  const response = await handler.fetch(new Request("https://farm.test/api/_farm/workflows/report", {
+    method: "POST",
+    headers: { authorization: "Bearer " + process.env.CRON_SECRET, "content-type": "application/json" },
+    body: JSON.stringify({ team }),
+  }));
+  return (await response.json()).result;
+};
+const started = new Promise((resolve) => { globalThis.__farmReportStarted = resolve; });
+const first = report("a");
+await started;
+const reports = await Promise.all([first, report("b")]);
+console.log(JSON.stringify({ results, reports }));
 process.exit(0);
 `;
 
@@ -75,6 +87,19 @@ describe("Vercel scheduled workflows", () => {
           "  async run() {",
           "    globalThis.__farmNightlyRuns = (globalThis.__farmNightlyRuns ?? 0) + 1;",
           "    return { ran: true };",
+          "  },",
+          "});",
+        ].join("\n"),
+      );
+      await fs.writeFile(
+        path.join(root, "src", "workflows", "report.ts"),
+        [
+          'import { defineWorkflow } from "@farm.js/core/workflows";',
+          "export default defineWorkflow<{ team: string }>({",
+          "  async run({ payload }) {",
+          "    globalThis.__farmReportStarted();",
+          "    await new Promise((resolve) => setTimeout(resolve, 300));",
+          "    return payload.team;",
           "  },",
           "});",
         ].join("\n"),
@@ -122,7 +147,8 @@ describe("Vercel scheduled workflows", () => {
         ],
         { env: { ...process.env, NODE_ENV: "production", CRON_SECRET: "" } },
       );
-      const [unsecured, forgedCron, signedCron, scheduled] = JSON.parse(stdout.trim());
+      const { results, reports } = JSON.parse(stdout.trim());
+      const [unsecured, forgedCron, signedCron, scheduled] = results;
       // Without CRON_SECRET, neither Farm's route nor a forged Vercel cron call runs it.
       expect(unsecured).toMatchObject({ status: 401, ran: false });
       expect(forgedCron).toMatchObject({ ran: false });
@@ -131,6 +157,8 @@ describe("Vercel scheduled workflows", () => {
       expect(signedCron).toMatchObject({ ran: false });
       // The route Vercel's cron calls still runs the task.
       expect(scheduled).toMatchObject({ status: 200, ran: true });
+      // A trigger that arrives while the workflow runs is a run of its own, with its own payload.
+      expect(reports).toEqual(["a", "b"]);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

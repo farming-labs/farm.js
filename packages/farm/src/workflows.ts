@@ -362,6 +362,7 @@ export async function prepareFarmWorkflowsForNitro(config: {
     createNitroWorkflowHTTPHandler(
       workflowConfig,
       workflows,
+      wrapperNames,
       resolveFarmServerConfig(config.server),
     ),
     "utf8",
@@ -623,11 +624,17 @@ export default defineTask({
 function createNitroWorkflowHTTPHandler(
   config: FarmWorkflowsResolvedConfig,
   workflows: FarmDiscoveredWorkflow[],
+  wrapperNames: ReadonlyMap<string, string>,
   server: ResolvedFarmServerConfig,
 ): string {
+  // The route runs the tasks itself. While a task runs, Nitro's runTask() answers every other call
+  // for it with that same run, and the payloads of those calls are lost.
+  const loaders = workflows.map(
+    ({ id }) =>
+      `  [${JSON.stringify(id)}, () => import(${JSON.stringify(`./${wrapperNames.get(id)}.mjs`)})]`,
+  );
   return `
 import { H3 } from "nitro/h3";
-import { runTask } from "nitro/task";
 import {
   createFarmRequestBodyErrorResponse,
   farmSecretsMatch,
@@ -641,7 +648,9 @@ const inlineSecret = ${JSON.stringify(config.secret || "")};
 const allowUnsecured = ${JSON.stringify(config.allowUnsecured === true)};
 const bodySizeLimit = ${JSON.stringify(server.bodySizeLimit)};
 const workflows = ${JSON.stringify(workflows.map(toWorkflowMetadata))};
-const workflowIds = new Set(workflows.map((workflow) => workflow.id));
+const workflowTasks = new Map([
+${loaders.join(",\n")}
+]);
 
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), {
@@ -724,7 +733,7 @@ export default new H3()
     const unauthorized = verifySecret(event);
     if (unauthorized) return unauthorized;
 
-    if (!workflowIds.has(id)) {
+    if (!workflowTasks.has(id)) {
       return json({ error: "Workflow " + id + " was not found." }, 404);
     }
 
@@ -737,7 +746,9 @@ export default new H3()
       if (error instanceof SyntaxError) return json({ error: "Invalid workflow request body." }, 400);
       throw error;
     }
-    const result = await runTask(id, {
+    const { default: task } = await workflowTasks.get(id)();
+    const result = await task.run({
+      name: id,
       payload,
       context: {
         source: "http",
