@@ -51,9 +51,9 @@ describe("contentfulSource", () => {
   });
 
   it.each([
-    ["all entries", undefined, 1200],
-    ["as many entries as `limit` asks for", 700, 700],
-  ])("loads %s in smaller pages when a page is over 7 MB", async (_, limit, count) => {
+    ["all entries", undefined, 1200, [1000, 500, 250, 250, 250, 250, 250]],
+    ["as many entries as `limit` asks for", 700, 700, [700, 350, 175, 175, 175, 175]],
+  ])("loads %s in smaller pages when a page is over 7 MB", async (_, limit, count, sizes) => {
     const all = Array.from({ length: 1200 }, (_, index) =>
       entry(`a${index}`, { slug: `a${index}` }),
     );
@@ -79,7 +79,7 @@ describe("contentfulSource", () => {
       all.slice(0, count).map((item) => item.sys.id),
     );
     // The size that was found is kept for the next pages.
-    expect(getEntries.mock.calls.filter(([query]) => query.limit > 300)).toHaveLength(2);
+    expect(getEntries.mock.calls.map(([query]) => query.limit)).toEqual(sizes);
   });
 
   it("does not repeat a request that failed for another reason, or for one entry", async () => {
@@ -94,7 +94,9 @@ describe("contentfulSource", () => {
     await expect(contentfulSource({ client, contentType: "post" }).fetch()).rejects.toThrow(
       "Response size too big",
     );
-    expect(getEntries.mock.calls.at(-1)![0]).toMatchObject({ limit: 1 });
+    expect(getEntries.mock.calls.map(([query]) => query.limit)).toEqual([
+      1000, 500, 250, 125, 63, 32, 16, 8, 4, 2, 1,
+    ]);
   });
 
   it("limit caps the total entries loaded, matching Contentful's own semantics", async () => {
