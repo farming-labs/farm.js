@@ -1,6 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -155,6 +155,7 @@ export function farmFontImportsPlugin(
         options.publicDir === undefined ? server.config.publicDir : options.publicDir,
       );
       registry.production = false;
+      registry.downloadDirectory = path.join(server.config.cacheDir, "farm-fonts");
       server.middlewares.use(async (req, res, next) => {
         // A path is joined, not resolved: `//` would parse as a URL with an empty host and throw.
         const target = req.url || "/";
@@ -304,6 +305,10 @@ class FarmFontRegistry {
   basePath: string;
   publicDir: string | false;
   production = false;
+  /** Where `farm dev` keeps downloaded fonts for its next start. */
+  downloadDirectory?: string;
+  /** The fonts that `farm dev` loaded. Every edit of a layout compiles its fonts again. */
+  private developmentFonts = new Map<string, Promise<Buffer>>();
   private modules = new Map<string, FontDefinition[]>();
   private definitions = new Map<string, FontDefinition>();
   private resources = new Map<string, FontResource>();
@@ -323,10 +328,9 @@ class FarmFontRegistry {
     calls: Array<{ kind: FontLoaderKind; options: Record<string, unknown> }>,
     production: boolean,
   ): Promise<FontDefinition[]> {
-    const definitions: FontDefinition[] = [];
-    for (const call of calls) {
-      definitions.push(await this.createDefinition(moduleId, call.kind, call.options, production));
-    }
+    const definitions = await Promise.all(
+      calls.map((call) => this.createDefinition(moduleId, call.kind, call.options, production)),
+    );
     this.modules.set(moduleId, definitions);
     for (const definition of definitions) this.definitions.set(definition.id, definition);
     return definitions;
@@ -472,24 +476,22 @@ class FarmFontRegistry {
     }
     const integrity = optionalString(raw.integrity, moduleId, `${kind}() integrity`);
 
-    const normalizedSources: NormalizedFontSource[] = [];
-    for (const source of sources) {
-      const resource = await this.resolveResource({
-        kind,
-        moduleId,
-        source: source.path,
-        strategy,
-        integrity: source.integrity ?? integrity,
-        production,
-      });
-      normalizedSources.push({
+    const normalizedSources: NormalizedFontSource[] = await Promise.all(
+      sources.map(async (source) => ({
         source: source.path,
         weight: String(source.weight ?? defaultWeight ?? "400"),
         style: source.style || defaultStyle,
         unicodeRange: source.unicodeRange,
-        resource,
-      });
-    }
+        resource: await this.resolveResource({
+          kind,
+          moduleId,
+          source: source.path,
+          strategy,
+          integrity: source.integrity ?? integrity,
+          production,
+        }),
+      })),
+    );
 
     const identity = JSON.stringify({
       family,
@@ -560,7 +562,7 @@ class FarmFontRegistry {
         return resource;
       }
 
-      const bytes = await fetchRemoteFont(url, input.integrity);
+      const bytes = await this.loadRemoteFont(url, input.integrity, input.production);
       return this.createSelfHostedResource(bytes, extension, path.basename(url.pathname));
     }
 
@@ -589,6 +591,30 @@ class FarmFontRegistry {
       path.extname(resolvedPath),
       path.basename(resolvedPath),
     );
+  }
+
+  /**
+   * A build downloads each font, so it has the current file. `farm dev` downloads it once and
+   * keeps it on disk: edits and the next start do not wait for it, also without a network.
+   */
+  private loadRemoteFont(
+    url: URL,
+    integrity: string | undefined,
+    production: boolean,
+  ): Promise<Buffer> {
+    // A build discovers its routes in a development server.
+    const directory = this.downloadDirectory;
+    if (production || !directory || process.env.NODE_ENV === "production") {
+      return fetchRemoteFont(url, integrity);
+    }
+    const key = `${url.href}\0${integrity || ""}`;
+    let font = this.developmentFonts.get(key);
+    if (!font) {
+      font = loadDevelopmentFont(url, integrity, directory);
+      this.developmentFonts.set(key, font);
+      font.catch(() => this.developmentFonts.delete(key));
+    }
+    return font;
   }
 
   private async createPublicResource(moduleId: string, source: string): Promise<FontResource> {
@@ -1127,6 +1153,41 @@ async function fetchRemoteFont(url: URL, integrity?: string): Promise<Buffer> {
     void pending.then(clearPending, clearPending);
   }
   return pending;
+}
+
+async function loadDevelopmentFont(
+  url: URL,
+  integrity: string | undefined,
+  directory: string,
+): Promise<Buffer> {
+  const name = createHash("sha256").update(url.href).digest("hex").slice(0, 32);
+  const file = path.join(directory, `${name}${extensionFromPath(url.pathname)}`);
+  const download = async () => {
+    const bytes = await fetchRemoteFont(url, integrity);
+    // Another download may write the file meanwhile, and another process read it. When it cannot
+    // be stored, the next start downloads it again.
+    const partial = `${file}.${randomUUID()}.tmp`;
+    await mkdir(directory, { recursive: true })
+      .then(() => writeFile(partial, bytes))
+      .then(() => rename(partial, file))
+      .catch(() => rm(partial, { force: true }))
+      .catch(() => {});
+    return bytes;
+  };
+
+  const stored = await readFile(file).catch(() => undefined);
+  if (!stored?.length) return download();
+  if (integrity) {
+    try {
+      verifyIntegrity(stored, integrity);
+    } catch {
+      return download();
+    }
+  } else {
+    // The host may have a newer file: the next start uses it.
+    void download().catch(() => {});
+  }
+  return stored;
 }
 
 async function readResponseBodyWithLimit(response: Response, limit: number): Promise<Buffer> {
