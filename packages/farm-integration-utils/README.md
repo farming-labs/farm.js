@@ -86,6 +86,10 @@ ignored, so `/billing/webhook`, `/billing/webhook/`, and `/billing//webhook` cou
 `@farm.js/stripe`, `@farm.js/polar`, `@farm.js/autumn`, and `@farm.js/email` use it for their
 `webhooks` option.
 
+`logFarmWebhookFailure({ provider, definition, event, error })` logs a verified event that could not
+be handled, and once per webhook that it has no secret. It leaves out wrong signatures and webhooks
+with their own `onError`.
+
 ## Safe defaults
 
 - `getReturnTo(value, fallback)` accepts only same-origin, root-relative paths. Values such as
@@ -108,8 +112,9 @@ and webhook types of every subpath except `/dev-secret`.
 
 - `/config`: `integrationConfig`
 - `/integration`: `createAuthRouteIntegration`, `methodNotAllowed`, `createPathInferredClientApi`
-- `/webhooks`: `normalizeWebhookConfig` and the `FarmWebhookConfig`, `FarmWebhookDefinition`,
-  `FarmWebhookEvent`, `FarmWebhookContext`, and `FarmWebhookAckResult` types
+- `/webhooks`: `normalizeWebhookConfig`, `logFarmWebhookFailure`, and the `FarmWebhookConfig`,
+  `FarmWebhookDefinition`, `FarmWebhookEvent`, `FarmWebhookContext`, and `FarmWebhookAckResult`
+  types
 - `/cookies`: `getCookieValue`, `parseCookieHeaderList`, `parseCookieHeaderMap`,
   `createRequestCookie`, `clearRequestCookie`
 - `/url`: `getOrigin`, `getReturnTo`, `toAbsoluteUrl`, `withSearchParams`, `resolveAppPath`,

@@ -151,6 +151,10 @@ async function postToAutumnWebhook(
 }
 
 describe("autumn webhooks signed with Svix secrets", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("accepts an event signed with the whsec_ secret Autumn issues", async () => {
     // Regression: the verifier base64-encoded every secret, which is right for
     // Polar's raw secrets but turns a Svix whsec_ secret into the wrong HMAC key,
