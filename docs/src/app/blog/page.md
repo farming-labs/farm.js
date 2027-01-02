@@ -13,7 +13,7 @@ What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to Rea
 
 ## [Farm.js Mini. Lightweight SSR, the fastest.](/blog/farmjs-mini)
 
-A 40 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, `llms.txt`, and MCP server, with no app build.
+A 48 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, `llms.txt`, and MCP server, with no app build.
 
 ## [Infra, from your agent. Deploy, debug, and preview from any MCP client.](/blog/infra-from-your-agent)
 
