@@ -43,7 +43,8 @@ let reportsUncaughtErrors = false;
 /**
  * Logs an error that nothing in the app caught, and keeps the dev server running, as a built
  * server does. Node otherwise ends the process for one rejected promise that nobody waits for.
- * Call it once the server is up: an error before that ends the start.
+ * Call it once the server is up: an error before that ends the start. The process belongs to
+ * `farm dev`, which ends it with the server, so the listeners stay.
  */
 export function keepRunningAfterUncaughtErrors(): void {
   if (reportsUncaughtErrors) return;
