@@ -50,6 +50,26 @@ prints the diff, and refuses shared-group packages and versions that do not incr
 listing again until every package reports that it has been bumped, then review `git diff` and
 continue with the shared release. Unchanged independent packages keep their current versions.
 
+## Publish a Mini beta
+
+`@farm.js/mini` has its own version. On npm, configure its trusted publisher for
+`farming-labs/farm.js`, workflow `publish.yml`, with **Allow npm publish** enabled.
+The job runs on a GitHub-hosted runner without a named environment.
+
+1. Check `npm view @farm.js/mini versions --json`. Bump only Mini with
+   `node scripts/bump-independent.js @farm.js/mini 0.1.0-beta.1`, substituting the next beta.
+   Test the package and example, check the packed tarball, and merge the release PR.
+2. Run the workflow from `main` with the exact merged version. Leave `tag` empty.
+
+   ```bash
+   gh workflow run publish.yml --ref main -f mini_version=0.1.0-beta.1
+   ```
+
+The Mini job checks the packed JavaScript entries and types, publishes only to `beta`,
+and verifies the download, integrity and dist-tag. It leaves `latest` and the other
+packages alone. If verification fails after npm accepts the version, rerun the same job.
+It skips publication for an existing version.
+
 ## Stable release
 
 A stable release goes through a pull request. GitHub Actions publishes it to npm with
@@ -92,9 +112,10 @@ During verification, only a missing version can trigger another publish. If `npm
 fails because of permissions, a network error or a registry outage, verification stops
 with the npm error. Resolve the lookup failure and rerun the workflow for the same tag.
 
-Trusted publishing allows `npm publish` only, not `npm dist-tag`. When a package that has never had
-a stable release gets a new beta, promoting it to `latest` fails after the publish. Finish it from a
-checkout with an npm login: `pnpm run dist-tags:promote-betas`.
+The shared release also promotes beta-only packages to `latest`. npm requires
+[separate permission for dist-tag changes](https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing).
+If promotion fails after a shared release, finish it from a checkout with an npm login
+using `pnpm run dist-tags:promote-betas`.
 
 `pnpm release` (an alias for `pnpm release:latest`) still bumps, tags, and publishes from a local
 checkout with an npm login, for when the workflow cannot run.

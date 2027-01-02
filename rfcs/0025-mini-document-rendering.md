@@ -406,6 +406,11 @@ Publish the two JavaScript entries to npm on their own version line, starting at
 ships none, so a native import could never work from there. Leave those entries and their
 sources out of the package, and check that on the packed tarball.
 
+An independent Mini beta uses the repository's trusted npm publisher. Accept only a
+manual request on `main` for the exact beta in Mini's manifest. Keep it separate from
+the shared release job, which can publish other packages and promote their tags.
+Verify the registry download before reporting success.
+
 For the Rust writer, encode the body directly in the document buffer. Node-API
 can report the UTF-16 length without first encoding the entire string as UTF-8.
 Reserve at most three output bytes per code unit plus a terminator for that copy.
