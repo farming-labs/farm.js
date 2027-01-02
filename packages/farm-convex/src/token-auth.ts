@@ -4,6 +4,11 @@ const REFRESH_EVENT = "farm:convex-auth";
 
 // Waits between attempts when nothing answers, two minutes in all.
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000];
+const REQUEST_TIMEOUT_MS = 30_000;
+// Request Timeout, Too Early and Too Many Requests say nothing about the visitor.
+const NO_ANSWER_STATUSES = new Set([408, 425, 429]);
+// What differs between two tokens of the same visitor.
+const PER_TOKEN_CLAIMS = new Set(["iat", "nbf", "exp", "jti"]);
 
 /** Re-check the visitor's Convex token, for example right after signing in or out without a reload. */
 export function refreshConvexAuth(): void {
@@ -16,8 +21,10 @@ async function fetchToken(tokenPath: string): Promise<string | null | undefined>
     const response = await fetch(tokenPath, {
       credentials: "same-origin",
       headers: { accept: "application/json" },
+      // Safari has had it since version 16.
+      signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS),
     });
-    if (response.status >= 500 || response.status === 429) return undefined;
+    if (response.status >= 500 || NO_ANSWER_STATUSES.has(response.status)) return undefined;
     if (!response.ok) return null;
     const payload: unknown = await response.json();
     const token = typeof payload === "object" && payload ? Reflect.get(payload, "token") : null;
@@ -27,7 +34,7 @@ async function fetchToken(tokenPath: string): Promise<string | null | undefined>
   }
 }
 
-/** Convex takes `null` for a sign-out, so a lost connection or a failing server is asked again. */
+/** Convex takes no token for a sign-out, so a lost connection or a failing server is asked again. */
 async function fetchTokenWithRetries(tokenPath: string): Promise<string | null> {
   let token = await fetchToken(tokenPath);
   for (const delay of RETRY_DELAYS_MS) {
@@ -46,13 +53,11 @@ function readVisitor(token: string | null): string | null {
     const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const claims: unknown = JSON.parse(atob(payload));
     if (typeof claims !== "object" || claims === null) return token;
-    return JSON.stringify({
-      ...claims,
-      iat: undefined,
-      nbf: undefined,
-      exp: undefined,
-      jti: undefined,
-    });
+    return JSON.stringify(
+      Object.entries(claims)
+        .filter(([name]) => !PER_TOKEN_CLAIMS.has(name))
+        .sort(([left], [right]) => (left < right ? -1 : 1)),
+    );
   } catch {
     return token;
   }
@@ -107,7 +112,10 @@ function createTokenAuth(tokenPath: string): UseTokenAuth {
     const fetchAccessToken = useCallback(
       async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
         if (!forceRefreshToken && latest.current) return latest.current;
+        const known = latest.current;
         const token = await fetchTokenWithRetries(tokenPath);
+        // A check can have found out who the visitor is while this request was waiting.
+        if (latest.current !== known) return latest.current;
         latest.current = token;
         // Convex gives up on the visitor now, so a later check that finds them has to start it again.
         if (token === null) setState({ isLoading: false, token });

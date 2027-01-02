@@ -40,10 +40,17 @@ class RecordingClient {
 
 let issued = 0;
 
+function reversed(claims: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(claims).reverse());
+}
+
 /** A JWT as auth servers sign it: another one for every request, in base64url. */
 function signToken(claims: Record<string, unknown>): string {
   issued += 1;
-  const payload = { ...claims, iat: 1_767_000_000 + issued, exp: 1_767_000_900 + issued };
+  const issuedAt = 1_767_000_000 + issued;
+  const perToken = { iat: issuedAt, nbf: issuedAt, exp: issuedAt + 900, jti: `token-${issued}` };
+  // Two servers need not write the claims in the same order.
+  const payload = issued % 2 ? { ...claims, ...perToken } : { ...perToken, ...reversed(claims) };
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   return `${encode({ alg: "RS256" })}.${encode(payload)}.signature-${issued}`;
 }
@@ -53,7 +60,8 @@ const signedIn = (claims: Record<string, unknown>) => () =>
   Promise.resolve(Response.json({ token: signToken(claims) }));
 const signedOut = () => Promise.resolve(new Response("Unauthorized", { status: 401 }));
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
-const failing = () => Promise.resolve(new Response("Bad gateway", { status: 502 }));
+const answering = (status: number) => () => Promise.resolve(new Response("", { status }));
+const failing = answering(502);
 
 let answer: () => Promise<Response>;
 let client: RecordingClient;
@@ -144,6 +152,8 @@ describe("the browser's Convex auth", () => {
   it.each([
     ["the connection is down", offline],
     ["the server fails", failing],
+    ["the server answers 408", answering(408)],
+    ["the server answers 429", answering(429)],
   ])("keeps the visitor signed in while %s", async (_reason, noAnswer) => {
     await open();
     const draft = readPage();
@@ -189,6 +199,25 @@ describe("the browser's Convex auth", () => {
     expect(await refreshed).toMatch(/signature-\d+$/);
     expect(readPage()).toBe(draft);
     expect(client.starts).toBe(1);
+  });
+
+  it("keeps the visitor a check found while an older request was waiting", async () => {
+    await open();
+
+    let answerOlderRequest!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (answerOlderRequest = resolve));
+    const refreshed = client.refresh();
+    answer = signedIn({ ...ada, sessionId: "session_2" });
+    await act(async () => refreshConvexAuth());
+    const draft = readPage();
+    expect(client.starts).toBe(2);
+
+    await act(async () => {
+      answerOlderRequest(new Response("Unauthorized", { status: 401 }));
+      await refreshed;
+    });
+    expect(readPage()).toBe(draft);
+    expect(client.starts).toBe(2);
   });
 
   it("finds the visitor again after Convex gave up on them", async () => {
