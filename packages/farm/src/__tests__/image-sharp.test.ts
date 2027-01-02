@@ -156,14 +156,21 @@ describe("Sharp image adapter", () => {
       most = Math.max(most, queue + process);
     };
     sharp.queue.on("change", count);
+    const encoded = vi.spyOn(sharp.prototype, "toBuffer");
     try {
       const images = Array.from({ length: 12 }, () => encode());
       const abandoned = expect(encode(gone.signal)).rejects.toThrow("The visitor left");
+      await vi.waitFor(() => expect(encoded).toHaveBeenCalled());
+      expect(encoded.mock.calls.length).toBeLessThan(12);
       gone.abort(new Error("The visitor left"));
-      const results = await Promise.all([...images, encode()]);
+      // It leaves the queue at once, and is never encoded.
       await abandoned;
+      expect(encoded.mock.calls.length).toBeLessThan(12);
+      const results = await Promise.all([...images, encode()]);
       expect(results.every((result) => result.contentType === "image/webp")).toBe(true);
+      expect(encoded).toHaveBeenCalledTimes(13);
     } finally {
+      encoded.mockRestore();
       sharp.queue.off("change", count);
     }
     expect(most).toBe(_getMaximumConcurrentTransforms());

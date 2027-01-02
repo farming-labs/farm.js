@@ -34,11 +34,10 @@ let runningTransforms = 0;
 const waitingTransforms: Array<() => void> = [];
 
 async function runTransform<T>(signal: AbortSignal, transform: () => Promise<T>): Promise<T> {
+  throwIfAborted(signal);
   if (runningTransforms < _getMaximumConcurrentTransforms()) runningTransforms += 1;
-  else await new Promise<void>((resolve) => void waitingTransforms.push(resolve));
+  else await waitForTurn(signal);
   try {
-    // Nobody may want this image any more, now that it is its turn.
-    throwIfAborted(signal);
     return await transform();
   } finally {
     const next = waitingTransforms.shift();
@@ -46,6 +45,22 @@ async function runTransform<T>(signal: AbortSignal, transform: () => Promise<T>)
     if (next) next();
     else runningTransforms -= 1;
   }
+}
+
+function waitForTurn(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      signal.removeEventListener("abort", leave);
+      resolve();
+    };
+    // Nobody wants this image any more, so its source does not stay in memory until its turn.
+    const leave = () => {
+      waitingTransforms.splice(waitingTransforms.indexOf(start), 1);
+      reject(signal.reason);
+    };
+    waitingTransforms.push(start);
+    signal.addEventListener("abort", leave, { once: true });
+  });
 }
 
 export function createSharpImageTransformer(): FarmImageTransformer {
