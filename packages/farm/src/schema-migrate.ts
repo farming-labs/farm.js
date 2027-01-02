@@ -706,7 +706,8 @@ function unescapeMysqlString(value: string): string {
  */
 function readMysqlExpressionDefault(value: string | null, extra: unknown): string | null {
   if (value === null || !/default_generated/iu.test(String(extra ?? ""))) return value;
-  const literal = /^(?:_\w+)?'([\s\S]*)'$/u.exec(unescapeMysqlString(value));
+  const expression = stripWrappingParentheses(unescapeMysqlString(value));
+  const literal = /^(?:_\w+)?'([\s\S]*)'$/u.exec(expression);
   return literal ? decodeTwiceEncoded(unescapeMysqlString(literal[1]!)) : value;
 }
 
