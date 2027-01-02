@@ -1336,6 +1336,209 @@ describe("dialect-specific introspection", () => {
     expect(queries.some((entry) => entry.sql.includes("referential_constraints"))).toBe(true);
   });
 
+  describe("defaults as each database reports them", () => {
+    const settings = defineSchema({
+      models: {
+        settings: {
+          name: "settings",
+          fields: {
+            id: { type: "uuid", primaryKey: true },
+            theme: { type: "string", default: "it's \\ dark" },
+            quoted: { type: "string", default: "'x'" },
+            icon: { type: "string", default: "é 📄 page" },
+            help: { type: "string", default: "(a|b)? 📄📁?" },
+            raw: { type: "string", default: "5\\% \\t\t\r\n\x1a" },
+            note: { type: "string", nullable: true },
+            ratio: { type: "number", default: 1e-7 },
+            active: { type: "boolean", default: true },
+            createdAt: { type: "datetime", default: "now" },
+            data: { type: "json", nullable: true },
+          },
+        },
+      },
+    });
+    const settingsModels = () => collectSchemaModels([["app", settings]]);
+    type Column = [name: string, type: string, nullable: boolean, value: string | null];
+    const serverWith = (version: string, columns: Column[]) =>
+      recordingExecutor((sql) => {
+        if (sql.includes("information_schema.columns")) {
+          return columns.map(([name, type, nullable, value]) => ({
+            column_name: name,
+            data_type: type.replace(/\(.*/u, ""),
+            column_type: type,
+            is_nullable: nullable ? "YES" : "NO",
+            column_default: value,
+            collation_name: type === "longtext" ? "utf8mb4_bin" : "utf8mb4_general_ci",
+            server_version: version,
+          }));
+        }
+        if (sql.includes("information_schema.statistics")) {
+          return [{ index_name: "PRIMARY", non_unique: 0, column_name: "id", seq_in_index: 1 }];
+        }
+        return [];
+      }).executor;
+    // What MariaDB 10.11 and MySQL 8.0 answered for the tables Farm.js created.
+    const mariaDbColumns: Column[] = [
+      ["id", "varchar(255)", false, null],
+      ["theme", "varchar(255)", false, "'it''s \\\\ dark'"],
+      ["quoted", "varchar(255)", false, "'''x'''"],
+      ["icon", "varchar(255)", false, "'é ? page'"],
+      ["help", "varchar(255)", false, "'(a|b)? ?????????'"],
+      // The form it writes for a default in parentheses, with every escape it knows.
+      ["raw", "varchar(255)", false, "'5\\\\% \\\\t\t\\r\\n\\Z'"],
+      ["note", "varchar(255)", true, "NULL"],
+      ["ratio", "double", false, "0.0000001"],
+      ["active", "tinyint(1)", false, "1"],
+      ["createdAt", "datetime", false, "current_timestamp()"],
+      ["data", "longtext", true, "NULL"],
+    ];
+    const mysqlColumns: Column[] = [
+      ["id", "varchar(255)", false, null],
+      ["theme", "varchar(255)", false, "it's \\ dark"],
+      ["quoted", "varchar(255)", false, "'x'"],
+      ["icon", "varchar(255)", false, "é ? page"],
+      ["help", "varchar(255)", false, "(a|b)? ???"],
+      ["raw", "varchar(255)", false, "5\\% \\t\t\r\n\x1a"],
+      ["note", "varchar(255)", true, null],
+      ["ratio", "double", false, "0.0000001"],
+      ["active", "tinyint(1)", false, "1"],
+      ["createdAt", "datetime", false, "CURRENT_TIMESTAMP"],
+      ["data", "json", true, null],
+    ];
+
+    it.each([
+      ["MariaDB", "10.11.14-MariaDB-0ubuntu0.24.04.1", mariaDbColumns],
+      ["MySQL", "8.0.46-0ubuntu0.24.04.6", mysqlColumns],
+    ] as const)(
+      "sees no change in a table %s holds as declared",
+      async (_name, version, columns) => {
+        const plan = await planSchemaMigration(
+          settingsModels(),
+          "mysql",
+          serverWith(version, columns),
+        );
+
+        expect(plan.drift).toEqual([]);
+        expect(plan.upToDate).toEqual(["settings"]);
+      },
+    );
+
+    it("still reports defaults and types that differ on MariaDB", async () => {
+      const changed = mariaDbColumns.map((column): Column => {
+        if (column[0] === "theme") return ["theme", "varchar(255)", false, "'light'"];
+        if (column[0] === "icon") return ["icon", "varchar(255)", false, "'é ? pages'"];
+        if (column[0] === "help") return ["help", "varchar(255)", false, "'(a|b)? ????'"];
+        if (column[0] === "note") return ["note", "varchar(255)", true, "'NULL'"];
+        if (column[0] === "data") return ["data", "text", true, "NULL"];
+        return column;
+      });
+      const plan = await planSchemaMigration(
+        settingsModels(),
+        "mysql",
+        serverWith("11.4.2-MariaDB", changed),
+      );
+
+      expect(
+        plan.drift[0]!.changedColumns.map(({ column, differences, actual }) => [
+          column,
+          differences,
+          actual.default,
+        ]),
+      ).toEqual([
+        ["theme", ["default"], '"light"'],
+        ["icon", ["default"], '"é ? pages"'],
+        ["help", ["default"], '"(a|b)? ????"'],
+        ["note", ["default"], '"NULL"'],
+        ["data", ["type"], null],
+      ]);
+    });
+
+    it("compares a JSON default by its value", async () => {
+      const withDefault = (value: string) =>
+        collectSchemaModels([
+          [
+            "app",
+            defineSchema({
+              models: {
+                preferences: {
+                  fields: {
+                    id: { type: "uuid", primaryKey: true },
+                    data: { type: "json", default: value },
+                  },
+                },
+              },
+            }),
+          ],
+        ]);
+      const { database, executor } = await sqliteExecutor();
+      await applySchemaMigration(
+        await planSchemaMigration(withDefault('{"b":1,"a":"It\'s"}'), "sqlite", executor),
+        executor,
+      );
+
+      const same = await planSchemaMigration(
+        withDefault('{ "a": "It\'s", "b": 1 }'),
+        "sqlite",
+        executor,
+      );
+      const other = await planSchemaMigration(
+        withDefault('{"a":"it\'s","b":1}'),
+        "sqlite",
+        executor,
+      );
+      database.close();
+
+      expect(same.drift).toEqual([]);
+      expect(other.drift[0]!.changedColumns[0]!.differences).toEqual(["default"]);
+    });
+  });
+
+  itWithPostgres(
+    "sees no change in defaults Postgres writes its own way",
+    async () => {
+      const { Client } = requireModule("pg") as typeof import("pg");
+      const client = new Client({ connectionString: postgresTestUrl });
+      const table = `farm_schema_defaults_${process.pid}`;
+      const defaults = collectSchemaModels([
+        [
+          "app",
+          defineSchema({
+            models: {
+              defaults: {
+                name: table,
+                fields: {
+                  id: { type: "uuid", primaryKey: true },
+                  tiny: { type: "number", default: 1e-7 },
+                  huge: { type: "number", default: 1e21 },
+                  negative: { type: "integer", default: -5 },
+                  data: { type: "json", default: '{"beta":[1,2],"a":{"c":"it\'s"}}' },
+                  empty: { type: "json", default: "[]" },
+                },
+              },
+            },
+          }),
+        ],
+      ]);
+
+      await client.connect();
+      try {
+        const { executor } = createSchemaExecutor(client, "app")!;
+        await applySchemaMigration(
+          await planSchemaMigration(defaults, "postgres", executor),
+          executor,
+        );
+        const plan = await planSchemaMigration(defaults, "postgres", executor);
+
+        expect(plan.drift).toEqual([]);
+        expect(plan.upToDate).toEqual([table]);
+      } finally {
+        await client.query(`DROP TABLE IF EXISTS "${table}"`);
+        await client.end();
+      }
+    },
+    30_000,
+  );
+
   it("escapes backslashes in MySQL string literals, and only there", () => {
     // MySQL treats a backslash as an escape character unless
     // NO_BACKSLASH_ESCAPES is set, so a default ending in one escaped the
