@@ -1002,11 +1002,10 @@ async function resolveStripePriceReference(
   stripe: Stripe,
   product: StripeIntegrationProduct,
 ): Promise<{ priceId: string; mode: "payment" | "subscription" } | null> {
-  const resolved = await resolveStripePriceWithProduct(stripe, product);
-  if (!resolved) {
+  const price = await resolveStripePrice(stripe, product);
+  if (!price) {
     return null;
   }
-  const price = resolved.price;
 
   const resolvedMode: "payment" | "subscription" =
     price.type === "recurring" || price.recurring ? "subscription" : "payment";
@@ -1023,6 +1022,36 @@ async function resolveStripePriceReference(
   };
 }
 
+async function resolveCatalogMeterPrices(
+  stripe: Stripe,
+  product: ResolvedStripeProduct,
+  billing: StripeBillingOptions | undefined,
+): Promise<StripeCatalogMeterPrice[]> {
+  const meterPrices = await Promise.all(
+    Object.entries(product.meterPriceIds ?? {}).map(async ([key, priceId]) => {
+      // Stripe leaves the tiers out unless they are asked for.
+      const price = await stripe.prices.retrieve(priceId, { expand: ["tiers"] });
+      if ("deleted" in price && price.deleted) return null;
+
+      const meter = billing?.meters?.[key] ?? null;
+      return {
+        key,
+        eventName: meter?.eventName ?? key,
+        unit: meter?.unit ?? null,
+        priceId: price.id,
+        currency: price.currency,
+        billingScheme: price.billing_scheme ?? null,
+        tiersMode: price.tiers_mode ?? null,
+        unitAmount: price.unit_amount ?? null,
+        unitAmountDecimal: price.unit_amount_decimal ?? null,
+        summary:
+          price.metadata.rateSummary || price.nickname || describeMeterPrice(price, meter?.unit),
+      } satisfies StripeCatalogMeterPrice;
+    }),
+  );
+  return meterPrices.filter((meterPrice) => meterPrice !== null);
+}
+
 async function resolveCatalogProducts(
   stripe: Stripe | null,
   products: readonly ResolvedStripeProduct[],
@@ -1034,46 +1063,6 @@ async function resolveCatalogProducts(
         product.planId && billing?.plans?.[product.planId]?.trial
           ? billing.plans[product.planId]!.trial!.days
           : null;
-      const seatPrice =
-        stripe && product.seatPriceId ? await stripe.prices.retrieve(product.seatPriceId) : null;
-      const resolvedSeatPrice =
-        seatPrice && !("deleted" in seatPrice && seatPrice.deleted) ? seatPrice : null;
-      const meterPrices: StripeCatalogMeterPrice[] =
-        stripe && product.meterPriceIds
-          ? (
-              await Promise.all(
-                Object.entries(product.meterPriceIds).map(async ([key, priceId]) => {
-                  // Stripe leaves the tiers out unless they are asked for.
-                  const result = await stripe.prices.retrieve(priceId, { expand: ["tiers"] });
-
-                  if ("deleted" in result && result.deleted) {
-                    return null;
-                  }
-
-                  const meter = billing?.meters?.[key] ?? null;
-                  const generatedSummary = describeMeterPrice(result, meter?.unit);
-                  const summary =
-                    result.metadata.rateSummary || result.nickname || generatedSummary;
-
-                  const meterPrice: StripeCatalogMeterPrice = {
-                    key,
-                    eventName: meter?.eventName ?? key,
-                    unit: meter?.unit ?? null,
-                    priceId: result.id,
-                    currency: result.currency,
-                    billingScheme: result.billing_scheme ?? null,
-                    tiersMode: result.tiers_mode ?? null,
-                    unitAmount: result.unit_amount ?? null,
-                    unitAmountDecimal: result.unit_amount_decimal ?? null,
-                    summary,
-                  };
-
-                  return meterPrice;
-                }),
-              )
-            ).filter((item) => item !== null)
-          : [];
-
       if (!stripe) {
         return {
           id: product.id,
@@ -1101,7 +1090,13 @@ async function resolveCatalogProducts(
         } satisfies StripeResolvedCatalogProduct;
       }
 
-      const resolved = await resolveStripePriceWithProduct(stripe, product);
+      const [seatPrice, meterPrices, resolved] = await Promise.all([
+        product.seatPriceId ? stripe.prices.retrieve(product.seatPriceId) : null,
+        resolveCatalogMeterPrices(stripe, product, billing),
+        resolveStripePriceWithProduct(stripe, product),
+      ]);
+      const resolvedSeatPrice =
+        seatPrice && !("deleted" in seatPrice && seatPrice.deleted) ? seatPrice : null;
       const price = resolved?.price ?? null;
       const stripeProduct = resolved?.product ?? null;
 
@@ -1420,6 +1415,45 @@ function serializeBillingSnapshot(
 
 type StripeResolvedCatalogProduct = StripeCatalogProduct;
 
+/** `withProduct` has Stripe send the price's product in the same answer. */
+async function resolveStripePrice(
+  stripe: Stripe,
+  product: StripeIntegrationProduct,
+  { withProduct = false }: { withProduct?: boolean } = {},
+): Promise<Stripe.Price | null> {
+  if (product.lookupKey) {
+    const result = await stripe.prices.list({
+      lookup_keys: [product.lookupKey],
+      active: true,
+      limit: 1,
+      ...(withProduct ? { expand: ["data.product"] } : {}),
+    });
+
+    const price = result.data[0];
+    if (!price) {
+      throw new Error(
+        `Stripe integration product "${product.id}" could not resolve lookupKey "${product.lookupKey}".`,
+      );
+    }
+    return price;
+  }
+
+  if (product.priceId) {
+    const result = await stripe.prices.retrieve(
+      product.priceId,
+      withProduct ? { expand: ["product"] } : undefined,
+    );
+    if ("deleted" in result && result.deleted) {
+      throw new Error(
+        `Stripe integration product "${product.id}" references deleted price "${product.priceId}".`,
+      );
+    }
+    return result;
+  }
+
+  return null;
+}
+
 async function resolveStripePriceWithProduct(
   stripe: Stripe,
   product: StripeIntegrationProduct,
@@ -1427,31 +1461,7 @@ async function resolveStripePriceWithProduct(
   price: Stripe.Price;
   product: Stripe.Product | null;
 } | null> {
-  let price: Stripe.Price | null = null;
-
-  if (product.lookupKey) {
-    const result = await stripe.prices.list({
-      lookup_keys: [product.lookupKey],
-      active: true,
-      limit: 1,
-    });
-
-    price = result.data[0] ?? null;
-    if (!price) {
-      throw new Error(
-        `Stripe integration product "${product.id}" could not resolve lookupKey "${product.lookupKey}".`,
-      );
-    }
-  } else if (product.priceId) {
-    const result = await stripe.prices.retrieve(product.priceId);
-    if ("deleted" in result && result.deleted) {
-      throw new Error(
-        `Stripe integration product "${product.id}" references deleted price "${product.priceId}".`,
-      );
-    }
-    price = result;
-  }
-
+  const price = await resolveStripePrice(stripe, product, { withProduct: true });
   if (!price) {
     return null;
   }
