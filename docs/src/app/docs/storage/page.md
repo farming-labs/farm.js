@@ -335,12 +335,15 @@ import { Pool } from "pg";
 import { schema } from "./schema";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+pool.on("error", (error) => console.warn("Idle database connection closed:", error.message));
 
 export const db = createOrm({ schema, driver: createPgPoolDriver(pool) });
 ```
 
 The module creates one pool per server process. Import `db` only from server code so the
-connection string stays off the client.
+connection string stays off the client. Keep the `error` listener: when the server closes an idle
+connection, the pool opens another one for a later query, but an event without a listener is an
+uncaught exception.
 
 Switching databases changes only the driver:
 

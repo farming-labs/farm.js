@@ -41,6 +41,12 @@ const poolConfig: PoolConfig & { enableChannelBinding: boolean } = {
 
 export const authDatabase = new Pool(poolConfig);
 
+// The server may close an idle connection, in a restart for example. The pool opens a new one for
+// the next query, but an `error` event that nothing listens to ends the process.
+authDatabase.on("error", (error) => {
+  console.warn(`An idle database connection closed: ${error.message}`);
+});
+
 /**
  * Without BETTER_AUTH_URL, `farm dev` trusts the origin it is serving the
  * request on, so another port, the Android emulator's 10.0.2.2, or a LAN

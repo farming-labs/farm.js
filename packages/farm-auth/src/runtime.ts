@@ -410,7 +410,13 @@ async function createDatabase(
   const databaseUrl = config.database.url || readPostgresDatabaseUrl(config, options);
   if (databaseUrl) {
     const { Pool } = await import("pg");
-    return new Pool({ connectionString: databaseUrl });
+    const pool = new Pool({ connectionString: databaseUrl });
+    // The server may close a connection that is idle, in a restart for example. The pool opens a
+    // new one for the next query, but an `error` event that nothing listens to ends the process.
+    pool.on("error", (error: Error) => {
+      console.warn(`[Farm.js Auth] An idle database connection closed: ${error.message}`);
+    });
+    return pool;
   }
 
   if (options.mode === "production") {

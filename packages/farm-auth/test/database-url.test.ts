@@ -1,6 +1,7 @@
 import { access, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveFarmAuthConfig } from "../src/config.js";
 import { createFarmAuthIntegration, disposeFarmAuth } from "../src/internal.js";
@@ -87,5 +88,31 @@ describe("Farm Auth and DATABASE_URL", () => {
     // The connection is refused, which shows the URL went to Postgres, not to SQLite.
     await expect(call("/api/auth/get-session")).rejects.toMatchObject({ code: "ECONNREFUSED" });
     await expect(access(path.join(root, ".farm", "auth.sqlite"))).rejects.toThrow();
+  });
+
+  it("survives a Postgres server that closes an idle connection", async () => {
+    process.env.DATABASE_URL = "postgres://app:hunter2@127.0.0.1:1/app";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pools: pg.Pool[] = [];
+    const query = pg.Pool.prototype.connect;
+    vi.spyOn(pg.Pool.prototype, "connect").mockImplementation(function (
+      this: pg.Pool,
+      ...args: any[]
+    ) {
+      pools.push(this);
+      return Reflect.apply(query, this, args);
+    });
+    const call = authRoute("development");
+    await expect(call("/api/auth/get-session")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+
+    // The pool reports it in this event, which throws when nothing listens to it.
+    pools[0]!.emit(
+      "error",
+      new Error("terminating connection due to administrator command"),
+      null as never,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      "[Farm.js Auth] An idle database connection closed: terminating connection due to administrator command",
+    );
   });
 });

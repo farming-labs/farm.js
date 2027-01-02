@@ -34,6 +34,9 @@ import { Pool } from "pg";
 export const database = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
+
+// Without a listener, an idle connection that the server closes ends the process.
+database.on("error", (error) => console.warn("Idle database connection closed:", error.message));
 ```
 
 **src/lib/db.ts**
