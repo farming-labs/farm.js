@@ -151,6 +151,36 @@ describe("a read from a cache adapter", () => {
     expect(await cache.getEntryAsync("price")).toBeUndefined();
   });
 
+  it("of a tag version is not shared after the adapter was cleared", async () => {
+    let version = 5;
+    let answer = Promise.resolve();
+    const getTagVersions = vi.fn(async (tags: readonly string[]) => {
+      const versions = Object.fromEntries(tags.map((tag) => [tag, version]));
+      await answer;
+      return versions;
+    });
+    const cache = new FarmDataCache({
+      namespace: "app",
+      adapter: jsonAdapter(new Map(), {
+        getTagVersions,
+        invalidateTags: async () => {},
+        async clear() {
+          version = 0;
+        },
+      }),
+    });
+
+    let release = () => {};
+    answer = new Promise((resolve) => (release = resolve));
+    const before = cache.setAsync("before", 1, { tags: ["price"] });
+    await cache.clearAsync();
+    answer = Promise.resolve();
+    const after = cache.setAsync("after", 1, { tags: ["price"] });
+    release();
+    await before;
+    expect((await after).tagVersions).toEqual({ price: 0 });
+  });
+
   it("gives a value in the same form on the server that stored it", async () => {
     const { first, second } = twoServers();
     const produce = () => ({ at: new Date(0) as Date | string });

@@ -395,10 +395,12 @@ function tagVersionsForRequest(request: Request, adapter: FarmCacheAdapter): Map
   return versions;
 }
 
-function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags: readonly string[]): void {
+/** Nobody may use a version read before now: of `physicalTags`, or of any tag. */
+function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags?: readonly string[]): void {
   tagVersionEpoch.set(adapter, (tagVersionEpoch.get(adapter) ?? 0) + 1);
   const inflight = tagVersionReads.get(adapter);
-  for (const tag of physicalTags) inflight?.delete(tag);
+  if (!physicalTags) inflight?.clear();
+  else for (const tag of physicalTags) inflight?.delete(tag);
 }
 
 export class FarmDataCache {
@@ -564,6 +566,7 @@ export class FarmDataCache {
     const adapter = this.adapter;
     const namespace = this.namespace;
     const writes = this.adapterWrites;
+    // From the start: what a slow adapter answers can be as old as the request for it.
     const readAt = Date.now();
     const entry = await adapter.get<T>(`${namespace}:entry:${key}`);
     if (generation !== this.generation) return undefined;
@@ -800,7 +803,7 @@ export class FarmDataCache {
       // Entries and tag versions read while the adapter was being cleared.
       this.forgetAdapterReads();
       this.shells?.forgetAdapterReads();
-      dropTagVersionReads(adapter, []);
+      dropTagVersionReads(adapter);
     }
   }
 
