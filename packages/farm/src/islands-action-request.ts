@@ -6,13 +6,20 @@
  */
 import type { ActionRequestInit } from "@farm.js/islx/client";
 import { FARM_DEPLOYMENT_ID_HEADER } from "./deployment";
+import type { FarmServerQueryActionInvocation } from "./server-query-call";
 
 /** The ID of the deployment that rendered this page, which every page sets. */
 export function getFarmPageDeploymentId(): string | undefined {
   return (globalThis as { __FARM_DEPLOYMENT_ID__?: string }).__FARM_DEPLOYMENT_ID__;
 }
 
-export function getFarmIslandsActionRequest(): ActionRequestInit | undefined {
+export function getFarmIslandsActionRequest(
+  invocation: FarmServerQueryActionInvocation,
+): ActionRequestInit {
   const deploymentId = getFarmPageDeploymentId();
-  return deploymentId ? { headers: { [FARM_DEPLOYMENT_ID_HEADER]: deploymentId } } : undefined;
+  return {
+    headers: deploymentId ? { [FARM_DEPLOYMENT_ID_HEADER]: deploymentId } : undefined,
+    // A server query only reads: queries run together, and the page has nothing new to show.
+    readOnly: invocation.owner !== undefined,
+  };
 }

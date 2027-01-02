@@ -178,8 +178,8 @@ in it. `router.refresh()` keeps the same state. A redirect returned by an action
 destination instead.
 
 **Order.** The browser sends action calls one at a time, in the order it receives them, and the
-page refreshes when a call succeeds. A [server query](/docs/server-queries) uses the same queue, but
-reading it only updates its data, without a page refresh.
+page refreshes when a call succeeds. Reads of [server queries](/docs/server-queries) wait for the
+action calls before them, then run together, and only update their data: the page does not refresh.
 
 **Arguments and results.** For an action called from a client component:
 
