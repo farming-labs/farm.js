@@ -986,8 +986,11 @@ function mergeTaskNames(
   return names.includes(taskName) ? names : [...names, taskName];
 }
 
+/** @internal Starts the name of the scheduled task behind each cron job. */
+export const FARM_CRON_TASK_PREFIX = "farm:cron:";
+
 function getFarmCronTaskName(name: string): string {
-  return `farm:cron:${name}`;
+  return `${FARM_CRON_TASK_PREFIX}${name}`;
 }
 
 function createNitroCronTaskWrapper(job: FarmCronJob, secretEnv: string): string {
