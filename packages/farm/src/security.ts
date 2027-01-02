@@ -522,6 +522,8 @@ function createFarmScriptTagRewriter(transformScriptTag: (tag: string) => string
         }
         if (!final && html.length - offset < 4 && "<!--".startsWith(html.slice(offset))) break;
 
+        // A name that the end of the chunk cut off, such as `<my-`, is found up to its last letter.
+        // Its tag has no end yet, so it waits below for the next chunk.
         const nameEnd = findHtmlTagNameEnd(html, offset);
         if (nameEnd === -1) {
           offset++;

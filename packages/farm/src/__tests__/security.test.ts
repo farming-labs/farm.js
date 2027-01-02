@@ -263,6 +263,18 @@ describe("security.csp", () => {
     },
   );
 
+  it.each(["<my-", "<x:", "</my-", "<a1-"])(
+    "keeps a tag cut off after %s in one piece",
+    (start) => {
+      const html = `${start}tag title='<script nonce="old">'><script nonce="old">x()</script>`;
+      const rewriter = createFarmCspNonceRewriter("abc123");
+      expect(rewriter.write(start)).toBe("");
+      expect(rewriter.write(html.slice(start.length)) + rewriter.write("", true)).toBe(
+        `${start}tag title='<script nonce="old">'><script>x()</script>`,
+      );
+    },
+  );
+
   it("filters the same script tags as the previous filter, in chunks of any size", () => {
     const parts = [
       "<",
