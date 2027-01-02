@@ -154,10 +154,8 @@ export function createFarmImageHandler(
 
       if (!optimized) {
         optimized = await runCoalesced(inflight, cacheKey, request.signal, async (signal) => {
-          let fetchedSource: { response: Response; url: URL };
-          let source: Uint8Array;
           try {
-            fetchedSource = await fetchImageSource(
+            const fetchedSource = await fetchImageSource(
               sourceUrl,
               requestUrl.origin,
               trustedLocalOrigin,
@@ -167,59 +165,60 @@ export function createFarmImageHandler(
               options.validateRemoteUrl,
               signal,
             );
-            source = await readResponseWithLimit(
+            const source = await readResponseWithLimit(
               fetchedSource.response,
               config.maximumResponseBody,
             );
+            const sourceType = detectImageContentType(source);
+            validateSourceType(sourceType, config);
+            const sourceHash = await hashImageSource(source);
+            throwIfAborted(signal);
+            // Encoding takes far longer than reading the source, and most sources never change.
+            if (kept?.sourceHash === sourceHash) {
+              const entry = { ...kept, expiresAt: getExpiry(config) };
+              cache.set(cacheKey, entry);
+              return entry;
+            }
+
+            const result = await options.transform({
+              source,
+              sourceUrl: fetchedSource.url,
+              sourceType,
+              width,
+              quality,
+              accept,
+              formats: config.formats,
+              signal,
+              maximumResponseBody: config.maximumResponseBody,
+            });
+            throwIfAborted(signal);
+            validateTransformedResult(result, config);
+
+            const entry = {
+              ...result,
+              etag: createImageEtag(result.body),
+              cacheControl: `public, max-age=${config.minimumCacheTTL}, stale-while-revalidate=${Math.max(
+                config.minimumCacheTTL,
+                60,
+              )}`,
+              expiresAt: getExpiry(config),
+              sourceHash,
+            };
+            cache.set(cacheKey, entry);
+            return entry;
           } catch (error) {
             if (!kept || signal.aborted) throw error;
-            if (!isSourceUnavailable(error)) {
+            // An answer about the image counts. After any other failure, such as a host that is
+            // down, the image that is kept is better than none.
+            if (error instanceof FarmImageRequestError && error.code !== "SOURCE_UNAVAILABLE") {
               cache.delete(cacheKey);
               throw error;
             }
-            // The image that is kept is better than none while the host of its source is down.
             reportError(error, request);
             const entry = { ...kept, expiresAt: getRetryTime(config) };
             cache.set(cacheKey, entry);
             return entry;
           }
-          const sourceType = detectImageContentType(source);
-          validateSourceType(sourceType, config);
-          const sourceHash = await hashImageSource(source);
-          throwIfAborted(signal);
-          // Encoding takes far longer than reading the source, and most sources never change.
-          if (kept?.sourceHash === sourceHash) {
-            const entry = { ...kept, expiresAt: getExpiry(config) };
-            cache.set(cacheKey, entry);
-            return entry;
-          }
-
-          const result = await options.transform({
-            source,
-            sourceUrl: fetchedSource.url,
-            sourceType,
-            width,
-            quality,
-            accept,
-            formats: config.formats,
-            signal,
-            maximumResponseBody: config.maximumResponseBody,
-          });
-          throwIfAborted(signal);
-          validateTransformedResult(result, config);
-
-          const entry = {
-            ...result,
-            etag: createImageEtag(result.body),
-            cacheControl: `public, max-age=${config.minimumCacheTTL}, stale-while-revalidate=${Math.max(
-              config.minimumCacheTTL,
-              60,
-            )}`,
-            expiresAt: getExpiry(config),
-            sourceHash,
-          };
-          cache.set(cacheKey, entry);
-          return entry;
         });
       }
 
@@ -269,7 +268,7 @@ export function createCloudflareImageTransformer(
 
     if (!response.ok) {
       throw new FarmImageRequestError(
-        "UNSUPPORTED_IMAGE",
+        getSourceErrorCode(response.status),
         response.status === 404 ? 404 : 502,
         "Cloudflare could not transform the source image",
       );
@@ -458,9 +457,7 @@ async function fetchImageSource(
       if (!response.ok) {
         await cancelResponseBody(response);
         throw new FarmImageRequestError(
-          TEMPORARY_STATUSES.has(response.status) || response.status >= 500
-            ? "SOURCE_UNAVAILABLE"
-            : "UNSUPPORTED_IMAGE",
+          getSourceErrorCode(response.status),
           response.status === 404 ? 404 : 502,
           "Could not fetch source image",
         );
@@ -477,7 +474,7 @@ async function fetchImageSource(
       );
     }
     const location = response.headers.get("location");
-    if (!location) {
+    if (!location || !URL.canParse(location, currentUrl)) {
       await cancelResponseBody(response);
       throw new FarmImageRequestError("UNSUPPORTED_IMAGE", 502, "Invalid image redirect");
     }
@@ -487,12 +484,13 @@ async function fetchImageSource(
   }
 }
 
-/** Request Timeout, Too Early and Too Many Requests. Any other 4xx is an answer about the image. */
+// Request Timeout, Too Early and Too Many Requests. Any other 4xx is an answer about the image.
 const TEMPORARY_STATUSES = new Set([408, 425, 429]);
 
-/** Whether reading a source failed for a reason that says nothing about the image. */
-function isSourceUnavailable(error: unknown): boolean {
-  return !(error instanceof FarmImageRequestError) || error.code === "SOURCE_UNAVAILABLE";
+function getSourceErrorCode(status: number): "SOURCE_UNAVAILABLE" | "UNSUPPORTED_IMAGE" {
+  return status >= 500 || TEMPORARY_STATUSES.has(status)
+    ? "SOURCE_UNAVAILABLE"
+    : "UNSUPPORTED_IMAGE";
 }
 
 const FARM_IMAGE_SOURCE_HEADER = "x-farm-image-source";

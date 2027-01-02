@@ -730,6 +730,63 @@ describe("images that are kept", () => {
     }
   });
 
+  it.each([
+    ["answers with an error", async () => new Response("down", { status: 503 }), 0],
+    ["is gone", () => Promise.reject(new Error("Network connection lost")), 1],
+  ])(
+    "are served when the host %s as Cloudflare reads a changed source",
+    async (_, fail, reports) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        let version = 1;
+        const source = () => new Response(Buffer.concat([PNG, Buffer.from(`version ${version}`)]));
+        const resize = vi.fn<() => Promise<Response>>(async () => source());
+        const onError = vi.fn();
+        const handler = createFarmImageHandler(resolveFarmImageConfig({}), {
+          fetch: (async () => source()) as unknown as typeof fetch,
+          transform: createCloudflareImageTransformer(resize as unknown as typeof fetch),
+          onError,
+        });
+        const load = async () => {
+          const response = await handler(new Request(optimizerUrl("/photo.png")));
+          return { status: response?.status, body: await response?.text() };
+        };
+        const first = await load();
+        expect(first.status).toBe(200);
+
+        version = 2;
+        resize.mockImplementation(fail);
+        vi.advanceTimersByTime(61_000);
+        expect(await load()).toEqual(first);
+        expect(resize).toHaveBeenCalledTimes(2);
+        expect(onError).toHaveBeenCalledTimes(reports);
+
+        resize.mockImplementation(async () => source());
+        vi.advanceTimersByTime(61_000);
+        expect((await load()).body).toContain("version 2");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("are not served when their source redirects to nowhere", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const app = createApp(() => Buffer.from("photo"));
+      await app.load("/photo.png");
+
+      app.fetcher.mockImplementation(
+        async () => new Response(null, { status: 302, headers: { location: "http://[" } }),
+      );
+      vi.advanceTimersByTime(61_000);
+      const response = await app.handler(new Request(optimizerUrl("/photo.png")));
+      expect(response?.status).toBe(502);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("can be many, up to a size in memory", async () => {
     const small = createApp((path) => Buffer.from(path));
     for (let round = 0; round < 2; round += 1) {

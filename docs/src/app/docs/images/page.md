@@ -165,7 +165,7 @@ export default defineConfig({
 | `localPatterns`       | Allowed same-origin paths. The default is `/**`.                                                                                                                                                                                                   |
 | `remotePatterns`      | Allowed remote protocols, hostnames, ports, paths, and queries.                                                                                                                                                                                    |
 
-While the host of a source image is down or overloaded, the server keeps sending the optimized image it has, and asks the host again after a minute. An image its host no longer has is gone here, too.
+While the host of a source image is down or overloaded, the server keeps sending the optimized image it has, and asks the host again within a minute. An image its host no longer has is gone here, too.
 
 Animated GIF and WebP images stay animated. With AVIF in `formats`, Sharp still encodes them as WebP or GIF.
 
