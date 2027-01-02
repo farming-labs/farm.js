@@ -141,10 +141,12 @@ In the default engine, a page that calls it stays on the server, and its eligibl
 [hydrate as islands](/docs/server-rendering#async-pages-and-client-components).
 
 `getTheme()` returns the preference, not an invented server-side resolution for `"system"`; only
-the browser knows the visitor's operating-system color mode. After `setTheme`, the next page the
-visitor opens reads the new preference, and `router.refresh()` renders the page on screen with it.
-Prefer CSS and `useTheme` for visual styling. When server-rendered content depends on the cookie, treat that route as request-specific
+the browser knows the visitor's operating-system color mode. Prefer CSS and `useTheme` for visual
+styling. When server-rendered content depends on the cookie, treat that route as request-specific
 rather than shared static output.
+
+After `setTheme` or `toggleTheme`, the next page the visitor opens reads the new preference.
+`router.refresh()` renders the page on screen with it.
 
 ## No-flash behavior
 

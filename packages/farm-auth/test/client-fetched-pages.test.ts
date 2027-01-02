@@ -6,10 +6,8 @@ afterEach(() => vi.unstubAllGlobals());
 it("drops the pages the router fetched before the visitor signed in, up or out", async () => {
   const clearCache = vi.fn();
   vi.stubGlobal("__FARM_SPA_ROUTER__", { clearCache });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => Response.json({ user: null, session: null, success: true })),
-  );
+  const fetch = vi.fn(async () => Response.json({ user: null, session: null, success: true }));
+  vi.stubGlobal("fetch", fetch);
   const auth = createFarmAuthClient({ baseURL: "http://localhost:3000" });
   const credentials = { email: "ada@example.com", password: "correct-horse-battery-staple" };
 
@@ -21,4 +19,10 @@ it("drops the pages the router fetched before the visitor signed in, up or out",
   expect(clearCache).toHaveBeenCalledTimes(2);
   await auth.signOut();
   expect(clearCache).toHaveBeenCalledTimes(3);
+
+  // The server may have ended the session before the connection broke.
+  const lost = new Error("connection lost");
+  fetch.mockRejectedValue(lost);
+  await expect(auth.signOut()).rejects.toBe(lost);
+  expect(clearCache).toHaveBeenCalledTimes(4);
 });
