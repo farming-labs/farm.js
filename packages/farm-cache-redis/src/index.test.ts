@@ -69,12 +69,17 @@ describe("redisCache in a Redis Cluster", () => {
     });
     const adapter = redisCache({ client: Object.assign(client, { mget }) });
     await adapter.invalidateTags!(["posts"]);
+    const get = vi.spyOn(client, "get");
 
     for (let round = 0; round < 2; round += 1) {
       const versions = await adapter.getTagVersions!(["posts", "authors"]);
       expect(Object.keys(versions)).toEqual(["posts", "authors"]);
       expect(versions.posts).toBeGreaterThan(0);
       expect(versions.authors).toBe(0);
+      expect(get.mock.calls.splice(0)).toEqual([
+        ["farm-cache:tag-version:posts"],
+        ["farm-cache:tag-version:authors"],
+      ]);
     }
     expect(mget).toHaveBeenCalledTimes(1);
   });

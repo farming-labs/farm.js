@@ -30,7 +30,10 @@ For a Redis Cluster, return the cluster client:
 
 ```ts
 redisCache({
-  client: () => new Redis.Cluster([process.env.REDIS_URL!]),
+  client: () =>
+    new Redis.Cluster([{ host: process.env.REDIS_HOST!, port: 6379 }], {
+      redisOptions: { password: process.env.REDIS_PASSWORD, tls: {} },
+    }),
 });
 ```
 
