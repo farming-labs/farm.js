@@ -217,9 +217,12 @@ export function content<const TCollections extends ContentCollections>(
             () => {
               rebuildQueue = rebuildQueue
                 .then(async () => {
-                  if (!(await rebuild())) return;
+                  const changed = await rebuild();
+                  // The source answers again, maybe with the same data: a reload also takes the
+                  // error off the screen.
+                  if (!changed && lastPollError === undefined) return;
                   lastPollError = undefined;
-                  invalidateFileModules(server.moduleGraph, generatedFile);
+                  if (changed) invalidateFileModules(server.moduleGraph, generatedFile);
                   server.ws.send({ type: "full-reload" });
                 })
                 .catch((error) => {
