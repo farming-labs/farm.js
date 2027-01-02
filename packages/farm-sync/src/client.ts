@@ -147,6 +147,7 @@ export async function loadModel(model: string): Promise<void> {
   const store = getSyncStore(model);
   const generation = store.generation;
   const revision = store.revision;
+  const list = store.startList();
   if (store.status === "idle") store.setStatus("loading");
 
   // Rows saved by an earlier visit are not shown until the server confirms
@@ -158,7 +159,7 @@ export async function loadModel(model: string): Promise<void> {
 
   try {
     const result = await request({ model, operation: "list", since, scope });
-    if (store.generation !== generation) return;
+    if (store.generation !== generation || store.isOutdated(list)) return;
     const full = result.full !== false;
     const resultScope = typeof result.scope === "string" ? result.scope : null;
     if (saved && !full && resultScope === saved.scope) store.seed(saved.rows);
@@ -167,13 +168,14 @@ export async function loadModel(model: string): Promise<void> {
       cursor: result.cursor ?? null,
       // Servers before `keys` existed send none, and deltas then only add.
       keys: Array.isArray(result.keys) ? result.keys : undefined,
+      list,
       revision,
       scope: resultScope,
     });
     // Keep the warm-start copy current even when the session performs no writes.
     persistModel(model);
   } catch (cause) {
-    if (store.generation !== generation) return;
+    if (store.generation !== generation || store.isOutdated(list)) return;
     store.setStatus("error", cause instanceof Error ? cause : new Error(String(cause)));
   }
 }

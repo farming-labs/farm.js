@@ -388,3 +388,102 @@ describe("server action lifecycle", () => {
     expect(visible(mod).every((row) => row.status === "archived")).toBe(true);
   });
 });
+
+describe("a write while a list is on its way", () => {
+  /** Lists wait until the test answers them; writes are stored at once, as the server would. */
+  function serveRows(rows: Record<string, unknown>[], stamp?: string) {
+    const lists: { answer: () => Promise<void> }[] = [];
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (body.operation === "list") {
+        // Read now, delivered later: the order in which a slow answer goes wrong.
+        const read = JSON.stringify({ rows, cursor: null, full: true, scope: "s" });
+        return new Promise<Response>((resolve) => {
+          lists.push({
+            answer: async () => {
+              resolve(new Response(read, { headers: { "content-type": "application/json" } }));
+              await new Promise((done) => setTimeout(done));
+            },
+          });
+        });
+      }
+      const index = rows.findIndex((row) => row.id === body.input.id);
+      const stored = { ...rows[index], ...body.input, ...(stamp ? { updatedAt: stamp } : {}) };
+      if (body.operation === "delete") rows.splice(index, 1);
+      else if (index === -1) rows.push(stored);
+      else rows[index] = stored;
+      return json(body.operation === "delete" ? { deleted: 1 } : stored);
+    });
+    return lists;
+  }
+  const titles = (mod: Runtime) => visible(mod).map((row) => row.title);
+
+  it("keeps an inserted, an updated, and a deleted row as this client left them", async () => {
+    const mod = await freshRuntime();
+    const lists = serveRows([
+      { id: "1", title: "one" },
+      { id: "2", title: "two" },
+      { id: "3", title: "three" },
+    ]);
+
+    mod.getSyncStore("tasks");
+    await mod.db.tasks.insert({ id: "4", title: "four" });
+    await mod.db.tasks.update({ id: "2", title: "TWO" });
+    await mod.db.tasks.delete({ id: "3" });
+    await lists[0]!.answer();
+    expect(titles(mod)).toEqual(["one", "TWO", "four"]);
+
+    // The next list was read after those writes, so it counts for every row again.
+    const refreshed = mod.db.tasks.refresh();
+    await lists[1]!.answer();
+    await refreshed;
+    expect(titles(mod)).toEqual(["one", "TWO", "four"]);
+  });
+
+  it("takes a listed row that the cursor column shows to be later", async () => {
+    vi.resetModules();
+    const mod = await import("./client");
+    mod.startSyncRuntime({
+      path: config.path,
+      models: { tasks: { ...config.models.tasks, cursor: "updatedAt" } },
+    });
+    const rows = [
+      { id: "1", title: "one", updatedAt: "2026-01-01T00:00:00.000Z" },
+      { id: "2", title: "two", updatedAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    const lists = serveRows(rows, "2026-01-02T00:00:00.000Z");
+    mod.getSyncStore("tasks");
+    const later = mod.loadModel("tasks");
+    await mod.db.tasks.update({ id: "1", title: "ours" });
+    await mod.db.tasks.update({ id: "2", title: "ours" });
+    await lists[0]!.answer();
+    expect(titles(mod)).toEqual(["ours", "ours"]);
+
+    // Someone else changed the first row before the server read this list.
+    rows[0] = { id: "1", title: "theirs", updatedAt: "2026-01-03T00:00:00.000Z" };
+    const refreshed = mod.loadModel("tasks");
+    await mod.db.tasks.update({ id: "2", title: "ours again" });
+    await lists[2]!.answer();
+    await refreshed;
+    expect(titles(mod)).toEqual(["theirs", "ours again"]);
+
+    await lists[1]!.answer();
+    await later;
+  });
+
+  it("ignores a list that answers after one that was sent later", async () => {
+    const mod = await freshRuntime();
+    const rows = [{ id: "1", title: "before" }];
+    const lists = serveRows(rows);
+    mod.getSyncStore("tasks");
+    rows[0] = { id: "1", title: "after" };
+    const refreshed = mod.db.tasks.refresh();
+    await lists[1]!.answer();
+    await refreshed;
+    expect(titles(mod)).toEqual(["after"]);
+
+    await lists[0]!.answer();
+    expect(titles(mod)).toEqual(["after"]);
+    expect(mod.getSyncStore("tasks").status).toBe("ready");
+  });
+});
