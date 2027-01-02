@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -115,6 +115,46 @@ describe("content plugin", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "full-reload" }));
     expect(send).toHaveBeenCalledOnce();
     expect(invalidateModule).toHaveBeenCalledOnce();
+  });
+
+  it("takes in many changed files with one rebuild", async () => {
+    const root = await createFixture();
+    const plugin = createPlugin();
+    const configured = await plugin.configure?.({ root, plugins: [plugin] }, {
+      config: {} as never,
+      isDev: true,
+      isProd: false,
+    } as never);
+    const vitePlugin = (configured as any).vite.plugins[0];
+    let listener: ((event: string, file: string) => void) | undefined;
+    const send = vi.fn();
+    vitePlugin.configureServer({
+      watcher: {
+        on: (_event: string, callback: typeof listener) => {
+          listener = callback;
+        },
+      },
+      moduleGraph: { getModulesByFile: () => new Set(), invalidateModule: vi.fn() },
+      ws: { send },
+      httpServer: null,
+    });
+    const post = (name: string) => path.join(root, "content", `${name}.md`);
+
+    // Like a branch switch: a file the app does not use, then posts that are new to it.
+    const names = Array.from({ length: 20 }, (_, index) => `post-${index}`);
+    await Promise.all(names.map((name) => writeFile(post(name), `---\ntitle: ${name}\n---\n`)));
+    listener?.("add", path.join(root, "README.md"));
+    for (const name of names) listener?.("add", post(name));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "full-reload" }));
+
+    // A later change still gets a rebuild of its own.
+    await writeFile(post("post-0"), "---\ntitle: Edited\n---\n");
+    listener?.("change", post("post-0"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    const generated = await readFile(path.join(root, ".farm", "content", "server.mjs"), "utf8");
+    expect(generated).toContain('"Edited"');
+    expect(generated).toContain('"post-19"');
+    expect(send.mock.calls).toEqual([[{ type: "full-reload" }], [{ type: "full-reload" }]]);
   });
 
   it("rebuilds and reloads when a referenced asset changes", async () => {

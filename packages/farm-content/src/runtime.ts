@@ -42,12 +42,14 @@ export function decodeContentValue(
   throw new TypeError(`[farm:content] Unknown encoded content value: ${String(kind)}`);
 }
 
+/** The tokens that `registerAssetImport` in `assets.ts` writes in place of an asset's URL. */
+const ASSET_TOKEN = /__FARM_CONTENT_ASSET_[0-9A-Za-z]+__/g;
+
+// Every string of every entry passes here when the server starts, so look for any token once
+// instead of for each asset of the app in turn.
 function replaceAssetUrls(value: string, assetUrls: Readonly<Record<string, string>>): string {
-  let result = value;
-  for (const [token, url] of Object.entries(assetUrls)) {
-    if (result.includes(token)) result = result.split(token).join(url);
-  }
-  return result;
+  if (!value.includes("__FARM_CONTENT_ASSET_")) return value;
+  return value.replace(ASSET_TOKEN, (token) => assetUrls[token] ?? token);
 }
 
 /**

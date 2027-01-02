@@ -9,6 +9,7 @@ import {
   resolveContentAssetFields,
   splitContentAssetInput,
   type ContentAssetImport,
+  type ContentLoadCache,
 } from "./assets.js";
 import { isSupportedContentFile } from "./config.js";
 import { resolveMarkdownAssets } from "./markdown-assets.js";
@@ -34,6 +35,7 @@ export async function loadContentCollections(
   root: string,
   collections: ContentCollections,
   sourceFiles: Set<string> = new Set(),
+  cache?: ContentLoadCache,
 ): Promise<LoadedContent> {
   const loaded: Record<string, readonly ContentEntry<any>[]> = Object.create(null);
   const assetImports = new Map<string, ContentAssetImport>();
@@ -48,6 +50,7 @@ export async function loadContentCollections(
       definition,
       sourceFiles,
       assetImports,
+      cache,
     );
     loaded[name] = Object.freeze(entries);
   }
@@ -134,6 +137,7 @@ async function loadCollection(
   definition: ContentCollection<any>,
   sourceFiles: Set<string>,
   assetImports: Map<string, ContentAssetImport>,
+  cache: ContentLoadCache | undefined,
 ): Promise<ContentEntry<any>[]> {
   const source = definition.source;
   if (source.kind === "remote") {
@@ -187,6 +191,7 @@ async function loadCollection(
       sourceFile: relativeFile,
       sourceFiles,
       imports: assetImports,
+      cache,
     };
     const typedAssets =
       definition.assets && definition.assets !== true ? definition.assets : undefined;
