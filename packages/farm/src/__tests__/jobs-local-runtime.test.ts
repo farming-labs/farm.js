@@ -587,6 +587,97 @@ describe("local() jobs runtime", () => {
     ).dispose({});
   });
 
+  describe("when listing the storage is slow", () => {
+    const toFake = [
+      "setInterval",
+      "clearInterval",
+      "setTimeout",
+      "clearTimeout",
+      "Date",
+      "performance",
+    ] as const;
+
+    /** A storage that takes `ms` to list its keys, and when each listing of due runs began. */
+    function slowStorage(ms: number) {
+      const storage = memory();
+      const getKeys = storage.getKeys.bind(storage);
+      const listings: number[] = [];
+      const start = Date.now();
+      vi.spyOn(storage, "getKeys").mockImplementation(async (base, options) => {
+        if (base === "due") listings.push(Date.now() - start);
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        return getKeys(base, options);
+      });
+      return { storage, listings };
+    }
+
+    const dispose = (jobsHarness: { integration: unknown }) =>
+      (jobsHarness.integration as { dispose(context: unknown): Promise<void> }).dispose({});
+
+    it("pauses between listings and still starts its own runs on time", async () => {
+      vi.useFakeTimers({ toFake: [...toFake] });
+      const start = Date.now();
+      const { storage, listings } = slowStorage(500);
+      const started: [string, number][] = [];
+      const jobsHarness = harness(
+        defineTasks({
+          note: task({
+            async run(input: { name: string }, { run }) {
+              started.push([`${input.name} ${run.attempt}`, Date.now() - start]);
+              if (input.name === "flaky" && run.attempt === 1) throw new Error("once");
+            },
+          }),
+        }),
+        { storage, pollIntervalMs: 1_000, retryDelayMs: 4_000 },
+      );
+      await jobsHarness.trigger("note", { name: "late", $options: { delay: "15s" } });
+      await jobsHarness.trigger("note", { name: "flaky", $options: { delay: "5s" } });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      // Each pass lists the due and the finished runs, which takes a second.
+      expect(listings).toEqual([1_000, 22_000, 43_000]);
+      expect(started).toEqual([
+        ["flaky 1", 5_000],
+        ["flaky 2", 9_000],
+        ["late 1", 15_000],
+      ]);
+      await dispose(jobsHarness);
+    });
+
+    it("starts the runs that a process before it left behind on time", async () => {
+      vi.useFakeTimers({ toFake: [...toFake] });
+      const start = Date.now();
+      const { storage, listings } = slowStorage(500);
+      const started: number[] = [];
+      const tasks = defineTasks({
+        note: task({ run: () => void started.push(Date.now() - start) }),
+      });
+      await harness(tasks, { storage }).trigger("note", { $options: { delay: "9s" } });
+
+      const jobsHarness = harness(tasks, { storage, pollIntervalMs: 1_000 });
+      // Any use of the runtime starts its poller.
+      await jobsHarness.trigger("note", { $options: { delay: "1h" } });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(listings).toEqual([1_000]);
+      expect(started).toEqual([9_000]);
+      await dispose(jobsHarness);
+    });
+
+    it("lists on every poll while that is quick", async () => {
+      vi.useFakeTimers({ toFake: [...toFake] });
+      const { storage, listings } = slowStorage(1);
+      const jobsHarness = harness(defineTasks({ note: task({ run: () => null }) }), {
+        storage,
+        pollIntervalMs: 1_000,
+      });
+      await jobsHarness.trigger("note", { $options: { delay: "1h" } });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(listings).toEqual([1_000, 2_000, 3_000, 4_000, 5_000]);
+      await dispose(jobsHarness);
+    });
+  });
+
   it("hides runs from other tasks and unknown handles", async () => {
     const jobsHarness = harness(
       defineTasks({ a: task({ run: () => "a" }), b: task({ run: () => "b" }) }),

@@ -175,6 +175,12 @@ returns what it did: `{ started, completed, failed, retried, expired, removed }`
 (about 24.8 days), the longest delay a JavaScript timer supports. A longer timer would fire after
 1 ms.
 
+Finished runs stay in the storage for `retentionMs`, and the more it holds, the longer it takes to
+list the due ones. When that is slow, the server pauses longer between two listings, up to a minute,
+so an idle app stays idle. Runs that the server stored or listed before still start on time; only
+new runs from another process can wait for the next listing. Lower `retentionMs` if you start many
+runs and don't need their results for a week.
+
 ### Interrupted storage writes
 
 - **A claim or retry interrupted between storage writes.** A later tick can recover the schedule
