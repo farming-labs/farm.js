@@ -15,12 +15,13 @@ const METER_PRICE = {
   metadata: {},
 };
 
-const tier = (up_to: number | null, unit_amount_decimal: string | null, flat_amount = 0) => ({
+/** As Stripe does, `flat_amount` is set only for a whole number of cents. */
+const tier = (up_to: number | null, unit_amount_decimal: string, flat = "0") => ({
   up_to,
   unit_amount_decimal,
   unit_amount: null,
-  flat_amount: flat_amount || null,
-  flat_amount_decimal: null,
+  flat_amount: flat !== "0" && Number.isInteger(Number(flat)) ? Number(flat) : null,
+  flat_amount_decimal: flat === "0" ? null : flat,
 });
 
 /** Stripe's own rule: `tiers` comes only with `expand: ["tiers"]`. */
@@ -81,7 +82,9 @@ describe("metered prices in Stripe's product catalog", () => {
 
   it.each([
     ["the first units cost something", "graduated", [tier(1_000, "1"), tier(null, "0.5")]],
-    ["the later units have a flat fee", "graduated", [tier(1_000, "0"), tier(null, "0.5", 500)]],
+    ["the first units have a flat fee", "graduated", [tier(1_000, "0", "500"), tier(null, "1")]],
+    ["the later units have a flat fee", "graduated", [tier(1_000, "0"), tier(null, "1", "500")]],
+    ["the flat fee has a fraction", "graduated", [tier(1_000, "0"), tier(null, "1", "0.5")]],
     ["there are more tiers", "graduated", [tier(10, "0"), tier(100, "5"), tier(null, "3")]],
     ["the last tier sets the price of all units", "volume", [tier(1_000, "0"), tier(null, "1")]],
   ])("says nothing about included units when %s", async (_case, tiers_mode, tiers) => {

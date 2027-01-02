@@ -1340,14 +1340,17 @@ function describeMeterPrice(price: Stripe.Price, unit: string | undefined): stri
     return amount === null ? null : perUnit(String(amount));
   }
 
+  // Stripe leaves `flat_amount` empty for a fee with a fraction of a cent.
+  const hasFlatFee = (tier: Stripe.Price.Tier) =>
+    Number(tier.flat_amount_decimal ?? tier.flat_amount) !== 0;
   const [included, overage, ...rest] = price.tiers ?? [];
   const isIncludedUsage =
     price.tiers_mode === "graduated" &&
     typeof included?.up_to === "number" &&
     !Number(included.unit_amount_decimal) &&
-    !included.flat_amount &&
+    !hasFlatFee(included) &&
     Boolean(overage?.unit_amount_decimal) &&
-    !overage?.flat_amount &&
+    !hasFlatFee(overage) &&
     rest.length === 0;
   return isIncludedUsage
     ? `Includes first ${included.up_to!.toLocaleString("en-US")} ${unit ?? "units"}, then ${perUnit(overage.unit_amount_decimal!)}`
