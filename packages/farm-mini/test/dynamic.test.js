@@ -121,6 +121,34 @@ test("specific paths win over catch-alls and reserved URLs stay reserved", async
   }
 });
 
+test("redirects accept encoded parameters and preserve only the incoming query", async (t) => {
+  const site = { metadata, pages: { "/people/[id]": user } };
+  const to = "/people/%E9%9B%AA";
+  const docs = await createHandler({ ...site, redirects: { "/old": to } });
+  const node = await listen(t, docs);
+  for (const get of [node, (path) => docs.fetch(new Request(siteUrl + path))]) {
+    const redirect = await get("/old?ref=docs");
+    assert.equal(redirect.status, 301);
+    assert.equal(redirect.headers.get("location"), to + "?ref=docs");
+    assert.match(await (await get(to)).text(), /Profile 雪/);
+  }
+  for (const path of [
+    "//other",
+    "/people/a?b",
+    "/people/a#b",
+    "/people/雪",
+    "/people/a b",
+    "/people/%2F",
+    "/people/%zz",
+    "/people/%0D%0A",
+    "/people/a\n",
+  ]) {
+    await assert.rejects(createHandler({ ...site, redirects: { "/old": path } }), {
+      code: "INVALID_OPTIONS",
+    });
+  }
+});
+
 test("a public Markdown alternate stays private to each response and out of MCP", async (t) => {
   const markdown = "# Guide\n\n## One\n\nRead this.\n";
   const docs = await createHandler({

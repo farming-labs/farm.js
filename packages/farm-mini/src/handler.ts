@@ -46,7 +46,9 @@ function readRedirects(redirects: unknown, { find, match }: Site) {
     if (
       !isPublicPath(from) ||
       find(from) ||
-      !isPublicPath(to) ||
+      typeof to !== "string" ||
+      // Location must be header-safe. The matcher validates percent-encoded parameters.
+      /[^!-~]|[?#]/.test(to) ||
       Object.hasOwn(redirects, to) ||
       !(find(to) || match?.(to))
     ) {

@@ -264,6 +264,8 @@ Use explicit paths such as `/docs/getting-started` with ASCII letters, digits, d
 underscores, hyphens or tildes in each segment. A page path can't end in `.md` or take
 a URL from the first table. An invalid fixed page, path, date or redirect rejects
 `createHandler` before your server listens, with an error that names the page or option.
+Redirects can point to an encoded parameter such as `/users/%E9%9B%AA`. Leave the query
+and fragment out of the destination. Mini keeps the original request's query.
 
 The handler answers GET and HEAD and ignores any other query. A trailing slash redirects
 to the page. Each page and file has an ETag. For fixed pages and generated files, clients that accept Brotli or gzip get a
