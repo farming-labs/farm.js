@@ -6,7 +6,7 @@ import {
   prefetchServerQuery,
   useServerQuery,
 } from "@farm.js/core/server-query/client";
-import { productQuery, updateProduct } from "../actions/server-query";
+import { productQuery, updateProduct, updateProductAndRedirect } from "../actions/server-query";
 
 const input = { id: "123" } as const;
 
@@ -28,6 +28,7 @@ export function ServerQueryDemo() {
   const [showConsumers, setShowConsumers] = useState(false);
   const [prefetchStatus, setPrefetchStatus] = useState("idle");
   const update = useServerFn(updateProduct);
+  const updateAndRedirect = useServerFn(updateProductAndRedirect);
 
   return (
     <section className="space-y-5" aria-labelledby="server-query-actions">
@@ -65,6 +66,15 @@ export function ServerQueryDemo() {
           className="rounded border border-sky-500 px-3 py-2 text-sm font-semibold text-sky-300 hover:bg-sky-950"
         >
           Update product
+        </button>
+
+        <button
+          type="button"
+          data-testid="update-product-query-and-redirect"
+          onClick={() => updateAndRedirect.submit(input)}
+          className="rounded border border-sky-500 px-3 py-2 text-sm font-semibold text-sky-300 hover:bg-sky-950"
+        >
+          Update and redirect
         </button>
       </div>
 

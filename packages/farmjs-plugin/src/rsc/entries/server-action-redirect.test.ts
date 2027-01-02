@@ -23,7 +23,7 @@ describe("server action redirect reaches the browser", () => {
     // and put it on returnValue so the client can act on it.
     expect(entry).toContain("const actionRedirect = getFarmRedirectError(e);");
     expect(entry).toContain(
-      "returnValue = { ok: false, redirect: { url: actionRedirect.url, status: actionRedirect.status } };",
+      "returnValue = { ok: false, redirect: { url: actionRedirect.url, status: actionRedirect.status }, invalidations };",
     );
 
     // Every other error still goes through the sanitizer.

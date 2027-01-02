@@ -6,6 +6,7 @@
  */
 import { encode, FORM_STATE_SCRIPT_TYPE } from "@farm.js/islx";
 import { escapeScriptJson, handleAction, registerServerReference } from "@farm.js/islx/server";
+import { encodeFarmCacheInvalidations, FARM_CACHE_INVALIDATION_HEADER } from "./cache-invalidation";
 import { FARM_ACTION_RESULT_KEY, type FarmIslandsActionResult } from "./islands-action-protocol";
 import { getFarmRedirectError, isFarmNotFoundError } from "./navigation-errors";
 import {
@@ -64,6 +65,8 @@ export async function handleFarmFormActionRequest(
 ): Promise<Response | null> {
   // A redirect() the action chose stays where it points.
   let actionRedirected = false;
+  // The cache keys invalidated by a call whose answer has no result to carry them.
+  let invalidations: string[] = [];
   // Behind a trusted TLS-terminating proxy, the browser posts from the origin the proxy forwards,
   // not the adapter's http:// URL that islx compares the action's Origin with.
   const requestOrigin = options.trustProxy
@@ -77,7 +80,9 @@ export async function handleFarmFormActionRequest(
     bodySizeLimit: config.bodySizeLimit,
     // The result islx sends is the envelope, not the action's own type.
     run: <T>(actionRequest: Request, action: () => Promise<T>) =>
-      runFarmFormAction(actionRequest, action) as Promise<T>,
+      runFarmFormAction(actionRequest, action, (keys) => {
+        invalidations = keys;
+      }) as Promise<T>,
     mapError(error) {
       const redirect = getFarmRedirectError(error);
       if (redirect) {
@@ -98,6 +103,8 @@ export async function handleFarmFormActionRequest(
       return null as unknown as Response;
     },
   });
+  const invalidationHeader = encodeFarmCacheInvalidations(invalidations);
+  if (invalidationHeader) response?.headers.set(FARM_CACHE_INVALIDATION_HEADER, invalidationHeader);
   if (!response || actionRedirected) return response;
   return returnToRequestedUrl(response, request.url, requestedUrl);
 }
@@ -120,24 +127,35 @@ function returnToRequestedUrl(response: Response, url: string, requestedUrl: str
 /**
  * Runs an action in its request context. A call from JavaScript gets the cache keys it
  * invalidated with its result, and a declared failure (`ServerFnFailure`, invalid input) as data,
- * as the RSC engine sends them; a form posted without JavaScript gets the plain result.
+ * as the RSC engine sends them; a form posted without JavaScript gets the plain result. A call
+ * that throws anything else, such as a `redirect()`, hands its keys to `onThrown`.
  */
-async function runFarmFormAction(request: Request, action: () => Promise<unknown>) {
+async function runFarmFormAction(
+  request: Request,
+  action: () => Promise<unknown>,
+  onThrown: (invalidations: string[]) => void,
+) {
   if (!request.headers.has(FARM_FORM_ACTION_HEADER)) {
     return runWithServerActionRequest(request, action);
   }
+  // An action that fails can have written, and invalidated, something before.
+  let invalidations: string[] = [];
   try {
-    return await runWithServerActionRequest(request, async (): Promise<FarmIslandsActionResult> => {
-      const value = await action();
-      return {
-        [FARM_ACTION_RESULT_KEY]: { invalidations: [...getServerActionInvalidations()] },
-        value,
-      };
+    const value = await runWithServerActionRequest(request, async () => {
+      try {
+        return await action();
+      } finally {
+        invalidations = [...getServerActionInvalidations()];
+      }
     });
+    return { [FARM_ACTION_RESULT_KEY]: { invalidations }, value } satisfies FarmIslandsActionResult;
   } catch (error) {
-    if (!serializeServerFnFailure(error)) throw error;
+    if (!serializeServerFnFailure(error)) {
+      onThrown(invalidations);
+      throw error;
+    }
     return {
-      [FARM_ACTION_RESULT_KEY]: { invalidations: [], error: sanitizeServerActionError(error) },
+      [FARM_ACTION_RESULT_KEY]: { invalidations, error: sanitizeServerActionError(error) },
     } satisfies FarmIslandsActionResult;
   }
 }
