@@ -252,7 +252,9 @@ setServerCallback(async (id, args) => {
     // router performs the navigation here.
     if (p.returnValue?.redirect?.url) {
       debug('Server action redirected:', p.returnValue.redirect.url);
-      await farmNavigateRef.current?.(p.returnValue.redirect.url, 'push');
+      const left = await farmNavigateRef.current?.(p.returnValue.redirect.url, 'push');
+      // The app blocked it, so this page stays. It may show what the action changed.
+      if (left === false && !hasPage) void farmRefetchRef.current?.(location.href);
       return;
     }
     debug('Server action failed:', id);
@@ -715,10 +717,11 @@ ${
   // leaves the page and URL as they are. Refreshes and same-page moves are not offered, nor is
   // back/forward to delegates; other origins load as documents. Without anyone to ask, history is
   // written before this returns.
+  // Resolves to false when the page stays, because the app blocked the navigation or its URL is unsafe.
   async function navigate(href, action, options) {
     const url = new URL(href, location.href);
     // A javascript: URL would run as script: redirect(searchParams.get('next')) must not do that.
-    if (isFarmBlockedNavigationURL(url)) return;
+    if (isFarmBlockedNavigationURL(url)) return false;
     if (url.origin !== location.origin${i18n ? " || farmIsLocaleChange(url)" : ""}) {
       // A redirect replaces the page that called it, so Back skips that page.
       if (action === 'replace') location.replace(url.href);
@@ -729,7 +732,7 @@ ${
     const to = url.pathname + url.search;
     if (to !== from) {
       const blocked = farmRouter.blocks({ from, to, action });
-      if (blocked && (await blocked)) return;
+      if (blocked && (await blocked)) return false;
       if (
         hasFarmNavigationDelegates() &&
         (await runFarmNavigationDelegates({ url: url.href, from, to, action }))

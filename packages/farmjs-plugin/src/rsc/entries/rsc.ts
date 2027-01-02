@@ -1816,8 +1816,11 @@ ${
           { headers: responseHeaders },
         );
       };
-      // A server query only reads, so its page has nothing new to show: the answer is the data.
-      if (request.headers.get('x-farm-server-query') === '1') return answerActionCall();
+      // A server query only reads, so its page has nothing new to show: the answer is the data. Nor
+      // does the browser need the page a redirect leaves: it asks for the target.
+      if (request.headers.get('x-farm-server-query') === '1' || returnValue.redirect) {
+        return answerActionCall();
+      }
     } else {
       // Progressive enhancement (form submitted before JS loaded)
       debug('Handling progressive enhancement form submission');

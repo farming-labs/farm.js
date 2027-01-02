@@ -41,14 +41,17 @@ test("server queries prefetch, dedupe, and refetch after invalidation", async ({
   await expect(second).toHaveText((await first.textContent()) ?? "");
   expect(actionRequests).toBe(3);
   // The server function refreshes the page. The queries before and after it only read.
-  const answeredWithPage = await page.evaluate(() =>
-    Promise.all((window as unknown as { answeredWithPage: Promise<boolean>[] }).answeredWithPage),
-  );
-  expect(answeredWithPage).toEqual([false, true, false]);
+  const answeredWithPage = () =>
+    page.evaluate(() =>
+      Promise.all((window as unknown as { answeredWithPage: Promise<boolean>[] }).answeredWithPage),
+    );
+  expect(await answeredWithPage()).toEqual([false, true, false]);
 
   // redirect() throws, and what the function invalidated before it still reaches the queries.
   await page.getByTestId("update-product-query-and-redirect").click();
   await expect(page).toHaveURL(/\/server-query\?updated=123$/);
   await expect(first).toContainText('"version":3');
   await expect(second).toHaveText((await first.textContent()) ?? "");
+  // The browser asks for the redirect's target, so its answer does not bring the page it leaves.
+  expect(await answeredWithPage()).toEqual([false, true, false, false, false]);
 });
