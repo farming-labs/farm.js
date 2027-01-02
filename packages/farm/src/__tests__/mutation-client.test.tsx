@@ -145,10 +145,14 @@ describe("useMutation", () => {
       return "saved";
     };
     const dropped: number[] = [];
-    const onSettled = () => dropped.push(clearCache.mock.calls.length);
+    const callback = () => dropped.push(clearCache.mock.calls.length);
     let mutation!: UseMutationReturn<typeof save>;
     function View() {
-      mutation = useMutation(save, { onSettled });
+      mutation = useMutation(save, {
+        onSuccess: callback,
+        onError: callback,
+        onSettled: callback,
+      });
       return null;
     }
     try {
@@ -156,7 +160,7 @@ describe("useMutation", () => {
       await act(async () => root?.render(createElement(View)));
       await act(async () => mutation.mutateAsync(false));
       await act(async () => mutation.mutateAsync(true).catch(() => {}));
-      expect(dropped).toEqual([1, 2]);
+      expect(dropped).toEqual([1, 1, 2, 2]);
     } finally {
       vi.unstubAllGlobals();
     }

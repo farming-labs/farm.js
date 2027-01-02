@@ -107,6 +107,17 @@ describe("createAPIClient", () => {
       await api.items.post(undefined, { onSuccess });
       await api.items.delete(undefined, { onSuccess });
       expect(dropped).toEqual([1, 2]);
+
+      // The server may have run a call that got no answer.
+      const slow = createAPIClient<ItemsRouter>({
+        baseURL: "http://example.com",
+        timeoutMs: 10,
+        fetch: (() => new Promise(() => {})) as any,
+      });
+      await slow.items.post(undefined, {
+        onError: () => dropped.push(clearCache.mock.calls.length),
+      });
+      expect(dropped).toEqual([1, 2, 3]);
     } finally {
       vi.unstubAllGlobals();
     }

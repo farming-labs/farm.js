@@ -1,3 +1,5 @@
+import { isFarmBlockedNavigationURL } from "./navigation-url";
+
 /** @internal What calls that may change the server's data use of the router on the page. */
 interface FarmPageRouter {
   refresh?(options?: { scroll?: boolean }): Promise<void>;
@@ -24,5 +26,7 @@ export function dropFarmPagesFetchedBefore(method: string): void {
 export function followFarmActionRedirect(href: string): Promise<void> | void {
   dropFarmFetchedPages();
   const router = getFarmPageRouter();
-  return router?.navigate ? router.navigate(href) : location.assign(href);
+  if (router?.navigate) return router.navigate(href);
+  const url = new URL(href, location.href);
+  if (!isFarmBlockedNavigationURL(url)) location.assign(url.href);
 }

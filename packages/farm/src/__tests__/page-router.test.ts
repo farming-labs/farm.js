@@ -23,3 +23,11 @@ it("drops them before it follows an action's redirect", async () => {
   await followFarmActionRedirect("/list");
   expect(steps).toEqual(["dropped", "/list"]);
 });
+
+it("follows a redirect with a page load when the page has no router", () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { href: "https://app.test/new", assign });
+  void followFarmActionRedirect("/list");
+  void followFarmActionRedirect("javascript:alert(1)");
+  expect(assign.mock.calls).toEqual([["https://app.test/list"]]);
+});

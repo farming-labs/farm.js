@@ -1108,17 +1108,19 @@ function createAPIClientRuntime<
 
               try {
                 if (requestContextError) throw requestContextError;
-                const { response, data, decodeError } = await cancellation.run(() =>
-                  fetchClient(
-                    path,
-                    {
-                      ...input,
-                      method: methodUpper,
-                    },
-                    defaultHeaders,
-                    cancellation,
-                  ).finally(() => dropFarmPagesFetchedBefore(methodUpper)),
-                );
+                const { response, data, decodeError } = await cancellation
+                  .run(() =>
+                    fetchClient(
+                      path,
+                      {
+                        ...input,
+                        method: methodUpper,
+                      },
+                      defaultHeaders,
+                      cancellation,
+                    ),
+                  )
+                  .finally(() => dropFarmPagesFetchedBefore(methodUpper));
 
                 const error = response.ok ? null : createResponseError(response, data, decodeError);
 

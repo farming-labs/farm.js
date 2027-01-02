@@ -822,8 +822,7 @@ async function executeClientOperation(
         credentials:
           requestOptions?.credentials ?? operation.credentials ?? options.credentials ?? "include",
         signal: cancellation.signal,
-      });
-      dropFarmPagesFetchedBefore(operation.method);
+      }).finally(() => dropFarmPagesFetchedBefore(operation.method));
       cancellation.check();
 
       observers.response(response);

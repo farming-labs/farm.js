@@ -73,7 +73,8 @@ export async function completeFarmIslandsAction(
   try {
     result = await response;
   } catch (error) {
-    // No refresh follows, and the action may have changed something before it failed.
+    // The action may have changed something before it failed. No refresh follows, which drops the
+    // pages after any other answer, also a declared failure.
     if (invocation.owner === undefined) dropFarmFetchedPages();
     const refused = (error as Partial<ActionResponseError> | undefined)?.response;
     const mismatch = refused && reportDeploymentMismatch(refused);

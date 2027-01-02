@@ -1546,6 +1546,7 @@ export class SPARouter {
   clearCache(): void {
     this.cacheGeneration += 1;
     this.cache.clear();
+    this.prefetchingUrls.clear();
     for (const pending of this.pendingPrefetches.values()) {
       pending.cacheable = false;
       pending.resolve(undefined);
