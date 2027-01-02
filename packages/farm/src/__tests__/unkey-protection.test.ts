@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   unkey,
   type UnkeyClient,
@@ -34,7 +34,61 @@ function setup(protection?: UnkeyProtectionOptions) {
   };
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("Unkey protected routes", () => {
+  it("verifies keys with the fetch given to the integration, and logs why that failed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ data: { valid: true, keyId: "key-id" } }))
+      .mockRejectedValueOnce(
+        Object.assign(
+          new TypeError("fetch failed for test-key", {
+            cause: Object.assign(new Error("no route to Unkey"), { code: "ENOTFOUND" }),
+          }),
+          { request: { headers: { authorization: "Bearer test" }, body: "test-key" } },
+        ),
+      );
+    const integration = unkey({ rootKey: "test", fetch, protectedRoutes: ["/api/private"] });
+    const send = () => {
+      const request = new Request(protectedUrl, { headers: { "x-api-key": "test-key" } });
+      return dispatchIntegrationRequests({ unkey: integration }, runtime, request, {
+        currentRequest: request,
+      });
+    };
+
+    expect((await send()).response).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+
+    expect((await send()).response?.status).toBe(401);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    // Neither key is logged, also when the error carries the whole request.
+    expect(error.mock.calls).toEqual([
+      [
+        "[Farm.js] Unkey could not verify an API key: TypeError: fetch failed for [redacted], " +
+          "caused by Error: no route to Unkey (ENOTFOUND)",
+      ],
+    ]);
+  });
+
+  it.each([
+    { callback: "onVerified", valid: true },
+    { callback: "onDenied", valid: false },
+  ])("does not report an error in $callback as a failed verification", async (testCase) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const callback = vi.fn(() => {
+      throw new Error("the database is down");
+    });
+    const { instance, dispatch } = setup({ [testCase.callback]: callback });
+    instance.verifyKey.mockResolvedValue({ valid: testCase.valid });
+
+    const request = new Request(protectedUrl, { headers: { "x-api-key": "test-key" } });
+    await expect(dispatch(request)).rejects.toThrow("the database is down");
+    expect(callback).toHaveBeenCalledOnce();
+    expect(error).not.toHaveBeenCalled();
+  });
+
   describe.each([
     { code: "MISSING_KEY", status: 401, result: undefined },
     { code: "INVALID", status: 401, result: { valid: false } },
