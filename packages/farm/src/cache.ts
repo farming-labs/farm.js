@@ -1,8 +1,7 @@
 import { emitFarmEvent } from "./observability";
 import { notifyFarmCacheInvalidation, notifyFarmCacheTask } from "./cache-invalidation";
 import { getActiveFarmI18nSnapshot } from "./i18n/bridge";
-import { _runInSharedCacheScope } from "./server/request-bridge";
-import { getCurrentRequestOrNull } from "./server/request";
+import { _peekCurrentRequest, _runInSharedCacheScope } from "./server/request-bridge";
 import {
   createFarmCacheKey,
   createRouteDataCacheKey,
@@ -363,10 +362,7 @@ const tagVersionReads = new WeakMap<FarmCacheAdapter, Map<string, Promise<number
 const tagVersionEpoch = new WeakMap<FarmCacheAdapter, number>();
 const requestTagVersions = new WeakMap<Request, WeakMap<FarmCacheAdapter, Map<string, number>>>();
 
-function tagVersionsForRequest(
-  request: Request,
-  adapter: FarmCacheAdapter,
-): Map<string, number> {
+function tagVersionsForRequest(request: Request, adapter: FarmCacheAdapter): Map<string, number> {
   let byAdapter = requestTagVersions.get(request);
   if (!byAdapter) requestTagVersions.set(request, (byAdapter = new WeakMap()));
   let versions = byAdapter.get(adapter);
@@ -377,7 +373,7 @@ function tagVersionsForRequest(
 function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags: readonly string[]): void {
   tagVersionEpoch.set(adapter, (tagVersionEpoch.get(adapter) ?? 0) + 1);
   const inflight = tagVersionReads.get(adapter);
-  const request = getCurrentRequestOrNull();
+  const request = _peekCurrentRequest();
   const remembered = request ? requestTagVersions.get(request)?.get(adapter) : undefined;
   for (const tag of physicalTags) {
     inflight?.delete(tag);
@@ -388,7 +384,10 @@ function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags: readonly s
 export class FarmDataCache {
   private entries = new Map<string, InternalFarmCacheEntry>();
   /** Fills new readers may join; invalidating one of a fill's tags removes it. */
-  private inflight = new Map<string, { promise: Promise<FarmCacheValue<unknown>>; tags: readonly string[] }>();
+  private inflight = new Map<
+    string,
+    { promise: Promise<FarmCacheValue<unknown>>; tags: readonly string[] }
+  >();
   /** Local entries by tag, so tag counts and pruning never scan unrelated entries. */
   private entriesByTag = new Map<string, Set<InternalFarmCacheEntry>>();
   private invalidatedTagVersions = new Map<string, number>();
@@ -1234,9 +1233,7 @@ export class FarmDataCache {
     if (adapter.getTagVersions) return adapter.getTagVersions(physicalTags);
     return Object.fromEntries(
       await Promise.all(
-        physicalTags.map(
-          async (tag) => [tag, (await adapter.get<number>(tag))?.value] as const,
-        ),
+        physicalTags.map(async (tag) => [tag, (await adapter.get<number>(tag))?.value] as const),
       ),
     );
   }
@@ -1250,7 +1247,7 @@ export class FarmDataCache {
 
     const normalized = tags.map(normalizeCacheTag);
     const physicalTags = normalized.map((tag) => `${namespace}:tag:${tag}`);
-    const request = getCurrentRequestOrNull();
+    const request = _peekCurrentRequest();
     const remembered = request ? tagVersionsForRequest(request, adapter) : undefined;
     const epoch = tagVersionEpoch.get(adapter) ?? 0;
     let inflight = tagVersionReads.get(adapter);
@@ -1312,9 +1309,7 @@ export class FarmDataCache {
         if (version !== undefined) remembered.set(physicalTags[index]!, version);
       }
     }
-    return Object.fromEntries(
-      normalized.map((tag, index) => [tag, resolved[index] ?? 0]),
-    );
+    return Object.fromEntries(normalized.map((tag, index) => [tag, resolved[index] ?? 0]));
   }
 
   private async isAdapterEntryStale(
