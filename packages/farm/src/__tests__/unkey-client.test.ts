@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("createUnkeyClient", () => {
   it("calls the global fetch without a receiver, as Cloudflare Workers require", async () => {
     vi.stubGlobal("fetch", function (this: unknown) {
-      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+      if (this !== undefined) throw new TypeError("Illegal invocation");
       return Promise.resolve(Response.json({ data: { valid: true } }));
     });
 

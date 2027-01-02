@@ -42,7 +42,14 @@ describe("Unkey protected routes", () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ data: { valid: true, keyId: "key-id" } }))
-      .mockRejectedValueOnce(new Error("no route to Unkey"));
+      .mockRejectedValueOnce(
+        Object.assign(
+          new TypeError("fetch failed for test-key", {
+            cause: Object.assign(new Error("no route to Unkey"), { code: "ENOTFOUND" }),
+          }),
+          { request: { headers: { authorization: "Bearer test" }, body: "test-key" } },
+        ),
+      );
     const integration = unkey({ rootKey: "test", fetch, protectedRoutes: ["/api/private"] });
     const send = () => {
       const request = new Request(protectedUrl, { headers: { "x-api-key": "test-key" } });
@@ -56,10 +63,30 @@ describe("Unkey protected routes", () => {
 
     expect((await send()).response?.status).toBe(401);
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(error).toHaveBeenCalledWith(
-      "[Farm.js] Unkey could not verify an API key:",
-      expect.objectContaining({ message: "no route to Unkey" }),
-    );
+    // Neither key is logged, also when the error carries the whole request.
+    expect(error.mock.calls).toEqual([
+      [
+        "[Farm.js] Unkey could not verify an API key: TypeError: fetch failed for [redacted], " +
+          "caused by Error: no route to Unkey (ENOTFOUND)",
+      ],
+    ]);
+  });
+
+  it.each([
+    { callback: "onVerified", valid: true },
+    { callback: "onDenied", valid: false },
+  ])("does not report an error in $callback as a failed verification", async (testCase) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const callback = vi.fn(() => {
+      throw new Error("the database is down");
+    });
+    const { instance, dispatch } = setup({ [testCase.callback]: callback });
+    instance.verifyKey.mockResolvedValue({ valid: testCase.valid });
+
+    const request = new Request(protectedUrl, { headers: { "x-api-key": "test-key" } });
+    await expect(dispatch(request)).rejects.toThrow("the database is down");
+    expect(callback).toHaveBeenCalledOnce();
+    expect(error).not.toHaveBeenCalled();
   });
 
   describe.each([

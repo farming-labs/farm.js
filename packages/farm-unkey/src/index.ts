@@ -608,52 +608,18 @@ async function verifyProtectedRequest(
     );
   }
 
+  let result: UnkeyVerifyKeyResult;
   try {
-    const result = await client.verifyKey({
+    result = await client.verifyKey({
       key,
       permissions: options.permissions,
       tags: resolveProtectionTags(request, context, options.tags),
     });
-
-    if (result.valid) {
-      const contextKey = options.contextKey ?? "unkey";
-      context.req.set(contextKey, result, {
-        exposeToPage: options.exposeToPage,
-      });
-      context.req.set("apiKey", result, {
-        exposeToPage: options.exposeToPage,
-      });
-      if (result.keyId) {
-        context.req.set("apiKeyId", result.keyId, {
-          exposeToPage: options.exposeToPage,
-        });
-      }
-      if (result.identity?.externalId) {
-        context.req.set("apiKeyOwnerId", result.identity.externalId, {
-          exposeToPage: options.exposeToPage,
-        });
-      }
-
-      return options.onVerified?.(request, context, result);
-    }
-
-    const override = await options.onDenied?.(request, context, result);
-    if (override) {
-      return override;
-    }
-
-    return Response.json(
-      {
-        error: "Invalid API key",
-        code: result.code ?? "INVALID",
-      },
-      {
-        status: result.code === "RATE_LIMITED" ? 429 : 401,
-      },
-    );
   } catch (error) {
     // The caller only learns that the verification failed: the reason is for the server's log.
-    console.error("[Farm.js] Unkey could not verify an API key:", error);
+    console.error(
+      `[Farm.js] Unkey could not verify an API key: ${describeVerifyError(error, key)}`,
+    );
     const failure = {
       valid: false,
       code: "VERIFY_ERROR" as const,
@@ -673,6 +639,59 @@ async function verifyProtectedRequest(
       },
     );
   }
+
+  if (result.valid) {
+    const contextKey = options.contextKey ?? "unkey";
+    context.req.set(contextKey, result, {
+      exposeToPage: options.exposeToPage,
+    });
+    context.req.set("apiKey", result, {
+      exposeToPage: options.exposeToPage,
+    });
+    if (result.keyId) {
+      context.req.set("apiKeyId", result.keyId, {
+        exposeToPage: options.exposeToPage,
+      });
+    }
+    if (result.identity?.externalId) {
+      context.req.set("apiKeyOwnerId", result.identity.externalId, {
+        exposeToPage: options.exposeToPage,
+      });
+    }
+
+    return options.onVerified?.(request, context, result);
+  }
+
+  const override = await options.onDenied?.(request, context, result);
+  if (override) {
+    return override;
+  }
+
+  return Response.json(
+    {
+      error: "Invalid API key",
+      code: result.code ?? "INVALID",
+    },
+    {
+      status: result.code === "RATE_LIMITED" ? 429 : 401,
+    },
+  );
+}
+
+/**
+ * The messages of an error and its causes. The error itself can hold the request, with the root
+ * key and the caller's key, when the app passes its own client or `fetch`.
+ */
+function describeVerifyError(error: unknown, key: string): string {
+  const messages: string[] = [];
+  let current = error;
+  while (current !== undefined && current !== null && messages.length < 5) {
+    const { cause, code } =
+      typeof current === "object" ? (current as { cause?: unknown; code?: unknown }) : {};
+    messages.push(typeof code === "string" ? `${current} (${code})` : String(current));
+    current = cause;
+  }
+  return messages.join(", caused by ").split(key).join("[redacted]");
 }
 
 function getApiKeyFromRequest(
