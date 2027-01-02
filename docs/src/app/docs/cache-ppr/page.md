@@ -294,7 +294,7 @@ export const updateProduct = createServerFn({
 ```
 
 A handler that calls `redirect()`, or fails, has no result, so Farm.js doesn't apply `invalidates`.
-Call `invalidate()` in the handler instead, before it redirects.
+Call `invalidate()` in the handler instead, after the write and before it redirects or throws.
 
 Write `invalidates` after `handler` when it reads `result`: TypeScript takes the type of `result` from
 the handler above it.

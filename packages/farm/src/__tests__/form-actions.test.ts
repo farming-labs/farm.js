@@ -205,17 +205,20 @@ describe("islands-mode server actions (run by islx)", () => {
     });
     // These answers have no result to carry the keys.
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
-    for (const [id, status] of [
-      ["rpc-crash", 500],
-      ["rpc-redirect", 200],
-    ] as const) {
-      const response = (await call(id))!;
-      expect(response.status).toBe(status);
-      expect(
-        decodeFarmCacheInvalidations(response.headers.get(FARM_CACHE_INVALIDATION_HEADER)),
-      ).toEqual(saved.result.__farmAction.invalidations);
+    try {
+      for (const [id, status] of [
+        ["rpc-crash", 500],
+        ["rpc-redirect", 200],
+      ] as const) {
+        const response = (await call(id))!;
+        expect(response.status).toBe(status);
+        expect(
+          decodeFarmCacheInvalidations(response.headers.get(FARM_CACHE_INVALIDATION_HEADER)),
+        ).toEqual(saved.result.__farmAction.invalidations);
+      }
+    } finally {
+      errorLog.mockRestore();
     }
-    errorLog.mockRestore();
   });
 
   it("applies Farm's body size limit", async () => {

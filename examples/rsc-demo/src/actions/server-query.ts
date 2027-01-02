@@ -45,6 +45,6 @@ export const updateProductAndRedirect = createServerFn({
   async handler({ input }) {
     productVersion++;
     invalidate(["product", input.id]);
-    redirect(`/server-query?updated=${input.id}`);
+    redirect(`/server-query?updated=${encodeURIComponent(input.id)}`);
   },
 });
