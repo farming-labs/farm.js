@@ -32,6 +32,8 @@ export interface LocalJobsRuntimeOptions {
    * How often this process looks for runs that are due, or `false` to rely on
    * the tick route alone. Serverless functions do not stay alive between
    * requests, so schedule the tick route with `cron` there. At most 2147483647.
+   * When listing the stored runs is slow, runs that another process stored can
+   * be found up to a minute later.
    * @default 1000
    */
   pollIntervalMs?: number | false;
@@ -124,6 +126,10 @@ const TIME_WIDTH = 15;
 const DISPOSE_WAIT_MS = 5_000;
 /** The longest delay setTimeout and setInterval honor. A longer one runs after 1 ms. */
 const MAX_TIMER_MS = 2_147_483_647;
+/** The poller waits this many times as long as listing the stored runs took before it does so again. */
+const LISTING_PAUSE_FACTOR = 20;
+/** The longest pause between two listings. */
+const MAX_LISTING_PAUSE_MS = 60_000;
 
 function readNodeEnv(): string | undefined {
   return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -308,6 +314,10 @@ function createLocalRuntime(
   let pendingTicks = 0;
   let warnedNoStart = false;
   let lastPollError: string | undefined;
+  /** Due entries the poller knows without listing the storage, by run id. */
+  const knownDue = new Map<string, string>();
+  /** When the poller lists the storage again, on the `performance.now()` clock. */
+  let nextListingAt = 0;
 
   /** Serializes work on one key in this process. Storage has no compare-and-swap. */
   function withLock<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -353,12 +363,18 @@ function createLocalRuntime(
     await storage.setItem(`runs:${record.id}`, record);
   }
 
+  function rememberDue(id: string, dueKey: string | null) {
+    if (dueKey === null) knownDue.delete(id);
+    else if (pollIntervalMs !== false) knownDue.set(id, dueKey);
+  }
+
   async function moveIndex(
     storage: JobsKeyValueStorage,
     record: LocalRunRecord,
     nextDueKey: string | null,
   ) {
     if (nextDueKey) await storage.setItem(nextDueKey, record.id);
+    rememberDue(record.id, nextDueKey);
     if (record.dueKey && record.dueKey !== nextDueKey) await storage.removeItem(record.dueKey);
   }
 
@@ -389,7 +405,7 @@ function createLocalRuntime(
       // A tick that is queued or running already looks for due runs. Skipping keeps a slow
       // tick from collecting a new queued tick on every interval.
       if (pendingTicks > 0) return;
-      void enqueueTick().then(
+      void enqueue(poll).then(
         () => {
           lastPollError = undefined;
         },
@@ -476,10 +492,12 @@ function createLocalRuntime(
       const dueKey = record.dueKey;
       const needsRepair = dueKey !== null && (await storage.getItem(dueKey)) == null;
       if (needsRepair) await storage.setItem(dueKey, id);
+      rememberDue(id, dueKey);
       await storage.removeItem(indexEntry);
       if (!needsRepair) return skipped;
     }
     if (TERMINAL_STATES.has(record.state) || record.runAt > now || inFlight.has(id)) {
+      if (indexEntry) rememberDue(id, record.dueKey);
       return skipped;
     }
     if (record.expiresAt != null && record.attempt === 0 && now > record.expiresAt) {
@@ -711,36 +729,71 @@ function createLocalRuntime(
     );
   }
 
-  async function tick(): Promise<LocalJobsTickResult> {
-    const result: LocalJobsTickResult = {
-      started: 0,
-      completed: 0,
-      failed: 0,
-      retried: 0,
-      expired: 0,
-      removed: 0,
-    };
-    if (disposed) return result;
-    const storage = await store();
-    const now = Date.now();
+  function emptyTickResult(): LocalJobsTickResult {
+    return { started: 0, completed: 0, failed: 0, retried: 0, expired: 0, removed: 0 };
+  }
 
+  /** Attempts the runs among `dueKeys` that are due, oldest first, up to `tickLimit`. */
+  async function startDue(dueKeys: Iterable<string>, now: number, result: LocalJobsTickResult) {
     // A run this process still executes past its lease keeps a due entry, and claim() skips it.
     // Leave such runs out here so they cannot take the tick's tickLimit slots from other runs.
-    const due = (await storage.getKeys("due"))
-      .map((key) => ({ key, parsed: parseIndexKey(key) }))
+    const due = Array.from(dueKeys, (key) => ({ key, parsed: parseIndexKey(key) }))
       .filter((entry) => entry.parsed && entry.parsed.at <= now && !inFlight.has(entry.parsed.id))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
       .slice(0, tickLimit);
     for (const entry of due) {
       const id = entry.parsed!.id;
-      const attempt = await claimAndRun(id, entry.key);
+      // The claim remembers the entry that replaces this one.
+      if (knownDue.get(id) === entry.key) knownDue.delete(id);
+      let attempt: RunAttempt;
+      try {
+        attempt = await claimAndRun(id, entry.key);
+      } catch (error) {
+        if (!knownDue.has(id)) rememberDue(id, entry.key);
+        throw error;
+      }
       if (attempt.started) result.started += 1;
       if (attempt.outcome !== "skipped" && attempt.outcome !== "running") {
         result[attempt.outcome] += 1;
       }
     }
+  }
 
-    const collectable = (await storage.getKeys("gc"))
+  /**
+   * One turn of the poller. Most storages go through every key to list some, so the more finished
+   * runs are kept, the longer a listing takes. A slow one is repeated less often, and the runs this
+   * process knows still start on time in between.
+   */
+  async function poll() {
+    if (disposed) return;
+    if (performance.now() >= nextListingAt) await tick();
+    else await startDue([...knownDue.values()], Date.now(), emptyTickResult());
+  }
+
+  async function tick(): Promise<LocalJobsTickResult> {
+    const result = emptyTickResult();
+    if (disposed) return result;
+    const storage = await store();
+    const now = Date.now();
+    let listingMs = 0;
+    const list = async (prefix: "due" | "gc") => {
+      const startedAt = performance.now();
+      const keys = await storage.getKeys(prefix);
+      listingMs += performance.now() - startedAt;
+      // Before the keys are used, so that the pause also holds when a run cannot be claimed.
+      nextListingAt =
+        performance.now() + Math.min(listingMs * LISTING_PAUSE_FACTOR, MAX_LISTING_PAUSE_MS);
+      return keys;
+    };
+
+    const dueKeys = await list("due");
+    for (const key of dueKeys) {
+      const entry = parseIndexKey(key);
+      if (entry && !knownDue.has(entry.id)) rememberDue(entry.id, key);
+    }
+    await startDue(dueKeys, now, result);
+
+    const collectable = (await list("gc"))
       .map((key) => ({ key, parsed: parseIndexKey(key) }))
       .filter((entry) => entry.parsed && entry.parsed.at <= now);
     for (const entry of collectable) {
@@ -753,12 +806,12 @@ function createLocalRuntime(
   }
 
   /** Ticks never overlap in one process, whether the poller or the route started them. */
-  function enqueueTick(): Promise<LocalJobsTickResult> {
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
     pendingTicks += 1;
     const settled = () => {
       pendingTicks -= 1;
     };
-    const next = tickChain.then(tick, tick);
+    const next = tickChain.then(work, work);
     tickChain = next.then(settled, settled);
     return next;
   }
@@ -870,6 +923,7 @@ function createLocalRuntime(
         if (pointer) await storage.setItem(pointer, record.id);
         // The due entry makes the run startable, so it is written last.
         await storage.setItem(prepared.dueKey, record.id);
+        rememberDue(record.id, prepared.dueKey);
       } catch (error) {
         await discardTrigger(storage, record, pointer);
         throw error;
@@ -933,7 +987,7 @@ function createLocalRuntime(
           return authorizeCronRequest(request);
         },
         async handler() {
-          return Response.json(await enqueueTick());
+          return Response.json(await enqueue(tick));
         },
       },
     ],
