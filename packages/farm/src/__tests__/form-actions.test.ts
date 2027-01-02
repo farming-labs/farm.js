@@ -1,5 +1,9 @@
 import { parseSync } from "vite";
 import { describe, expect, it, vi } from "vitest";
+import {
+  decodeFarmCacheInvalidations,
+  FARM_CACHE_INVALIDATION_HEADER,
+} from "../cache-invalidation";
 import { notFound, redirect } from "../navigation-errors";
 import { ServerFnFailure } from "../server-fn-error";
 import {
@@ -157,8 +161,17 @@ describe("islands-mode server actions (run by islx)", () => {
       return "saved";
     }, "rpc-invalidate");
     registerFarmFormAction(async () => {
+      invalidate(["todos", "list"]);
       throw new ServerFnFailure("TAKEN", { field: "name" }, { status: 409, message: "Taken" });
     }, "rpc-failure");
+    registerFarmFormAction(async () => {
+      invalidate(["todos", "list"]);
+      throw new Error("The mail server is down");
+    }, "rpc-crash");
+    registerFarmFormAction(async () => {
+      invalidate(["todos", "list"]);
+      redirect("/todos/1");
+    }, "rpc-redirect");
     const call = (id: string) =>
       handleFarmFormActionRequest(
         new Request("https://app.test/todos", {
@@ -178,14 +191,34 @@ describe("islands-mode server actions (run by islx)", () => {
     expect(saved.result.value).toBe("saved");
     expect(saved.result.__farmAction.invalidations).toHaveLength(1);
     const failed = (await (await call("rpc-failure"))!.json()) as {
-      result: { __farmAction: { error: Record<string, unknown> } };
+      result: { __farmAction: { invalidations: string[]; error: Record<string, unknown> } };
     };
+    // It had invalidated the list before it failed.
+    expect(failed.result.__farmAction.invalidations).toEqual(
+      saved.result.__farmAction.invalidations,
+    );
     expect(failed.result.__farmAction.error).toMatchObject({
       name: "ServerFnFailure",
       code: "TAKEN",
       status: 409,
       data: { field: "name" },
     });
+    // These answers have no result to carry the keys.
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const [id, status] of [
+        ["rpc-crash", 500],
+        ["rpc-redirect", 200],
+      ] as const) {
+        const response = (await call(id))!;
+        expect(response.status).toBe(status);
+        expect(
+          decodeFarmCacheInvalidations(response.headers.get(FARM_CACHE_INVALIDATION_HEADER)),
+        ).toEqual(saved.result.__farmAction.invalidations);
+      }
+    } finally {
+      errorLog.mockRestore();
+    }
   });
 
   it("applies Farm's body size limit", async () => {

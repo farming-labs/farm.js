@@ -1,6 +1,10 @@
 import type { ActionRequestInit } from "@farm.js/islx/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { subscribeFarmCacheInvalidation } from "../cache-invalidation";
+import {
+  encodeFarmCacheInvalidations,
+  FARM_CACHE_INVALIDATION_HEADER,
+  subscribeFarmCacheInvalidation,
+} from "../cache-invalidation";
 import { getFarmClientDataCache } from "../client-cache";
 import { createFarmDeploymentMismatchResponse } from "../deployment";
 import { farmIslandsLazyActionInterceptor } from "../islands-action-call";
@@ -63,6 +67,24 @@ describe.each([
       name: "ServerActionError",
       message: "Server function failed",
     });
+  });
+
+  it("drops the keys an action invalidated before it failed", async () => {
+    const dropped: string[] = [];
+    const unsubscribe = subscribeFarmCacheInvalidation((key) => dropped.push(key));
+    const response = new Response("Server action failed", {
+      status: 500,
+      headers: { [FARM_CACHE_INVALIDATION_HEADER]: encodeFarmCacheInvalidations(["todos"])! },
+    });
+    try {
+      const failure = interceptor(call, async () => {
+        throw Object.assign(new Error("Server action failed: 500"), { response });
+      });
+      await expect(failure).rejects.toMatchObject({ name: "ServerActionError" });
+      expect(dropped).toEqual(["todos"]);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("names the deployment that rendered the page with each call", async () => {

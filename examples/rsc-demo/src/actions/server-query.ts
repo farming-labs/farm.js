@@ -1,3 +1,4 @@
+import { redirect } from "@farm.js/core";
 import { invalidate } from "@farm.js/core/cache";
 import { createServerFn } from "@farm.js/core/server-fn";
 import { createServerQuery } from "@farm.js/core/server-query";
@@ -35,5 +36,15 @@ export const updateProduct = createServerFn({
     productVersion++;
     invalidate(["product", input.id]);
     return { version: productVersion };
+  },
+});
+
+/** Saves, then goes to a URL: the queries there show what it changed. */
+export const updateProductAndRedirect = createServerFn({
+  input: z.object({ id: z.string() }),
+  async handler({ input }) {
+    productVersion++;
+    invalidate(["product", input.id]);
+    redirect(`/server-query?updated=${encodeURIComponent(input.id)}`);
   },
 });

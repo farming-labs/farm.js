@@ -45,4 +45,10 @@ test("server queries prefetch, dedupe, and refetch after invalidation", async ({
     Promise.all((window as unknown as { answeredWithPage: Promise<boolean>[] }).answeredWithPage),
   );
   expect(answeredWithPage).toEqual([false, true, false]);
+
+  // redirect() throws, and what the function invalidated before it still reaches the queries.
+  await page.getByTestId("update-product-query-and-redirect").click();
+  await expect(page).toHaveURL(/\/server-query\?updated=123$/);
+  await expect(first).toContainText('"version":3');
+  await expect(second).toHaveText((await first.textContent()) ?? "");
 });

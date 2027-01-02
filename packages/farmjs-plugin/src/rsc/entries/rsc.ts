@@ -1764,6 +1764,9 @@ ${
       debug('Executing server action:', actionId);
       temporaryReferences = createTemporaryReferenceSet();
       let args, action;
+      // The cache keys it invalidated. The browser's queries need them too when it redirects, which
+      // unwinds by throwing, or fails after it has written.
+      let invalidations = [];
 
       try {
         args = await decodeReply(preparedActionRequest.body, { temporaryReferences });
@@ -1774,11 +1777,14 @@ ${
       }
 
       try {
-        const result = await runWithServerActionRequest(request, async () => {
-          const data = await action.apply(null, args);
-          return { data, invalidations: getServerActionInvalidations() };
+        const data = await runWithServerActionRequest(request, async () => {
+          try {
+            return await action.apply(null, args);
+          } finally {
+            invalidations = getServerActionInvalidations();
+          }
         });
-        returnValue = { ok: true, data: result.data, invalidations: result.invalidations };
+        returnValue = { ok: true, data, invalidations };
         debug('Server action succeeded:', actionId);
       } catch (e) {
         if (request.signal.aborted) {
@@ -1790,14 +1796,14 @@ ${
         // sanitizeServerActionError untouched.
         const actionRedirect = getFarmRedirectError(e);
         if (actionRedirect) {
-          returnValue = { ok: false, redirect: { url: ${i18n ? "localizeFarmRedirectUrl(actionRedirect.url)" : "actionRedirect.url"}, status: actionRedirect.status } };
+          returnValue = { ok: false, redirect: { url: ${i18n ? "localizeFarmRedirectUrl(actionRedirect.url)" : "actionRedirect.url"}, status: actionRedirect.status }, invalidations };
           debug('Server action redirected:', actionId, actionRedirect.url);
         } else {
           const actionError = sanitizeServerActionError(e);
           if (actionError.name === 'ServerActionError') {
             console.error('[Farm.js] Server action failed:', e);
           }
-          returnValue = { ok: false, data: actionError };
+          returnValue = { ok: false, data: actionError, invalidations };
           debug('Server action failed:', actionId, e);
         }
       }

@@ -6,7 +6,11 @@
  * page holds a reference (RFC 0013); see `islands-action-call.ts`.
  */
 import type { ActionInterceptor, ActionResponseError } from "@farm.js/islx/client";
-import { applyFarmCacheInvalidations } from "./cache-invalidation";
+import {
+  applyFarmCacheInvalidations,
+  decodeFarmCacheInvalidations,
+  FARM_CACHE_INVALIDATION_HEADER,
+} from "./cache-invalidation";
 import { createFarmDeploymentMismatchError, isFarmDeploymentMismatchResponse } from "./deployment";
 import { isFarmIslandsActionResult } from "./islands-action-protocol";
 import { getFarmIslandsActionRequest, getFarmPageDeploymentId } from "./islands-action-request";
@@ -71,6 +75,10 @@ export async function completeFarmIslandsAction(
     const refused = (error as Partial<ActionResponseError> | undefined)?.response;
     const mismatch = refused && reportDeploymentMismatch(refused);
     if (mismatch) throw mismatch;
+    // What it invalidated before it failed.
+    const invalidated = refused?.headers.get(FARM_CACHE_INVALIDATION_HEADER);
+    if (invalidated && shouldApplyFarmServerQueryActionResult(invocation))
+      applyFarmCacheInvalidations(decodeFarmCacheInvalidations(invalidated));
     // islx answers an undeclared failure with a status; the caller sees what RSC throws.
     if (error instanceof Error && error.message.startsWith("Server action failed")) {
       throw createFarmServerFnTransportError(undefined);
