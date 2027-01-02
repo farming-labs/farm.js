@@ -91,6 +91,20 @@ export async function GET(request) {
   return Response.json({ ok: true });
 }
 `,
+  // Which of the two renderers a request got, and a script of Farm.js and one of React.
+  "src/app/renderer/page.tsx": `
+export const dynamic = "force-dynamic";
+Error.stackTraceLimit = 100;
+export default function Page() {
+  return <main>{new Error().stack.includes("renderFarmElementSync") ? "sync" : "streamed"}</main>;
+}
+`,
+  "src/app/form/page.tsx": `
+export const dynamic = "force-dynamic";
+export default function Page() {
+  return <form action={() => {}}><button>Save</button></form>;
+}
+`,
   "src/app/api/state/route.ts": `
 export async function GET() {
   return Response.json({ streamRenders: globalThis.__farmStreamRenders ?? 0 });
@@ -107,8 +121,12 @@ const reactVersions = [
     modules: path.resolve(packageRoot, "../../examples/simple-demo/node_modules"),
   },
 ];
+const apps = [
+  ...reactVersions.map((version) => ({ ...version, nonce: false })),
+  { ...reactVersions[0]!, label: "React 19 with a nonce policy", nonce: true },
+];
 
-describe.each(reactVersions)("React sync rendering ($label)", ({ modules }) => {
+describe.each(apps)("React sync rendering ($label)", ({ modules, nonce }) => {
   let root = "";
   let base = "";
   let server: ProductionServer | undefined;
@@ -118,7 +136,13 @@ describe.each(reactVersions)("React sync rendering ($label)", ({ modules }) => {
       headers: { "accept-encoding": "identity" },
     });
     expect(response.status).toBe(200);
-    return response.text();
+    const html = await response.text();
+    if (!nonce) return html;
+    // Each response has its own nonce; compare the rest.
+    const own = response.headers.get("content-security-policy")?.match(/'nonce-([^']+)'/)?.[1];
+    expect(own).toBeTruthy();
+    expect(html).toContain(`<script nonce="${own}">`);
+    return html.replaceAll(`nonce="${own}"`, 'nonce="of-response"');
   };
 
   beforeAll(async () => {
@@ -143,6 +167,7 @@ describe.each(reactVersions)("React sync rendering ($label)", ({ modules }) => {
         srcDir: "src",
         images: { provider: "none" },
         generateBuildId: () => "sync-render-test",
+        ...(nonce ? { security: { csp: { policy: "script-src 'self'", nonce: true } } } : {}),
       },
       "production",
     );
@@ -167,6 +192,20 @@ describe.each(reactVersions)("React sync rendering ($label)", ({ modules }) => {
     expect(first).toContain("<title>sync page</title>");
     for (let request = 0; request < 3; request++) {
       expect(await page("/")).toBe(first);
+    }
+  });
+
+  it("renders a route with the synchronous renderer after its first request", async () => {
+    expect(await page("/renderer")).toContain("<main>streamed</main>");
+    expect(await page("/renderer")).toContain("<main>sync</main>");
+    expect(await page("/renderer")).toContain("<main>sync</main>");
+  });
+
+  it.runIf(nonce)("sends the scripts React adds with the nonce on every request", async () => {
+    for (let request = 0; request < 3; request++) {
+      const html = await page("/form");
+      expect(html).toContain('<script nonce="of-response">addEventListener("submit"');
+      expect(html).not.toMatch(/<script(?: id="[^"]*")?>/);
     }
   });
 

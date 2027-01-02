@@ -12746,11 +12746,14 @@ async function renderFarmElementWhenAllReady(ReactDOMServer, element, errors) {
 // of that route finished without suspending (remembering whether that render
 // started with a doctype), so a page that suspends keeps streaming and renders
 // once. If such a route suspends later (a Suspense boundary left to the
-// client, marked <!--$!-->, or a throw), that request renders again through the
-// streaming path and the route streams for the rest of this server process.
+// client, marked <!--$!-->, or a throw), or needs a script of React's with a
+// nonce, that request renders again through the streaming path and the route
+// streams for the rest of this server process.
 const farmSyncRenderRoutes = new Map();
 const farmStreamingRenderRoutes = new Set();
 const FARM_STREAMED_DOCTYPE = "<!DOCTYPE html>";
+// A script as React writes its own ones: no attribute, or only the id it gives the first one.
+const FARM_REACT_INLINE_SCRIPT = /<script(?: id="[^"]*")?>/;
 
 function rememberFarmSyncRender(routeKey, streamedHtml) {
   if (!farmReactSyncRender || routeKey === undefined) return;
@@ -12763,10 +12766,6 @@ function renderFarmElementSync(ReactDOMServer, element, routeKey) {
   if (!farmReactSyncRender) return undefined;
   // renderToString takes no form state: the page a useActionState form posted to streams.
   if (farmFormState() !== undefined) return undefined;
-  // renderToString takes no nonce, so the scripts React adds itself (the form replay script of a
-  // form with a function action) would go out without one, and a nonce policy blocks them. A
-  // response with a nonce renders with the stream, which gives them the nonce.
-  if (_resolveCurrentCspNonce()) return undefined;
   const addsDoctype = routeKey === undefined ? undefined : farmSyncRenderRoutes.get(routeKey);
   if (addsDoctype === undefined) return undefined;
   if (typeof ReactDOMServer.renderToString !== "function") return undefined;
@@ -12776,7 +12775,14 @@ function renderFarmElementSync(ReactDOMServer, element, routeKey) {
   } catch {
     html = undefined;
   }
-  if (typeof html !== "string" || html.includes("<!--$!-->")) {
+  if (
+    typeof html !== "string" ||
+    html.includes("<!--$!-->") ||
+    // renderToString takes no nonce, so the scripts React adds itself (the form replay script of a
+    // form with a function action) have none here, and a nonce policy would block them. The stream
+    // gives them the nonce.
+    (_resolveCurrentCspNonce() && FARM_REACT_INLINE_SCRIPT.test(html))
+  ) {
     farmSyncRenderRoutes.delete(routeKey);
     farmStreamingRenderRoutes.add(routeKey);
     return undefined;
