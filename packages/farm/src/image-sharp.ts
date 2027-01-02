@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import type { ResolvedFarmImageConfig } from "./image-config";
 import {
   FarmImageRequestError,
@@ -15,6 +16,37 @@ type NodeImageDnsLookup = (
     addresses: Array<{ address: string; family: number }>,
   ) => void,
 ) => void;
+
+/**
+ * @internal Sharp encodes on the thread pool with which Node.js also reads files and resolves
+ * hostnames. A page asks for its images and its scripts at the same time, so an image on every
+ * thread makes the scripts wait for the images. One thread stays free, and no more images are
+ * encoded at once than there are processors for.
+ */
+export function _getMaximumConcurrentTransforms(
+  processors: number = availableParallelism(),
+  threads: number = Number(process.env.UV_THREADPOOL_SIZE) || 4,
+): number {
+  return Math.max(1, Math.min(processors, threads - 1));
+}
+
+let runningTransforms = 0;
+const waitingTransforms: Array<() => void> = [];
+
+async function runTransform<T>(signal: AbortSignal, transform: () => Promise<T>): Promise<T> {
+  if (runningTransforms < _getMaximumConcurrentTransforms()) runningTransforms += 1;
+  else await new Promise<void>((resolve) => void waitingTransforms.push(resolve));
+  try {
+    // Nobody may want this image any more, now that it is its turn.
+    throwIfAborted(signal);
+    return await transform();
+  } finally {
+    const next = waitingTransforms.shift();
+    // The next image takes over the place of this one.
+    if (next) next();
+    else runningTransforms -= 1;
+  }
+}
 
 export function createSharpImageTransformer(): FarmImageTransformer {
   return async ({ source, sourceType, width, quality, accept, formats, signal }) => {
@@ -59,7 +91,7 @@ export function createSharpImageTransformer(): FarmImageTransformer {
       encodedType = "image/jpeg";
     }
 
-    const body = await pipeline.toBuffer();
+    const body = await runTransform(signal, () => pipeline.toBuffer());
     throwIfAborted(signal);
     return {
       body,

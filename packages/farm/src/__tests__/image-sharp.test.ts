@@ -3,7 +3,11 @@
 import { imageSize } from "image-size";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
-import { createNodeImageFetcher, createSharpImageTransformer } from "../image-sharp";
+import {
+  createNodeImageFetcher,
+  createSharpImageTransformer,
+  _getMaximumConcurrentTransforms,
+} from "../image-sharp";
 import { resolveFarmImageConfig } from "../image-config";
 
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
@@ -124,5 +128,52 @@ describe("Sharp image adapter", () => {
     expect(result.contentType).toBe("image/png");
     const metadata = await sharp(result.body).metadata();
     expect(metadata.format).toBe("png");
+  });
+
+  it("leaves a thread to the reads of other requests while it encodes many images", async () => {
+    const source = await sharp({
+      create: { width: 600, height: 600, channels: 3, background: { r: 49, g: 130, b: 83 } },
+    })
+      .png()
+      .toBuffer();
+    const transform = createSharpImageTransformer();
+    const gone = new AbortController();
+    const encode = (signal = new AbortController().signal) =>
+      transform({
+        source,
+        sourceUrl: new URL("https://example.test/photo.png"),
+        sourceType: "image/png",
+        width: 640,
+        quality: 75,
+        accept: "image/webp",
+        formats: ["image/webp"],
+        signal,
+      });
+
+    let most = 0;
+    const count = () => {
+      const { queue, process } = sharp.counters();
+      most = Math.max(most, queue + process);
+    };
+    sharp.queue.on("change", count);
+    try {
+      const images = Array.from({ length: 12 }, () => encode());
+      const abandoned = expect(encode(gone.signal)).rejects.toThrow("The visitor left");
+      gone.abort(new Error("The visitor left"));
+      const results = await Promise.all([...images, encode()]);
+      await abandoned;
+      expect(results.every((result) => result.contentType === "image/webp")).toBe(true);
+    } finally {
+      sharp.queue.off("change", count);
+    }
+    expect(most).toBe(_getMaximumConcurrentTransforms());
+  });
+
+  it("encodes as many images at once as there are processors and threads for", () => {
+    expect(_getMaximumConcurrentTransforms(1, 4)).toBe(1);
+    expect(_getMaximumConcurrentTransforms(2, 4)).toBe(2);
+    expect(_getMaximumConcurrentTransforms(16, 4)).toBe(3);
+    expect(_getMaximumConcurrentTransforms(16, 32)).toBe(16);
+    expect(_getMaximumConcurrentTransforms(16, 1)).toBe(1);
   });
 });
