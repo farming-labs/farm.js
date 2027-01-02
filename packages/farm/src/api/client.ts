@@ -26,6 +26,7 @@ import type { RoutePathParams } from "./route";
 import { _resolveCurrentRequest } from "../server/request-bridge";
 import { resolveClientHeaders, type ClientHeaders } from "../client-headers";
 import { createClientCancellation } from "../client-cancellation";
+import { dropFarmPagesFetchedBefore } from "../client/page-router";
 import { notifyClientObserver, type ClientLifecycleHooks } from "../client-observers";
 import { resolveClientRetryCount, resolveClientRetryDelay } from "../client-retry";
 import { resolveAPIRequestRuntime, type APIRequestRuntime } from "./server-client-bridge";
@@ -1107,17 +1108,19 @@ function createAPIClientRuntime<
 
               try {
                 if (requestContextError) throw requestContextError;
-                const { response, data, decodeError } = await cancellation.run(() =>
-                  fetchClient(
-                    path,
-                    {
-                      ...input,
-                      method: methodUpper,
-                    },
-                    defaultHeaders,
-                    cancellation,
-                  ),
-                );
+                const { response, data, decodeError } = await cancellation
+                  .run(() =>
+                    fetchClient(
+                      path,
+                      {
+                        ...input,
+                        method: methodUpper,
+                      },
+                      defaultHeaders,
+                      cancellation,
+                    ),
+                  )
+                  .finally(() => dropFarmPagesFetchedBefore(methodUpper));
 
                 const error = response.ok ? null : createResponseError(response, data, decodeError);
 

@@ -830,13 +830,14 @@ export default function Page() {
             await shows("one 2");
             expect(await page.locator("#count").textContent()).toBe("1");
 
+            // The refresh dropped the copy that the link had fetched with the first page.
             await page.locator("#to-styled").click();
-            await shows("styled 1");
+            await shows("styled 2");
             expect(await data.evaluate((element) => getComputedStyle(element).color)).toBe(
               "rgb(1, 2, 3)",
             );
             await page.locator("#refresh").click();
-            await shows("styled 2");
+            await shows("styled 3");
             expect(await page.locator("#count").textContent()).toBe("1");
             expect(documents).toEqual(["/one"]);
           } finally {

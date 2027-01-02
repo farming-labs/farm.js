@@ -89,6 +89,40 @@ beforeEach(() => {
 });
 
 describe("createAPIClient", () => {
+  it("drops the pages fetched before a call that writes, when its callbacks run", async () => {
+    type Call = { __types: { body: never; query: never; response: { ok: boolean } } };
+    type ItemsRouter = { items: { get: Call; query: Call; post: Call; delete: Call } };
+    const clearCache = vi.fn();
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { clearCache });
+    try {
+      const api = createAPIClient<ItemsRouter>({
+        baseURL: "http://example.com",
+        fetch: vi.fn(async () => buildResponse({ ok: true })) as any,
+      });
+      await api.items.get();
+      await api.items.query();
+      expect(clearCache).not.toHaveBeenCalled();
+      const dropped: number[] = [];
+      const onSuccess = () => dropped.push(clearCache.mock.calls.length);
+      await api.items.post(undefined, { onSuccess });
+      await api.items.delete(undefined, { onSuccess });
+      expect(dropped).toEqual([1, 2]);
+
+      // The server may have run a call that got no answer.
+      const slow = createAPIClient<ItemsRouter>({
+        baseURL: "http://example.com",
+        timeoutMs: 10,
+        fetch: (() => new Promise(() => {})) as any,
+      });
+      await slow.items.post(undefined, {
+        onError: () => dropped.push(clearCache.mock.calls.length),
+      });
+      expect(dropped).toEqual([1, 2, 3]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps URLSearchParams contents distinct in default cache keys", async () => {
     type SearchRouter = {
       items: {

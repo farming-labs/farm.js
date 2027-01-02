@@ -6,6 +6,7 @@ import type {
 import type { FarmIntegration as FarmIntegrationDefinition } from "./integrations";
 import { resolveFarmAPIRequestURL } from "./api/config";
 import { resolveClientHeaders, type ClientHeaders } from "./client-headers";
+import { dropFarmPagesFetchedBefore } from "./client/page-router";
 import { createClientCancellation } from "./client-cancellation";
 import {
   notifyClientObserver,
@@ -821,7 +822,7 @@ async function executeClientOperation(
         credentials:
           requestOptions?.credentials ?? operation.credentials ?? options.credentials ?? "include",
         signal: cancellation.signal,
-      });
+      }).finally(() => dropFarmPagesFetchedBefore(operation.method));
       cancellation.check();
 
       observers.response(response);

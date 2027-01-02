@@ -5979,7 +5979,9 @@ ${generateUniversalRouterStateProperties()}
     }
   },
 
+  // What changed on this page may show on others, so the pages fetched ahead go too.
   refresh: function(options = {}) {
+    this.clearCache();
     return this.navigate(window.location.href, {
       ...options,
       action: "replace",
@@ -8198,7 +8200,9 @@ ${
     }
   },
 
+  // What changed on this page may show on others, so the pages fetched ahead go too.
   refresh: function(options = {}) {
+    this.clearCache();
     return this.navigate(window.location.href, {
       ...options,
       action: "replace",

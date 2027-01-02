@@ -466,6 +466,11 @@ other tabs or frames, absolute URLs, URLs starting with `//`, and fragment-only 
 
 ### Prefetch reuse
 
+**After a change,** the next navigation fetches its page again, as a page fetched before the change
+does not show it. This covers `router.refresh()`, server actions, `useMutation`, and calls that
+write, such as `POST` or `DELETE`, through the [API client](/docs/api-client) or an integration's
+client. After a change made with `fetch` alone, call `router.refresh()`.
+
 **In development,** the page-data router reuses a successfully decoded JSON prefetch response when
 navigation overlaps it with the same URL, interception origin, and active layout chain.
 

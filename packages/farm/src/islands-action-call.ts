@@ -10,6 +10,11 @@ import {
   setActionNavigator,
   type ActionInterceptor,
 } from "@farm.js/islx/client";
+import {
+  dropFarmFetchedPages,
+  followFarmActionRedirect,
+  getFarmPageRouter,
+} from "./client/page-router";
 import { isFarmStatusPageShown } from "./client/rendered-url";
 import { getFarmIslandsActionRequest } from "./islands-action-request";
 import { beginFarmServerQueryAction } from "./server-query-call";
@@ -45,11 +50,6 @@ export const farmIslandsLazyActionInterceptor: ActionInterceptor = (call, next) 
   );
 };
 
-type Router = {
-  refresh?(options?: { scroll?: boolean }): Promise<void>;
-  navigate?(href: string): Promise<void>;
-};
-
 /**
  * Handles every action call as Farm does: server queries fill the cache, an invalidation drops what
  * it names, and the page refreshes or follows a redirect through Farm's router. Runs with the
@@ -57,15 +57,14 @@ type Router = {
  * are all pages has no islands. Safe to call more than once.
  */
 export function installFarmIslandsActions(): void {
-  const router = () => (window as Window & { __FARM_SPA_ROUTER__?: Router }).__FARM_SPA_ROUTER__;
   setActionInterceptor(farmIslandsLazyActionInterceptor);
   setActionNavigator({
     // An error or not-found page would load again as a document, and the component that made the
     // call lose its result.
-    refresh: () => (isFarmStatusPageShown() ? undefined : router()?.refresh?.({ scroll: false })),
-    navigate: (href) => {
-      const current = router();
-      return current?.navigate ? current.navigate(href) : location.assign(href);
-    },
+    refresh: () =>
+      isFarmStatusPageShown()
+        ? dropFarmFetchedPages()
+        : getFarmPageRouter()?.refresh?.({ scroll: false }),
+    navigate: followFarmActionRedirect,
   });
 }
