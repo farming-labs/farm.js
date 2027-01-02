@@ -99,7 +99,7 @@ same UTF-8 output from any renderer. Decode native writer bytes with
 example. To serve your own export, pass your file instead.
 
 ```sh
-cargo run --manifest-path examples/mini/server/Cargo.toml --release --locked -- <file.json>
+cargo run --manifest-path examples/mini/server/Cargo.toml --release --locked -- path/to/export.json
 ```
 
 The file holds an array like this.
