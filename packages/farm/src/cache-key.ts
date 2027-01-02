@@ -86,7 +86,110 @@ function getCacheKeyValueType(value: object): string {
   return Object.prototype.toString.call(value).slice(8, -1) || "object";
 }
 
-function stableSerialize(value: unknown, seen = new WeakSet<object>()): string {
+/**
+ * Plain route keys are short arrays of strings, and every server query builds
+ * one. The walker below allocates a WeakSet and runs JSON.stringify per string.
+ * Values this helper accepts serialize to the same text; anything else,
+ * including holes, -0, and non-finite numbers, falls through to that walker.
+ */
+function fastSerializeString(value: string): string | null {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    // JSON.stringify escapes `"`, `\`, and code units below 0x20. A slash is
+    // left as-is. Unpaired surrogates are escaped as `\uXXXX`, so they cannot
+    // take this path; a real pair (an emoji) is copied through unchanged.
+    if (code === 0x22 || code === 0x5c || code < 0x20) return null;
+    if (code < 0xd800 || code > 0xdfff) continue;
+    if (code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        index++;
+        continue;
+      }
+    }
+    return null;
+  }
+  return `"${value}"`;
+}
+
+function fastSerializePrimitive(value: unknown): string | null {
+  if (typeof value === "string") return fastSerializeString(value);
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  if (typeof value === "number") {
+    // Slow path format is `number:${String(value)}`. String(-0) is "0", but -0
+    // stays on the slow path. NaN and infinities are not finite; String() there
+    // produces "NaN" / "Infinity" / "-Infinity".
+    if (!Number.isFinite(value) || Object.is(value, -0)) return null;
+    return `number:${value}`;
+  }
+  if (typeof value === "boolean") return `boolean:${value}`;
+  return null;
+}
+
+function fastSerializeArray(value: readonly unknown[], ancestors?: WeakSet<object>): string | null {
+  if (ancestors !== undefined && ancestors.has(value)) return null;
+  // A subclass or a prototype that carries index keys would disagree with the
+  // own-property walk. Null-prototype arrays have no index keys to inherit.
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Array.prototype && prototype !== null) return null;
+
+  const parts: string[] = [];
+  let nestedAncestors: WeakSet<object> | undefined;
+
+  for (let index = 0; index < value.length; index++) {
+    const item = value[index];
+    // A hole reads as undefined. Explicit undefined is a present element;
+    // a missing index must stay `[Hole]` for the whole array, via the slow path.
+    if (item === undefined && !Object.prototype.hasOwnProperty.call(value, index)) {
+      return null;
+    }
+
+    if (Array.isArray(item)) {
+      if (nestedAncestors === undefined) {
+        nestedAncestors = ancestors ?? new WeakSet();
+        nestedAncestors.add(value);
+      }
+      const serialized = fastSerializeArray(item, nestedAncestors);
+      if (serialized === null) return null;
+      parts.push(serialized);
+      continue;
+    }
+
+    const serialized = fastSerializePrimitive(item);
+    if (serialized === null) return null;
+    parts.push(serialized);
+  }
+
+  nestedAncestors?.delete(value);
+  return `[${parts.join(",")}]`;
+}
+
+function fastSerialize(value: unknown): string | null {
+  if (typeof value === "string") return fastSerializeString(value);
+  if (!Array.isArray(value)) return fastSerializePrimitive(value);
+
+  // ["route-data", routeKey] — no parts array and no own-property checks.
+  if (value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string") {
+    const first = fastSerializeString(value[0]);
+    if (first === null) return null;
+    const second = fastSerializeString(value[1]);
+    if (second === null) return null;
+    return `[${first},${second}]`;
+  }
+  return fastSerializeArray(value);
+}
+
+function stableSerialize(value: unknown, seen?: WeakSet<object>): string {
+  if (seen !== undefined && typeof value === "object" && value !== null && seen.has(value)) {
+    return stableSerializeSlow(value, seen);
+  }
+  const fast = fastSerialize(value);
+  if (fast !== null) return fast;
+  return stableSerializeSlow(value, seen ?? new WeakSet());
+}
+
+function stableSerializeSlow(value: unknown, seen: WeakSet<object>): string {
   if (value === null) return "null";
   if (value === undefined) return "undefined";
 
