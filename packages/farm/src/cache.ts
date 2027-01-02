@@ -355,30 +355,52 @@ interface FarmCacheValue<T> {
   createdAt: number;
 }
 
+/**
+ * How long this process may reuse what it read from a shared adapter. Other servers write to
+ * the adapter too, and nothing tells this one, so each copy has to be read again soon.
+ */
+const ADAPTER_READ_REUSE_MS = 1_000;
+
+function isAdapterReadRecent(readAt: number): boolean {
+  const age = Date.now() - readAt;
+  // A clock that was set back must not keep a copy for longer.
+  return age >= 0 && age < ADAPTER_READ_REUSE_MS;
+}
+
+interface RequestTagVersions {
+  versions: Map<string, number>;
+  epoch: number;
+  readAt: number;
+}
+
 // One in-flight read per adapter tag, so parallel queries share it, then it is dropped.
 // A resolved version is kept only for the current request: the next request must see
 // another server's revalidateTag.
 const tagVersionReads = new WeakMap<FarmCacheAdapter, Map<string, Promise<number>>>();
 const tagVersionEpoch = new WeakMap<FarmCacheAdapter, number>();
-const requestTagVersions = new WeakMap<Request, WeakMap<FarmCacheAdapter, Map<string, number>>>();
+const requestTagVersions = new WeakMap<Request, WeakMap<FarmCacheAdapter, RequestTagVersions>>();
 
+/**
+ * The versions this request read before. A streaming request can run for hours, so they start
+ * over after a moment, and as soon as any request of this process revalidates a tag.
+ */
 function tagVersionsForRequest(request: Request, adapter: FarmCacheAdapter): Map<string, number> {
   let byAdapter = requestTagVersions.get(request);
   if (!byAdapter) requestTagVersions.set(request, (byAdapter = new WeakMap()));
-  let versions = byAdapter.get(adapter);
-  if (!versions) byAdapter.set(adapter, (versions = new Map()));
+  const epoch = tagVersionEpoch.get(adapter) ?? 0;
+  const known = byAdapter.get(adapter);
+  if (known && known.epoch === epoch && isAdapterReadRecent(known.readAt)) return known.versions;
+  const versions = new Map<string, number>();
+  byAdapter.set(adapter, { versions, epoch, readAt: Date.now() });
   return versions;
 }
 
-function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags: readonly string[]): void {
+/** Nobody may use a version read before now: of `physicalTags`, or of any tag. */
+function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags?: readonly string[]): void {
   tagVersionEpoch.set(adapter, (tagVersionEpoch.get(adapter) ?? 0) + 1);
   const inflight = tagVersionReads.get(adapter);
-  const request = _peekCurrentRequest();
-  const remembered = request ? requestTagVersions.get(request)?.get(adapter) : undefined;
-  for (const tag of physicalTags) {
-    inflight?.delete(tag);
-    remembered?.delete(tag);
-  }
+  if (!physicalTags) inflight?.clear();
+  else for (const tag of physicalTags) inflight?.delete(tag);
 }
 
 export class FarmDataCache {
@@ -393,10 +415,14 @@ export class FarmDataCache {
   private invalidatedTagVersions = new Map<string, number>();
   private activeGenerations = new Set<{ tags: ReadonlySet<string>; createdVersion: number }>();
   /**
-   * Adapter entries this process has already read or written. A hit still checks tag versions,
-   * so another server's revalidateTag is visible, but the entry itself is not fetched again.
+   * Adapter entries this process read a moment ago. A hit still checks tag versions, so another
+   * server's revalidateTag is visible at once; an entry it deleted or replaced is read again
+   * after ADAPTER_READ_REUSE_MS. Entries this process writes are not kept: the adapter may store
+   * them in another form (a Date as a string), and every read has to answer the same.
    */
-  private adapterMemory = new Map<string, FarmCacheEntry>();
+  private adapterMemory = new Map<string, { entry: FarmCacheEntry; readAt: number }>();
+  /** Counts writes, so a read that started before one is not remembered after it. */
+  private adapterWrites = 0;
   private version = 0;
   private generation = 0;
   private adapter?: FarmCacheAdapter;
@@ -539,6 +565,9 @@ export class FarmDataCache {
     const generation = this.generation;
     const adapter = this.adapter;
     const namespace = this.namespace;
+    const writes = this.adapterWrites;
+    // From the start: what a slow adapter answers can be as old as the request for it.
+    const readAt = Date.now();
     const entry = await adapter.get<T>(`${namespace}:entry:${key}`);
     if (generation !== this.generation) return undefined;
     if (!entry || isForeignAdapterEntry(entry, key)) {
@@ -585,7 +614,9 @@ export class FarmDataCache {
     if (this.local && !stale) {
       this.hydrateLocalEntry(entry);
     }
-    if (!stale) this.rememberAdapterEntry({ ...entry, key });
+    if (!stale && writes === this.adapterWrites) {
+      this.rememberAdapterEntry({ ...entry, key }, readAt);
+    }
     return { ...entry, key };
   }
 
@@ -705,8 +736,12 @@ export class FarmDataCache {
       this.hydrateLocalEntry(entry);
     }
     if (this.adapter) {
-      await this.adapter.set(this.createAdapterKey(key), entry);
-      this.rememberAdapterEntry(entry);
+      this.forgetAdapterEntry(key);
+      try {
+        await this.adapter.set(this.createAdapterKey(key), entry);
+      } finally {
+        this.forgetAdapterEntry(key);
+      }
     }
 
     emitFarmEvent({
@@ -720,16 +755,20 @@ export class FarmDataCache {
 
   delete(key: string): boolean {
     const deleted = this.deleteLocalEntry(key);
-    this.adapterMemory.delete(key);
+    this.forgetAdapterEntry(key);
     emitFarmEvent({ type: "cache.delete", key, deleted });
     return deleted;
   }
 
   async deleteAsync(key: string): Promise<boolean> {
     const deleted = this.deleteLocalEntry(key);
-    this.adapterMemory.delete(key);
+    this.forgetAdapterEntry(key);
     if (this.adapter) {
-      await this.adapter.delete(this.createAdapterKey(key));
+      try {
+        await this.adapter.delete(this.createAdapterKey(key));
+      } finally {
+        this.forgetAdapterEntry(key);
+      }
     }
     emitFarmEvent({ type: "cache.delete", key, deleted: this.adapter ? true : deleted });
     return this.adapter ? true : deleted;
@@ -756,7 +795,16 @@ export class FarmDataCache {
 
   async clearAsync(): Promise<void> {
     this.clear();
-    await this.adapter?.clear?.();
+    const adapter = this.adapter;
+    if (!adapter?.clear) return;
+    try {
+      await adapter.clear();
+    } finally {
+      // Entries and tag versions read while the adapter was being cleared.
+      this.forgetAdapterReads();
+      this.shells?.forgetAdapterReads();
+      dropTagVersionReads(adapter);
+    }
   }
 
   isStale(entry: FarmCacheStaleEntry, now = Date.now()): boolean {
@@ -1135,10 +1183,9 @@ export class FarmDataCache {
     return `${this.namespace}:entry:${key}`;
   }
 
-  private rememberAdapterEntry(entry: FarmCacheEntry): void {
-    if (!this.adapter) return;
+  private rememberAdapterEntry(entry: FarmCacheEntry, readAt: number): void {
     this.adapterMemory.delete(entry.key);
-    this.adapterMemory.set(entry.key, entry);
+    this.adapterMemory.set(entry.key, { entry, readAt });
     while (this.adapterMemory.size > this.maxEntries) {
       const oldest = this.adapterMemory.keys().next().value as string | undefined;
       if (oldest === undefined) break;
@@ -1146,42 +1193,50 @@ export class FarmDataCache {
     }
   }
 
+  /** Called before and after a write: a read can start while the write is on its way. */
+  private forgetAdapterEntry(key: string): void {
+    this.adapterWrites++;
+    this.adapterMemory.delete(key);
+  }
+
+  private forgetAdapterReads(): void {
+    this.adapterWrites++;
+    this.adapterMemory.clear();
+  }
+
   private forgetAdapterMemoryTag(tag: string): void {
     if (this.adapterMemory.size === 0) return;
-    for (const [key, entry] of this.adapterMemory) {
+    for (const [key, { entry }] of this.adapterMemory) {
       if (entry.tags.includes(tag)) this.adapterMemory.delete(key);
     }
   }
 
   /**
-   * A fresh entry this process already holds. Tag versions are still read, so a shared adapter
-   * stays the source of truth for invalidation. A stale or expired copy is dropped and the
-   * caller reads the adapter, which may have a newer value from another server.
+   * A fresh entry this process read a moment ago. Tag versions are still read, so a shared
+   * adapter stays the source of truth for invalidation. An older, stale or expired copy is
+   * dropped and the caller reads the adapter, which may have a newer value from another server.
    */
   private async matchAdapterMemory<T>(
     key: string,
     options: GetFarmCacheEntryOptions,
   ): Promise<FarmCacheEntry<T> | undefined> {
-    const hot = this.adapterMemory.get(key) as FarmCacheEntry<T> | undefined;
-    if (!hot) return undefined;
-    if (isForeignAdapterEntry(hot, key)) {
-      this.adapterMemory.delete(key);
-      return undefined;
-    }
+    const remembered = this.adapterMemory.get(key);
+    if (!remembered) return undefined;
+    const hot = remembered.entry as FarmCacheEntry<T>;
     const now = options.now ?? Date.now();
-    if (typeof hot.expiresAt === "number" && hot.expiresAt <= now) {
+    if (
+      !isAdapterReadRecent(remembered.readAt) ||
+      (typeof hot.expiresAt === "number" && hot.expiresAt <= now)
+    ) {
       this.adapterMemory.delete(key);
       return undefined;
     }
-    const generation = this.generation;
     const stale = await this.isAdapterEntryStale(hot, now);
-    if (generation !== this.generation || this.adapterMemory.get(key) !== hot) return undefined;
-    if (stale) {
-      this.adapterMemory.delete(key);
-      return undefined;
-    }
+    // Cleared, deleted or replaced meanwhile.
+    if (this.adapterMemory.get(key) !== remembered) return undefined;
     this.adapterMemory.delete(key);
-    this.adapterMemory.set(key, hot);
+    if (stale) return undefined;
+    this.adapterMemory.set(key, remembered);
     emitFarmEvent({
       type: "cache.hit",
       key,
@@ -1288,9 +1343,11 @@ export class FarmDataCache {
       for (const physical of missing) {
         const one = loading.then((versions) => versions.get(physical) ?? 0);
         inflight.set(physical, one);
-        void one.finally(() => {
+        const drop = () => {
           if (inflight.get(physical) === one) inflight.delete(physical);
-        });
+        };
+        // The readers get a failure from `one`; this chain must not report it a second time.
+        void one.then(drop, drop);
       }
       pending.push(
         loading.then((versions) => {

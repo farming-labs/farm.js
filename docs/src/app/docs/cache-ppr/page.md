@@ -37,8 +37,12 @@ The adapter is selected once. Routes, queries, endpoints, server functions, ISR,
 using Farm.js cache keys and invalidation helpers; application handlers do not import a Redis
 client.
 
-When a shared adapter is present, Farm.js uses it as the authoritative cache instead of adding an
-incoherent process-local front cache.
+The shared adapter is authoritative. A server reuses an entry it read from the adapter for at most
+one second, and checks the versions of the entry's tags on every request that uses it:
+
+- `revalidateTag`, `revalidatePath` and `invalidate` reach the next request on every server.
+- After `clearAsync()`, or when something else removes or replaces an entry in the shared store,
+  another server can serve its copy for up to one second more.
 
 ### Memory cache size
 

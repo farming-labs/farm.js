@@ -58,8 +58,11 @@ describe("a cache adapter with only get, set and delete", () => {
 
     expect(await cache.getOrSet("product", () => ++calls, { tags: ["products"] })).toBe(1);
     const readsAfterMiss = entryReads;
+    // The first hit reads what the adapter stored, and the next ones reuse it.
     expect(await cache.getOrSet("product", () => ++calls, { tags: ["products"] })).toBe(1);
-    expect(entryReads).toBe(readsAfterMiss);
+    expect(entryReads).toBe(readsAfterMiss + 1);
+    expect(await cache.getOrSet("product", () => ++calls, { tags: ["products"] })).toBe(1);
+    expect(entryReads).toBe(readsAfterMiss + 1);
     expect(calls).toBe(1);
 
     await cache.revalidateTagAsync("products");
