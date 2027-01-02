@@ -51,9 +51,6 @@ const plain: FarmApp = createApp(english);
 const metadata = { title: "Index" };
 const response = await plain.renderPage({ metadata, default: () => "<b>" });
 if (!(await response.text()).includes("&lt;b&gt;")) throw new Error("Expected escaped text.");
-if (!import.meta.resolve("@farm.js/mini/writer.blood").endsWith("/native/writer.blood")) {
-  throw new Error("Expected the Blood source export.");
-}
 
 export function checkTypes(renderer: MiniRenderer<number>) {
   // @ts-expect-error The host must supply HTML as a string.

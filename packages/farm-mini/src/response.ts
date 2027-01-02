@@ -33,7 +33,7 @@ export interface PublicFile {
 export function publicFile(
   content: string | Buffer,
   mime: string,
-  { Vary, ...headers }: { Vary?: string; [name: string]: string } = {},
+  { Vary, ...headers }: Record<string, string> = {},
 ): PublicFile {
   const body = typeof content === "string" ? utf8(content) : content;
   const tag = '"' + hash("sha256", body, "base64url") + '"';

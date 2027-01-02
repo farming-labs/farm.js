@@ -333,9 +333,9 @@ caching, streaming and hydration to the host. Existing apps and renderer package
 
 ## Acceptance and verification
 
-- Pack ESM, declarations and locally built host bindings. Run an isolated typed consumer,
-  including JavaScript with native addons disabled. Keep native compilers out of ordinary
-  workspace builds and native addons out of the npm package.
+- Pack ESM and declarations. Run an isolated typed consumer with native addons disabled.
+  Keep native compilers out of ordinary workspace builds and native writers out of the
+  npm package.
 - Render the same pages through React, Preact and a custom renderer, including async head
   output. Compare all writers byte for byte on escaping, Unicode, empty and large fields.
   Reject malformed input and a missing or broken requested writer without a retry.
@@ -348,8 +348,13 @@ caching, streaming and hydration to the host. Existing apps and renderer package
 Make JavaScript the package root. An install contains no addon, so a native default would
 fail on the first `createApp` unless someone had compiled it for that machine. Keep Rust and
 Blood available for comparisons behind an
-[explicit import](../packages/farm-mini/README.md#choose-a-document-writer). Rust builds from
-the Cargo lockfile. Blood needs a separate binding tool.
+[explicit import](../packages/farm-mini/native/README.md). Rust builds from the Cargo
+lockfile. Blood needs a separate binding tool.
+
+Publish the two JavaScript entries to npm on their own version line, starting at
+`0.1.0-beta.0`. A native import could never work from there, because it needs a compiler on
+the machine that runs it. Leave those entries and their sources out of the package, and
+check that on the packed tarball.
 
 For the Rust writer, encode the body directly in the document buffer. Node-API
 can report the UTF-16 length without first encoding the entire string as UTF-8.
