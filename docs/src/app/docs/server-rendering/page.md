@@ -1074,17 +1074,21 @@ until a Wasm or JavaScript fallback is available for edge and Cloudflare worker 
 
 ## Standalone HTML responses (local experiment)
 
-If your server already handles routing and content, `@farm.js/mini` can turn one page
-module into a Web `Response`. This private workspace experiment uses the Farm.js page
-and config conventions. It adds no client script or build step to existing apps.
+[`@farm.js/mini`](https://github.com/farming-labs/farm.js/tree/main/packages/farm-mini)
+serves public pages without a client script. Point `pages` at a directory and the
+file path gives each page its URL. For example, `src/app/page.jsx` serves `/` and
+`src/app/docs/start/page.tsx` serves `/docs/start`.
 
-```ts
-// src/app/docs/start/page.ts
+For this React example, install `@farm.js/mini@beta`, `react` and `react-dom` in an ES module
+project. Install `tsx` as a dev dependency and set `"jsx": "react-jsx"` in `tsconfig.json`.
+
+```tsx
+// src/app/docs/start/page.tsx
 export const metadata = { title: "Pages & layouts" };
 export const markdown = "# Pages & layouts\n\nCreate a `page.tsx` file.";
 
 export default function Page() {
-  return "Create a page.tsx file.";
+  return <h1>{metadata.title}</h1>;
 }
 ```
 
@@ -1098,7 +1102,8 @@ fields a root layout exports. Each page's own fields go over them.
 // server.ts
 import { createServer } from "node:http";
 import { createHandler } from "@farm.js/mini/node";
-import * as start from "./src/app/docs/start/page";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 
 const docs = await createHandler({
   metadata: {
@@ -1106,11 +1111,22 @@ const docs = await createHandler({
     title: { default: "Example docs", template: "%s | Example docs" },
     openGraph: { images: "/og.png" },
   },
-  pages: { "/docs/start": start },
+  pages: "./src/app",
+  renderer: { createElement, renderToString },
 });
 
 createServer(docs).listen(3000, "127.0.0.1");
 ```
+
+Run `npx tsx watch --include "src/app/**/*" server.ts`. The host compiles JSX.
+Mini scans the directory once at startup. It also accepts compiled JavaScript
+and plain TypeScript. Relative paths start at `root`, which defaults to the working
+directory. Use a file URL to resolve from a module instead.
+
+Route groups such as `(guides)` add no URL segment. Mini skips hidden folders,
+`_private` folders, `node_modules` and symlinks inside the tree. Put a shared
+`not-found.tsx` at the root for missing pages. Keep dynamic routes such as
+`[slug]` and request-specific content outside this public directory.
 
 An exported `markdown` string adds a discoverable `/docs/start.md` alternate. A reader
 can request the same text from `/docs/start` with `Accept: text/markdown`, or through
@@ -1120,12 +1136,14 @@ only the section that answers it. Omit `markdown` to serve HTML alone. To preser
 existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the text
 of an existing index in `llmsTxt` to keep it.
 
-In a Cloudflare Worker, `export default { fetch: docs.fetch }` serves the same site. Use it
+For a bundled app or a Cloudflare Worker, import your pages and use a map such as
+`pages: { "/docs/start": start }`. This skips filesystem discovery.
+In a Worker, `export default { fetch: docs.fetch }` serves the same site. Use it
 instead of Cloudflare's `httpServerHandler` bridge, which compresses each page a second time.
 With a compatibility date before 2026-12-01, set the `nodejs_compat` flag.
 The same handler runs on Bun and Deno.
 
-Add `notFound` for the page behind every 404 and `redirects` for paths that moved.
+Use `notFound` instead of a root 404 file and `redirects` for paths that moved.
 `robotsTxt` serves your own rules, and `mcp: false` removes the MCP server. A page's
 `metadata.lastModified` dates its sitemap entry. Mini compresses pages and generated files
 from 1 KiB up for clients that accept Brotli or gzip, once per encoding. For a static host,
@@ -1149,9 +1167,11 @@ For live requests, use `createApp` and render the page on demand.
 
 ```ts
 import { createApp } from "@farm.js/mini";
-import * as start from "./src/app/docs/start/page";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import * as start from "./src/app/docs/start/page.tsx";
 
-const app = createApp();
+const app = createApp({ renderer: { createElement, renderToString } });
 export function GET() {
   return app.renderPage(start);
 }
@@ -1162,11 +1182,13 @@ such as `defineConfig({ renderer: preact() })` using `@farm.js/mini` and
 `@farm.js/preact`. Mini trusts the renderer's HTML, including head markup. Sanitize
 untrusted content before returning markup.
 
-Run `pnpm --filter @farm.js/mini build` followed by
-`pnpm --filter farm-mini-example serve` to try both paths without native dependencies.
-Open the printed URL and request `/live` for the React example. To use a native writer
-for individual pages, build Rust for `@farm.js/mini/rust` or Blood for `@farm.js/mini/blood`.
-Missing bindings fail at app creation. See `packages/farm-mini/README.md` for commands.
+After installing the workspace, run `pnpm --filter farm-mini-example dev`.
+Edit a command in `examples/mini/src/app/docs/start/page.tsx` and refresh the printed URL.
+The same edit appears at `/docs/start.md`. Visit `/live` for a fresh render on each request.
+
+In the workspace only, build Rust for `@farm.js/mini/rust`
+or Blood for `@farm.js/mini/blood`.
+Missing bindings fail at app creation. See `packages/farm-mini/native/README.md` for commands.
 
 For a Node.js HTTP server, import `createApp` from `@farm.js/mini/node`.
 `await app.renderDocument(start)` returns a UTF-8 `Buffer` ready for `res.end`.
@@ -1181,9 +1203,12 @@ buffer. Each call still runs the page and renderer with the props you supply.
 
 ```ts
 import { createApp } from "@farm.js/mini/node";
-import * as start from "./src/app/docs/start/page";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import * as start from "./src/app/docs/start/page.tsx";
 
 const app = createApp({
+  renderer: { createElement, renderToString },
   shell: `<!doctype html><html lang="{{farm:lang}}">
     <head><meta charset="utf-8"><title>{{farm:title}}</title>{{farm:headHtml}}</head>
     <body><main>{{farm:bodyHtml}}</main></body>

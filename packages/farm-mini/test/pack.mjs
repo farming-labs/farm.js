@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ export function pack(t) {
     cwd: new URL("../", import.meta.url),
   });
   const [tarball] = readdirSync(cwd);
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ type: "module" }));
   mkdirSync(dir, { recursive: true });
   execFileSync("tar", ["-xzf", tarball, "--strip-components", "1", "-C", dir], { cwd });
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));

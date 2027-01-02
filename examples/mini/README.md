@@ -1,23 +1,51 @@
-# Mini example
+# Farm.js Mini
 
-**A docs site on [`@farm.js/mini`](../../packages/farm-mini/README.md), served by Node.js without an app build.**
+**Add a JSX or TSX page and its directory becomes the URL.** Mini renders public
+pages on the server and sends no client script.
 
-From the repository root, after `pnpm install`, run
+After `pnpm install`, run this from the repository root on Node.js 22.13 or newer.
 
 ```sh
-pnpm --filter @farm.js/mini build
-pnpm --filter farm-mini-example serve
+pnpm --filter farm-mini-example dev
 ```
 
-Open the printed URL. [`node.mjs`](./node.mjs) renders `/docs/start` once and serves `/live`
-separately with React on each request. Neither path loads a native addon. Stop with Ctrl+C.
+Open the printed URL. Edit a command in [`page.tsx`](./src/app/docs/start/page.tsx),
+save and refresh. The same edit appears at `/docs/start.md`. Stop with Ctrl+C.
 
-- `pnpm --filter farm-mini-example start` prints one document.
-- `pnpm --filter farm-mini-example export:files` writes the [static export](./export-files.mjs) to
-  `.farm/site`.
+| File                                                           | URL              |
+| -------------------------------------------------------------- | ---------------- |
+| [`src/app/page.jsx`](./src/app/page.jsx)                       | `/`              |
+| [`src/app/docs/start/page.tsx`](./src/app/docs/start/page.tsx) | `/docs/start`    |
+| [`src/app/not-found.tsx`](./src/app/not-found.tsx)             | Any missing page |
 
-The rest of this page covers experiments that need a Rust toolchain. None of them is part of the
-npm package.
+Try adding `src/app/about/page.tsx`, then visit `http://127.0.0.1:3000/about`.
+
+```tsx
+export const metadata = { title: "About" };
+
+export default function About() {
+  return <h1>About</h1>;
+}
+```
+
+[`src/site.ts`](./src/site.ts) points Mini at the public directory and sets up React.
+[`server.ts`](./server.ts) renders those pages once at startup. The separate
+[`/live` route](./src/live/handler.ts) renders a fresh request ID on every visit.
+Keep private content outside `src/app`. See the [package guide](../../packages/farm-mini/README.md#install)
+to start a project outside this workspace.
+
+The dev command compiles the local Mini package and runs the app with `tsx` in watch
+mode. Set `PORT` to change the port. Once Mini is built, run these commands from this
+directory.
+
+| Command                                        | Result                                                               |
+| ---------------------------------------------- | -------------------------------------------------------------------- |
+| `pnpm serve`                                   | Run the source without watching for edits.                           |
+| `pnpm build` then `node .farm/build/server.js` | Type-check and run compiled JavaScript without a JSX loader.         |
+| `pnpm start`                                   | Print one HTML document and exit.                                    |
+| `pnpm export:files`                            | Write the [public files](./scripts/export-files.ts) to `.farm/site`. |
+
+The remaining experiments need a Rust toolchain. They live only in this workspace.
 
 ## Rust listener
 
@@ -31,12 +59,12 @@ pnpm --filter farm-mini-example serve:native
 Open `/live` at the printed loopback address. Each request gets a fresh
 `data-request` value on `<main>`. The [Rust listener](./server/src/lib.rs)
 accepts HTTP connections, matches paths and writes responses. Node runs
-[the React component](./src/app/live/page.mjs) and React DOM
+[the React component](./src/live/page.tsx) and React DOM
 in the same process. Mini's Rust writer builds the document. No Bun installation
 or second server is needed. React and the listener belong to the example.
 
-The [host](./server.mjs) also renders `/docs/start` once with a
-custom renderer. Rust serves that page directly from memory, ignoring cookies and
+The [host](./server/index.js) also renders `/docs/start` once with a
+React renderer. Rust serves that page directly from memory, ignoring cookies and
 query strings. Use this only for content every visitor may see. Restart after edits.
 
 In the example, `await serve({ files, paths, render })` reads each public `Response`
@@ -64,9 +92,9 @@ pnpm --filter farm-mini-example serve:links
 Open the printed URL and follow **Run locally**. Use Back to return to the first page.
 Both URLs work directly and without JavaScript. No page is prefetched.
 
-The [example browser helper](./links.mjs) uses the Navigation API
+The [example browser helper](./server/links.js) uses the Navigation API
 only for the two listed public paths. They share one layout, set of scripts and
-security policy. Each visit fetches the complete HTML document. The [reader](./reader.mjs)
+security policy. Each visit fetches the complete HTML document. The [reader](./server/reader.js)
 updates the title, description, article and link synchronously. The browser owns
 history and cancels superseded loads. If an update fails, the browser reloads the
 destination. With no Navigation API, links keep their native behavior.
@@ -90,7 +118,7 @@ pnpm --filter farm-mini-example export:static
 pnpm --filter farm-mini-example serve:static
 ```
 
-Open `/docs/start` at the printed loopback address. The [exporter](./export-static.mjs)
+Open `/docs/start` at the printed loopback address. The [exporter](./server/export.ts)
 uses the Rust writer. The [server](./server/src/main.rs) accepts the
 same UTF-8 output from any renderer. Decode native writer bytes with
 `new TextDecoder("utf-8", { fatal: true }).decode(bytes)` before writing the JSON.

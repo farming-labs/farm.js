@@ -5,8 +5,9 @@ export const metadata = {
 };
 
 const steps = ["pnpm create @farm.js/app my-blog", "cd my-blog", "pnpm dev"];
+
 export const markdown = [
-  "# " + metadata.title,
+  `# ${metadata.title}`,
   "",
   metadata.description,
   "",
@@ -17,5 +18,18 @@ export const markdown = [
 ].join("\n");
 
 export default function Page() {
-  return { title: metadata.title, steps };
+  return (
+    <main>
+      <article>
+        <h1>{metadata.title}</h1>
+        <ol>
+          {steps.map((step) => (
+            <li key={step}>
+              <code>{step}</code>
+            </li>
+          ))}
+        </ol>
+      </article>
+    </main>
+  );
 }

@@ -1,5 +1,4 @@
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 
 const empty = new Uint8Array();
 
@@ -38,7 +37,7 @@ export async function serve({
   }
   let native;
   try {
-    native = createRequire(import.meta.url)("./.farm/server.node");
+    native = createRequire(import.meta.url)("../.farm/server.node");
   } catch (cause) {
     throw new Error(
       "Build the Rust listener with `pnpm --filter farm-mini-example build:server`.",
@@ -82,37 +81,36 @@ export async function serve({
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === import.meta.filename) {
   const { readFile } = await import("node:fs/promises");
   const { createApp } = await import("@farm.js/mini/rust");
-  const { default: config } = await import("./farm.config.mjs");
-  const start = await import("./src/app/docs/start/page.mjs");
-  const live = await import("./src/app/live/page.mjs");
-  const { createElement } = await import("react");
-  const { renderToString } = await import("react-dom/server");
+  const { config } = await import("../src/site.ts");
+  const live = await import("../src/live/page.tsx");
+  const start = await import("../src/app/docs/start/page.tsx");
   const files = new Map();
   const links = process.argv.includes("--links");
   const fixed = createApp(
     links
       ? {
           renderer: {
+            ...config.renderer,
             renderToString(value) {
               return (
                 config.renderer.renderToString(value) +
-                '<a rel="next" href="/live">Run locally</a><script type="module" src="/reader.mjs"></script>'
+                '<a rel="next" href="/live">Run locally</a><script type="module" src="/reader.js"></script>'
               );
             },
           },
         }
       : config,
   );
-  // The reader swaps the title, description and article only, so its pages skip the shell.
+  // The reader only swaps the title, description and article, so omit the other head tags.
   const app = createApp({
-    ...(!links && { shell: config.shell }),
-    renderer: { createElement, renderToString },
+    ...(!links && { metadata: config.metadata }),
+    renderer: config.renderer,
   });
   if (links) {
-    for (const name of ["links.mjs", "reader.mjs"]) {
+    for (const name of ["links.js", "reader.js"]) {
       files.set(
         "/" + name,
         new Response(await readFile(new URL(name, import.meta.url)), {

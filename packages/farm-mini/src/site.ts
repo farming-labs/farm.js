@@ -39,6 +39,9 @@ type NotFoundPage<T = string> = RouteModule<
   Metadata & { robots?: never; lastModified?: never }
 > & { markdown?: never };
 
+/** A public path map, or a directory of page modules relative to `root` or given as a file URL. */
+type Pages<T = string> = Readonly<Record<string, PublicPage<T>>> | string | URL;
+
 export type SiteOptions<T = unknown> = Omit<FarmConfig, "metadata" | "renderer"> & {
   /**
    * The site's metadata with its `url`. Every page's own goes over it. Its name and description
@@ -50,10 +53,10 @@ export type SiteOptions<T = unknown> = Omit<FarmConfig, "metadata" | "renderer">
   /** Replace the generated rules. They allow every crawler and link the sitemap. */
   robotsTxt?: string;
 } & (
-    | { renderer?: never; pages: Readonly<Record<string, PublicPage>>; notFound?: NotFoundPage }
+    | { renderer?: never; pages: Pages; notFound?: NotFoundPage }
     | {
         renderer: FarmRenderer | MiniRenderer<T>;
-        pages: Readonly<Record<string, PublicPage<NoInfer<T>>>>;
+        pages: Pages<NoInfer<T>>;
         notFound?: NotFoundPage<NoInfer<T>>;
       }
   );
@@ -86,6 +89,7 @@ export interface Site {
   paths(): Iterable<string>;
   find(path: string): Entry | undefined;
   missing: Entry;
+  hasNotFound: boolean;
   readable(): ReadableListing[];
   revalidatePath(path: string, page?: PublicPage<unknown>): Promise<void>;
 }
@@ -137,10 +141,14 @@ async function named<T>(source: string, work: Promise<T>): Promise<T> {
 
 /** Render every page and derive the files that search engines and agents look for. */
 export async function createSite(options: SiteOptions, mcp: boolean): Promise<Site> {
-  if (!record(options) || !record(options.pages) || !Object.keys(options.pages).length) {
-    throw new MiniError("INVALID_OPTIONS", "Pass a nonempty `pages` object keyed by public path.");
+  const { pages: source, notFound: fallback, llmsTxt, robotsTxt, ...config } = options ?? {};
+  const directory = typeof source === "string" || source instanceof URL;
+  if (!directory && (!record(source) || !Object.keys(source).length)) {
+    throw new MiniError(
+      "INVALID_OPTIONS",
+      "Pass a directory or a nonempty map of public paths as `pages`.",
+    );
   }
-  const { pages, notFound, llmsTxt, robotsTxt, ...config } = options;
   const { metadata, lang = "en" } = config;
   const base = readOrigin(metadata ?? {});
   if (llmsTxt !== undefined) text(llmsTxt, "llmsTxt", "INVALID_OPTIONS");
@@ -151,6 +159,18 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
   const heading = ["# " + oneLine(name)];
   if (metadata.description) heading.push("> " + oneLine(metadata.description));
   const reserved = new Set(mcp ? [...GENERATED, ...MCP_PATHS] : GENERATED);
+
+  function checkPath(path: string) {
+    if (!isPublicPath(path) || path.endsWith(".md") || reserved.has(path)) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        `Provide an unreserved public page path such as /docs/guide without a query, fragment or trailing slash. Check ${JSON.stringify(path)}.`,
+      );
+    }
+  }
+  const { pages, notFound } = directory
+    ? await (await import("./directory.js")).loadPages(source, config.root, fallback, checkPath)
+    : { pages: source, notFound: fallback };
 
   /** Structured data for a page, in front of any the app adds. */
   function webPage({ title, description, lastModified }: Listing, url: string) {
@@ -315,14 +335,8 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
   }
 
   for (const [path, page] of Object.entries(pages)) {
-    const source = JSON.stringify(path);
-    if (!isPublicPath(path) || path.endsWith(".md") || reserved.has(path)) {
-      throw new MiniError(
-        "INVALID_INPUT",
-        `Provide an unreserved public page path such as /docs/guide without a query, fragment or trailing slash. Check ${source}.`,
-      );
-    }
-    publish(path, page, await named(source, prepare(path, page)));
+    if (!directory) checkPath(path);
+    publish(path, page, await named(JSON.stringify(path), prepare(path, page)));
   }
 
   const pending = new Map<string, Promise<void>>();
@@ -332,6 +346,7 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
     find,
     readable,
     paths: () => [...files.keys()],
+    hasNotFound: notFound !== undefined,
     missing: {
       file:
         notFound === undefined

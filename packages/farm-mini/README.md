@@ -15,10 +15,10 @@ npm pkg set type=module
 The second command makes Node.js treat your files as ES modules. Mini needs Node.js 22.13 or newer
 and has no dependencies. It also runs on [Cloudflare, Bun and Deno](#serve-the-docs-from-cloudflare-bun-or-deno).
 
-Write a page.
+Write a page. Its directory gives it the URL `/docs/start`.
 
 ```ts
-// pages/start.ts
+// src/app/docs/start/page.ts
 export const metadata = { title: "Start a blog", description: "Run the dev server." };
 export const markdown = "# Start a blog\n\nRun `pnpm dev`.";
 export default () => "Run pnpm dev.";
@@ -30,21 +30,77 @@ Serve it.
 // server.ts
 import { createServer } from "node:http";
 import { createHandler } from "@farm.js/mini/node";
-import * as start from "./pages/start.ts";
 
 const docs = await createHandler({
   metadata: { url: "https://example.org" },
-  pages: { "/docs/start": start },
+  pages: "./src/app",
 });
 
 createServer(docs).listen(3000);
 ```
 
 Run `node server.ts` and open `http://localhost:3000/docs/start`. Node.js 22.18 and newer strip the
-types themselves. For an older version, compile the files first or write JavaScript.
+types themselves. On earlier supported releases run `node --experimental-strip-types server.ts`.
 
 This page returns text, and Mini escapes it. To return Markdown, React or Preact, add a
 [renderer](#use-a-renderer).
+
+## Use JSX or TSX
+
+For React, install `react` and `react-dom` and add `tsx` as a dev dependency.
+Replace the text page above with `page.tsx` or `page.jsx`. Keep one page per URL.
+
+```tsx
+// src/app/docs/start/page.tsx
+import * as React from "react";
+
+export const metadata = { title: "Start a blog" };
+
+export default function Page() {
+  return <h1>{metadata.title}</h1>;
+}
+```
+
+```ts
+// server.ts
+import { createServer } from "node:http";
+import { createHandler } from "@farm.js/mini/node";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+
+const docs = await createHandler({
+  metadata: { url: "https://example.org" },
+  pages: "./src/app",
+  renderer: { createElement, renderToString },
+});
+
+createServer(docs).listen(3000);
+```
+
+Run `npx tsx watch --include "src/app/**/*" server.ts`. With `"jsx": "react-jsx"` in
+`tsconfig.json` you can omit the React import in the page. For production you can
+compile to `.js` and point `pages` at the output directory. The
+[example](https://github.com/farming-labs/farm.js/tree/main/examples/mini) runs both ways.
+
+### File routes
+
+| Inside the public directory | Result                                     |
+| --------------------------- | ------------------------------------------ |
+| `page.jsx`                  | `/`                                        |
+| `docs/start/page.tsx`       | `/docs/start`                              |
+| `(guides)/install/page.ts`  | `/install`                                 |
+| `not-found.tsx`             | The site's 404 and the exported `404.html` |
+
+`createHandler` and `renderFiles` scan the directory once at setup. A relative path starts at
+`root` (the working directory by default). Use `new URL("./src/app/", import.meta.url)`
+to resolve it next to your server file. Mini imports `.js`, `.ts`, `.jsx`, `.tsx`, `.mjs`
+and `.mts` modules using the host's loader. It skips hidden folders, folders starting
+with `_`, `node_modules` and symlinks inside the directory. Restart after adding or
+removing files. Don't supply both `notFound` and a root `not-found` file.
+
+**Every discovered page is public.** Keep request-specific pages outside this directory.
+To select the exact pages or bundle them for a Worker, import the modules yourself
+and pass a map such as `pages: { "/docs/start": start }`. A map loads no scanner.
 
 ## Why Mini?
 
@@ -55,12 +111,12 @@ your pages. Mini renders the page files and writes all of those lists from them.
 
 ## What it does not do
 
-Mini has no router, Markdown parser, HTML sanitizer, hydration, streaming or authentication. Every
+Mini has no dynamic routes, layouts, Markdown parser, HTML sanitizer, hydration, streaming or authentication. Every
 page you give `createHandler` is public and the same for every visitor. It also leaves out Markdown
 split by token budget, per-crawler policies, generated social images, localized routes and a base
 path.
 
-When you need those, route discovery or Markdown generated from HTML, use
+When you need those or Markdown generated from HTML, use
 [Farm.js](https://farmjs.dev/docs/seo). Your URLs stay the same.
 
 ## Serve public docs
@@ -115,7 +171,8 @@ Each page controls its own entry.
 rules. Every page's own `metadata` goes over it.
 
 ```ts
-import * as notFound from "./pages/not-found.ts";
+import * as start from "./src/app/docs/start/page.ts";
+import * as notFound from "./src/app/not-found.ts";
 
 const docs = await createHandler({
   metadata: {
@@ -153,7 +210,7 @@ host name names the site there, in JSON-LD and in MCP.
 | Option                              | Default        | What it does                                                                              |
 | ----------------------------------- | -------------- | ----------------------------------------------------------------------------------------- |
 | `metadata`                          | Required       | The site's metadata. Only `url` is required                                               |
-| `pages`                             | Required       | Page modules keyed by public path                                                         |
+| `pages`                             | Required       | A public directory path, a file URL or page modules keyed by public path                  |
 | `notFound`                          | A line of text | The page module behind every 404, with its own title. It gets a noindex tag               |
 | `redirects`                         | None           | Sends each old path to a served one with a 301 and keeps the query                        |
 | `llmsTxt`, `robotsTxt`              | Generated      | Serves your own text instead, unchanged                                                   |
@@ -193,7 +250,7 @@ const docs = await createHandler({ metadata, pages });
 export default { fetch: docs.fetch };
 ```
 
-Mini renders the pages when the Worker starts, so bundle their content and load nothing over
+On a Worker, use a map of imported modules for `pages`. Bundle their content and load nothing over
 the network there. This was tested in `workerd` with the compatibility date `2026-12-01` and no
 flags. An earlier date can need the `nodejs_compat` flag for `node:crypto` and `node:zlib`.
 
@@ -253,7 +310,7 @@ for (const [name, body] of files) {
 `/docs/start` becomes `docs/start.html` and `notFound` becomes `404.html`. Your host maps
 the clean URLs, compresses the files and owns redirects. The export leaves out MCP,
 because nothing would answer there. Readers get each Markdown file whole, from its own URL.
-The [example](https://github.com/farming-labs/farm.js/blob/main/examples/mini/export-files.mjs) has a complete export script.
+The [example](https://github.com/farming-labs/farm.js/blob/main/examples/mini/scripts/export-files.ts) has a complete export script.
 
 ### Refresh one guide
 
@@ -295,7 +352,7 @@ export default function Page() {
 }
 ```
 
-Your host imports the page and decides when to serve it. Mini does no file discovery.
+With `createApp`, your host imports the page and decides when to serve it.
 
 ```ts
 // server.ts
@@ -349,7 +406,7 @@ await writeFile("guide.html", await app.renderDocument(guide));
 ```
 
 For HTTP, finish rendering before sending headers so the host can handle errors.
-Set `Content-Type` to `text/html; charset=utf-8`. See the [live React route](https://github.com/farming-labs/farm.js/blob/main/examples/mini/node.mjs).
+Set `Content-Type` to `text/html; charset=utf-8`. See the [live React route](https://github.com/farming-labs/farm.js/blob/main/examples/mini/src/live/handler.ts).
 Use `@farm.js/mini` if the host needs an HTML string.
 
 ### Use your own HTML shell

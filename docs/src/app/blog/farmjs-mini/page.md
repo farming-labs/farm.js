@@ -68,7 +68,7 @@ node benchmarks/mini-ssr/run.mjs
 Here is a whole guide:
 
 ```ts
-// pages/start.ts
+// src/app/docs/start/page.ts
 export const metadata = {
   title: "Start a blog",
   description: "Create the app, then run it on your machine.",
@@ -99,7 +99,6 @@ And here is the server:
 import { createServer } from "node:http";
 import { createHandler } from "@farm.js/mini/node";
 import { marked } from "marked";
-import * as start from "./pages/start.ts";
 
 const docs = await createHandler({
   metadata: {
@@ -109,7 +108,7 @@ const docs = await createHandler({
     twitter: { card: "summary_large_image" },
   },
   renderer: { renderToString: (source: string) => marked.parse(source) },
-  pages: { "/docs/start": start },
+  pages: "./src/app",
 });
 
 createServer(docs).listen(3000);
@@ -217,7 +216,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 const renderer = { createElement, renderToString: renderToStaticMarkup };
 ```
 
-Your component runs on the server and arrives as HTML. Mini adds no script to the page. Node.js doesn't run JSX itself, so compile those files first or write `createElement`.
+Your component runs on the server and arrives as HTML. Mini adds no script to the page. For JSX or TSX, run the server with `tsx` or compile the files to JavaScript first.
 
 To own the document around it, pass a shell. Mini fills the slots and leaves the rest as you wrote it:
 
@@ -287,7 +286,7 @@ Both stop `createHandler` before the server listens. A broken page stops the dep
 
 ## When you need the full framework
 
-Mini serves pages that are the same for everyone. It has no file routing, no hydration, no server functions, and no auth. When a page needs a signed-in user or a button that does something, that's an app, and that's what [Farm.js](/docs/getting-started) is for.
+Mini serves pages that are the same for everyone. On Node.js, `pages: "./src/app"` picks up [public file routes](/docs/server-rendering#standalone-html-responses-local-experiment). For dynamic routes, hydration, server functions or auth, use [Farm.js](/docs/getting-started).
 
 You can move later and keep your URLs. A Farm.js page also exports `metadata` and a default component, its Markdown goes in a `page.md` beside it, and Farm.js serves the same `/docs/start.md`, `/llms.txt`, `/sitemap.xml`, and `/mcp`.
 
@@ -295,15 +294,14 @@ You can move later and keep your URLs. A Farm.js page also exports `metadata` an
 
 ## Try it
 
-Mini is an experiment and isn't on npm yet. It lives in the Farm.js repository, next to an example that is a working docs site:
+The Farm.js repository includes a working docs site. Try it with the local Mini package.
 
 ```bash
 git clone https://github.com/farming-labs/farm.js && cd farm.js
 pnpm install
-pnpm --filter @farm.js/mini build
-pnpm --filter farm-mini-example serve
+pnpm --filter farm-mini-example dev
 ```
 
-Open the URL it prints, then ask for the same page as Markdown. The [README](https://github.com/farming-labs/farm.js/tree/main/packages/farm-mini#readme) covers every option. The [example](https://github.com/farming-labs/farm.js/tree/main/examples/mini) adds a live React page, redirects, a 404 page, and a static export.
+Edit a command in `examples/mini/src/app/docs/start/page.tsx`. Refresh `/docs/start` and `/docs/start.md` to see the change in both. The [example](https://github.com/farming-labs/farm.js/tree/main/examples/mini) also has a JSX home page, a live React page, redirects, a 404 page and a static export. The [README](https://github.com/farming-labs/farm.js/tree/main/packages/farm-mini#readme) covers every option.
 
 The list of your pages lives in one place now. You can delete the other four.

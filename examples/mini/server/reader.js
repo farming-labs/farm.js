@@ -1,4 +1,4 @@
-import { enhanceLinks } from "./links.mjs";
+import { enhanceLinks } from "./links.js";
 
 enhanceLinks({
   paths: ["/docs/start", "/live"],

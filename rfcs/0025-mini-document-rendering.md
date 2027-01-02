@@ -153,6 +153,27 @@ discovery coverage and startup work. Assert all original page bytes outside the
 added head markup and all supplied Markdown match. This measures delivery and
 discoverability. It cannot predict rankings or citations.
 
+### Discover public pages on Node.js
+
+Adding a JSX page currently takes an import and a second declaration of its URL.
+Let `createHandler` and `renderFiles` accept a directory in `pages`. Resolve a path
+relative to `root` or take a file URL. Only scan when the host names a directory.
+Keep the explicit map for bundled apps, Workers and hosts that already own routing.
+
+Map `page.tsx` to `/`, `docs/start/page.jsx` to `/docs/start` and a root
+`not-found` module to the existing 404. Accept compiled JavaScript and plain
+TypeScript too. Omit route groups from URLs. Skip private, hidden and dependency
+folders and never follow symlinks inside the tree. Reject conflicting pages and
+unsupported paths before importing modules. This directory contains only public
+documents. Keep live requests, authorization and dynamic parameters with the host.
+
+Load the modules once when building the snapshot and reuse the map implementation.
+The app supplies its JSX transform and server renderer. The package gains no
+runtime dependencies, compiler, watcher or per-request filesystem work. Restart
+after file changes. Test both JSX extensions, compiled output, excluded files,
+conflicts, 404 export, revalidation and byte parity with explicit maps. Compare
+packed size, cold setup and steady-state serving separately.
+
 ### Regenerate one public page on Node.js
 
 Editing one guide currently means rendering every guide again. Let a trusted
@@ -328,7 +349,7 @@ same site from Bun, Deno and `workerd` in the package's tests, and read the byte
 ## Alternatives and limits
 
 A core switch would keep the app build dependency. A new JSX runtime would bind the API to a
-particular tree. Leave dynamic routing, module discovery, content loading, sanitizing renderer output,
+particular tree. Leave dynamic routing, content loading, sanitizing renderer output,
 caching, streaming and hydration to the host. Existing apps and renderer packages stay unchanged.
 
 ## Acceptance and verification

@@ -6,9 +6,10 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { renderFiles } from "@farm.js/mini/node";
-import { docs, server } from "./node.mjs";
-import { site } from "./site.mjs";
-import { markdown } from "./src/app/docs/start/page.mjs";
+import { createElement } from "react";
+import { docs, server } from "../server.ts";
+import { site } from "../src/site.ts";
+import { markdown } from "../src/app/docs/start/page.tsx";
 
 test("publish new guide content without restarting Node", async (t) => {
   server.listen(0, "127.0.0.1");
@@ -20,17 +21,33 @@ test("publish new guide content without restarting Node", async (t) => {
   await docs.revalidatePath("/docs/start", {
     metadata,
     markdown: "# Build & preview\n\nRun `pnpm build`.",
-    default: () => ({ title: metadata.title, steps: ["pnpm build"] }),
+    default: () => createElement("h1", null, metadata.title),
   });
   assert.match(await (await fetch(url)).text(), /<h1>Build &amp; preview<\/h1>/);
   assert.match(await (await fetch(url + ".md")).text(), /pnpm build/);
 });
 
+test("print a single page without starting a server", async () => {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--no-addons", "--import", "tsx", "scripts/render.ts"],
+    { cwd: new URL("../", import.meta.url) },
+  );
+  assert.match(stdout, /^<!doctype html>/);
+  assert.match(stdout, /<h1>Create &amp; run a Farm\.js app<\/h1>/);
+  assert.match(stdout, /<code>pnpm dev<\/code>/);
+  assert.match(stdout, /<meta property="og:title" content="Create &amp; run a Farm\.js app">/);
+});
+
 test("the same pages export as files for a static host", async () => {
   const [{ stdout }, files] = await Promise.all([
-    promisify(execFile)(process.execPath, ["--no-addons", "export-files.mjs"], {
-      cwd: import.meta.dirname,
-    }),
+    promisify(execFile)(
+      process.execPath,
+      ["--no-addons", "--import", "tsx", "scripts/export-files.ts"],
+      {
+        cwd: new URL("../", import.meta.url),
+      },
+    ),
     renderFiles(site),
   ]);
   const output = stdout.trim();
@@ -41,14 +58,17 @@ test("the same pages export as files for a static host", async () => {
       .sort(),
     [...files.keys()].sort(),
   );
+  assert.match(await readFile(join(output, "index.html"), "utf8"), /<h1>Example docs<\/h1>/);
+  assert.match(await readFile(join(output, "404.html"), "utf8"), /<h1>Page not found<\/h1>/);
   const html = await readFile(join(output, "docs", "start.html"), "utf8");
   assert.match(html, /<link rel="canonical" href="https:\/\/example\.org\/docs\/start">/);
   assert.match(html, /<h1>Create &amp; run a Farm\.js app<\/h1>/);
 });
 
 test("Node serves the public snapshot and separate live React requests without addons", async (t) => {
-  const child = spawn(process.execPath, ["--no-addons", "node.mjs"], {
-    cwd: import.meta.dirname,
+  const child = spawn(process.execPath, ["--no-addons", ".farm/build/server.js"], {
+    cwd: new URL("../", import.meta.url),
+    env: { ...process.env, NODE_ENV: "production", PORT: "0" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exit = once(child, "exit");
@@ -62,8 +82,16 @@ test("Node serves the public snapshot and separate live React requests without a
       throw new Error("Server stopped before listening.");
     }),
   ]);
+  assert.equal(address.pathname, "/docs/start");
   const get = (path, options) => fetch(new URL(path, address), options);
-  assert.match(await (await get("")).text(), /<h1>Create &amp; run a Farm.js app<\/h1>/);
+  const home = await get("/");
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /<a href="\/docs\/start">Create &amp; run a Farm\.js app<\/a>/);
+  const guide = await (await get("")).text();
+  assert.match(guide, /<h1>Create &amp; run a Farm\.js app<\/h1>/);
+  assert.match(guide, /<title>Create &amp; run a Farm\.js app \| Example docs<\/title>/);
+  assert.doesNotMatch(guide, /<script[^>]+src=/);
+  assert.equal(await (await get("")).text(), guide);
   assert.equal(await (await get("", { headers: { accept: "text/markdown" } })).text(), markdown);
   assert.equal(await (await get("/docs/start.md")).text(), markdown);
   for (const path of ["/sitemap.xml", "/llms.txt", "/llms-full.txt"]) {

@@ -166,7 +166,7 @@ for (const [name, metadata] of Object.entries(pages)) {
 test("a Metadata object from either package fits the other", () => {
   const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
   const options = ["--noEmit", "--strict", "--skipLibCheck", "--module", "NodeNext"];
-  const file = fileURLToPath(new URL("core.mts", import.meta.url));
+  const file = fileURLToPath(new URL("core.ts", import.meta.url));
   execFileSync(process.execPath, [tsc, ...options, "--target", "ES2024", file], {
     stdio: "inherit",
   });

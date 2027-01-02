@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import {
   createApp,
@@ -73,6 +74,23 @@ const files: Map<string, Buffer> = await renderFiles({
   pages: { "/guide": { metadata, default: () => 42 } },
 });
 if (!files.get("guide.html")?.includes("42")) throw new Error("Expected a file for the page.");
+
+const pages = new URL("./app/", import.meta.url);
+await mkdir(pages);
+await writeFile(
+  new URL("page.js", pages),
+  'export const metadata = { title: "Home" }; export default () => "Welcome";',
+);
+const directory = await createHandler({ metadata: site, pages });
+const home = await directory.fetch(new Request(site.url));
+const exported = await renderFiles({ metadata: site, pages: "./app" });
+if (
+  home.status !== 200 ||
+  !exported.get("index.html")?.includes("Welcome") ||
+  (await home.text()) !== exported.get("index.html")?.toString()
+) {
+  throw new Error("Expected a file route to match its static export.");
+}
 
 export async function checkTypes() {
   // @ts-expect-error Live pages must match the renderer's input.

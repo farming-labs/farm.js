@@ -145,7 +145,7 @@ test("a built writer fails when Node.js runs with --no-addons", () => {
 test("the native entries keep the types of the portable one", () => {
   const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
   const options = ["--noEmit", "--strict", "--skipLibCheck", "--module", "NodeNext"];
-  const file = fileURLToPath(new URL("native-consumer.mts", import.meta.url));
+  const file = fileURLToPath(new URL("native-consumer.ts", import.meta.url));
   execFileSync(process.execPath, [tsc, ...options, "--target", "ES2024", file], {
     stdio: "inherit",
   });

@@ -198,6 +198,6 @@ export async function renderFiles(options: SiteOptions): Promise<Map<string, Buf
     if (GENERATED.includes(path) || /\.(?:html|md)$/.test(path)) add(path.slice(1), body);
     else add((path.slice(1) || "index") + ".html", body);
   }
-  if (options.notFound) add("404.html", site.missing.file.body);
+  if (site.hasNotFound) add("404.html", site.missing.file.body);
   return files;
 }

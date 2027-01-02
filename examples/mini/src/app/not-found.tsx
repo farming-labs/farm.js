@@ -4,5 +4,10 @@ export const metadata = {
 };
 
 export default function NotFound() {
-  return { title: metadata.title, steps: [] };
+  return (
+    <main>
+      <h1>{metadata.title}</h1>
+      <p>{metadata.description}</p>
+    </main>
+  );
 }
