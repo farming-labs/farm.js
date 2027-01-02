@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStrapiWebhookRoute, type StrapiWebhookInvalidation } from "./webhook.js";
 import { DEFAULT_STRAPI_WEBHOOK_PATH, DEFAULT_STRAPI_WEBHOOK_SECRET_HEADER } from "./config.js";
 
@@ -19,6 +19,10 @@ function request(payload: unknown, secret = SECRET, header = DEFAULT_STRAPI_WEBH
 function call(route: ReturnType<typeof createStrapiWebhookRoute>, input: Request) {
   return route.handler(input, {} as never);
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("createStrapiWebhookRoute", () => {
   it("uses the default path and POST method", () => {
@@ -116,6 +120,5 @@ describe("createStrapiWebhookRoute", () => {
       "[Farm.js] Strapi webhook: applying a change failed:",
       expect.objectContaining({ message: "postgres://user:password@host" }),
     );
-    error.mockRestore();
   });
 });

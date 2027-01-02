@@ -1,5 +1,5 @@
 import { encodeSignatureHeader, SIGNATURE_HEADER_NAME } from "@sanity/webhook";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSanityWebhookRoute,
   DEFAULT_SANITY_WEBHOOK_PATH,
@@ -29,6 +29,10 @@ async function signedRequest(payload: unknown, secret = SECRET, method = "POST")
 function call(route: ReturnType<typeof createSanityWebhookRoute>, request: Request) {
   return route.handler(request, {} as never);
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("createSanityWebhookRoute", () => {
   it("uses the default path and only accepts POST", () => {
@@ -207,7 +211,6 @@ describe("createSanityWebhookRoute", () => {
       "[Farm.js] Sanity webhook: applying a change failed:",
       expect.objectContaining({ message: "database down" }),
     );
-    error.mockRestore();
   });
 
   it("does not leak the error message to the caller", async () => {
