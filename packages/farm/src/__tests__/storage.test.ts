@@ -630,14 +630,15 @@ describe("Storage", () => {
       try {
         await storage.setItem("user:1", { id: 1 });
 
-        expect((await endSession()).rows).toHaveLength(1);
+        const ended = [{ pg_terminate_backend: true }];
+        expect((await endSession()).rows).toEqual(ended);
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(await storage.getItem("user:1")).toEqual({ id: 1 });
 
         // Read at once, before the client can notice that its session ended.
-        const ended = endSession();
-        const reads = await Promise.all([storage.getItem("user:1"), ended]);
-        expect(reads[0]).toEqual({ id: 1 });
+        const ending = endSession();
+        expect(await storage.getItem("user:1")).toEqual({ id: 1 });
+        expect((await ending).rows).toEqual(ended);
         expect(await storage.getItem("user:1")).toEqual({ id: 1 });
       } finally {
         await storage.dispose();

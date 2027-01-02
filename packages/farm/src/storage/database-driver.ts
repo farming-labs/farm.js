@@ -85,8 +85,10 @@ export function createReconnectingDatabaseDriver(open: () => StorageDatabaseConn
     try {
       return await runOnce(connection, method, args);
     } catch (error) {
-      // A connection that was idle may turn out to be closed only when it is used. Key-value
-      // operations have the same result when they run twice.
+      // A connection that was idle may turn out to be closed only when it is used. The clients
+      // have many errors for that, some without a code, so the closed connection decides, not the
+      // error. A query that failed by itself just then fails again: key-value operations have the
+      // same result when they run twice.
       if (!connection.closed || !connection.worked || disposed) throw error;
       return runOnce(current, method, args);
     }

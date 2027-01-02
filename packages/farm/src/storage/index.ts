@@ -281,7 +281,9 @@ async function loadDatabaseDriver(config: FarmStorageDatabaseConfig): Promise<Dr
   ]);
 
   const options = extractDriverOptions(config) || {};
-  // Farm created this connection, so it is Farm's to close, exactly once.
+  // Farm created this connection, so it is Farm's to close, exactly once. Every connector goes
+  // through this driver: one without a connection of its own, such as an HTTP database, can fail
+  // its first table setup too, and unstorage keeps that failure.
   return createReconnectingDatabaseDriver(() => {
     const database = createDatabase(connectorModule.default(options));
     return {

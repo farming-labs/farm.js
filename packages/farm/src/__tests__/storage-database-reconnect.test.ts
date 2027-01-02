@@ -1,9 +1,10 @@
 // @vitest-environment node
 
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createServer, type Connection as ServerConnection } from "mysql2";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Database } from "db0";
 import { mysqlStorage } from "../storage";
 import { createReconnectingDatabaseDriver } from "../storage/database-driver";
 
@@ -76,8 +77,11 @@ describe("storage in a database whose connection closes", () => {
     const storage = connectTo(server.port);
     expect(await storage.getItem("a")).toBe("stored");
 
+    const driver = await storage.resolveDriver();
+    const client = (await (driver.getInstance!() as Database).getInstance()) as EventEmitter;
+    const closed = once(client, "end");
     server.connections[0].stream.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await closed;
 
     expect(await storage.getItem("a")).toBe("stored");
     expect(server.connections).toHaveLength(2);
@@ -135,7 +139,15 @@ describe("storage in a database whose connection closes", () => {
       expect(opened[1].dispose).not.toHaveBeenCalled();
     });
 
-    it("runs an operation again when the server ends the session", async () => {
+    it("connects again after the client reports the end of its connection", async () => {
+      const { opened, read } = createFixture();
+      expect(await read("a")).toBe("a from 1");
+
+      opened[0].client.emit("end");
+      expect(await read("a")).toBe("a from 2");
+    });
+
+    it("runs an operation again when the server ends the session under it", async () => {
       const { opened, read } = createFixture();
       expect(await read("a")).toBe("a from 1");
 
