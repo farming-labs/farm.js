@@ -225,6 +225,18 @@ describe("FARMJS client theme API", () => {
     expect(getClientTheme()).toMatchObject({ theme: "system", resolvedTheme: "dark" });
   });
 
+  it("drops the pages fetched with the old preference once the new one is saved", () => {
+    window.eval(createFarmThemeBootstrapScript(resolveFarmThemeConfig({ default: "light" })));
+    const saved: string[] = [];
+    vi.stubGlobal("__FARM_SPA_ROUTER__", { clearCache: () => saved.push(document.cookie) });
+    try {
+      setTheme("dark");
+      expect(saved).toEqual([expect.stringContaining("farm-theme=dark")]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps hydration aligned with the server while applying a stored preference", () => {
     document.cookie = "farm-theme=light; Path=/";
     const config = resolveFarmThemeConfig({ default: "dark" });

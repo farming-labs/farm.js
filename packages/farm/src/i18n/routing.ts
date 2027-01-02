@@ -32,6 +32,24 @@ const RTL_LANGUAGES = new Set([
   "yi",
 ]);
 
+// Case-insensitive prefix lookup, built once per config object. The stored
+// string is the config's own spelling: the first locale that lowercases to
+// that key, which is what `locales.find` returned.
+const localeIndexes = new WeakMap<FarmLocalePathConfig, ReadonlyMap<string, string>>();
+
+function localeIndex(config: FarmLocalePathConfig): ReadonlyMap<string, string> {
+  const cached = localeIndexes.get(config);
+  if (cached) return cached;
+
+  const index = new Map<string, string>();
+  for (const locale of config.locales) {
+    const key = locale.toLowerCase();
+    if (!index.has(key)) index.set(key, locale);
+  }
+  localeIndexes.set(config, index);
+  return index;
+}
+
 export function resolveFarmLocalePath(
   pathname: string,
   config: FarmLocalePathConfig,
@@ -43,9 +61,7 @@ export function resolveFarmLocalePath(
 
   const segments = normalized.split("/").filter(Boolean);
   const firstSegment = segments[0];
-  const locale = config.locales.find(
-    (candidate) => candidate.toLowerCase() === firstSegment?.toLowerCase(),
-  );
+  const locale = firstSegment ? localeIndex(config).get(firstSegment.toLowerCase()) : undefined;
   if (!locale) {
     return { pathname: normalized, explicit: false };
   }

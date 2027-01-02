@@ -143,6 +143,46 @@ describe("Farm locale routing", () => {
     });
   });
 
+  it("keeps the config spelling for a case-insensitive prefix", () => {
+    const de = {
+      locales: ["de", "en"],
+      defaultLocale: "en",
+      routing: "prefix-except-default" as const,
+    };
+    const first = resolveFarmLocalePath("/DE/about", de);
+    expect(first).toEqual({
+      locale: "de",
+      pathname: "/about",
+      explicit: true,
+    });
+    const second = resolveFarmLocalePath("/DE/about", de);
+    expect(second.pathname).toBe(first.pathname);
+    expect(second.locale).toBe(first.locale);
+    expect(second.locale).toBe(de.locales[0]);
+
+    // A fresh config still answers the same way; the index is only a cache.
+    expect(
+      resolveFarmLocalePath("/DE/about", {
+        locales: ["de", "en"],
+        defaultLocale: "en",
+        routing: "prefix-except-default",
+      }),
+    ).toEqual(first);
+
+    // Two locales that differ only by case: the first one wins, same as find.
+    const cased = {
+      locales: ["DE", "de", "en"],
+      defaultLocale: "en",
+      routing: "prefix-except-default" as const,
+    };
+    expect(resolveFarmLocalePath("/de/about", cased)).toEqual({
+      locale: "DE",
+      pathname: "/about",
+      explicit: true,
+    });
+    expect(resolveFarmLocalePath("/DE/about", cased).locale).toBe("DE");
+  });
+
   it("supports always-prefixed routes", () => {
     const always = { ...config, routing: "prefix-always" as const };
     expect(localizeFarmPathname("/", "en", always)).toBe("/en");

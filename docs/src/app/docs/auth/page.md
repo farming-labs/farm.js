@@ -122,6 +122,9 @@ await signIn({
 });
 ```
 
+The next page the visitor opens is fetched with the new session, also when a link had fetched it
+before. The page on screen stays as it is: call `router.refresh()` to render it again, or navigate.
+
 ## Configuration
 
 The default is intentionally useful. Add options only when application policy differs:

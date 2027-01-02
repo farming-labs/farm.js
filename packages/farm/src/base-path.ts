@@ -43,13 +43,86 @@ export function applyFarmBasePath(
   return `${normalizedBasePath}${canonicalHref}`;
 }
 
-function canonicalizeAppRelativeHref(href: string): string {
+/** @internal Canonicalize an app-relative href the way `new URL` would, without parsing a clean path. */
+export function canonicalizeAppRelativeHref(href: string): string {
+  // Framework links are usually already canonical (`/docs/guide?x=1#top`). Parsing every one
+  // with `new URL` dominates link rendering, so return that shape unchanged and keep the
+  // parser for anything it would rewrite: another origin, backslash, "%", or a "." / ".." segment.
+  if (isCanonicalAppRelativeHref(href)) return href;
   const origin = "http://farm.local";
   const resolved = new URL(href, origin);
   if (resolved.origin !== origin) {
     throw new Error("Farm app-relative href cannot change the URL origin.");
   }
   return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+}
+
+/**
+ * True when `new URL(href, "http://farm.local")` would keep the same origin and emit `href`
+ * unchanged (pathname + search + hash). Empty `?` / `#` are not canonical: the serializer drops them.
+ */
+function isCanonicalAppRelativeHref(href: string): boolean {
+  // Scheme URLs and protocol-relative `//host` paths are not app paths.
+  if (!href.startsWith("/") || href.startsWith("//")) return false;
+
+  let segmentStart = 1;
+  let queryAt = -1;
+  let hashAt = -1;
+
+  for (let index = 1; index < href.length; index++) {
+    const code = href.charCodeAt(index);
+    // C0 controls and spaces are stripped or encoded. The rest are the path/query/fragment
+    // percent-encode set, plus "\" (a separator on special URLs), "%" (encoded dots), and "'"
+    // (encoded in the query of a special URL). `?` and `#` are structural and handled below.
+    if (
+      code <= 0x20 ||
+      code >= 0x7f ||
+      code === 0x22 || // "
+      code === 0x25 || // %
+      code === 0x27 || // '
+      code === 0x3c || // <
+      code === 0x3e || // >
+      code === 0x5c || // \
+      code === 0x60 || // `
+      code === 0x7b || // {
+      code === 0x7d // }
+    ) {
+      return false;
+    }
+    if (hashAt >= 0) continue;
+
+    if (code === 0x3f /* ? */ && queryAt < 0) {
+      if (isDotSegment(href, segmentStart, index)) return false;
+      queryAt = index;
+      continue;
+    }
+    if (code === 0x23 /* # */) {
+      if (queryAt < 0 && isDotSegment(href, segmentStart, index)) return false;
+      hashAt = index;
+      continue;
+    }
+    if (queryAt < 0 && code === 0x2f /* / */) {
+      if (isDotSegment(href, segmentStart, index)) return false;
+      segmentStart = index + 1;
+    }
+  }
+
+  if (hashAt >= 0) {
+    if (hashAt === href.length - 1) return false;
+    if (queryAt >= 0 && hashAt === queryAt + 1) return false;
+    return true;
+  }
+  if (queryAt >= 0) return queryAt < href.length - 1;
+  return !isDotSegment(href, segmentStart, href.length);
+}
+
+function isDotSegment(href: string, start: number, end: number): boolean {
+  const length = end - start;
+  if (length === 1) return href.charCodeAt(start) === 0x2e; /* . */
+  if (length === 2) {
+    return href.charCodeAt(start) === 0x2e && href.charCodeAt(start + 1) === 0x2e;
+  }
+  return false;
 }
 
 export function stripFarmBasePath(pathname: string, basePath = getFarmBasePath()): string {

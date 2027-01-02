@@ -1,5 +1,6 @@
 "use client";
 
+import { dropFarmFetchedPages } from "../client/page-router";
 import { getFarmThemeServerSnapshot } from "./bridge";
 import type {
   FarmResolvedTheme,
@@ -52,6 +53,8 @@ export function setTheme(theme: FarmThemePreference): void {
     throw new Error("The FARMJS theme runtime is not enabled. Add `theme` to farm.config.ts.");
   }
   runtime.setTheme(theme);
+  // A page can read the preference on the server, and one fetched before shows the old one.
+  dropFarmFetchedPages();
 }
 
 export function toggleTheme(): FarmResolvedTheme {

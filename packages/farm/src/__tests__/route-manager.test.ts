@@ -10,7 +10,7 @@ import {
 import { defineIntegration } from "../integrations";
 import { REACT_RENDERER } from "../renderer";
 import type { FarmConfig } from "../types";
-import { matchRouteParts, splitRoutePath } from "../utils";
+import { matchRouteParts, matchRoutePrefixParts, splitRoutePath } from "../utils";
 
 /** "/test" is not an absolute path on Windows, so resolve it per platform. */
 const TEST_ROOT = path.resolve("/test");
@@ -23,6 +23,7 @@ vi.mock("../utils", async () => {
     ...actual,
     globFiles: vi.fn(),
     matchRouteParts: vi.fn(actual.matchRouteParts),
+    matchRoutePrefixParts: vi.fn(actual.matchRoutePrefixParts),
     splitRoutePath: vi.fn(actual.splitRoutePath),
     resolveAppPath: vi.fn((root, ...paths) => `${root}/${paths.join("/")}`),
     logger: {
@@ -31,6 +32,14 @@ vi.mock("../utils", async () => {
       warn: vi.fn(),
       error: vi.fn(),
     },
+  };
+});
+
+vi.mock("../routes.server", async () => {
+  const actual = await vi.importActual<typeof import("../routes.server")>("../routes.server");
+  return {
+    ...actual,
+    loadProgrammaticRouteManifests: vi.fn(actual.loadProgrammaticRouteManifests),
   };
 });
 
@@ -1593,5 +1602,99 @@ describe("RouteManager static route index", () => {
     expect(heads).toContain("blog");
     expect(heads).not.toContain("docs");
     expect(heads.length).toBeLessThan(5);
+  });
+
+  it("skips layouts and redirects whose literal first segment cannot match", async () => {
+    const { globFiles } = await import("../utils");
+    const { loadProgrammaticRouteManifests } = await import("../routes.server");
+    const { defineRoutes } = await import("../routes");
+    const docsLayouts = Array.from({ length: 40 }, (_, i) => `docs/section-${i}/layout.tsx`);
+    vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
+      if (pattern.includes("page")) return ["blog/[slug]/page.tsx"];
+      if (pattern.includes("layout")) {
+        return [
+          "layout.tsx",
+          "[section]/layout.tsx",
+          "[[...slug]]/layout.tsx",
+          "blog/layout.tsx",
+          ...docsLayouts,
+        ];
+      }
+      return [];
+    });
+
+    const manifest = defineRoutes(({ redirect }) => [
+      ...Array.from({ length: 40 }, (_, index) =>
+        redirect(`/docs/section-${index}/[slug]`, `/archive/section-${index}/[slug]`),
+      ),
+      redirect("/docs/[slug]", "/archive/[slug]"),
+      redirect("/[page]", "/p/[page]"),
+      redirect("/[...rest]", "/all/[...rest]"),
+    ]);
+    const loadManifests = vi.mocked(loadProgrammaticRouteManifests);
+    loadManifests.mockResolvedValue([
+      { filePath: path.join(TEST_ROOT, "src", "routes.ts"), manifest },
+    ]);
+
+    const manager = new RouteManager({
+      root: TEST_ROOT,
+      srcDir: "src",
+    } as Required<FarmConfig>);
+    try {
+      await manager.discoverRoutes();
+    } finally {
+      loadManifests.mockImplementation(
+        (await vi.importActual<typeof import("../routes.server")>("../routes.server"))
+          .loadProgrammaticRouteManifests,
+      );
+    }
+
+    const matched = manager.matchRoute("/blog/hello");
+    expect(matched.route?.pattern).toBe("/blog/[slug]");
+    expect(matched.layouts.map((layout) => layout.pattern)).toEqual(["/", "/blog"]);
+
+    vi.mocked(matchRoutePrefixParts).mockClear();
+    expect(manager.matchRoute("/blog/hello").layouts.map((layout) => layout.pattern)).toEqual([
+      "/",
+      "/blog",
+    ]);
+    const layoutHeads = vi
+      .mocked(matchRoutePrefixParts)
+      .mock.calls.map((call) => call[1][0]?.segment);
+    // Root (no segment), a param head, and a catch-all head are still tested. Docs is not.
+    expect(layoutHeads).toEqual([undefined, "section", "slug", "blog"]);
+    expect(layoutHeads).not.toContain("docs");
+
+    // A literal `/docs/:slug` does not steal `/blog/hello`. The catch-all, which should, does.
+    expect(manager.matchRedirect("/blog/hello")).toMatchObject({
+      destination: "/all/blog/hello",
+      statusCode: 307,
+      params: { rest: "blog/hello" },
+      redirect: { source: "/[...rest]" },
+    });
+    // `/:page` still matches when it is the one that should, ahead of the later catch-all.
+    expect(manager.matchRedirect("/about")).toMatchObject({
+      destination: "/p/about",
+      statusCode: 307,
+      params: { page: "about" },
+      redirect: { source: "/[page]" },
+    });
+    // A literal head that does match is not skipped, and the first redirect still wins.
+    expect(manager.matchRedirect("/docs/section-0/post")).toMatchObject({
+      destination: "/archive/section-0/post",
+      params: { slug: "post" },
+      redirect: { source: "/docs/section-0/[slug]" },
+    });
+    expect(manager.matchRedirect("/docs/hello")).toMatchObject({
+      destination: "/archive/hello",
+      params: { slug: "hello" },
+      redirect: { source: "/docs/[slug]" },
+    });
+
+    vi.mocked(matchRouteParts).mockClear();
+    expect(manager.matchRedirect("/blog/hello")?.redirect.source).toBe("/[...rest]");
+    const redirectHeads = vi.mocked(matchRouteParts).mock.calls.map((call) => call[1][0]?.segment);
+    expect(redirectHeads).toEqual(["page", "rest"]);
+    expect(redirectHeads).not.toContain("docs");
   });
 });

@@ -3,19 +3,30 @@
 import { createAuthClient } from "better-auth/react";
 import type { FarmAuthClientOptions, FarmAuthCredentials, FarmAuthSignUpInput } from "./types.js";
 
+/**
+ * Drops the pages that Farm.js's router fetched before the visitor signed in or out: they show what
+ * the visitor saw then.
+ */
+function thenDropFetchedPages<T>(request: Promise<T>): Promise<T> {
+  return request.finally(() => {
+    const page = globalThis as { __FARM_SPA_ROUTER__?: { clearCache?(): void } };
+    page.__FARM_SPA_ROUTER__?.clearCache?.();
+  });
+}
+
 export function createFarmAuthClient(options: FarmAuthClientOptions = {}) {
   const client = createAuthClient(options);
 
   function signIn(input: FarmAuthCredentials) {
-    return client.signIn.email(input);
+    return thenDropFetchedPages(client.signIn.email(input));
   }
 
   function signUp(input: FarmAuthSignUpInput) {
-    return client.signUp.email(input);
+    return thenDropFetchedPages(client.signUp.email(input));
   }
 
   function signOut() {
-    return client.signOut();
+    return thenDropFetchedPages(client.signOut());
   }
 
   function getSession() {
