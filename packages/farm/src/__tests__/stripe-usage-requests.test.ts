@@ -136,6 +136,7 @@ describe("requests to Stripe for metered usage", () => {
     const app = createApp([BASE_ITEM]);
 
     expect(await app.post("/billing/report-usage", report)).toMatchObject({ status: 200 });
+    expect(app.requests).toContain("update subscription");
     const change = app.requests.indexOf("update subscription");
     expect(app.requests.slice(change + 1)).toEqual([
       "subscription",
