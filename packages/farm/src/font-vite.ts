@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -1164,8 +1164,9 @@ async function loadDevelopmentFont(
   const file = path.join(directory, `${name}${extensionFromPath(url.pathname)}`);
   const download = async () => {
     const bytes = await fetchRemoteFont(url, integrity);
-    // Another process may read the file meanwhile. Without it, the next start downloads again.
-    const partial = `${file}.${process.pid}.tmp`;
+    // Another download may write the file meanwhile, and another process read it. When it cannot
+    // be stored, the next start downloads it again.
+    const partial = `${file}.${randomUUID()}.tmp`;
     await mkdir(directory, { recursive: true })
       .then(() => writeFile(partial, bytes))
       .then(() => rename(partial, file))

@@ -110,7 +110,7 @@ const brand = remoteFont({
 
 Remote sources must use HTTPS. Add `integrity` when the host publishes a stable file so Farm.js can reject unexpected bytes. Builds fail clearly when a self-hosted remote font cannot be downloaded or does not match its integrity value.
 
-`farm dev` downloads each file once and keeps it with Vite's cache in `node_modules/.vite`, so it also starts without a network. It looks for a newer file in the background, for the next start.
+`farm dev` downloads each file once and keeps it in Vite's `cacheDir`, by default `node_modules/.vite`, so it also starts without a network. For a source without `integrity` it looks for a newer file in the background, for the next start.
 
 Pass a direct `.woff2`, `.woff`, `.ttf`, or `.otf` URL, not a provider stylesheet URL. For Geist, installing the `geist` package and using `localFont` keeps the font version in the lockfile. For Google Fonts, download the licensed font files into the project or use their direct font-file URLs with `remoteFont`.
 
