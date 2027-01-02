@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeSyncOperation, SyncOperationError, type SyncOrmClient } from "./server";
 import { resolveSyncModels } from "./types";
 
@@ -476,7 +476,8 @@ describe("sync production runtime hook", () => {
   });
 
   it("connects again after the first connection failed", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
     const { orm } = makeOrm([{ id: "1", title: "mine", listId: "list-a" }]);
     const client = vi.fn(async () => orm);
     client.mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
@@ -501,7 +502,6 @@ describe("sync production runtime hook", () => {
     expect(await list()).toBe(200);
     expect(await list()).toBe(200);
     expect(client).toHaveBeenCalledTimes(2);
-    vi.restoreAllMocks();
   });
 
   it("falls through to the Node adapter when the runtime Request has no body", async () => {
