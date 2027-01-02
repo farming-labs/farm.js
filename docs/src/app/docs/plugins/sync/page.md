@@ -208,7 +208,7 @@ export default function TasksPage() {
 ```
 
 A row without a value to sort by counts as the greatest, as in Postgres. A new task has no
-`updatedAt` until the server saved it, and is then first in this list.
+`updatedAt` until the server saved it, and is first in this list while that is missing.
 
 The model name is not a loose string. Farm.js generates a `SyncModels` map into
 `src/farm.d.ts` from the schema, so `"tasks"` autocompletes, a wrong name is a

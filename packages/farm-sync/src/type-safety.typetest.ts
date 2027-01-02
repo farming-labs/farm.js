@@ -31,6 +31,10 @@ export function compileTimeContract() {
   tasks.update("t1", { status: "done" });
   const persisted: boolean = tasks.isPersisted(tasks.rows[0]!);
 
+  // A row may have no value to sort by.
+  useLiveQuery("tasks", undefined, { orderBy: (t) => (t.status === "open" ? t.title : null) });
+  useLiveQuery("tasks", undefined, { orderBy: () => undefined });
+
   // @ts-expect-error unknown model name
   useLiveQuery("task", () => true);
   // @ts-expect-error no such field on tasks
