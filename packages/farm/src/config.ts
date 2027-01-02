@@ -59,6 +59,7 @@ import {
 import {
   evaluateFarmConfigFile,
   FARM_CONFIG_FILENAMES,
+  getFarmLayerAliases,
   resolveFarmLayers,
   setFarmConfigFileDependencies,
   type FarmLayerEntry,
@@ -1426,7 +1427,7 @@ export async function resolveConfig(
   if (desktopSetup) userConfig = desktopSetup.userConfig;
   const deploy = resolveDeployConfig(userConfig, desktopSetup?.deploy);
   const srcDir = userConfig.srcDir || "src";
-  setFarmProjectSourceDir(root, srcDir);
+  setFarmProjectSourceDir(root, srcDir, getFarmLayerAliases(layerResolution.layers));
   const docs = await resolveDocsConfig(userConfig.docs, { root, srcDir });
   const renderer = resolveFarmRenderer(userConfig.renderer);
   assertFarmDocsAdapterRenderer(docs, renderer.name);

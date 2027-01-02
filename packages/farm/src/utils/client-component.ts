@@ -56,7 +56,7 @@ import {
   resolveFarmRendererModuleHydration,
 } from "./renderer-hydration";
 import { isFarmRequestRead } from "./request-reads";
-import { getFarmProjectSourceDir } from "./source-dir";
+import { getFarmProjectLayerAliases, getFarmProjectSourceDir } from "./source-dir";
 import {
   farmSourceSnapshotPathKey,
   getFarmSourceStamp,
@@ -3624,13 +3624,14 @@ interface ProjectImportAlias {
 
 const projectImportAliasCache = new Map<
   string,
-  { sourceDir: string; stamps: Map<string, string>; aliases: ProjectImportAlias[] }
+  { farmAliases: string; stamps: Map<string, string>; aliases: ProjectImportAlias[] }
 >();
 const PROJECT_ALIAS_FILES = ["tsconfig.json", "jsconfig.json", "package.json"];
 
 /**
- * Resolve an app alias the way the bundler does: tsconfig/jsconfig `paths`,
- * then package.json `imports`, then Farm's default `@/` source alias.
+ * Resolve an app alias the way the bundler does: the `#layers/<name>/` alias of
+ * each layer, then tsconfig/jsconfig `paths`, then package.json `imports`, then
+ * Farm's default `@/` source alias.
  * Returns undefined when no alias matches and null when an alias matches but
  * has no source file; the caller treats the specifier as a package either way.
  */
@@ -3684,6 +3685,8 @@ function getProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
 
 function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   const sourceDir = getFarmProjectSourceDir(projectRoot);
+  const layerAliases = Object.entries(getFarmProjectLayerAliases(projectRoot));
+  const farmAliases = JSON.stringify([sourceDir, layerAliases]);
   const cached = projectImportAliasCache.get(projectRoot);
   const dependencies = new Set(
     cached?.stamps.keys() ?? PROJECT_ALIAS_FILES.map((file) => path.join(projectRoot, file)),
@@ -3694,7 +3697,7 @@ function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
     stamps.set(file, getFarmSourceStamp(file));
   }
   if (
-    cached?.sourceDir === sourceDir &&
+    cached?.farmAliases === farmAliases &&
     [...stamps].every(([file, stamp]) => cached.stamps.get(file) === stamp)
   )
     return cached.aliases;
@@ -3703,6 +3706,10 @@ function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   dependencies.clear();
   for (const file of PROJECT_ALIAS_FILES) dependencies.add(path.join(projectRoot, file));
   const aliases = [
+    ...layerAliases.flatMap(([name, directory]) => [
+      { prefix: name, suffix: "", wildcard: false, targets: [directory] },
+      { prefix: `${name}/`, suffix: "", wildcard: true, targets: [path.join(directory, "*")] },
+    ]),
     ...readTsconfigPathAliases(projectRoot, dependencies),
     ...readPackageImportAliases(projectRoot),
   ];
@@ -3720,7 +3727,7 @@ function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
     noteFarmSourceRead(file);
     stamps.set(file, getFarmSourceStamp(file));
   }
-  projectImportAliasCache.set(projectRoot, { sourceDir, stamps, aliases });
+  projectImportAliasCache.set(projectRoot, { farmAliases, stamps, aliases });
   return aliases;
 }
 

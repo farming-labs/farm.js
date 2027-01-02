@@ -341,6 +341,35 @@ describe("client component path resolution", () => {
       expect(getClientModuleMetadata(path.join(root, "app/layout.tsx"), root)).toEqual(hydrated);
     });
 
+    it("follows the alias of each layer, before tsconfig paths", async () => {
+      const root = writeAliasFixture({
+        "tsconfig.json": '{ "compilerOptions": { "paths": { "#layers/*": ["./src/*"] } } }',
+        "layers/commerce/src/index.ts": 'export { Nav } from "./components/nav";\n',
+        "layers/commerce/src/components/nav.tsx": clientNav,
+        "node_modules/@company/admin/package.json": '{ "name": "@company/admin" }',
+        "node_modules/@company/admin/src/components/nav.tsx": clientNav,
+        "src/commerce/components/nav.tsx": "export function Nav() { return null; }\n",
+        "src/app/page.tsx":
+          'import { Nav } from "#layers/commerce/components/nav";\nexport default function Page() { return <Nav />; }\n',
+        "src/app/about/page.tsx":
+          'import { Nav } from "#layers/admin/components/nav";\nexport default function About() { return <Nav />; }\n',
+        "src/app/index/page.tsx":
+          'import { Nav } from "#layers/commerce";\nexport default function Index() { return <Nav />; }\n',
+      });
+      const page = path.join(root, "src/app/page.tsx");
+      await resolveConfig({ root, extends: ["./layers/commerce", "@company/admin"] });
+      expect(getClientModuleMetadata(page, root)).toEqual(hydrated);
+      for (const route of ["about", "index"]) {
+        expect(
+          getClientModuleMetadata(path.join(root, "src/app", route, "page.tsx"), root),
+        ).toEqual(hydrated);
+      }
+
+      // Without the layer, the import means what tsconfig.json says.
+      await resolveConfig({ root });
+      expect(getClientModuleMetadata(page, root).shouldHydrate).toBe(false);
+    });
+
     it("follows tsconfig paths, including comments and trailing commas", () => {
       const root = writeAliasFixture({
         "tsconfig.json": `{
