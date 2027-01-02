@@ -1043,35 +1043,15 @@ async function resolveCatalogProducts(
           ? (
               await Promise.all(
                 Object.entries(product.meterPriceIds).map(async ([key, priceId]) => {
-                  const result = await stripe.prices.retrieve(priceId, {
-                    expand: ["product"],
-                  });
+                  // Stripe leaves the tiers out unless they are asked for.
+                  const result = await stripe.prices.retrieve(priceId, { expand: ["tiers"] });
 
                   if ("deleted" in result && result.deleted) {
                     return null;
                   }
 
                   const meter = billing?.meters?.[key] ?? null;
-                  const tiers =
-                    result.billing_scheme === "tiered" && Array.isArray(result.tiers)
-                      ? result.tiers
-                      : [];
-                  const includedTier = tiers[0] ?? null;
-                  const overageTier = tiers[1] ?? null;
-                  const includedUnits =
-                    includedTier && typeof includedTier.up_to === "number"
-                      ? includedTier.up_to
-                      : null;
-                  const unitAmountDecimal =
-                    overageTier?.unit_amount_decimal ??
-                    result.unit_amount_decimal ??
-                    (typeof result.unit_amount === "number" ? String(result.unit_amount) : null);
-                  const generatedSummary =
-                    includedUnits !== null && unitAmountDecimal
-                      ? `Includes first ${includedUnits.toLocaleString()} ${meter?.unit ?? "units"}, then ${formatCurrencyFromMinorDecimal(unitAmountDecimal, result.currency)} per ${meter?.unit ?? "unit"}.`
-                      : unitAmountDecimal
-                        ? `${formatCurrencyFromMinorDecimal(unitAmountDecimal, result.currency)} per ${meter?.unit ?? "unit"}.`
-                        : null;
+                  const generatedSummary = describeMeterPrice(result, meter?.unit);
                   const summary =
                     result.metadata.rateSummary || result.nickname || generatedSummary;
 
@@ -1350,6 +1330,45 @@ function normalizeBillingStatus(
   }
 }
 
+/** One sentence about a metered price, or `null` for tiers that one sentence cannot describe. */
+function describeMeterPrice(price: Stripe.Price, unit: string | undefined): string | null {
+  const perUnit = (amount: string) =>
+    `${formatCurrencyFromMinorDecimal(amount, price.currency)} per ${unit ?? "unit"}.`;
+
+  if (price.billing_scheme !== "tiered") {
+    const amount = price.unit_amount_decimal ?? price.unit_amount;
+    return amount === null ? null : perUnit(String(amount));
+  }
+
+  // Stripe leaves `flat_amount` empty for a fee with a fraction of a cent.
+  const hasFlatFee = (tier: Stripe.Price.Tier) =>
+    Number(tier.flat_amount_decimal ?? tier.flat_amount) !== 0;
+  const [included, overage, ...rest] = price.tiers ?? [];
+  const isIncludedUsage =
+    price.tiers_mode === "graduated" &&
+    typeof included?.up_to === "number" &&
+    !Number(included.unit_amount_decimal) &&
+    !hasFlatFee(included) &&
+    Boolean(overage?.unit_amount_decimal) &&
+    !hasFlatFee(overage) &&
+    rest.length === 0;
+  return isIncludedUsage
+    ? `Includes first ${included.up_to!.toLocaleString("en-US")} ${unit ?? "units"}, then ${perUnit(overage.unit_amount_decimal!)}`
+    : null;
+}
+
+// Stripe counts these currencies in whole units and in thousandths. All others, also ISK and UGX,
+// which have no smaller unit, are counted in hundredths.
+const STRIPE_ZERO_DECIMAL_CURRENCIES = new Set(
+  "BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF VND VUV XAF XOF XPF".split(" "),
+);
+const STRIPE_THREE_DECIMAL_CURRENCIES = new Set("BHD JOD KWD OMR TND".split(" "));
+
+function minorUnitsPerCurrencyUnit(currency: string): number {
+  if (STRIPE_ZERO_DECIMAL_CURRENCIES.has(currency)) return 1;
+  return STRIPE_THREE_DECIMAL_CURRENCIES.has(currency) ? 1000 : 100;
+}
+
 function formatCurrencyFromMinorDecimal(
   value: string,
   currency: string | null | undefined,
@@ -1359,11 +1378,13 @@ function formatCurrencyFromMinorDecimal(
     return value;
   }
 
+  const code = (currency ?? "usd").toUpperCase();
+  const amount = parsed / minorUnitsPerCurrencyUnit(code);
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: (currency ?? "usd").toUpperCase(),
-    maximumFractionDigits: parsed % 100 === 0 ? 0 : 6,
-  }).format(parsed / 100);
+    currency: code,
+    maximumFractionDigits: Number.isInteger(amount) ? 0 : 6,
+  }).format(amount);
 }
 
 function serializeBillingSnapshot(
