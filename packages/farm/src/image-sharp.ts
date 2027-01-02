@@ -2,6 +2,7 @@ import { availableParallelism } from "node:os";
 import type { Sharp } from "sharp";
 import type { ResolvedFarmImageConfig } from "./image-config";
 import {
+  _selectAnimatedOutputFormat,
   FarmImageRequestError,
   selectOutputFormat,
   type FarmImageTransformer,
@@ -80,9 +81,14 @@ export function createSharpImageTransformer(): FarmImageTransformer {
     // a startup dependency or native-module initialization cost.
     const { default: sharp } = await import("sharp");
     throwIfAborted(signal);
-    const outputFormat = selectOutputFormat(accept, formats);
+    const animated = sourceType === "image/gif" || sourceType === "image/webp";
+    let outputFormat = selectOutputFormat(accept, formats);
+    if (animated && outputFormat === "image/avif") {
+      const { pages = 1 } = await sharp(source).metadata();
+      if (pages > 1) outputFormat = _selectAnimatedOutputFormat(accept, formats);
+    }
     let pipeline = sharp(source, {
-      animated: sourceType === "image/gif" || sourceType === "image/webp",
+      animated,
       failOn: "warning",
       limitInputPixels: 268_402_689,
     })
