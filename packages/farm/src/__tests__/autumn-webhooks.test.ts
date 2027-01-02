@@ -121,10 +121,15 @@ async function signSvixWebhook(body: string, webhookId = "msg_svix_123") {
   };
 }
 
-async function postToAutumnWebhook(secret: string, body: string, headers: Record<string, string>) {
+async function postToAutumnWebhook(
+  secret: string,
+  body: string,
+  headers: Record<string, string>,
+  onEvent?: () => Promise<void>,
+) {
   const integration = autumn({
     secretKey: "autumn_test_secret",
-    webhooks: { path: "/billing/webhook", secret },
+    webhooks: { path: "/billing/webhook", secret, onEvent },
     billing: {
       resolveOwner() {
         return null;
@@ -160,6 +165,24 @@ describe("autumn webhooks signed with Svix secrets", () => {
       received: true,
       eventId: "msg_svix_123",
     });
+  });
+
+  it("logs an event whose handler failed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const body = JSON.stringify(createAutumnWebhookPayload());
+    const signed = await signSvixWebhook(body);
+
+    const response = await postToAutumnWebhook(signed.secret, body, signed.headers, async () => {
+      throw new Error("the database is down");
+    });
+
+    expect(response.status).toBe(400);
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /^\[Farm\.js\] Autumn webhook "default": event \S+ \(msg_svix_123\) failed:$/,
+      ),
+      expect.objectContaining({ message: "the database is down" }),
+    );
   });
 
   it("still rejects a whsec_ secret that does not match the signature", async () => {

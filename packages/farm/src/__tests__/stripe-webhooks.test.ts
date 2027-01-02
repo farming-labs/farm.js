@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FarmIntegrationHandlerContext } from "../integrations";
 import { stripe } from "../../../farm-integrations/src/stripe/index";
 
@@ -60,6 +60,10 @@ function createContext(
 }
 
 describe("stripe webhooks", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("supports multiple named webhook endpoints through webhooks.onEvent", async () => {
     const secrets: Array<string | undefined> = [];
     const seen: string[] = [];
@@ -181,6 +185,43 @@ describe("stripe webhooks", () => {
       "billing:checkout.session.completed:stripe",
       "connect:account.updated:stripe",
     ]);
+  });
+
+  it("logs an event that could not be handled, and not a wrong signature", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const integration = stripe({
+      instance: {
+        async constructWebhookEvent({ payload, signature }: any) {
+          if (signature !== "signature") throw new Error("No signatures found");
+          return { ...JSON.parse(payload), raw: payload };
+        },
+      } as any,
+      webhookSecret: "whsec_billing",
+      onWebhook: async () => {
+        throw new Error("the database is down");
+      },
+    });
+    const route = integration.routes.find((candidate) => candidate.path === "/billing/webhook")!;
+    const send = (signature: string) => {
+      const request = new Request("http://example.com/billing/webhook", {
+        method: "POST",
+        headers: { "stripe-signature": signature },
+        body: JSON.stringify({ id: "evt_1", type: "invoice.paid", data: {} }),
+      });
+      return route.handler(
+        request,
+        createContext(request, "POST", "/billing/webhook", integration.instance),
+      );
+    };
+
+    expect((await send("forged")).status).toBe(400);
+    expect(error).not.toHaveBeenCalled();
+
+    expect((await send("signature")).status).toBe(400);
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      '[Farm.js] Stripe webhook "default": event invoice.paid (evt_1) failed:',
+      expect.objectContaining({ message: "the database is down" }),
+    );
   });
 
   it("advances currentPeriodEnd from item-level data on subscription renewals", async () => {

@@ -191,6 +191,45 @@ describe("polar webhooks", () => {
     ]);
   });
 
+  it("logs an event whose handler failed, and not a wrong signature", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const body = JSON.stringify(createProductWebhookPayload());
+    const signed = await signPolarWebhook(body);
+    const send = async (definition: { secret: string; onError?: () => void }) => {
+      const integration = polar({
+        accessToken: "polar_test_token",
+        webhooks: {
+          path: "/billing/webhook",
+          ...definition,
+          onEvent: async () => {
+            throw new Error("the database is down");
+          },
+        },
+        billing: { resolveOwner: () => null },
+      });
+      const route = integration.routes.find((candidate) => candidate.path === "/billing/webhook")!;
+      const request = new Request("http://example.com/billing/webhook", {
+        method: "POST",
+        headers: signed.headers,
+        body,
+      });
+      return route.handler(
+        request,
+        createContext(request, "POST", "/billing/webhook", integration.instance),
+      );
+    };
+
+    expect((await send({ secret: "wrong_secret" })).status).toBe(403);
+    expect((await send({ secret: signed.secret, onError: () => {} })).status).toBe(400);
+    expect(error).not.toHaveBeenCalled();
+
+    expect((await send({ secret: signed.secret })).status).toBe(400);
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      '[Farm.js] Polar webhook "default": event product.created (wh_123) failed:',
+      expect.objectContaining({ message: "the database is down" }),
+    );
+  });
+
   it("returns a 403 response for Polar signature verification failures", async () => {
     const body = JSON.stringify(createProductWebhookPayload());
     const signed = await signPolarWebhook(body);

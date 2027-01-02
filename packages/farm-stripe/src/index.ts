@@ -17,6 +17,7 @@ import { createIntegrationOrm } from "@farm.js/core/integrations/orm";
 import { declareSchemaTables } from "@farm.js/core/schema";
 import {
   integrationConfig,
+  logFarmWebhookFailure,
   normalizeWebhookConfig,
   resolveAppPath,
   toAbsoluteUrl,
@@ -3909,6 +3910,7 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
           },
         };
 
+        let received: StripeWebhookEvent | undefined;
         try {
           const verifiedEvent = await instance.constructWebhookEvent({
             payload,
@@ -3922,6 +3924,7 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
             data: verifiedEvent.data,
             raw: verifiedEvent.raw ?? verifiedEvent,
           };
+          received = event;
 
           if (input.billing) {
             const persistence = resolveBillingPersistence(
@@ -4108,6 +4111,7 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
             type: event.type,
           } satisfies StripeWebhookResult);
         } catch (error) {
+          logFarmWebhookFailure({ provider: "Stripe", definition, event: received, error });
           const override = await definition.onError?.(error, webhookContext);
           if (override) {
             return override;

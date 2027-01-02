@@ -21,7 +21,7 @@ export {
   toAbsoluteUrl,
   withSearchParams,
 } from "./url.js";
-export { normalizeWebhookConfig } from "./webhooks.js";
+export { logFarmWebhookFailure, normalizeWebhookConfig } from "./webhooks.js";
 export type {
   FarmNormalizedWebhookDefinition,
   FarmWebhookAckResult,

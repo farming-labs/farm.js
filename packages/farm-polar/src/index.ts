@@ -22,6 +22,7 @@ import {
 } from "@farm.js/core/integrations";
 import {
   integrationConfig,
+  logFarmWebhookFailure,
   normalizeWebhookConfig,
   resolveAppPath,
   toAbsoluteUrl,
@@ -1099,6 +1100,7 @@ export function polar<TInput extends PolarIntegrationInput>(
           },
         };
 
+        let event: PolarWebhookEvent | undefined;
         try {
           if (!definition.secret) {
             throw new Error("Polar webhook secret is required to verify webhook events.");
@@ -1109,7 +1111,7 @@ export function polar<TInput extends PolarIntegrationInput>(
             headersToObject(request.headers),
             definition.secret,
           );
-          const event: PolarWebhookEvent = {
+          event = {
             provider: "polar",
             id:
               request.headers.get("webhook-id") ??
@@ -1129,6 +1131,7 @@ export function polar<TInput extends PolarIntegrationInput>(
             type: event.type,
           } satisfies FarmWebhookAckResult);
         } catch (error) {
+          logFarmWebhookFailure({ provider: "Polar", definition, event, error });
           const override = await definition.onError?.(error, webhookContext);
           if (override) {
             return override;
