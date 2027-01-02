@@ -1345,6 +1345,7 @@ describe("dialect-specific introspection", () => {
             id: { type: "uuid", primaryKey: true },
             theme: { type: "string", default: "it's \\ dark" },
             quoted: { type: "string", default: "'x'" },
+            icon: { type: "string", default: "é 📄 page" },
             note: { type: "string", nullable: true },
             ratio: { type: "number", default: 1e-7 },
             active: { type: "boolean", default: true },
@@ -1379,6 +1380,7 @@ describe("dialect-specific introspection", () => {
       ["id", "varchar(255)", false, null],
       ["theme", "varchar(255)", false, "'it''s \\\\ dark'"],
       ["quoted", "varchar(255)", false, "'''x'''"],
+      ["icon", "varchar(255)", false, "'é ? page'"],
       ["note", "varchar(255)", true, "NULL"],
       ["ratio", "double", false, "0.0000001"],
       ["active", "tinyint(1)", false, "1"],
@@ -1389,6 +1391,7 @@ describe("dialect-specific introspection", () => {
       ["id", "varchar(255)", false, null],
       ["theme", "varchar(255)", false, "it's \\ dark"],
       ["quoted", "varchar(255)", false, "'x'"],
+      ["icon", "varchar(255)", false, "é ? page"],
       ["note", "varchar(255)", true, null],
       ["ratio", "double", false, "0.0000001"],
       ["active", "tinyint(1)", false, "1"],
@@ -1416,6 +1419,7 @@ describe("dialect-specific introspection", () => {
     it("still reports defaults and types that differ on MariaDB", async () => {
       const changed = mariaDbColumns.map((column): Column => {
         if (column[0] === "theme") return ["theme", "varchar(255)", false, "'light'"];
+        if (column[0] === "icon") return ["icon", "varchar(255)", false, "'é ? pages'"];
         if (column[0] === "note") return ["note", "varchar(255)", true, "'NULL'"];
         if (column[0] === "data") return ["data", "text", true, "NULL"];
         return column;
@@ -1434,6 +1438,7 @@ describe("dialect-specific introspection", () => {
         ]),
       ).toEqual([
         ["theme", ["default"], '"light"'],
+        ["icon", ["default"], '"é ? pages"'],
         ["note", ["default"], '"NULL"'],
         ["data", ["type"], null],
       ]);

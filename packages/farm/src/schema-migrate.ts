@@ -177,7 +177,9 @@ export async function planSchemaMigration(
       if (expectedDefinition.nullable !== actualDefinition.nullable) {
         differences.push("nullability");
       }
-      if (expectedDefinition.default !== actualDefinition.default) differences.push("default");
+      if (!isSameDefault(expectedDefinition.default, actualDefinition.default, dialect)) {
+        differences.push("default");
+      }
       if (expectedDefinition.primaryKey !== actualDefinition.primaryKey) {
         differences.push("primaryKey");
       }
@@ -692,6 +694,22 @@ function readMariaDbDefault(value: string | null): string | null {
     (_match, escaped?: string) =>
       (escaped === undefined ? "'" : MARIADB_STRING_ESCAPES[escaped]) ?? escaped!,
   );
+}
+
+/**
+ * MySQL and MariaDB keep their catalog in three-byte UTF-8, so a default with an
+ * emoji works but is reported with question marks. The rest of it is compared.
+ */
+function isSameDefault(
+  expected: string | null,
+  actual: string | null,
+  dialect: FarmSqlDialect,
+): boolean {
+  if (expected === actual) return true;
+  if (dialect !== "mysql" || expected === null || actual === null) return false;
+  if (!/[\u{10000}-\u{10ffff}]/u.test(expected)) return false;
+  const reported = (value: string) => value.replace(/[?\u{10000}-\u{10ffff}]+/gu, "?");
+  return reported(expected) === reported(actual);
 }
 
 function normalizeDatabaseDefault(
