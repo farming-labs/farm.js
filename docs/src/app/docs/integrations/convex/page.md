@@ -232,7 +232,10 @@ export const authClient = createAuthClient();
 ```
 
 The live Convex connection checks the visitor's token when the page loads and when the window
-regains focus. After signing in or out without a page load, call `refreshConvexAuth()`:
+regains focus. On focus, queries and the page stay as they are when the same visitor is still signed
+in, and also when nothing answers because the connection is down. They start again when somebody
+else is signed in, or when the session or anything else the token says about the visitor changed.
+After signing in or out without a page load, call `refreshConvexAuth()`:
 
 ```ts
 import { refreshConvexAuth } from "@farm.js/convex/client";
