@@ -612,4 +612,39 @@ describe("Storage", () => {
     },
     30_000,
   );
+
+  itWithPostgres(
+    "keeps working after the server ended its postgres session",
+    async () => {
+      const tableName = `farm_pg_${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`;
+      const storage = postgresStorage({ url: postgresTestUrl!, tableName });
+      const { default: pg } = await import("pg");
+      const admin = new pg.Client(postgresTestUrl);
+      await admin.connect();
+      const endSession = () =>
+        admin.query(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query LIKE $1",
+          [`%${tableName}%`],
+        );
+
+      try {
+        await storage.setItem("user:1", { id: 1 });
+
+        expect((await endSession()).rows).toHaveLength(1);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(await storage.getItem("user:1")).toEqual({ id: 1 });
+
+        // Read at once, before the client can notice that its session ended.
+        const ended = endSession();
+        const reads = await Promise.all([storage.getItem("user:1"), ended]);
+        expect(reads[0]).toEqual({ id: 1 });
+        expect(await storage.getItem("user:1")).toEqual({ id: 1 });
+      } finally {
+        await storage.dispose();
+        await admin.query(`DROP TABLE IF EXISTS ${tableName}`);
+        await admin.end();
+      }
+    },
+    30_000,
+  );
 });

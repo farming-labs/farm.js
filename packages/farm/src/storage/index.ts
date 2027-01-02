@@ -1,4 +1,5 @@
 import { isMountSchema } from "./mount-schema";
+import { createReconnectingDatabaseDriver } from "./database-driver";
 import type { Client } from "@libsql/core/api";
 import type { SchemaDefinition } from "@farming-labs/orm";
 import {
@@ -279,20 +280,15 @@ async function loadDatabaseDriver(config: FarmStorageDatabaseConfig): Promise<Dr
     loadModule<typeof import("unstorage/drivers/db0")>("unstorage/drivers/db0"),
   ]);
 
-  const database = createDatabase(connectorModule.default(extractDriverOptions(config) || {}));
-  const driver = db0DriverModule.default({
-    database,
-    tableName: config.tableName,
+  const options = extractDriverOptions(config) || {};
+  // Farm created this connection, so it is Farm's to close, exactly once.
+  return createReconnectingDatabaseDriver(() => {
+    const database = createDatabase(connectorModule.default(options));
+    return {
+      database,
+      driver: db0DriverModule.default({ database, tableName: config.tableName }),
+    };
   });
-
-  // Farm created this connection, so it is Farm's to close, exactly once. Newer db0
-  // drivers dispose the database themselves; older ones have no dispose at all.
-  return {
-    ...driver,
-    async dispose() {
-      await database.dispose();
-    },
-  };
 }
 
 async function resolveDriver(config?: FarmStorageMountConfig, mount?: string): Promise<Driver> {
