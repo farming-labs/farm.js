@@ -3,7 +3,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { resolveFarmImageConfig } from "../image-config";
+import { resolveFarmImageConfig, type FarmImageConfig } from "../image-config";
 import { createNodeImageFetcher } from "../image-sharp";
 import {
   _withFarmImageSourceClientAddress,
@@ -604,6 +604,79 @@ describe("image cache keys", () => {
     // should serve all of them instead of each header becoming its own key.
     expect(transform).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("images that are kept", () => {
+  /** An app whose sources are PNG files that end with `contents`. */
+  function createApp(contents: (path: string) => Uint8Array, config: FarmImageConfig = {}) {
+    const transform = vi.fn();
+    const fetcher = vi.fn(
+      async (url: URL) => new Response(Buffer.concat([PNG, contents(url.pathname)])),
+    );
+    const validateRemoteUrl = vi.fn();
+    const handler = createFarmImageHandler(resolveFarmImageConfig(config), {
+      fetch: fetcher as unknown as typeof fetch,
+      transform: passthroughTransformer(transform),
+      validateRemoteUrl,
+    });
+    const load = async (source: string) => {
+      const response = await handler(new Request(optimizerUrl(source)));
+      expect(response?.status).toBe(200);
+      return { body: await response!.text(), etag: response!.headers.get("etag") };
+    };
+    return { load, fetcher, transform, validateRemoteUrl };
+  }
+
+  it("are encoded again only when their source changed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let version = 1;
+      const app = createApp(() => Buffer.from(`version ${version}`));
+      const first = await app.load("/photo.png");
+
+      vi.advanceTimersByTime(61_000);
+      expect(await app.load("/photo.png")).toEqual(first);
+      expect(app.fetcher).toHaveBeenCalledTimes(2);
+      expect(app.transform).toHaveBeenCalledTimes(1);
+      // The minute starts again.
+      expect(await app.load("/photo.png")).toEqual(first);
+      expect(app.fetcher).toHaveBeenCalledTimes(2);
+
+      version = 2;
+      vi.advanceTimersByTime(61_000);
+      const changed = await app.load("/photo.png");
+      expect(changed.body).toContain("version 2");
+      expect(changed.etag).not.toBe(first.etag);
+      expect(app.transform).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("can be many, up to a size in memory", async () => {
+    const small = createApp((path) => Buffer.from(path));
+    for (let round = 0; round < 2; round += 1) {
+      for (let index = 0; index < 300; index += 1) await small.load(`/${index}.png`);
+    }
+    expect(small.transform).toHaveBeenCalledTimes(300);
+
+    const large = createApp(() => new Uint8Array(9_000_000));
+    for (let index = 0; index < 6; index += 1) await large.load(`/${index}.png`);
+    await large.load("/5.png");
+    expect(large.transform).toHaveBeenCalledTimes(6);
+    // The first one made room for the last one.
+    await large.load("/0.png");
+    expect(large.transform).toHaveBeenCalledTimes(7);
+  });
+
+  it("do not wait for the address of their host", async () => {
+    const app = createApp(() => Buffer.from("remote"), {
+      remotePatterns: [{ protocol: "https", hostname: "images.example.test" }],
+    });
+    await app.load("https://images.example.test/photo.png");
+    await app.load("https://images.example.test/photo.png");
+    expect(app.validateRemoteUrl).toHaveBeenCalledTimes(1);
   });
 });
 
