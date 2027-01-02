@@ -1,35 +1,28 @@
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: { absolute: "Run locally" },
-  description: "Start the development server.",
+  title: "Live render",
+  description: "See a new request ID on each render.",
 };
 
-type Props = { requestId?: string; links?: boolean };
+export default function Live() {
+  const id = crypto.randomUUID();
 
-export default function Page({ requestId = crypto.randomUUID(), links }: Props) {
   return (
-    <>
-      <main data-request={requestId}>
-        <article>
-          <h1>{metadata.title.absolute}</h1>
-          <ol>
-            <li>
-              <code>pnpm install</code>
-            </li>
-            <li>
-              <code>pnpm dev</code>
-            </li>
-          </ol>
-        </article>
-      </main>
-      {links && (
-        <>
-          <a rel="next" href="/docs/start">
-            Start a blog
-          </a>
-          <script type="module" src="/reader.js" />
-        </>
-      )}
-    </>
+    <main id="content" data-request={id}>
+      <article>
+        <p className="label">live/page.tsx</p>
+        <h1>{metadata.title}</h1>
+        <p>
+          With <code>dynamic = "force-dynamic"</code>, Mini runs this component on every request.
+          Render it again to get a new ID.
+        </p>
+        <pre>
+          <code>{id}</code>
+        </pre>
+        <a className="action" href="/live">
+          Render again
+        </a>
+      </article>
+    </main>
   );
 }

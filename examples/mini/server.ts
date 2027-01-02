@@ -10,7 +10,7 @@ if (process.argv[1] === import.meta.filename) {
   server.listen(Number(process.env.PORT ?? 3000), "127.0.0.1", () => {
     const address = server.address();
     if (address && typeof address !== "string") {
-      console.log(`http://127.0.0.1:${address.port}/docs/start`);
+      console.log(`http://127.0.0.1:${address.port}/`);
     }
   });
   const close = () => server.close();

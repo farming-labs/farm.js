@@ -33,10 +33,10 @@ test("the optional reader keeps real links, history and full document fallbacks"
   assert.equal(await page.locator('a[href="/live"]').count(), 1);
   assert.equal(await page.evaluate(() => Boolean(window.navigation)), true);
   const origin = await page.evaluate(() => performance.timeOrigin);
-  const next = page.getByRole("link", { name: "Run locally" });
+  const next = page.getByRole("link", { name: "Live render" });
   await next.click();
-  await page.getByRole("heading", { name: "Run locally" }).waitFor();
-  assert.equal(await page.title(), "Run locally");
+  await page.getByRole("heading", { name: "Live render" }).waitFor();
+  assert.equal(await page.title(), "Live render");
   assert.equal(await page.evaluate(() => performance.timeOrigin), origin);
   await page.goBack();
   await next.waitFor();
@@ -66,7 +66,7 @@ test("the optional reader keeps real links, history and full document fallbacks"
       : route.fulfill({ status: 503, body: "unavailable" }),
   );
   await next.click();
-  await page.getByRole("heading", { name: "Run locally" }).waitFor();
+  await page.getByRole("heading", { name: "Live render" }).waitFor();
   assert.notEqual(await page.evaluate(() => performance.timeOrigin), origin);
   assert.deepEqual(errors, []);
   await page.close();
@@ -75,7 +75,7 @@ test("the optional reader keeps real links, history and full document fallbacks"
     viewport: { width: 390, height: 844 },
   });
   await plain.goto(url);
-  await plain.getByRole("link", { name: "Run locally" }).click();
-  await plain.getByRole("heading", { name: "Run locally" }).waitFor();
+  await plain.getByRole("link", { name: "Live render" }).click();
+  await plain.getByRole("heading", { name: "Live render" }).waitFor();
   await plain.close();
 });

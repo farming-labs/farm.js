@@ -19,9 +19,11 @@ export const markdown = [
 
 export default function Page() {
   return (
-    <main>
+    <main id="content">
       <article>
+        <p className="label">docs/start/page.tsx</p>
         <h1>{metadata.title}</h1>
+        <p>Create a blog and start the development server.</p>
         <ol>
           {steps.map((step) => (
             <li key={step}>
@@ -29,6 +31,7 @@ export default function Page() {
             </li>
           ))}
         </ol>
+        <p>The same steps are available as Markdown for tools and agents.</p>
       </article>
     </main>
   );

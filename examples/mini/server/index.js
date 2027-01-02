@@ -84,31 +84,30 @@ export async function serve({
 if (process.argv[1] === import.meta.filename) {
   const { readFile } = await import("node:fs/promises");
   const { createApp } = await import("@farm.js/mini/rust");
-  const { config } = await import("../src/site.ts");
+  const { site } = await import("../src/site.ts");
+  const config = { renderer: site.renderer, metadata: { url: site.metadata.url } };
   const live = await import("../src/app/live/page.tsx");
   const start = await import("../src/app/docs/start/page.tsx");
   const files = new Map();
   const links = process.argv.includes("--links");
-  const fixed = createApp(
-    links
-      ? {
-          renderer: {
-            ...config.renderer,
-            renderToString(value) {
-              return (
-                config.renderer.renderToString(value) +
-                '<a rel="next" href="/live">Run locally</a><script type="module" src="/reader.js"></script>'
-              );
-            },
-          },
-        }
-      : config,
-  );
-  // The reader only swaps the title, description and article, so omit the other head tags.
-  const app = createApp({
-    ...(!links && { metadata: config.metadata }),
-    renderer: config.renderer,
-  });
+  // Keep the optional reader and its navigation out of the page modules.
+  function withReader(next) {
+    if (!links) return createApp(config);
+    return createApp({
+      renderer: {
+        ...config.renderer,
+        renderToString(value) {
+          return (
+            config.renderer.renderToString(value) +
+            next +
+            '<script type="module" src="/reader.js"></script>'
+          );
+        },
+      },
+    });
+  }
+  const fixed = withReader('<a rel="next" href="/live">Live render</a>');
+  const app = withReader('<a rel="next" href="/docs/start">Start a blog</a>');
   if (links) {
     for (const name of ["links.js", "reader.js"]) {
       files.set(
@@ -129,7 +128,7 @@ if (process.argv[1] === import.meta.filename) {
     files,
     paths: ["/live"],
     render() {
-      return app.renderDocument(live, { links, requestId: crypto.randomUUID() });
+      return app.renderDocument(live);
     },
   });
   const stop = () => server.stop();

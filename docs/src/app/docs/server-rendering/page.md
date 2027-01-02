@@ -1208,15 +1208,20 @@ export function GET() {
 }
 ```
 
-Mini matches the URL and supplies the props. The renderer turns the component into
-HTML. For example, Preact apps can pass `renderer: preact()` from `@farm.js/preact`.
+`createHandler` matches the URL and passes `{ params }` to the page. With `createApp`,
+your host matches the URL, chooses the page module and passes any props explicitly,
+as in `app.renderPage(user, { params: { id: "ada" } })`.
+
+The renderer turns the component into HTML. For example, Preact apps can pass
+`renderer: preact()` from `@farm.js/preact`.
 Another UI library can supply its own server module with `renderToString` and
 optionally `createElement`. Your build still compiles the component files.
 Without a renderer, Mini escapes page text. Mini trusts renderer HTML, including
 head markup. Sanitize untrusted content before returning markup.
 
-In the running example, edit a command in `examples/mini/src/app/docs/start/page.tsx`
-and refresh the printed URL. The same edit appears at `/docs/start.md`. Visit
+In the running example, open **Getting started**. Edit a command in
+`examples/mini/src/app/docs/start/page.tsx` and refresh `/docs/start`.
+The same edit appears at `/docs/start.md`. Visit
 `/users/grace` for a dynamic route and `/live` for a fresh request ID.
 
 In the workspace only, build Rust for `@farm.js/mini/rust`
@@ -1266,7 +1271,7 @@ process on each request. The example also serves a fixed public page at
 `/docs/start` directly from Rust memory. Restart to refresh that page.
 
 To try in-page navigation, use `pnpm --filter farm-mini-example serve:links`.
-Follow **Run locally**, then go back. The example fetches fresh HTML for those two
+Follow **Live render**, then go back. The example fetches fresh HTML for those two
 pages and lets the host update the visible content. Browsers without the Navigation
 API or JavaScript follow ordinary links. Mini itself ships no browser runtime.
 
