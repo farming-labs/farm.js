@@ -206,7 +206,9 @@ class UnkeyHttpClient implements UnkeyClient {
       throw new Error("Unkey client requires UNKEY_ROOT_KEY or options.rootKey.");
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl.replace(/\/+$/, "")}/v2/${operation}`, {
+    // Not called as a method: for the global fetch, Cloudflare Workers refuse that.
+    const { fetchImpl } = this;
+    const response = await fetchImpl(`${this.baseUrl.replace(/\/+$/, "")}/v2/${operation}`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${this.rootKey}`,
@@ -375,7 +377,8 @@ export function unkey(input: UnkeyIntegrationInput = {}) {
   const config = resolveUnkeyConfig(input);
   const paths = resolveUnkeyPaths(input.paths);
   const hasInjectedClient = !!(input.instance ?? input.client);
-  const client = input.instance ?? input.client ?? createUnkeyClient(config);
+  const client =
+    input.instance ?? input.client ?? createUnkeyClient({ ...config, fetch: input.fetch });
   const protection = input.protection;
   const protectedRoutes = input.protectedRoutes ?? protection?.matcher;
 
@@ -648,7 +651,9 @@ async function verifyProtectedRequest(
         status: result.code === "RATE_LIMITED" ? 429 : 401,
       },
     );
-  } catch {
+  } catch (error) {
+    // The caller only learns that the verification failed: the reason is for the server's log.
+    console.error("[Farm.js] Unkey could not verify an API key:", error);
     const failure = {
       valid: false,
       code: "VERIFY_ERROR" as const,

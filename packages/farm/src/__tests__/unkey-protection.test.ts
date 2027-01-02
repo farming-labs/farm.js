@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   unkey,
   type UnkeyClient,
@@ -34,7 +34,34 @@ function setup(protection?: UnkeyProtectionOptions) {
   };
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("Unkey protected routes", () => {
+  it("verifies keys with the fetch given to the integration, and logs why that failed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ data: { valid: true, keyId: "key-id" } }))
+      .mockRejectedValueOnce(new Error("no route to Unkey"));
+    const integration = unkey({ rootKey: "test", fetch, protectedRoutes: ["/api/private"] });
+    const send = () => {
+      const request = new Request(protectedUrl, { headers: { "x-api-key": "test-key" } });
+      return dispatchIntegrationRequests({ unkey: integration }, runtime, request, {
+        currentRequest: request,
+      });
+    };
+
+    expect((await send()).response).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+
+    expect((await send()).response?.status).toBe(401);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledWith(
+      "[Farm.js] Unkey could not verify an API key:",
+      expect.objectContaining({ message: "no route to Unkey" }),
+    );
+  });
+
   describe.each([
     { code: "MISSING_KEY", status: 401, result: undefined },
     { code: "INVALID", status: 401, result: { valid: false } },

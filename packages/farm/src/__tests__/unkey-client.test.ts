@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createUnkeyClient, UnkeyAPIError } from "../../../farm-unkey/src/index";
 
 function deleteKeyWithResponse(response: Response) {
@@ -8,7 +8,19 @@ function deleteKeyWithResponse(response: Response) {
   return client.deleteKey({ keyId: "key_test" });
 }
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("createUnkeyClient", () => {
+  it("calls the global fetch without a receiver, as Cloudflare Workers require", async () => {
+    vi.stubGlobal("fetch", function (this: unknown) {
+      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+      return Promise.resolve(Response.json({ data: { valid: true } }));
+    });
+
+    const client = createUnkeyClient({ rootKey: "test" });
+    await expect(client.verifyKey({ key: "key" })).resolves.toEqual({ valid: true });
+  });
+
   it("reports the v2 error detail and preserves the response metadata", async () => {
     const body = {
       meta: { requestId: "req_test" },
