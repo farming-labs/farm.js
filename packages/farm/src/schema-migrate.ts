@@ -1,3 +1,4 @@
+import type { FarmSchemaFieldType } from "./schema";
 import type { FarmSchemaExtension } from "./schema-extend";
 import { fitSqlIndexName } from "./schema-sql-identifiers";
 import {
@@ -173,7 +174,12 @@ export async function planSchemaMigration(
       const expectedDefinition = expectedColumnDefinition(field, dialect);
       const actualDefinition = actualColumnDefinition(actualColumn, field, dialect);
       const differences: FarmSchemaColumnDrift["differences"] = [];
-      if (expectedDefinition.type !== actualDefinition.type) differences.push("type");
+      if (
+        expectedDefinition.type !== actualDefinition.type &&
+        !isOrmColumnType(field, actualDefinition.type, dialect)
+      ) {
+        differences.push("type");
+      }
       if (expectedDefinition.nullable !== actualDefinition.nullable) {
         differences.push("nullability");
       }
@@ -669,6 +675,42 @@ function expectedDefault(field: ResolvedSchemaField): string | null {
   return null;
 }
 
+const ORM_TEXT_TYPE = /^varchar\(191\)$/u;
+
+/** Where Drizzle or Prisma gives a field another type than Farm's own SQL, by database. */
+const ORM_COLUMN_TYPES: Record<FarmSqlDialect, Partial<Record<FarmSchemaFieldType, RegExp>>> = {
+  postgres: {
+    datetime: /^timestamp without time zone$/u,
+    number: /^real$/u,
+  },
+  mysql: {
+    datetime: /^datetime\(3\)$/u,
+    enum: ORM_TEXT_TYPE,
+    id: ORM_TEXT_TYPE,
+    string: ORM_TEXT_TYPE,
+    text: ORM_TEXT_TYPE,
+    uuid: ORM_TEXT_TYPE,
+  },
+  // As `normalizeColumnType` reads Drizzle's `integer` and Prisma's `DATETIME`, `BOOLEAN`, `JSONB`.
+  sqlite: {
+    boolean: /^numeric$/u,
+    datetime: /^(?:integer|numeric)$/u,
+    json: /^numeric$/u,
+  },
+};
+
+/**
+ * Whether `farm generate --orm` leads to this column type. Such a table was created from the
+ * same schema by the app's ORM, so it has not drifted from it.
+ */
+function isOrmColumnType(
+  field: ResolvedSchemaField,
+  type: string,
+  dialect: FarmSqlDialect,
+): boolean {
+  return ORM_COLUMN_TYPES[dialect][field.type]?.test(type) ?? false;
+}
+
 /** MariaDB answers through the same driver as MySQL; only its version tells them apart. */
 function isMariaDbRow(row: Record<string, unknown>): boolean {
   return /mariadb/iu.test(String(readRowValue(row, "server_version") ?? ""));
@@ -761,7 +803,7 @@ function normalizeDatabaseDefault(
   }
   if (
     field.type === "datetime" &&
-    /^(?:current_timestamp(?:\(\d*\))?|now\(\))$/iu.test(normalized)
+    /^(?:current_timestamp(?:\(\d*\))?|now\(\)|unixepoch\(\) \* 1000)$/iu.test(normalized)
   ) {
     return "CURRENT_TIMESTAMP";
   }

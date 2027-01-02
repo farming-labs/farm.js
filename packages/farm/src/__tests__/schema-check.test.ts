@@ -252,6 +252,100 @@ describe.each(databases)("farm schema check on %s", (_name, open) => {
     ]);
   });
 
+  /** The columns Drizzle and Prisma create for the same schema, in this order. */
+  const ormTables: Record<FarmSqlDialect, Record<"Drizzle" | "Prisma", string[]>> = {
+    postgres: {
+      Drizzle: [
+        "text PRIMARY KEY NOT NULL",
+        "text DEFAULT 'a' NOT NULL",
+        "real",
+        "boolean DEFAULT true NOT NULL",
+        "jsonb",
+        "timestamp DEFAULT now() NOT NULL",
+      ],
+      Prisma: [
+        "TEXT NOT NULL PRIMARY KEY",
+        "TEXT NOT NULL DEFAULT 'a'",
+        "DOUBLE PRECISION",
+        "BOOLEAN NOT NULL DEFAULT true",
+        "JSONB",
+        "TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP",
+      ],
+    },
+    mysql: {
+      Drizzle: [
+        "varchar(255) NOT NULL PRIMARY KEY",
+        "varchar(255) NOT NULL DEFAULT 'a'",
+        "double",
+        "boolean NOT NULL DEFAULT true",
+        "json",
+        "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP",
+      ],
+      Prisma: [
+        "VARCHAR(191) NOT NULL PRIMARY KEY",
+        "VARCHAR(191) NOT NULL DEFAULT 'a'",
+        "DOUBLE NULL",
+        "BOOLEAN NOT NULL DEFAULT true",
+        "JSON NULL",
+        "DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)",
+      ],
+    },
+    sqlite: {
+      Drizzle: [
+        "text PRIMARY KEY NOT NULL",
+        "text DEFAULT 'a' NOT NULL",
+        "real",
+        "integer DEFAULT true NOT NULL",
+        "text",
+        "integer DEFAULT (unixepoch() * 1000) NOT NULL",
+      ],
+      Prisma: [
+        "TEXT NOT NULL PRIMARY KEY",
+        "TEXT NOT NULL DEFAULT 'a'",
+        "REAL",
+        "BOOLEAN NOT NULL DEFAULT true",
+        "JSONB",
+        "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+      ],
+    },
+  };
+
+  it.each(["Drizzle", "Prisma"] as const)("passes for a table %s created", async (orm) => {
+    const db = await database();
+    const fields = {
+      id: { type: "uuid", primaryKey: true },
+      kind: { type: "enum", values: ["a", "b"], default: "a" },
+      price: { type: "number", nullable: true },
+      active: { type: "boolean", default: true },
+      data: { type: "json", nullable: true },
+      createdAt: { type: "datetime", default: "now" },
+    } as const;
+    const table = unique("orm");
+    const columns = ormTables[db.dialect][orm];
+    await createTable(
+      db,
+      table,
+      Object.keys(fields)
+        .map((name, index) => `${db.quote(name)} ${columns[index]}`)
+        .join(", "),
+    );
+
+    const schema = defineSchema({ models: { item: { name: table, fields } } });
+    const report = await checkSchema({ plugins: [plugin("items", schema, db.client)] });
+    expect(report.issues).toEqual([]);
+
+    // The same types are wrong for other fields.
+    const other = defineSchema({
+      models: {
+        item: { name: table, fields: { ...fields, createdAt: { type: "number", nullable: true } } },
+      },
+    });
+    const changed = await checkSchema({ plugins: [plugin("items", other, db.client)] });
+    expect(codes(changed.issues.filter((issue) => issue.severity === "error"))).toEqual([
+      "column-type",
+    ]);
+  });
+
   it("reports a table that was never created, with the command that creates it", async () => {
     const db = await database();
     const table = unique("missing");
