@@ -1,9 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { applyFarmBasePath, normalizeFarmConfigBasePath, stripFarmBasePath } from "../base-path";
+import {
+  applyFarmBasePath,
+  canonicalizeAppRelativeHref,
+  normalizeFarmConfigBasePath,
+  stripFarmBasePath,
+} from "../base-path";
 import { FarmApp } from "../app";
 import { localizeFarmPathname } from "../i18n/routing";
 import { resolveConfigRedirectDestination } from "../plugins/route-pattern";
 import { setFarmTrailingSlashPreference } from "../trailing-slash";
+
+const FARM_HREF_ORIGIN = "http://farm.local";
+
+/** The previous `new URL` result: pathname + search + hash, or the origin error. */
+function expectSameCanonicalHref(href: string): void {
+  let expected: string | undefined;
+  let failure: unknown;
+  try {
+    const resolved = new URL(href, FARM_HREF_ORIGIN);
+    if (resolved.origin !== FARM_HREF_ORIGIN) {
+      throw new Error("Farm app-relative href cannot change the URL origin.");
+    }
+    expected = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  } catch (error) {
+    failure = error;
+  }
+  if (failure) {
+    expect(() => canonicalizeAppRelativeHref(href)).toThrow(
+      failure instanceof Error ? failure.message : String(failure),
+    );
+    return;
+  }
+  expect(canonicalizeAppRelativeHref(href)).toBe(expected);
+}
 
 describe("Farm base paths", () => {
   it("applies the base path only to app-relative hrefs", () => {
@@ -60,6 +89,68 @@ describe("Farm base paths", () => {
     expect(() => applyFarmBasePath("/\\evil.example/path", "/console")).toThrow(
       /cannot change the URL origin/,
     );
+  });
+
+  it("matches URL canonicalization and skips the parser for a clean app href", () => {
+    const hrefs = [
+      "/a/../b",
+      "/./a",
+      "/%2e%2e/secret",
+      "/a?b=1#c",
+      "https://evil.example/a",
+      "//cdn.example/a",
+      "/a\\b",
+      "/docs/guide?x=1#top",
+      "/docs/a?x=1#h",
+      "/",
+      "/docs/guide/",
+      "/foo//bar",
+      "/foo/.bar",
+      "/foo/..bar",
+      "/foo/...",
+      "/.",
+      "/..",
+      "/foo/.",
+      "/foo/..",
+      "/foo/./bar",
+      "/foo/bar/..?x=1#h",
+      "/a/..?",
+      "/a/..#",
+      "/?",
+      "/#",
+      "/a?",
+      "/a#",
+      "/a?#b",
+      "/a?b#",
+      "/search?q=a'b#x",
+      "/a b",
+      "/\\evil.example/path",
+      "",
+      "docs",
+    ];
+    for (const href of hrefs) expectSameCanonicalHref(href);
+
+    const OriginalURL = globalThis.URL;
+    let urlConstructions = 0;
+    function SpyURL() {
+      urlConstructions += 1;
+      throw new Error("URL parser should not run");
+    }
+    globalThis.URL = SpyURL as unknown as typeof URL;
+    let clean: string | undefined;
+    let slowError: unknown;
+    try {
+      clean = canonicalizeAppRelativeHref("/docs/guide?x=1#top");
+      canonicalizeAppRelativeHref("/a/../b");
+    } catch (error) {
+      slowError = error;
+    } finally {
+      globalThis.URL = OriginalURL;
+    }
+    expect(clean).toBe("/docs/guide?x=1#top");
+    expect(urlConstructions).toBe(1);
+    expect(slowError).toBeInstanceOf(Error);
+    expect((slowError as Error).message).toBe("URL parser should not run");
   });
 
   it("strips the base path without changing paths outside it", () => {
