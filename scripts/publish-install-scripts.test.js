@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const { parse } = require("yaml");
@@ -36,13 +37,14 @@ test("a Mini release cannot start the shared publish job", () => {
   assert.match(commands, /npm publish .*--access public --tag beta/);
 });
 
-test("only the requested Mini beta on main can pass the publish guard", () => {
+test("only the requested Mini beta on main can pass the publish guard", (t) => {
   const { version } = require("../packages/farm-mini/package.json");
   const guard = jobs["publish-mini"].steps.find((step) => step.name === "Check the Mini beta");
   assert.equal(guard.shell, "node {0}");
-  const check = (input, ref = "refs/heads/main", tag = "") =>
+  const root = path.resolve(__dirname, "..");
+  const check = (input, ref = "refs/heads/main", tag = "", cwd = root) =>
     spawnSync(process.execPath, ["-e", guard.run], {
-      cwd: path.resolve(__dirname, ".."),
+      cwd,
       env: { ...process.env, MINI_VERSION: input, GITHUB_REF: ref, RELEASE_TAG: tag },
       encoding: "utf8",
     });
@@ -57,5 +59,21 @@ test("only the requested Mini beta on main can pass the publish guard", () => {
     [""],
   ]) {
     assert.equal(check(...args).status, 1, JSON.stringify(args));
+  }
+
+  // These ask for the version in the manifest, so only its name or format can be wrong.
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "farm-mini-guard-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const manifest = path.join(cwd, "packages/farm-mini/package.json");
+  fs.mkdirSync(path.dirname(manifest), { recursive: true });
+  for (const [name, requested, status] of [
+    ["@farm.js/mini", "0.1.0-beta.2", 0],
+    ["@farm.js/core", "0.1.0-beta.2", 1],
+    ["@farm.js/mini", "0.1.0", 1],
+    ["@farm.js/mini", "0.1.0-rc.1", 1],
+  ]) {
+    fs.writeFileSync(manifest, JSON.stringify({ name, version: requested }));
+    const result = check(requested, undefined, undefined, cwd);
+    assert.equal(result.status, status, `${name}@${requested}\n${result.stderr}`);
   }
 });

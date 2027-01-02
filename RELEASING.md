@@ -67,8 +67,9 @@ The job runs on a GitHub-hosted runner without a named environment.
 
 The Mini job checks the packed JavaScript entries and types, publishes only to `beta`,
 and verifies the download, integrity and dist-tag. It leaves `latest` and the other
-packages alone. If verification fails after npm accepts the version, rerun the same job.
-It skips publication for an existing version.
+packages alone. If npm accepted the version but the download was not ready in time, rerun
+the same job. It skips publication for an existing version. A moved `beta` tag or a tarball
+that differs from the build fails on every rerun, so check the release on npm first.
 
 ## Stable release
 
