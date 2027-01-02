@@ -185,4 +185,43 @@ describe("Sharp image adapter", () => {
     expect(_getMaximumConcurrentTransforms(16, 32)).toBe(16);
     expect(_getMaximumConcurrentTransforms(16, 1)).toBe(1);
   });
+
+  it("makes AVIF files that are smaller than WebP ones of the same quality", async () => {
+    // A picture with soft shapes, edges and grain, as a photo has.
+    const [width, height] = [480, 320];
+    const pixels = Buffer.alloc(width * height * 3);
+    let random = 1;
+    for (let index = 0; index < pixels.length; index += 1) {
+      const x = Math.floor(index / 3) % width;
+      const y = Math.floor(index / 3 / width);
+      random = (random * 48_271) % 2_147_483_647;
+      const shape = Math.hypot(x - 200, y - 150) < 90 ? 70 : 0;
+      const light = 90 + 60 * Math.sin(x / 37 + (index % 3)) * Math.cos(y / 29);
+      pixels[index] = light + shape + (random % 13);
+    }
+    const source = await sharp(pixels, { raw: { width, height, channels: 3 } })
+      .png()
+      .toBuffer();
+    const transform = createSharpImageTransformer();
+    const encode = (format: "image/avif" | "image/webp") =>
+      transform({
+        source,
+        sourceUrl: new URL("https://example.test/photo.png"),
+        sourceType: "image/png",
+        width: 640,
+        quality: 75,
+        accept: format,
+        formats: [format],
+        signal: new AbortController().signal,
+      });
+    const difference = async (encoded: Uint8Array) => {
+      const shown = await sharp(encoded).removeAlpha().raw().toBuffer();
+      return pixels.reduce((sum, value, index) => sum + (value - shown[index]!) ** 2, 0);
+    };
+
+    const [avif, webp] = [await encode("image/avif"), await encode("image/webp")];
+    expect(avif.contentType).toBe("image/avif");
+    expect(avif.body.byteLength).toBeLessThan(webp.body.byteLength);
+    expect(await difference(avif.body)).toBeLessThan(await difference(webp.body));
+  });
 });
