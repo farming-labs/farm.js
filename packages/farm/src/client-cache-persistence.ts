@@ -252,6 +252,7 @@ async function hydrateEngine(engine: PersistenceEngine): Promise<void> {
     (left, right) => Number(isMoved(keys[left]!)) - Number(isMoved(keys[right]!)),
   );
 
+  const loaded: { key: string; entry: PersistedEntry }[] = [];
   engine.hydrating = true;
   try {
     for (const index of indexes) {
@@ -280,21 +281,26 @@ async function hydrateEngine(engine: PersistenceEngine): Promise<void> {
       }
 
       // Stale-but-visible: render the persisted data immediately and let the
-      // normal SWR path revalidate it on first read. A server query can have
-      // made its call already, and shows the data while it waits.
-      const calls = entry.calls ?? [];
-      const fetching = calls.some((call) => engine.cache.get(call)?.fetching);
+      // normal SWR path revalidate it on first read.
       engine.cache.set(key, {
         data,
         updatedAt: entry.updatedAt,
         staleAt: 0,
         gcAt: entry.gcAt,
-        status: fetching ? "pending" : "success",
+        status: "success",
         error: null,
-        fetching,
         persist: true,
       });
-      for (const call of calls) engine.cache.alias(call, key);
+      loaded.push({ key, entry });
+    }
+    // A server query can have made its call already, and shows the data while it waits. One call can
+    // have entries under several keys, when its key depends on the visitor: the last answer counts,
+    // and above all one that this page got.
+    loaded.sort((left, right) => right.entry.updatedAt - left.entry.updatedAt);
+    for (const { key, entry } of loaded) {
+      for (const call of entry.calls ?? []) {
+        if (engine.cache.resolveKey(call) === call) engine.cache.aliasCall(call, key);
+      }
     }
   } finally {
     engine.hydrating = false;

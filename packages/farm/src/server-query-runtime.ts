@@ -50,13 +50,9 @@ type ServerQueryClientState = {
  */
 function nameStoredCall(provisionalKey: string, actionId: string, args: readonly unknown[]): void {
   const cache = getFarmClientDataCache();
-  if (!cache.persists) return;
-  const fetching = cache.get(provisionalKey)?.fetching;
-  cache.alias(provisionalKey, createStoredServerQueryCall(actionId, args));
-  const entry = cache.get(provisionalKey);
-  if (fetching && entry && !entry.fetching) {
-    cache.set(provisionalKey, { ...entry, status: "pending", fetching: true });
-  }
+  // After an answer, the call has its key already.
+  if (!cache.persists || cache.resolveKey(provisionalKey) !== provisionalKey) return;
+  cache.aliasCall(provisionalKey, createStoredServerQueryCall(actionId, args));
 }
 
 function getServerQueryClientState(): ServerQueryClientState {

@@ -165,6 +165,19 @@ export class FarmClientDataCache {
       .slice(-MAX_STORED_CALLS);
   }
 
+  /**
+   * @internal Like `alias`, for a call that can have its request under way: the stored entry of
+   * `key` shows in the meantime, as one that is being fetched.
+   */
+  aliasCall(call: string, key: string): void {
+    const fetching = this.get(call)?.fetching;
+    this.alias(call, key);
+    const entry = this.get(call);
+    if (fetching && entry && !entry.fetching) {
+      this.set(call, { ...entry, status: "pending", fetching: true });
+    }
+  }
+
   resolveKey(key: string): string {
     let resolved = toStoredKey(key);
     const seen = new Set<string>();
