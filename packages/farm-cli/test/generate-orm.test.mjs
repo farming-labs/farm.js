@@ -454,6 +454,51 @@ test("emits a stable drizzle schema", async () => {
   }
 });
 
+// What each column of the generated Drizzle schema falls back to, as SQL or as a value.
+const drizzleDefaults = {
+  postgres: { createdAt: "now()", data: { beta: [1, 2], ["__proto__"]: "it's" } },
+  mysql: { createdAt: "CURRENT_TIMESTAMP", data: { beta: [1, 2], ["__proto__"]: "it's" } },
+  // JSON is text in SQLite, and a date is a number of milliseconds.
+  sqlite: { createdAt: "(unixepoch() * 1000)", data: '{"beta":[1,2],"__proto__":"it\'s"}' },
+};
+
+for (const [dialect, expected] of Object.entries(drizzleDefaults)) {
+  test(`generates a Drizzle schema for ${dialect} that loads and keeps every default`, async () => {
+    const note = 'a "quoted" \\ line\nand another';
+    const schema = {
+      models: {
+        notes: {
+          fields: {
+            id: { type: "uuid", primaryKey: true },
+            createdAt: { type: "datetime", default: "now" },
+            data: { type: "json", default: '{"beta":[1,2],"__proto__":"it\'s"}' },
+            note: { type: "text", default: note },
+          },
+        },
+      },
+    };
+    const root = await identifierFixtureApp({ app: schema });
+    const executableDirectory = await mkdtemp(path.join(fixturesDirectory, ".generated-drizzle-"));
+    try {
+      await generateFarmArtifacts({ root, orm: "drizzle", dialect });
+      const executablePath = path.join(executableDirectory, "schema.mjs");
+      await writeFile(
+        executablePath,
+        await readFile(path.join(root, "farm-integrations.generated.ts"), "utf8"),
+      );
+      const { appNotes } = await import(pathToFileURL(executablePath).href);
+
+      const createdAt = appNotes.createdAt.default.queryChunks.flatMap((chunk) => chunk.value);
+      assert.equal(createdAt.join(""), expected.createdAt);
+      assert.deepEqual(appNotes.data.default, expected.data);
+      assert.equal(appNotes.note.default, note);
+    } finally {
+      await rm(executableDirectory, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test("rejects ORM references whose target is not unique", async () => {
   const schema = {
     models: {
