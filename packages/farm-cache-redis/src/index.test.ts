@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FarmCacheEntry } from "@farm.js/core/cache";
 import { redisCache, redisRateLimitStorage, type FarmRedisClient } from "./index";
 
@@ -58,6 +58,33 @@ describe("redisCache", () => {
     // Rewriting an entry without an expiry drops the old one.
     await adapter.set("finite", { ...base, key: "finite", revalidate: false });
     await expect(client.pttl("test:finite")).resolves.toBe(-1);
+  });
+});
+
+describe("redisCache in a Redis Cluster", () => {
+  it("reads the tag versions one by one once the cluster refuses them together", async () => {
+    const client = new FakeRedis();
+    const mget = vi.fn(async () => {
+      throw new Error("CROSSSLOT Keys in request don't hash to the same slot");
+    });
+    const adapter = redisCache({ client: Object.assign(client, { mget }) });
+    await adapter.invalidateTags!(["posts"]);
+
+    for (let round = 0; round < 2; round += 1) {
+      const versions = await adapter.getTagVersions!(["posts", "authors"]);
+      expect(Object.keys(versions)).toEqual(["posts", "authors"]);
+      expect(versions.posts).toBeGreaterThan(0);
+      expect(versions.authors).toBe(0);
+    }
+    expect(mget).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports any other failure of the read", async () => {
+    const mget = async () => {
+      throw new Error("Connection is closed.");
+    };
+    const adapter = redisCache({ client: Object.assign(new FakeRedis(), { mget }) });
+    await expect(adapter.getTagVersions!(["posts", "authors"])).rejects.toThrow("is closed");
   });
 });
 

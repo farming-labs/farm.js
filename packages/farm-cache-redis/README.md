@@ -26,6 +26,14 @@ export default defineConfig({
 });
 ```
 
+For a Redis Cluster, return the cluster client:
+
+```ts
+redisCache({
+  client: () => new Redis.Cluster([process.env.REDIS_URL!]),
+});
+```
+
 Farm uses the shared adapter for cached queries, ISR and PPR output, and tag/path invalidation.
 Application code keeps using the cache APIs from `@farm.js/core/cache`.
 

@@ -91,6 +91,7 @@ export function redisCache(options: RedisCacheOptions): FarmCacheAdapter {
   const prefix = normalizePrefix(options.prefix || "farm-cache", "redisCache");
   const getClient = lazyRedisClient(options.client);
   const key = (value: string) => `${prefix}:${value}`;
+  let readsOneByOne = false;
 
   return {
     name: "redis",
@@ -146,9 +147,17 @@ export function redisCache(options: RedisCacheOptions): FarmCacheAdapter {
       if (tags.length === 0) return {};
       const client = await getClient();
       const keys = tags.map((tag) => key(`tag-version:${tag}`));
-      const values = client.mget
-        ? await client.mget(...keys)
-        : await Promise.all(keys.map((tagKey) => client.get(tagKey)));
+      let values: Array<string | null> | undefined;
+      if (client.mget && !readsOneByOne) {
+        try {
+          values = await client.mget(...keys);
+        } catch (error) {
+          // A Redis Cluster takes several keys in one command only if they share a hash slot.
+          if (!isCrossSlotError(error)) throw error;
+          readsOneByOne = true;
+        }
+      }
+      values ??= await Promise.all(keys.map((tagKey) => client.get(tagKey)));
       return Object.fromEntries(tags.map((tag, index) => [tag, normalizeVersion(values[index])]));
     },
     async invalidateTags(tags: readonly string[]): Promise<void> {
@@ -221,6 +230,10 @@ function normalizePrefix(value: string, owner: string): string {
   const prefix = value.trim().replace(/:+$/g, "");
   if (!prefix) throw new TypeError(`${owner} prefix cannot be empty.`);
   return prefix;
+}
+
+function isCrossSlotError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("CROSSSLOT");
 }
 
 function escapeGlob(value: string): string {
