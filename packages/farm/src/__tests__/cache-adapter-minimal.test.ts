@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FarmDataCache, type FarmCacheAdapter, type FarmCacheEntry } from "../cache";
+import { _runWithCurrentRequest } from "../server/request";
 
 /**
  * `getTagVersions` and `invalidateTags` are optional on a cache adapter. An adapter with only
@@ -75,5 +76,43 @@ describe("a cache adapter with only get, set and delete", () => {
     await cache.revalidateTagAsync("a");
     expect(await cache.getOrSet("b", () => ++calls, { tags: ["b"] })).toBe(2);
     expect(await cache.getOrSet("a", () => ++calls, { tags: ["a"] })).toBe(3);
+  });
+
+  it("reads a tag version once per request, then again after it ends", async () => {
+    const store = new Map<string, FarmCacheEntry>();
+    const inner = minimalAdapter(store);
+    let tagReads = 0;
+    const adapter: FarmCacheAdapter = {
+      ...inner,
+      async get<T>(key: string) {
+        if (key.includes(":tag:")) tagReads += 1;
+        return inner.get(key);
+      },
+    };
+    const cache = new FarmDataCache({ adapter, namespace: "app" });
+    let calls = 0;
+    const produce = () => ++calls;
+
+    await _runWithCurrentRequest(new Request("https://farm.test/shop"), async () => {
+      const first = await Promise.all([
+        cache.getOrSet("a", produce, { tags: ["products"] }),
+        cache.getOrSet("b", produce, { tags: ["products"] }),
+      ]);
+      expect(first).toEqual([1, 2]);
+      expect(tagReads).toBe(1);
+      expect(await cache.getOrSet("c", produce, { tags: ["products"] })).toBe(3);
+      expect(tagReads).toBe(1);
+    });
+
+    expect(await cache.getOrSet("c", produce, { tags: ["products"] })).toBe(3);
+    expect(tagReads).toBe(2);
+
+    await _runWithCurrentRequest(new Request("https://farm.test/shop-again"), async () => {
+      expect(await cache.getOrSet("c", produce, { tags: ["products"] })).toBe(3);
+      const seen = tagReads;
+      await cache.revalidateTagAsync("products");
+      expect(await cache.getOrSet("a", produce, { tags: ["products"] })).toBe(4);
+      expect(tagReads).toBeGreaterThan(seen);
+    });
   });
 });
