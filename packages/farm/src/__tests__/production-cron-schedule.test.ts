@@ -25,10 +25,10 @@ export async function GET(request: Request) {
 }
 `;
 
-// Starts the server's clock at 01:59:55 UTC, then lets it run on.
+// Starts the server's clock at 01:59:50 UTC, then lets it run on.
 const clockFile = `
 const RealDate = Date;
-const offset = RealDate.parse("2027-01-15T01:59:55.000Z") - RealDate.now();
+const offset = RealDate.parse("2027-01-15T01:59:50.000Z") - RealDate.now();
 globalThis.Date = class extends RealDate {
   constructor(...args) {
     if (args.length === 0) super(RealDate.now() + offset);
@@ -93,7 +93,7 @@ describe("cron jobs of a server that runs its own schedules", () => {
           const readRuns = async () =>
             (await fetch(`${server.origin}/api/report`)).json() as Promise<string[]>;
           await expect
-            .poll(readRuns, { timeout: 20_000, interval: 200 })
+            .poll(readRuns, { timeout: 40_000, interval: 200 })
             .toEqual(["2027-01-15T02:00:00.000Z"]);
         } finally {
           await server.stop();
@@ -110,12 +110,13 @@ describe("cron jobs of a server that runs its own schedules", () => {
     const nitroRuntime = path.dirname(nitroEntry);
     const taskFile = path.join(nitroRuntime, "internal", "task.mjs");
     const croner = path.resolve(nitroRuntime, "../node_modules/croner/dist/croner.js");
-    const plugin = createNitroScheduleRunnerPlugin(nitroEntry);
+    const plugin = createNitroScheduleRunnerPlugin(nitroEntry, ["farm:cron:report"]);
     const source: string = (plugin.load as any).handler(taskFile);
     const runs: { name: string; scheduledTime: number }[] = ((globalThis as any).__cronRuns = []);
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), "farm-schedule-runner-"));
 
     vi.stubEnv("TEST", "");
+    vi.stubEnv("TZ", "Asia/Tokyo");
     try {
       await fs.writeFile(
         path.join(folder, "tasks.mjs"),
@@ -142,15 +143,15 @@ export const scheduledTasks = [{ cron: "0 2 * * *", tasks: ["farm:cron:report", 
       await vi.advanceTimersByTimeAsync(2 * 24 * 60 * 60 * 1000);
 
       const timesOf = (name: string) =>
-        runs.filter((run) => run.name === name).map((run) => new Date(run.scheduledTime));
-      expect(timesOf("farm:cron:report").map((time) => time.toISOString())).toEqual([
+        runs
+          .filter((run) => run.name === name)
+          .map((run) => new Date(run.scheduledTime).toISOString());
+      expect(timesOf("farm:cron:report")).toEqual([
         "2027-01-16T02:00:00.000Z",
         "2027-01-17T02:00:00.000Z",
       ]);
-      expect(timesOf("digest").map((time) => [time.getHours(), time.getMinutes()])).toEqual([
-        [2, 0],
-        [2, 0],
-      ]);
+      // 02:00 in Tokyo.
+      expect(timesOf("digest")).toEqual(["2027-01-15T17:00:00.000Z", "2027-01-16T17:00:00.000Z"]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();

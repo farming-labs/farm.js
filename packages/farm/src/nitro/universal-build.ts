@@ -19695,7 +19695,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
         { nativeScreens: Boolean(config.mobileClient) },
       ),
       ...(Object.keys(scheduledTasks).length > 0
-        ? [createNitroScheduleRunnerPlugin(resolveNitroPackageEntry(root))]
+        ? [
+            createNitroScheduleRunnerPlugin(
+              resolveNitroPackageEntry(root),
+              Object.keys(farmCron.tasks),
+            ),
+          ]
         : []),
     ],
   };

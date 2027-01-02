@@ -285,7 +285,7 @@ With the default `cron.provider: "host"`, the platform you deploy to runs the sc
 | Vercel            | Farm.js writes each configured path and schedule to Build Output API `crons`. Vercel sends an HTTP GET to the route.                                                                                                                                                                                                             |
 | Cloudflare Worker | With `deploy.preset: "cloudflare-module"`, Farm.js writes Wrangler Cron Triggers and dispatches the matching route inside the Worker. Cloudflare numbers the days of the week 1-7 from Sunday, so Farm.js writes each trigger in that numbering (`30 8 * * 1-5` becomes `30 8 * * 2-6`); the schedule still means the same days. |
 | Cloudflare Pages  | Pages output does not install Cron Triggers. Use `cloudflare-module` or call the route from an external scheduler.                                                                                                                                                                                                               |
-| Node, Bun, Deno   | The long-lived server process times the schedules in UTC, whatever its own time zone, and internally calls the route.                                                                                                                                                                                                            |
+| Node, Bun, Deno   | The long-lived server process times these jobs in UTC, whatever its own time zone, and internally calls the route.                                                                                                                                                                                                               |
 | Other targets     | Use the generated manifest to configure the provider's scheduler to call the route with GET and bearer auth.                                                                                                                                                                                                                     |
 
 With `cron.provider: "farmjs"`, none of these outputs are written and
@@ -505,7 +505,7 @@ For existing workflow-module applications:
   Build Output API cron per schedule pointing at it and does not mount Nitro's `/_vercel/cron`
   handler.
 - **Time zone.** On Node, Bun, and Deno, a workflow module's `schedule` follows the server's time
-  zone. Vercel and Cloudflare run it in UTC.
+  zone, as do your own Nitro tasks. Vercel Cron and Cloudflare Cron Triggers run it in UTC.
 - **Directories.** You may configure `workflows.dir` or `workflows.dirs` with project-relative or
   absolute directories. Absolute directories remain rooted outside the project instead of being
   remounted below it.
