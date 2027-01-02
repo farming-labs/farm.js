@@ -465,13 +465,9 @@ export function hasActiveFarmEvents(): boolean {
 }
 
 export function emitFarmEvent(input: FarmEventInput): FarmEvent {
-  if (!hasActiveFarmEvents()) {
-    return {
-      timestamp: Date.now(),
-      level: inferFarmEventLevel(input.type),
-      ...input,
-    } as FarmEvent;
-  }
+  // Hot path (cache, render): callers pass a fresh object and ignore the return.
+  // Skip the copy, timestamp, and level when nothing is listening.
+  if (!hasActiveFarmEvents()) return input as FarmEvent;
 
   const event = {
     timestamp: Date.now(),
