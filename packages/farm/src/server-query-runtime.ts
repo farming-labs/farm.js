@@ -1,7 +1,11 @@
 "use client";
 
 import { createFarmCacheKey } from "./cache-key";
-import { getFarmClientDataCache, trackFarmClientCacheInvalidations } from "./client-cache";
+import {
+  createStoredServerQueryCall,
+  getFarmClientDataCache,
+  trackFarmClientCacheInvalidations,
+} from "./client-cache";
 import type { ServerQuery } from "./server-query";
 import {
   FARM_SERVER_QUERY_CLIENT_STATE,
@@ -37,7 +41,19 @@ type ServerQueryClientState = {
   active: ActiveServerQueryInvocation[];
   latestOwners: Map<string, object>;
   owners: Set<ServerQueryOwner>;
+  called(provisionalKey: string, actionId: string, args: readonly unknown[]): void;
 };
+
+/**
+ * Names a call in a way that the next load of the page knows, too. An entry that the device kept for
+ * this call shows from here on, until the answer comes.
+ */
+function nameStoredCall(provisionalKey: string, actionId: string, args: readonly unknown[]): void {
+  const cache = getFarmClientDataCache();
+  // After an answer, the call has its key already.
+  if (!cache.persists || cache.resolveKey(provisionalKey) !== provisionalKey) return;
+  cache.aliasCall(provisionalKey, createStoredServerQueryCall(actionId, args));
+}
 
 function getServerQueryClientState(): ServerQueryClientState {
   const serverQueryClientGlobal = globalThis as typeof globalThis & {
@@ -49,12 +65,14 @@ function getServerQueryClientState(): ServerQueryClientState {
     active: [],
     latestOwners: new Map(),
     owners: new Set(),
+    called: nameStoredCall,
   });
   state.functionIds ??= new WeakMap();
   state.nextFunctionId ??= 0;
   state.active ??= [];
   state.latestOwners ??= new Map();
   state.owners ??= new Set();
+  state.called ??= nameStoredCall;
   return state;
 }
 
@@ -126,6 +144,10 @@ export function completeFarmServerQueryAction<TData>(
     return value.data as TData;
   }
   if (invocation.provisionalKey) {
+    if (cache.persists) {
+      const call = createStoredServerQueryCall(invocation.actionId, invocation.args);
+      cache.alias(call, metadata.key);
+    }
     cache.alias(invocation.provisionalKey, metadata.key);
   }
   const owner = invocation.owner as ServerQueryOwner | undefined;

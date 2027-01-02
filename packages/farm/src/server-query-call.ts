@@ -17,6 +17,8 @@ export const FARM_SERVER_QUERY_CLIENT_STATE = Symbol.for("farm.serverQueryClient
 
 type ActiveServerQueryInvocations = {
   active?: { provisionalKey: string; owner: object }[];
+  /** Runs when a query makes its call, which is when its action is known. */
+  called?(provisionalKey: string, actionId: string, args: readonly unknown[]): void;
 };
 
 export function beginFarmServerQueryAction(
@@ -27,6 +29,7 @@ export function beginFarmServerQueryAction(
     FARM_SERVER_QUERY_CLIENT_STATE
   ];
   const active = state?.active?.at(-1);
+  if (active) state?.called?.(active.provisionalKey, actionId, args);
   return {
     actionId,
     args,

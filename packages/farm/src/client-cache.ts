@@ -1,5 +1,5 @@
 /// <reference lib="es2021.weakref" />
-import { createRouteDataCacheKey, type RouteDataCacheKey } from "./cache-key";
+import { createFarmCacheKey, createRouteDataCacheKey, type RouteDataCacheKey } from "./cache-key";
 import { subscribeFarmCacheInvalidation } from "./cache-invalidation";
 
 export type FarmClientCacheKey = RouteDataCacheKey;
@@ -69,6 +69,20 @@ function getCacheFinalizer(): FinalizationRegistry<() => void> | undefined {
 
 const DEFAULT_GC_SWEEP_INTERVAL_MS = 30_000;
 
+/**
+ * Starts the alias that names a server query call by its action and arguments. The key of a query is
+ * known only from an answer. This name is the same on every load of the page, so a stored entry keeps
+ * the calls that it answers.
+ */
+const SERVER_QUERY_CALL = "server-query";
+const SERVER_QUERY_CALL_START = `["${SERVER_QUERY_CALL}",`;
+/** How many calls a stored entry keeps, for a key that does not depend on the input. */
+const MAX_STORED_CALLS = 20;
+
+export function createStoredServerQueryCall(actionId: string, args: readonly unknown[]): string {
+  return createFarmCacheKey([SERVER_QUERY_CALL, actionId, ...args]);
+}
+
 // `["products"]`, the form in which the server sends the string key `"products"`. A string that
 // starts with `[` stays in it: alone, it would read as a serialized array.
 const STRING_KEY = /^\["(?!\[)(?:[^"\\]|\\.)+"\]$/;
@@ -137,6 +151,31 @@ export class FarmClientDataCache {
   /** @internal Attach or detach the persistence engine's observation sink. */
   attachPersistence(sink: FarmClientCachePersistenceSink | undefined): void {
     this.persistence = sink;
+  }
+
+  /** @internal Whether entries can outlive the page. */
+  get persists(): boolean {
+    return this.persistence !== undefined;
+  }
+
+  /** @internal The server query calls that the entry of `key` answers. */
+  storedCalls(key: string): string[] {
+    return Array.from(this.aliasesByTarget.get(this.resolveKey(key)) ?? [])
+      .filter((alias) => alias.startsWith(SERVER_QUERY_CALL_START))
+      .slice(-MAX_STORED_CALLS);
+  }
+
+  /**
+   * @internal Like `alias`, for a call that can have its request under way: the stored entry of
+   * `key` shows in the meantime, as one that is being fetched.
+   */
+  aliasCall(call: string, key: string): void {
+    const fetching = this.get(call)?.fetching;
+    this.alias(call, key);
+    const entry = this.get(call);
+    if (fetching && entry && !entry.fetching) {
+      this.set(call, { ...entry, status: "pending", fetching: true });
+    }
   }
 
   resolveKey(key: string): string {
