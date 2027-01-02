@@ -7644,9 +7644,14 @@ const FARM_DEV_CLIENT_BOOT_ID = "/@farm/client-boot.js";
 const FARM_DEV_CLIENT_BOOT_MODULE = `import { startFarmIslandsBoot } from "@farm.js/core/internal/islands-boot";
 startFarmIslandsBoot();
 if (import.meta.hot) {
-  // The client, once it runs, knows which edits its page needs. Until then the page is server HTML.
-  import.meta.hot.on("${FARM_DEV_SERVER_EDIT_EVENT}", () => {
+  // The client, once it runs, knows which edits its page needs. Until then the page is server HTML,
+  // also where it shows client components: Vite's update finds no code to replace.
+  const reloadServerHtml = () => {
     if (!window.__FARM_SPA_ROUTER__) window.location.reload();
+  };
+  import.meta.hot.on("${FARM_DEV_SERVER_EDIT_EVENT}", reloadServerHtml);
+  import.meta.hot.on("vite:beforeUpdate", ({ updates }) => {
+    if (updates.some((update) => update.type === "js-update")) reloadServerHtml();
   });
 }
 `;
