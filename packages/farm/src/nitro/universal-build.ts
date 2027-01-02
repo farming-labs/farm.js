@@ -45,6 +45,7 @@ import {
   writeFarmNodeAdapter,
 } from "./node-adapter";
 import { createNitroStaticRangePlugin } from "./static-range";
+import { createNitroScheduleRunnerPlugin } from "./schedule-runner";
 import { FARM_MOBILE_SESSION_PLUGIN } from "../mobile/session";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "../mobile/native-server-fn-names";
 import { collectFarmNativeServerFns, findFarmNativeScreenFiles } from "../mobile/native-server-fns";
@@ -19693,6 +19694,14 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
           : prerenderRoutes.map(toPrerenderPublicPath),
         { nativeScreens: Boolean(config.mobileClient) },
       ),
+      ...(Object.keys(scheduledTasks).length > 0
+        ? [
+            createNitroScheduleRunnerPlugin(
+              resolveNitroPackageEntry(root),
+              Object.keys(farmCron.tasks),
+            ),
+          ]
+        : []),
     ],
   };
 
