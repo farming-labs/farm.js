@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1170,6 +1170,7 @@ async function loadDevelopmentFont(
     await mkdir(directory, { recursive: true })
       .then(() => writeFile(partial, bytes))
       .then(() => rename(partial, file))
+      .catch(() => rm(partial, { force: true }))
       .catch(() => {});
     return bytes;
   };
