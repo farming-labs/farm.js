@@ -501,12 +501,13 @@ This works by default in React apps; it does not need `experimental.isolatedClie
 same applies to a page or layout, async or not, that renders an `async` server component: all of its
 client components hydrate as islands, inside that component and around it.
 
-It also applies to a page or layout that needs the request, itself or in a server component it
-imports. Only the server has the request, so their code never runs in the browser:
+It also applies to a page or layout that needs the request, itself or in one of the app's server
+components that it imports. Only the server has the request, so their code never runs in the browser:
 
 - `cookies()`, `headers()`, `getCspNonce()`, `getCurrentRequest()` and `after()`
-- `getMiddlewareContext()`, `getMiddlewareData()` and `getMiddlewareValue()`
-- `getTheme()` from `@farm.js/core/theme/server`
+- `getMiddlewareContext()`, `getMiddlewareData()` and `getMiddlewareValue()`, and the helpers that
+  take `props.middleware`, such as `getFromMiddleware()`
+- `getTheme()` and `getThemeSnapshot()` from `@farm.js/core/theme/server`
 
 A synchronous page still hydrates as a whole when its async components are inside `<Suspense>`, or not
 in every render, and the page needs its own code in the browser: it has an event handler or a hook, or

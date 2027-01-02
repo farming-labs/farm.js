@@ -1143,6 +1143,9 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       'import { getTheme } from "@farm.js/core/theme/server";',
       'import { getMiddlewareContext } from "@farm.js/core/middleware";',
       'import { session } from "./session";',
+      'import { unwrapMiddleware } from "@farm.js/core";',
+      'import * as farm from "@farm.js/core";\nconst session = () => farm.cookies().get("session");',
+      'export { getTheme } from "@farm.js/core/theme/server";',
     ]) {
       const plan = planPage(imports);
       expect(plan, imports).toMatchObject({ shouldHydrate: false, asyncOwnerIslands: true });
@@ -1154,6 +1157,8 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       'import { Link, notFound } from "@farm.js/core";',
       'import { getLocale } from "@farm.js/core/i18n/server";',
       'import type { cookies } from "@farm.js/core";',
+      'import { type cookies, Link } from "@farm.js/core";',
+      'import * as farm from "@farm.js/core";\nconst Home = () => <farm.Link href="/">Home</farm.Link>;',
     ]) {
       expect(planPage(imports), imports).toMatchObject({ shouldHydrate: true });
     }

@@ -55,7 +55,7 @@ import {
   mayCompileFarmRendererSource,
   resolveFarmRendererModuleHydration,
 } from "./renderer-hydration";
-import { importsFarmRequestReads } from "./request-reads";
+import { isFarmRequestRead } from "./request-reads";
 import { getFarmProjectSourceDir } from "./source-dir";
 import {
   farmSourceSnapshotPathKey,
@@ -1750,7 +1750,7 @@ function serverModulePlanSignature(
       parseClientModuleMetadata(content, true, file),
       DEFAULT_REEXPORT.exec(content)?.[2] ?? null,
       hasAsyncDefaultExport(content),
-      importsFarmRequestReads(getStaticImportedExports(content)),
+      getStaticImportScan(content).readsFarmRequest,
       describeFarmModuleComponents(content, file),
       specifiers,
       getImportSpecifiers(content, { dynamic: true }),
@@ -1816,6 +1816,8 @@ const NO_IMPORTED_EXPORTS: ReadonlyMap<string, ReadonlySet<string> | null> = new
 interface StaticImportScanResult {
   localBindings: ReadonlyMap<string, readonly string[]>;
   importedExports: ReadonlyMap<string, ReadonlySet<string> | null>;
+  /** It imports or re-exports a function of Farm.js that needs the request, not just its type. */
+  readsFarmRequest: boolean;
 }
 
 /**
@@ -1825,7 +1827,11 @@ interface StaticImportScanResult {
  */
 function getStaticImportScan(content: string | null): StaticImportScanResult {
   if (!content || (!content.includes("import") && !content.includes("export"))) {
-    return { localBindings: NO_IMPORT_BINDINGS, importedExports: NO_IMPORTED_EXPORTS };
+    return {
+      localBindings: NO_IMPORT_BINDINGS,
+      importedExports: NO_IMPORTED_EXPORTS,
+      readsFarmRequest: false,
+    };
   }
   return memoizeInFarmSourceSnapshot("import-scan", content, () => scanStaticImportInfo(content));
 }
@@ -1843,13 +1849,14 @@ function getStaticImportedExports(
   return getStaticImportScan(content).importedExports;
 }
 
+/** Returns whether it re-exports a function of Farm.js that needs the request. */
 function noteReexportedExports(
   tokens: readonly ModuleSourceToken[],
   index: number,
   importedExports: Map<string, Set<string> | null>,
-): void {
+): boolean {
   let cursor = index + 1;
-  if (tokens[cursor]?.value === "type") return;
+  if (tokens[cursor]?.value === "type") return false;
   let names: string[] | null;
   if (tokens[cursor]?.value === "*") {
     // `export * from "s"` and `export * as ns from "s"`.
@@ -1876,26 +1883,29 @@ function noteReexportedExports(
     }
     cursor++;
   } else {
-    return;
+    return false;
   }
-  if (tokens[cursor]?.value !== "from" || tokens[cursor + 1]?.kind !== "string") return;
+  if (tokens[cursor]?.value !== "from" || tokens[cursor + 1]?.kind !== "string") return false;
   const specifier = tokens[cursor + 1].value;
+  const readsFarmRequest = names?.some((name) => isFarmRequestRead(specifier, name)) ?? false;
   const current = importedExports.get(specifier);
-  if (current === null) return;
+  if (current === null) return readsFarmRequest;
   if (names === null) {
     importedExports.set(specifier, null);
-    return;
+    return false;
   }
-  if (names.length === 0) return;
+  if (names.length === 0) return false;
   const set = current ?? new Set<string>();
   for (const name of names) set.add(name);
   importedExports.set(specifier, set);
+  return readsFarmRequest;
 }
 
 function scanStaticImportInfo(content: string): StaticImportScanResult {
   const bindings = new Map<string, string[]>();
   const importedExports = new Map<string, Set<string> | null>();
   const tokens = tokenizeModuleSource(content);
+  let readsFarmRequest = false;
   let braceDepth = 0;
 
   for (let index = 0; index < tokens.length; index++) {
@@ -1922,7 +1932,7 @@ function scanStaticImportInfo(content: string): StaticImportScanResult {
     if (token.value === "export" && tokens[index - 1]?.value !== ".") {
       // `export { X as Y } from "s"` and `export * from "s"` use "s" too: the module's own
       // importers reach X through it, so the package inspection must follow X (or all of "s").
-      noteReexportedExports(tokens, index, importedExports);
+      if (noteReexportedExports(tokens, index, importedExports)) readsFarmRequest = true;
       continue;
     }
     if (token.value !== "import" || tokens[index - 1]?.value === ".") continue;
@@ -1966,9 +1976,17 @@ function scanStaticImportInfo(content: string): StaticImportScanResult {
         clauseToken.value === "*" && clause[clauseIndex + 1]?.value === "as",
     );
     if (namespaceAs !== -1 && clause[namespaceAs + 2]?.kind === "identifier") {
-      localNames.push(clause[namespaceAs + 2].value);
+      const namespace = clause[namespaceAs + 2].value;
+      localNames.push(namespace);
       importedExports.set(specifier, null);
       exportSet = null;
+      // `import * as farm from "@farm.js/core"` reads the request through `farm.cookies()`.
+      readsFarmRequest ||= tokens.some(
+        (used, at) =>
+          used.value === namespace &&
+          tokens[at + 1]?.value === "." &&
+          isFarmRequestRead(specifier, tokens[at + 2]?.value ?? ""),
+      );
     }
 
     const openingBrace = clause.findIndex((clauseToken) => clauseToken.value === "{");
@@ -1979,15 +1997,17 @@ function scanStaticImportInfo(content: string): StaticImportScanResult {
       let entryStart = openingBrace + 1;
       for (let cursor = entryStart; cursor <= closingBrace; cursor++) {
         if (cursor !== closingBrace && clause[cursor]?.value !== ",") continue;
-        const entry = clause
-          .slice(entryStart, cursor)
-          .filter((clauseToken) => clauseToken.value !== "type");
+        const clauseEntry = clause.slice(entryStart, cursor);
+        const entry = clauseEntry.filter((clauseToken) => clauseToken.value !== "type");
         const asIndex = entry.findIndex((clauseToken) => clauseToken.value === "as");
         const local = asIndex === -1 ? entry[0] : entry[asIndex + 1];
         if (local?.kind === "identifier") localNames.push(local.value);
         const exported = entry[0];
         if (exported && (exported.kind === "identifier" || exported.kind === "string")) {
           ensureExportSet()?.add(exported.value);
+          // `type X` imports only a type.
+          const isValue = entry.length === clauseEntry.length;
+          if (isValue && isFarmRequestRead(specifier, exported.value)) readsFarmRequest = true;
         } else if (entry.length > 0) {
           importedExports.set(specifier, null);
           exportSet = null;
@@ -2002,7 +2022,7 @@ function scanStaticImportInfo(content: string): StaticImportScanResult {
     );
   }
 
-  return { localBindings: bindings, importedExports };
+  return { localBindings: bindings, importedExports, readsFarmRequest };
 }
 
 /**
@@ -2836,13 +2856,13 @@ function inspectClientModuleMetadata(
   if (scan) {
     if (inspectIslandExport) scan.ownerHydrates = parsed.hasHydrateExport;
     if (content && FARM_ASYNC_SOURCE.test(content)) scan.mentionsAsync = true;
+    if (getStaticImportScan(content).readsFarmRequest) scan.readsRequest = true;
   }
 
   let importsClientBoundary = false;
   let importsAsyncOwner = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
   const importedExportsBySpecifier = getStaticImportedExports(content);
-  if (scan && importsFarmRequestReads(importedExportsBySpecifier)) scan.readsRequest = true;
   for (const specifier of getImportSpecifiers(content)) {
     const imported = resolveImportedModule(resolvedPath, specifier, root);
     const importedMetadata = imported.local
