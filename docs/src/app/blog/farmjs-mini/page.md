@@ -1,6 +1,6 @@
 ---
 title: "Farm.js Mini. Lightweight SSR, the fastest."
-description: "A 40 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build."
+description: "A 48 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build."
 ---
 
 export const dynamic = "force-static";
@@ -13,15 +13,16 @@ You have a docs page. It has no buttons and no state. To serve it, you install a
 
 The part you needed is small: call a function, get HTML, send it.
 
-**Farm.js Mini is that part. You write one file per page, and one Node.js handler serves it to people, search engines, and agents, with less CPU than any framework I tested.**
+**Farm.js Mini is that part. You write one file per page, and one handler serves it to people, search engines, and agents, with less CPU than any framework I tested.**
 
 <span id="the-short-version" className="blog-heading-anchor" />
 
 ## The short version
 
 - **Fast.** Next.js used 25× the CPU to render the same page. Hono, the runner-up, used 1.7×.
-- **Small.** 40 KB packed, no dependencies, and no JavaScript in the browser.
+- **Small.** 48 KB packed, no dependencies, and no JavaScript in the browser.
 - **No app build.** Run `node server.ts`.
+- **Runs on more than Node.js.** The same handler works on Cloudflare Workers, Deno, and Bun.
 - **One file per page.** The sitemap, `llms.txt`, Markdown for agents, and a read-only MCP server all come from it.
 - **Metadata like the full framework.** One object holds the title template, Open Graph, Twitter cards, icons, and JSON-LD.
 - **Your HTML.** Bring a Markdown parser, React, Preact, or a plain string.
@@ -99,6 +100,7 @@ And here is the server:
 import { createServer } from "node:http";
 import { createHandler } from "@farm.js/mini/node";
 import { marked } from "marked";
+import * as start from "./src/app/docs/start/page.ts";
 
 const docs = await createHandler({
   metadata: {
@@ -108,7 +110,7 @@ const docs = await createHandler({
     twitter: { card: "summary_large_image" },
   },
   renderer: { renderToString: (source: string) => marked.parse(source) },
-  pages: "./src/app",
+  pages: { "/docs/start": start },
 });
 
 createServer(docs).listen(3000);
@@ -243,6 +245,49 @@ const app = createApp({ metadata, renderer, shell });
 const html = await app.renderDocument(status, { region: "iad1" });
 ```
 
+<span id="run-it-on-cloudflare-deno-or-bun" className="blog-heading-anchor" />
+
+## Run it on Cloudflare, Deno, or Bun
+
+The handler also answers Web Requests, so Mini isn't tied to Node.js. Here is the same site as a Cloudflare Worker:
+
+```ts
+// worker.ts
+import { createHandler } from "@farm.js/mini/node";
+import { marked } from "marked";
+import * as start from "./src/app/docs/start/page.ts";
+
+const docs = await createHandler({
+  metadata: { url: "https://docs.example.com", title: "Example docs" },
+  renderer: { renderToString: (source: string) => marked.parse(source) },
+  pages: { "/docs/start": start },
+});
+
+export default { fetch: docs.fetch };
+```
+
+Wrangler bundles all of this, the Markdown parser included, to under 60 KB gzipped.
+
+On Deno or Bun, only the last line changes:
+
+```ts
+Deno.serve(docs.fetch); // Deno
+Bun.serve({ fetch: docs.fetch }); // Bun
+```
+
+All of them serve the same HTML, Markdown, sitemap, `llms.txt`, and MCP server. Deno and Bun also run the `server.ts` from earlier as it is:
+
+```bash
+deno run --allow-net server.ts
+bun server.ts
+```
+
+Before you pick one:
+
+- **Compression.** `docs.fetch` leaves it to the host, and Cloudflare does it for you. On Deno and Bun, `server.ts` compresses pages itself.
+- **Edits on Cloudflare.** `revalidatePath`, below, reaches one running copy of a Worker. Deploy again to change a page everywhere.
+- **Other hosts.** Any Node.js function that receives a Web Request can call `docs.fetch`. A runtime without `node:crypto` and `node:zlib` can't, so give it the static files instead.
+
 <span id="refresh-a-page-or-export-the-site" className="blog-heading-anchor" />
 
 ## Refresh a page, or export the site
@@ -286,7 +331,7 @@ Both stop `createHandler` before the server listens. A broken page stops the dep
 
 ## When you need the full framework
 
-On Node.js, `pages: "./src/app"` picks up [public file routes](/docs/server-rendering#standalone-html-responses-local-experiment). A file at `users/[id]/page.tsx` can read `params.id` on each request. For hydration, server functions or auth, use [Farm.js](/docs/getting-started).
+From `0.1.0-beta.1`, `pages: "./src/app"` picks up [public file routes](/docs/server-rendering#standalone-html-responses-local-experiment) on Node.js. A file at `users/[id]/page.tsx` can read `params.id` on each request. For hydration, server functions or auth, use [Farm.js](/docs/getting-started).
 
 You can move later and keep your URLs. A Farm.js page also exports `metadata` and a default component, its Markdown goes in a `page.md` beside it, and Farm.js serves the same `/docs/start.md`, `/llms.txt`, `/sitemap.xml`, and `/mcp`.
 

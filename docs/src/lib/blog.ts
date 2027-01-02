@@ -454,7 +454,7 @@ export const miniPost: BlogPost = {
   href: "/blog/farmjs-mini",
   title: "Farm.js Mini. Lightweight SSR, the fastest.",
   description:
-    "A 40 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build.",
+    "A 48 KB server renderer for docs, blogs, and live pages. One file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server, with no app build.",
   ...AUTHOR,
   date: "Jan 2027",
   dateTime: "2027-01-01",
@@ -467,6 +467,11 @@ export const miniSections = [
   ["one-file-is-the-page", "One file", "One file is the page"],
   ["what-each-reader-gets", "Every reader", "What each reader gets"],
   ["bring-your-own-html", "Your HTML", "Bring your own HTML"],
+  [
+    "run-it-on-cloudflare-deno-or-bun",
+    "Cloudflare, Deno, Bun",
+    "Run it on Cloudflare, Deno, or Bun",
+  ],
   ["refresh-a-page-or-export-the-site", "Refresh or export", "Refresh a page, or export the site"],
   ["a-mistake-names-its-page", "Errors", "A mistake names its page"],
   ["when-you-need-the-full-framework", "Mini or the framework", "When you need the full framework"],
