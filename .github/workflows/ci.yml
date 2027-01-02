@@ -847,6 +847,7 @@ jobs:
             src/__tests__/lazy-part-interactions.test.ts \
             src/__tests__/navigation-late-content.test.ts \
             src/__tests__/async-children-hydration.test.ts \
+            src/__tests__/request-read-hydration.test.ts \
             src/__tests__/island-jsx-props-browser.test.ts \
             src/__tests__/island-containers-browser.test.ts \
             src/__tests__/layout-provider-context.test.ts \

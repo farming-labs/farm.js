@@ -55,6 +55,7 @@ import {
   mayCompileFarmRendererSource,
   resolveFarmRendererModuleHydration,
 } from "./renderer-hydration";
+import { importsFarmRequestReads } from "./request-reads";
 import { getFarmProjectSourceDir } from "./source-dir";
 import {
   farmSourceSnapshotPathKey,
@@ -215,9 +216,10 @@ export interface ClientModuleMetadata {
   /**
    * Set when the module would hydrate (client imports or an explicit hydrate
    * export) but its default export is an async server component, which React
-   * cannot run in a client root, and its client components could not become
-   * isolated islands either. The server-rendered HTML stays intact and those
-   * client components are not interactive.
+   * cannot run in a client root, or it reads the request, which the browser does
+   * not have, and its client components could not become isolated islands
+   * either. The server-rendered HTML stays intact and those client components
+   * are not interactive.
    */
   suppressedAsyncHydration?: true;
 }
@@ -312,14 +314,14 @@ export function getFarmClientHydrationPlanOptions(
   return { asyncOwnerIslands: isReactRenderer(renderer) && !hasUnsupportedIntegrationProvider };
 }
 
-/** The warning for an async owner whose client components stay static. */
+/** The warning for an owner that stays on the server and whose client components stay static. */
 export function describeSuppressedAsyncHydration(subject: string, reason?: string): string {
   const remediation = reason
-    ? "Fix the reason above, or render the interactive UI from a synchronous owner."
-    : 'Move the interactive UI into an eligible "use client" boundary, or render it from a synchronous owner.';
+    ? "Fix the reason above, or render the interactive UI from an owner that is neither."
+    : 'Move the interactive UI into an eligible "use client" boundary, or render it from an owner that is neither.';
   return (
-    `${subject} is an async server component with client-side hydration enabled. React cannot ` +
-    `hydrate an async component, and that hydration could not be moved to isolated islands${reason ? ` (${reason})` : ""}, ` +
+    `${subject} is an async server component, or one that reads the request, with client-side hydration enabled. ` +
+    `It cannot run in the browser, and its hydration could not be moved to isolated islands${reason ? ` (${reason})` : ""}, ` +
     `so it stays server-rendered without client-side interactivity. ${remediation}`
   );
 }
@@ -1052,7 +1054,7 @@ export function collectFarmServerStylesheets(
 
 export function getClientModuleMetadata(modulePath: string, root?: string): ClientModuleMetadata {
   const resolvedPath = resolveModuleSourcePath(modulePath, root);
-  return inspectClientModuleMetadata(resolvedPath, root, new Set(), true);
+  return inspectClientModuleMetadata(resolvedPath, root, new Set(), true, createServerModuleScan());
 }
 
 /**
@@ -1079,14 +1081,15 @@ export function getClientModuleHydrationPlan(
   mode: FarmIsolatedClientHydrationMode = "off",
   options: FarmClientHydrationPlanOptions = {},
 ): ClientModuleHydrationPlan {
-  const scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false };
+  const scan = createServerModuleScan();
   const plan = planClientModuleHydration(modulePath, root, mode, options, scan);
   // The plan of a layout that hydrates whole, as one root.
   let hydrateWhole = (whole: ClientModuleHydrationPlan) => whole;
-  if (options.layout && options.asyncOwnerIslands && scan.mentionsAsync && !scan.ownerHydrates) {
+  const mayStayOnServer = scan.mentionsAsync || scan.readsRequest;
+  if (options.layout && options.asyncOwnerIslands && mayStayOnServer && !scan.ownerHydrates) {
     const layoutPath = resolveOwnerSourcePath(resolveModuleSourcePath(modulePath, root), root);
     if (layoutPath && !plan.isClientComponent) {
-      if (hasAsyncDefaultExport(readIfExists(layoutPath))) {
+      if (scan.readsRequest || hasAsyncDefaultExport(readIfExists(layoutPath))) {
         plan.runsOnServer = true;
       } else {
         const children = findAsyncChildren(layoutPath, root);
@@ -1302,7 +1305,7 @@ function planClientModuleHydration(
   root: string | undefined,
   mode: FarmIsolatedClientHydrationMode,
   options: FarmClientHydrationPlanOptions,
-  scan: ServerModuleScan = { mentionsAsync: false, ownerHydrates: false },
+  scan = createServerModuleScan(),
 ): ClientModuleHydrationPlan {
   const metadata = inspectClientModuleMetadata(
     resolveModuleSourcePath(modulePath, root),
@@ -1747,6 +1750,7 @@ function serverModulePlanSignature(
       parseClientModuleMetadata(content, true, file),
       DEFAULT_REEXPORT.exec(content)?.[2] ?? null,
       hasAsyncDefaultExport(content),
+      importsFarmRequestReads(getStaticImportedExports(content)),
       describeFarmModuleComponents(content, file),
       specifiers,
       getImportSpecifiers(content, { dynamic: true }),
@@ -2788,7 +2792,15 @@ interface ServerModuleScan {
   mentionsAsync: boolean;
   /** The owner exports `hydrate = true`. */
   ownerHydrates: boolean;
+  /** One needs the request when it renders, such as for `cookies()`. */
+  readsRequest: boolean;
 }
+
+const createServerModuleScan = (): ServerModuleScan => ({
+  mentionsAsync: false,
+  ownerHydrates: false,
+  readsRequest: false,
+});
 
 function inspectClientModuleMetadata(
   resolvedPath: string | null,
@@ -2830,6 +2842,7 @@ function inspectClientModuleMetadata(
   let importsAsyncOwner = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
   const importedExportsBySpecifier = getStaticImportedExports(content);
+  if (scan && importsFarmRequestReads(importedExportsBySpecifier)) scan.readsRequest = true;
   for (const specifier of getImportSpecifiers(content)) {
     const imported = resolveImportedModule(resolvedPath, specifier, root);
     const importedMetadata = imported.local
@@ -2861,7 +2874,10 @@ function inspectClientModuleMetadata(
   // they import client components.
   // An async server component it renders (one that renders client components) cannot run in a
   // client root either, so the module's client components hydrate as islands, as an async page's do.
-  if ((shouldHydrate && hasAsyncDefaultExport(content)) || importsAsyncOwner) {
+  // Nor can a page or layout that needs the request, itself or in a server component it imports.
+  const staysOnServer =
+    hasAsyncDefaultExport(content) || (inspectIslandExport && scan?.readsRequest === true);
+  if ((shouldHydrate && staysOnServer) || importsAsyncOwner) {
     return {
       isClientComponent: false,
       shouldHydrate: false,

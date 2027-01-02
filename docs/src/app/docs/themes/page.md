@@ -136,7 +136,9 @@ export default function SettingsPage() {
 }
 ```
 
-It works in server components on both [engines](/docs/server-rendering) too.
+It works in server components on both [engines](/docs/server-rendering) too. In the default engine, a
+page that calls it stays on the server, and
+[its client components hydrate as islands](/docs/server-rendering#async-pages-and-client-components).
 
 `getTheme()` returns the preference, not an invented server-side resolution for `"system"`; only
 the browser knows the visitor's operating-system color mode. Prefer CSS and `useTheme` for visual
