@@ -456,10 +456,10 @@ test("emits a stable drizzle schema", async () => {
 
 // What each column of the generated Drizzle schema falls back to, as SQL or as a value.
 const drizzleDefaults = {
-  postgres: { createdAt: "now()", data: { beta: [1, 2], a: "it's" } },
-  mysql: { createdAt: "CURRENT_TIMESTAMP", data: { beta: [1, 2], a: "it's" } },
+  postgres: { createdAt: "now()", data: { beta: [1, 2], ["__proto__"]: "it's" } },
+  mysql: { createdAt: "CURRENT_TIMESTAMP", data: { beta: [1, 2], ["__proto__"]: "it's" } },
   // JSON is text in SQLite, and a date is a number of milliseconds.
-  sqlite: { createdAt: "(unixepoch() * 1000)", data: '{"beta":[1,2],"a":"it\'s"}' },
+  sqlite: { createdAt: "(unixepoch() * 1000)", data: '{"beta":[1,2],"__proto__":"it\'s"}' },
 };
 
 for (const [dialect, expected] of Object.entries(drizzleDefaults)) {
@@ -471,7 +471,7 @@ for (const [dialect, expected] of Object.entries(drizzleDefaults)) {
           fields: {
             id: { type: "uuid", primaryKey: true },
             createdAt: { type: "datetime", default: "now" },
-            data: { type: "json", default: '{"beta":[1,2],"a":"it\'s"}' },
+            data: { type: "json", default: '{"beta":[1,2],"__proto__":"it\'s"}' },
             note: { type: "text", default: note },
           },
         },

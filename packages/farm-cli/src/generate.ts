@@ -1119,7 +1119,12 @@ function getDrizzleDefaultExpression(field: ResolvedSchemaField, dialect: Genera
     // Drizzle writes the default of a JSON column as JSON itself. SQLite keeps JSON as text.
     const json =
       field.type === "json" && dialect !== "sqlite" ? parseJson(field.default) : undefined;
-    return `.default(${json === undefined ? `"${escapeDoubleQuoted(field.default)}"` : JSON.stringify(json)})`;
+    const value =
+      json === undefined
+        ? `"${escapeDoubleQuoted(field.default)}"`
+        : // As a plain key it would set the prototype of the object.
+          JSON.stringify(json).replace(/"__proto__":/g, '["__proto__"]:');
+    return `.default(${value})`;
   }
 
   if (typeof field.default === "number" || typeof field.default === "boolean") {
