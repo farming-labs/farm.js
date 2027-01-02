@@ -1688,7 +1688,8 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
       expect(called.status, logs).toBe(200);
       const answer = await called.text();
       expect(answer).toContain('"redirect":{"url":"/console/fr/about"');
-      expect(answer).toContain('"rootContent"');
+      // The browser asks for the redirect's target, so the answer does not bring the page it leaves.
+      expect(answer).not.toContain("rootContent");
       // The call of a server query gets its answer without a render of the page.
       const queried = await callAction({ "x-farm-server-query": "1" });
       expect(queried.status, logs).toBe(200);

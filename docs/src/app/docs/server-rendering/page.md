@@ -1079,9 +1079,9 @@ serves public pages without a client script. Point `pages` at a directory and th
 file path gives each page its URL. For example, `src/app/page.jsx` serves `/` and
 `src/app/docs/start/page.tsx` serves `/docs/start`.
 
-File routing is available in the workspace build. Run `pnpm install` and
-`pnpm --filter farm-mini-example dev` from the Farm.js repository. The example uses
-React, `tsx` and `"jsx": "react-jsx"` in `tsconfig.json`.
+Install it with `npm install @farm.js/mini@beta`. File routing needs `0.1.0-beta.1` or newer.
+The [example](https://github.com/farming-labs/farm.js/tree/main/examples/mini) uses React,
+`tsx` and `"jsx": "react-jsx"` in `tsconfig.json`.
 
 ```tsx
 // src/app/docs/start/page.tsx

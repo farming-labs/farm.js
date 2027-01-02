@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/mini",
-  "version": "0.1.0-beta.0",
+  "version": "0.1.0-beta.1",
   "description": "Experimental server renderer for docs, blogs, and live pages: one file per page gives you the HTML, Markdown, sitemap, llms.txt, and MCP server",
   "keywords": [
     "blog",

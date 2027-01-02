@@ -7,7 +7,9 @@ on:
     inputs:
       tag:
         description: Release tag to publish again, such as v0.2.9, with this revision's release scripts
-        required: true
+        type: string
+      mini_version:
+        description: Publish only the Mini beta on main, such as 0.1.0-beta.1. Leave tag empty.
         type: string
 
 permissions:
@@ -18,8 +20,70 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  publish-mini:
+    name: Publish Mini beta
+    if: github.event_name == 'workflow_dispatch' && inputs.mini_version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MINI_VERSION: ${{ inputs.mini_version }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+
+      - name: Check the Mini beta
+        shell: node {0}
+        run: |
+          const { GITHUB_REF, MINI_VERSION, RELEASE_TAG } = process.env;
+          if (GITHUB_REF !== "refs/heads/main" || RELEASE_TAG) {
+            throw new Error("Run the Mini release on main with only mini_version set.");
+          }
+          const { name, version } = require(process.cwd() + "/packages/farm-mini/package.json");
+          const beta = /^\d+\.\d+\.\d+-beta\.\d+$/;
+          if (name !== "@farm.js/mini" || version !== MINI_VERSION || !beta.test(version)) {
+            throw new Error("Set mini_version to the exact beta in packages/farm-mini/package.json.");
+          }
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - run: >-
+          pnpm install --frozen-lockfile --ignore-scripts
+          --config.dedupe-peer-dependents=false --filter . --filter @farm.js/mini
+      - run: pnpm --filter @farm.js/mini build
+      - run: pnpm --dir packages/farm-mini exec node --test test/pack.test.mjs
+
+      - name: Publish and verify the Mini tarball
+        shell: bash
+        run: |
+          pnpm --dir packages/farm-mini pack --pack-destination "$RUNNER_TEMP"
+          file="$RUNNER_TEMP/farm.js-mini-$MINI_VERSION.tgz"
+          published="$(node -p 'require("./scripts/publish-beta").isVersionVisible("@farm.js/mini", process.env.MINI_VERSION)')"
+          if [ "$published" = false ]; then
+            npm publish "$file" --access public --tag beta --provenance --ignore-scripts
+          fi
+          node -e 'require("./scripts/publish-beta").verifyTarballs([{ name: "@farm.js/mini", version: process.env.MINI_VERSION }])'
+          current="$(npm view @farm.js/mini@beta version --prefer-online)"
+          if [ "$current" != "$MINI_VERSION" ]; then
+            echo "::error::The beta tag points to $current. Check the npm release for $MINI_VERSION."
+            exit 1
+          fi
+          expected="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+          actual="$(npm view "@farm.js/mini@$MINI_VERSION" dist.integrity --prefer-online)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::The registry tarball differs from this build. Check its provenance before retrying."
+            exit 1
+          fi
+
   publish:
     name: Publish to npm
+    if: ${{ !inputs.mini_version }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -27,7 +91,7 @@ jobs:
       # npm trusted publishing exchanges the job's OIDC token for a publish credential.
       id-token: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
