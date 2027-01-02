@@ -77,11 +77,13 @@ it.each([
     const changes = ["call the API", "refresh the page"];
     if (islands) changes.push("call an action", "follow a redirect", "see it fail");
     for (const [index, change] of changes.entries()) {
-      const fetchedAhead = tab.waitForResponse((response) => fetchesList(response.request()));
-      await tab.goto(`${origin}/`, { waitUntil: "load" });
+      // From here on, a fetch of the list is one of this page, not of the page before.
+      await tab.goto(`${origin}/`, { waitUntil: "commit" });
+      const fetchedAhead = tab.waitForEvent("requestfinished", { predicate: fetchesList });
+      await tab.waitForLoadState("load");
       // A built app in islands mode fetches pages ahead once a link is hovered.
       await tab.getByRole("link", { name: "list" }).hover();
-      await (await fetchedAhead).finished();
+      await fetchedAhead;
       documents.length = 0;
       await tab.getByRole("button", { name: change }).click();
       await expect
