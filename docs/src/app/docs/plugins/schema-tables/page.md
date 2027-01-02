@@ -295,6 +295,10 @@ Warnings do not fail the check:
 - a client Farm.js cannot inspect, such as a Prisma client. That ORM's migrations
   own those tables. Drizzle databases are read through the driver they wrap
 
+Tables that Drizzle or Prisma created from the output of `farm generate --orm` pass the check,
+although some of their column types are not the ones `migrate` uses, such as `timestamp` without a
+time zone on Postgres.
+
 A referenced table is found the way your app's queries find it: through the
 connection's search path on Postgres, or as `schema.table` when the reference is
 dotted, such as `auth.users` in Supabase. Tables a plugin creates are looked up
