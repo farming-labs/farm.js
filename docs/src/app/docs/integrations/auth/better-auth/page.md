@@ -138,6 +138,10 @@ const session = await authClient.getSession();
 await authClient.signOut();
 ```
 
+Farm.js does not see these calls. After one that signs the visitor in or out, call `router.refresh()`
+from [`useRouter()`](/docs/routing): it renders the page again and drops the pages that links fetched
+with the old session.
+
 The available methods and response types come from Better Auth and its plugins. Farm.js does not generate a parallel `api.auth` caller tree for the catch-all handler.
 
 ## Protect application routes

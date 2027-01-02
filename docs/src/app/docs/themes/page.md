@@ -145,6 +145,9 @@ the browser knows the visitor's operating-system color mode. Prefer CSS and `use
 styling. When server-rendered content depends on the cookie, treat that route as request-specific
 rather than shared static output.
 
+After `setTheme` or `toggleTheme`, the next page the visitor opens reads the new preference.
+`router.refresh()` renders the page on screen with it.
+
 ## No-flash behavior
 
 Farm.js places a small bootstrap script and color-scheme style at the start of the document head.
