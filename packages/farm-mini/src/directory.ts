@@ -8,7 +8,7 @@ export async function loadPages(
   source: string | URL,
   root = ".",
   notFound: SiteOptions["notFound"],
-  checkPath: (path: string) => void,
+  checkPaths: (paths: string[]) => Promise<void>,
 ) {
   const files = new Map<string, string>();
   function walk(dir: string, path: string) {
@@ -29,8 +29,6 @@ export async function loadPages(
               `Use only one \`notFound\` option or a root not-found file. Check ${file}.`,
             );
           }
-        } else {
-          checkPath(key);
         }
         const previous = files.get(key);
         if (previous) {
@@ -67,6 +65,7 @@ export async function loadPages(
   }
 
   const pages: Record<string, PublicPage<unknown>> = {};
+  await checkPaths([...files.keys()].filter((path) => path !== "notFound"));
   // Route groups must not change the order of the sitemap and Markdown indexes.
   for (const path of [...files.keys()].sort()) {
     const file = files.get(path)!;

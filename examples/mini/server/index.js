@@ -85,7 +85,7 @@ if (process.argv[1] === import.meta.filename) {
   const { readFile } = await import("node:fs/promises");
   const { createApp } = await import("@farm.js/mini/rust");
   const { config } = await import("../src/site.ts");
-  const live = await import("../src/live/page.tsx");
+  const live = await import("../src/app/live/page.tsx");
   const start = await import("../src/app/docs/start/page.tsx");
   const files = new Map();
   const links = process.argv.includes("--links");

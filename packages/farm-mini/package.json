@@ -56,12 +56,13 @@
     }
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
-    "build:rust": "tsc && node build-native.mjs rust",
-    "build:blood": "tsc && node build-native.mjs blood",
-    "build:native": "tsc && node build-native.mjs rust && node build-native.mjs blood",
+    "compile": "esbuild ../farm/src/router.ts --bundle --platform=node --format=esm --target=node22 --minify --outfile=dist/router.js && tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && pnpm run compile",
+    "build:rust": "pnpm run compile && node build-native.mjs rust",
+    "build:blood": "pnpm run compile && node build-native.mjs blood",
+    "build:native": "pnpm run compile && node build-native.mjs rust && node build-native.mjs blood",
     "type-check": "tsc --noEmit",
-    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/directory.test.js test/fetch.test.mjs test/mcp.test.mjs test/core.test.mjs test/runtimes.test.mjs test/pack.test.mjs",
+    "test": "pnpm build && node --test test/page.test.mjs test/node.test.mjs test/site.test.mjs test/directory.test.js test/dynamic.test.js test/fetch.test.mjs test/mcp.test.mjs test/core.test.mjs test/runtimes.test.mjs test/pack.test.mjs",
     "test:native": "pnpm build:native && node --test test/native.test.mjs",
     "test:renderers": "node --test test/renderers.test.mjs",
     "bench": "node bench.mjs"
@@ -69,6 +70,7 @@
   "devDependencies": {
     "@farm.js/core": "workspace:*",
     "@types/node": "^22.20.5",
+    "esbuild": "^0.28.0",
     "preact": "10.29.8",
     "preact-render-to-string": "6.7.0",
     "react": "19.3.1",

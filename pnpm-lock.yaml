@@ -3363,6 +3363,9 @@ importers:
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
+      esbuild:
+        specifier: ^0.28.0
+        version: 0.28.1
       preact:
         specifier: 10.29.8
         version: 10.29.8(preact-render-to-string@6.7.0)

@@ -5,6 +5,7 @@ import {
   createHandler,
   defineConfig,
   renderFiles,
+  type PageProps,
   type PublicPage,
   type SiteMetadata,
 } from "@farm.js/mini/node";
@@ -35,6 +36,15 @@ const handler = await createHandler({
   },
   pages: {
     "/": page,
+    "/users/[id]": {
+      generateMetadata: ({ params }) => ({ title: params.id }),
+      default: ({ params }) => {
+        // @ts-expect-error The route key infers id, not slug.
+        void params.slug;
+        return "Hello " + params.id;
+      },
+      generateStaticParams: () => [{ id: "ada" }],
+    },
     "/dated": { metadata: { ...metadata, lastModified: new Date() }, default: () => "" },
     "/post": {
       generateMetadata: async () => ({
@@ -54,6 +64,8 @@ const handler = await createHandler({
 const server = createServer(handler);
 if (server.listening) throw new Error("The host owns the socket.");
 const worker: { fetch(request: Request): Promise<Response> } = { fetch: handler.fetch };
+const user = await worker.fetch(new Request("https://example.org/users/grace"));
+if (!(await user.text()).includes("Hello grace")) throw new Error("Expected a dynamic page.");
 if ((await worker.fetch(new Request("https://example.org/"))).status !== 200) {
   throw new Error("Expected the page for a Web Request.");
 }
@@ -93,6 +105,9 @@ if (
 }
 
 export async function checkTypes() {
+  const props: PageProps<"/users/[id]/[[...files]]"> = { params: { id: "grace", files: "a/b" } };
+  // @ts-expect-error A typed route only exposes its own params.
+  void props.params.missing;
   // @ts-expect-error Live pages must match the renderer's input.
   await live.renderDocument(page);
   // @ts-expect-error A plain handler only accepts text pages.

@@ -12,11 +12,13 @@ pnpm --filter farm-mini-example dev
 Open the printed URL. Edit a command in [`page.tsx`](./src/app/docs/start/page.tsx),
 save and refresh. The same edit appears at `/docs/start.md`. Stop with Ctrl+C.
 
-| File                                                           | URL              |
-| -------------------------------------------------------------- | ---------------- |
-| [`src/app/page.jsx`](./src/app/page.jsx)                       | `/`              |
-| [`src/app/docs/start/page.tsx`](./src/app/docs/start/page.tsx) | `/docs/start`    |
-| [`src/app/not-found.tsx`](./src/app/not-found.tsx)             | Any missing page |
+| File                                                               | URL                          |
+| ------------------------------------------------------------------ | ---------------------------- |
+| [`src/app/page.jsx`](./src/app/page.jsx)                           | `/`                          |
+| [`src/app/docs/start/page.tsx`](./src/app/docs/start/page.tsx)     | `/docs/start`                |
+| [`src/app/users/[id]/page.tsx`](./src/app/users/%5Bid%5D/page.tsx) | `/users/ada`, `/users/grace` |
+| [`src/app/live/page.tsx`](./src/app/live/page.tsx)                 | `/live`                      |
+| [`src/app/not-found.tsx`](./src/app/not-found.tsx)                 | Any missing page             |
 
 Try adding `src/app/about/page.tsx`, then visit `http://127.0.0.1:3000/about`.
 
@@ -28,11 +30,15 @@ export default function About() {
 }
 ```
 
-[`src/site.ts`](./src/site.ts) points Mini at the public directory and sets up React.
-[`server.ts`](./server.ts) renders those pages once at startup. The separate
-[`/live` route](./src/live/handler.ts) renders a fresh request ID on every visit.
-Keep private content outside `src/app`. See the [package guide](../../packages/farm-mini/README.md#install)
-to start a project outside this workspace.
+Visit `/users/grace`. Mini matches `[id]` and passes `params.id` to the page and
+`generateMetadata`. Change `grace` to any other name and refresh. Only the static
+export uses `generateStaticParams()`, which lists `ada` here.
+
+[`src/site.ts`](./src/site.ts) points Mini at the public directory and tells it how
+to render React components. You can [supply a different renderer](../../packages/farm-mini/README.md#use-a-renderer)
+without changing the route names. [`server.ts`](./server.ts) renders fixed pages at
+startup. `/live` exports `dynamic = "force-dynamic"` for a fresh request ID on every
+visit. Keep private content outside `src/app`.
 
 The dev command compiles the local Mini package and runs the app with `tsx` in watch
 mode. Set `PORT` to change the port. Once Mini is built, run these commands from this
@@ -59,7 +65,7 @@ pnpm --filter farm-mini-example serve:native
 Open `/live` at the printed loopback address. Each request gets a fresh
 `data-request` value on `<main>`. The [Rust listener](./server/src/lib.rs)
 accepts HTTP connections, matches paths and writes responses. Node runs
-[the React component](./src/live/page.tsx) and React DOM
+[the React component](./src/app/live/page.tsx) and React DOM
 in the same process. Mini's Rust writer builds the document. No Bun installation
 or second server is needed. React and the listener belong to the example.
 

@@ -286,7 +286,7 @@ Both stop `createHandler` before the server listens. A broken page stops the dep
 
 ## When you need the full framework
 
-Mini serves pages that are the same for everyone. On Node.js, `pages: "./src/app"` picks up [public file routes](/docs/server-rendering#standalone-html-responses-local-experiment). For dynamic routes, hydration, server functions or auth, use [Farm.js](/docs/getting-started).
+On Node.js, `pages: "./src/app"` picks up [public file routes](/docs/server-rendering#standalone-html-responses-local-experiment). A file at `users/[id]/page.tsx` can read `params.id` on each request. For hydration, server functions or auth, use [Farm.js](/docs/getting-started).
 
 You can move later and keep your URLs. A Farm.js page also exports `metadata` and a default component, its Markdown goes in a `page.md` beside it, and Farm.js serves the same `/docs/start.md`, `/llms.txt`, `/sitemap.xml`, and `/mcp`.
 

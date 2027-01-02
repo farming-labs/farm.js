@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readdir, readFile } from "node:fs/promises";
+import { request } from "node:http";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -60,12 +61,17 @@ test("the same pages export as files for a static host", async () => {
   );
   assert.match(await readFile(join(output, "index.html"), "utf8"), /<h1>Example docs<\/h1>/);
   assert.match(await readFile(join(output, "404.html"), "utf8"), /<h1>Page not found<\/h1>/);
+  assert.match(
+    await readFile(join(output, "users", "ada.html"), "utf8"),
+    /<title>User ada \| Example docs<\/title>/,
+  );
+  assert.ok(!files.has("users/grace.html") && !files.has("live.html"));
   const html = await readFile(join(output, "docs", "start.html"), "utf8");
   assert.match(html, /<link rel="canonical" href="https:\/\/example\.org\/docs\/start">/);
   assert.match(html, /<h1>Create &amp; run a Farm\.js app<\/h1>/);
 });
 
-test("Node serves the public snapshot and separate live React requests without addons", async (t) => {
+test("Node serves fixed and dynamic React pages without addons", async (t) => {
   const child = spawn(process.execPath, ["--no-addons", ".farm/build/server.js"], {
     cwd: new URL("../", import.meta.url),
     env: { ...process.env, NODE_ENV: "production", PORT: "0" },
@@ -94,16 +100,31 @@ test("Node serves the public snapshot and separate live React requests without a
   assert.equal(await (await get("")).text(), guide);
   assert.equal(await (await get("", { headers: { accept: "text/markdown" } })).text(), markdown);
   assert.equal(await (await get("/docs/start.md")).text(), markdown);
+  const user = await get("/users/grace");
+  assert.equal(user.status, 200);
+  assert.equal(user.headers.get("cache-control"), "private, no-store");
+  const profile = await user.text();
+  assert.match(profile, /<title>User grace \| Example docs<\/title>/);
+  assert.ok(profile.includes('rel="canonical" href="https://example.org/users/grace"'));
+  assert.match(profile, /<h1>User (?:<!-- -->)?grace<\/h1>/);
   for (const path of ["/sitemap.xml", "/llms.txt", "/llms-full.txt"]) {
     const body = await (await get(path)).text();
     assert.ok(body.includes("https://example.org/docs/start"));
-    assert.doesNotMatch(body, /live/);
+    assert.doesNotMatch(body, /live|\/users\//);
   }
   assert.match(await (await get("/robots.txt")).text(), /Sitemap: https:\/\/example\.org/);
   assert.match(await (await get("/docs/begin")).text(), /<h1>Create &amp; run/);
   const missing = await get("/docs/missing");
   assert.equal(missing.status, 404);
   assert.match(await missing.text(), /<h1>Page not found<\/h1>/);
+  const proxy = request({
+    host: address.hostname,
+    port: address.port,
+    path: "http://example.org/live?a=1",
+  });
+  const [forwarded] = await once(proxy.end(), "response");
+  assert.equal(forwarded.statusCode, 200);
+  assert.match(Buffer.concat(await forwarded.toArray()).toString(), /data-request="/);
   const params = { name: "search_pages", arguments: { query: "pnpm" } };
   const found = await get("/mcp", {
     method: "POST",

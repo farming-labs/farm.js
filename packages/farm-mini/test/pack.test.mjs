@@ -20,7 +20,9 @@ test("packed JS and declarations work without native addons or a renderer", (t) 
 
 test("a host that only calls createApp never loads the public docs code", (t) => {
   const { dir, node } = pack(t);
-  unlinkSync(join(dir, "dist", "directory.js"));
+  for (const file of ["directory", "dynamic", "router"]) {
+    unlinkSync(join(dir, "dist", file + ".js"));
+  }
   node(
     "--no-addons",
     "--input-type=module",

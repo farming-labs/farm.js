@@ -20,6 +20,10 @@ async function read(url, { method = "GET", headers, body } = {}) {
 }
 
 async function checkSite(origin) {
+  const file = await read(origin + "/files/42");
+  assert.equal(file.status, 200);
+  assert.equal(file.headers["cache-control"], "private, no-store");
+  assert.match(file.text, /<body>File 42</);
   for (const encoding of ["identity", "gzip", "br", "gzip, deflate, br"]) {
     const page = await read(origin + "/share", { headers: { "accept-encoding": encoding } });
     assert.equal(page.status, 200);

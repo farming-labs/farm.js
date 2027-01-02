@@ -165,7 +165,7 @@ Map `page.tsx` to `/`, `docs/start/page.jsx` to `/docs/start` and a root
 TypeScript too. Omit route groups from URLs. Skip private, hidden and dependency
 folders and never follow symlinks inside the tree. Reject conflicting pages and
 unsupported paths before importing modules. This directory contains only public
-documents. Keep live requests, authorization and dynamic parameters with the host.
+documents. Keep authorization and access to the raw request with the host.
 
 Load the modules once when building the snapshot and reuse the map implementation.
 The app supplies its JSX transform and server renderer. The package gains no
@@ -173,6 +173,35 @@ runtime dependencies, compiler, watcher or per-request filesystem work. Restart
 after file changes. Test both JSX extensions, compiled output, excluded files,
 conflicts, 404 export, revalidation and byte parity with explicit maps. Compare
 packed size, cold setup and steady-state serving separately.
+
+### Match public pages with parameters
+
+A directory of fixed URLs cannot serve a new post until the server restarts.
+Accept `[id]`, `[...slug]` and `[[...slug]]` in a directory or an explicit map.
+Package the Farm.js router with Mini. Load it only for patterns and compile the
+table once, before importing directory pages. Keep the existing lookup for fixed
+pages, Markdown, redirects and generated files. Reserve those paths even when
+their content is unavailable. Reject ambiguous patterns and unsafe path segments.
+
+On a match, give the page and `generateMetadata` the same `{ params }` through the
+existing renderer. Use a fresh object for each GET or HEAD. A catch-all is a
+slash-separated string and an absent optional capture is the empty string.
+Derive canonical links from the configured origin and the concrete path. Serve
+request-time results with `private, no-store`. Never add a visited URL to the
+published map, the sitemap, agent indexes or the revalidation queue.
+
+For a literal URL with a changing body, accept `dynamic = "force-dynamic"` on
+the module. Give it the same per-request behavior with empty params. This lets
+the example serve `/live` through the handler, including proxy requests, without
+a second path check. Exclude explicitly request-only pages from static export.
+
+For `renderFiles`, require `generateStaticParams()` on each pattern. Publish only
+the listed public paths, with the same params as the live router. Reject invalid,
+duplicate or shadowed paths before writing files. An explicit empty list exports
+no instances. A running handler stays live even when the module supplies a list.
+
+Check Node and Fetch parity, independent concurrent renders, failures followed by
+recovery, typed renderer inputs, the packed package, export and exact-path costs.
 
 ### Regenerate one public page on Node.js
 
@@ -349,7 +378,7 @@ same site from Bun, Deno and `workerd` in the package's tests, and read the byte
 ## Alternatives and limits
 
 A core switch would keep the app build dependency. A new JSX runtime would bind the API to a
-particular tree. Leave dynamic routing, content loading, sanitizing renderer output,
+particular tree. Leave content loading, sanitizing renderer output,
 caching, streaming and hydration to the host. Existing apps and renderer packages stay unchanged.
 
 ## Acceptance and verification

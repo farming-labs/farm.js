@@ -1079,8 +1079,9 @@ serves public pages without a client script. Point `pages` at a directory and th
 file path gives each page its URL. For example, `src/app/page.jsx` serves `/` and
 `src/app/docs/start/page.tsx` serves `/docs/start`.
 
-For this React example, install `@farm.js/mini@beta`, `react` and `react-dom` in an ES module
-project. Install `tsx` as a dev dependency and set `"jsx": "react-jsx"` in `tsconfig.json`.
+File routing is available in the workspace build. Run `pnpm install` and
+`pnpm --filter farm-mini-example dev` from the Farm.js repository. The example uses
+React, `tsx` and `"jsx": "react-jsx"` in `tsconfig.json`.
 
 ```tsx
 // src/app/docs/start/page.tsx
@@ -1125,8 +1126,37 @@ directory. Use a file URL to resolve from a module instead.
 
 Route groups such as `(guides)` add no URL segment. Mini skips hidden folders,
 `_private` folders, `node_modules` and symlinks inside the tree. Put a shared
-`not-found.tsx` at the root for missing pages. Keep dynamic routes such as
-`[slug]` and request-specific content outside this public directory.
+`not-found.tsx` at the root for missing pages.
+
+Add a folder named `[id]` to render any user on request. At `/users/ada`, both
+functions receive `{ params: { id: "ada" } }`.
+
+```tsx
+// src/app/users/[id]/page.tsx
+import type { PageProps } from "@farm.js/mini/node";
+
+type Props = PageProps<"/users/[id]">;
+
+export function generateMetadata({ params }: Props) {
+  return { title: `User ${params.id}` };
+}
+
+export default function User({ params }: Props) {
+  return <h1>User {params.id}</h1>;
+}
+```
+
+A fixed `users/new/page.jsx` wins over `[id]`. Use `[...slug]` for one or more segments
+or `[[...slug]]` for zero or more. Mini joins the segments with `/` and uses `""` for
+an absent optional slug. A fixed path can also render on every request by exporting
+`const dynamic = "force-dynamic"`. Request-time pages are public. Mini sends
+`Cache-Control: private, no-store` and leaves them out of its sitemap, agent indexes
+and MCP server.
+
+For static export, add `export function generateStaticParams() { return [{ id: "ada" }]; }`
+to the user page. This writes `users/ada.html`. The running server still accepts
+`/users/grace`. Each parameterized page needs an explicit list for export, and
+`force-dynamic` pages are omitted.
 
 An exported `markdown` string adds a discoverable `/docs/start.md` alternate. A reader
 can request the same text from `/docs/start` with `Accept: text/markdown`, or through
@@ -1137,7 +1167,7 @@ existing URLs use `markdown = { path: "/files/start.md", content }`. Pass the te
 of an existing index in `llmsTxt` to keep it.
 
 For a bundled app or a Cloudflare Worker, import your pages and use a map such as
-`pages: { "/docs/start": start }`. This skips filesystem discovery.
+`pages: { "/docs/start": start, "/users/[id]": user }`. This skips filesystem discovery.
 In a Worker, `export default { fetch: docs.fetch }` serves the same site. Use it
 instead of Cloudflare's `httpServerHandler` bridge, which compresses each page a second time.
 With a compatibility date before 2026-12-01, set the `nodejs_compat` flag.
@@ -1145,7 +1175,7 @@ The same handler runs on Bun and Deno.
 
 Use `notFound` instead of a root 404 file and `redirects` for paths that moved.
 `robotsTxt` serves your own rules, and `mcp: false` removes the MCP server. A page's
-`metadata.lastModified` dates its sitemap entry. Mini compresses pages and generated files
+`metadata.lastModified` dates its sitemap entry. Mini compresses fixed pages and generated files
 from 1 KiB up for clients that accept Brotli or gzip, once per encoding. For a static host,
 `renderFiles` from the same entry takes the same page options and returns file names with
 their bytes.
@@ -1163,7 +1193,8 @@ until the update succeeds. Mini also refreshes the generated lists if their entr
 change. This affects only the current handler. Refresh dependent pages separately
 and recreate the handler for a new shell, asset URLs or route list.
 
-For live requests, use `createApp` and render the page on demand.
+If your host already handles routing or needs access to the request, use `createApp`
+to render the page yourself.
 
 ```ts
 import { createApp } from "@farm.js/mini";
@@ -1177,14 +1208,16 @@ export function GET() {
 }
 ```
 
-Without a renderer, Mini escapes page text and metadata. For components, pass a config
-such as `defineConfig({ renderer: preact() })` using `@farm.js/mini` and
-`@farm.js/preact`. Mini trusts the renderer's HTML, including head markup. Sanitize
-untrusted content before returning markup.
+Mini matches the URL and supplies the props. The renderer turns the component into
+HTML. For example, Preact apps can pass `renderer: preact()` from `@farm.js/preact`.
+Another UI library can supply its own server module with `renderToString` and
+optionally `createElement`. Your build still compiles the component files.
+Without a renderer, Mini escapes page text. Mini trusts renderer HTML, including
+head markup. Sanitize untrusted content before returning markup.
 
-After installing the workspace, run `pnpm --filter farm-mini-example dev`.
-Edit a command in `examples/mini/src/app/docs/start/page.tsx` and refresh the printed URL.
-The same edit appears at `/docs/start.md`. Visit `/live` for a fresh render on each request.
+In the running example, edit a command in `examples/mini/src/app/docs/start/page.tsx`
+and refresh the printed URL. The same edit appears at `/docs/start.md`. Visit
+`/users/grace` for a dynamic route and `/live` for a fresh request ID.
 
 In the workspace only, build Rust for `@farm.js/mini/rust`
 or Blood for `@farm.js/mini/blood`.

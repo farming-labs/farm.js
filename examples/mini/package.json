@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @farm.js/mini exec tsc --noCheck && tsx watch --include \"src/app/**/*\" server.ts",
+    "dev": "pnpm --filter @farm.js/mini run compile --noCheck && tsx watch --include \"src/app/**/*\" server.ts",
     "build": "node -e \"require('node:fs').rmSync('.farm/build', { recursive: true, force: true })\" && tsc",
     "serve": "tsx server.ts",
     "start": "tsx scripts/render.ts",

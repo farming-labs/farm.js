@@ -62,12 +62,28 @@ test("a directory produces the same snapshot and export as an explicit map", asy
   assert.match(await (await get("/docs/start")).text(), /<body>Updated</);
 });
 
+test("grouped dynamic directories match new params after the files are gone", async (t) => {
+  const options = await fixture(t, {
+    "(public)/posts/[id]/page.js":
+      'export const metadata = { title: "Post" }; export default ({params}) => params.id; export function generateStaticParams() { return [{id:"first"}]; }',
+    "posts/new/page.js": page,
+  });
+  const docs = await createHandler(options);
+  const files = await renderFiles(options);
+  assert.ok(files.get("posts/first.html").includes("<body>first<"));
+  await rm(join(options.root, "app"), { recursive: true });
+  const get = async (path) => (await docs.fetch(new Request(metadata.url + path))).text();
+  assert.match(await get("/posts/new"), /<body>Guide</);
+  assert.match(await get("/posts/second"), /<body>second</);
+});
+
 test("ambiguous and unsupported routes fail before any page runs", async (t) => {
   for (const [files, message] of [
     [{ "page.tsx": poison, "page.jsx": poison }, /page\.jsx.*page\.tsx/],
     [{ "(group)/page.js": poison, "page.js": poison }, /\(group\).*page\.js.*page\.js/],
     [{ "not-found.tsx": poison, "not-found.jsx": poison }, /not-found\.jsx.*not-found\.tsx/],
-    [{ "posts/[id]/page.js": poison }, /\/posts\/\[id\]/],
+    [{ "posts/[id/page.js": poison }, /\/posts\/\[id/],
+    [{ "posts/[id]/page.js": poison, "posts/[slug]/page.js": poison }, /Ambiguous.*posts/],
     [{ "sitemap.xml/page.js": poison }, /sitemap\.xml/],
   ]) {
     const options = await fixture(t, { "a/page.js": poison, ...files });

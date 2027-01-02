@@ -1,13 +1,17 @@
-export const metadata = { title: "Run locally", description: "Start the development server." };
+export const dynamic = "force-dynamic";
+export const metadata = {
+  title: { absolute: "Run locally" },
+  description: "Start the development server.",
+};
 
-type Props = { requestId: string; links?: boolean };
+type Props = { requestId?: string; links?: boolean };
 
-export default function Page({ requestId, links }: Props) {
+export default function Page({ requestId = crypto.randomUUID(), links }: Props) {
   return (
     <>
       <main data-request={requestId}>
         <article>
-          <h1>{metadata.title}</h1>
+          <h1>{metadata.title.absolute}</h1>
           <ol>
             <li>
               <code>pnpm install</code>

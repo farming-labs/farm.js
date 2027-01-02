@@ -7,6 +7,7 @@ import {
   type RouteModule,
   type SiteMetadata,
 } from "./app.js";
+import type { createRoutes } from "./dynamic.js";
 import { linkText, oneLine, withoutFrontMatter, type Markdown } from "./markdown.js";
 import { describeMcp, MCP_DESCRIPTION } from "./mcp.js";
 import {
@@ -27,10 +28,35 @@ interface PublicMetadata extends Metadata {
   lastModified?: string | Date;
 }
 
-export type PublicPage<T = string> = RouteModule<T, Record<string, never>, PublicMetadata> & {
+type Param<S> = S extends `[[...${infer Name}]]` | `[...${infer Name}]`
+  ? Name
+  : S extends `[${infer Name}]`
+    ? Name
+    : never;
+type Names<Path> = Path extends `${infer First}/${infer Rest}`
+  ? Param<First> | Names<Rest>
+  : Param<Path>;
+
+/** Decoded route parameters. Catch-alls join their segments with a slash. */
+export type PageProps<Path extends string = string> = {
+  params: Record<string extends Path ? string : Names<Path>, string>;
+};
+
+type StaticParams = readonly Record<string, string | readonly string[]>[];
+
+export type PublicPage<T = string, Props extends object = Record<string, never>> = RouteModule<
+  T,
+  Props,
+  PublicMetadata
+> & {
   /** Authored, public Markdown. Defaults to the page path plus .md, or /index.md for /. */
   markdown?: string | { path: string; content: string };
+  /** Render a literal path on each request and leave it out of static exports. */
+  dynamic?: "force-dynamic";
+  /** The public instances of a parameterized page to include in renderFiles. */
+  generateStaticParams?: () => StaticParams | Promise<StaticParams>;
 };
+type SitePage<T> = PublicPage<T> | PublicPage<T, PageProps>;
 
 /** The body of every 404. Mini never indexes it and answers Markdown requests itself. */
 type NotFoundPage<T = string> = RouteModule<
@@ -40,9 +66,21 @@ type NotFoundPage<T = string> = RouteModule<
 > & { markdown?: never };
 
 /** A public path map, or a directory of page modules relative to `root` or given as a file URL. */
-type Pages<T = string> = Readonly<Record<string, PublicPage<T>>> | string | URL;
+type Pages<T, Paths extends string> =
+  | string
+  | URL
+  | {
+      readonly [Path in Paths]: string extends Path
+        ? SitePage<T>
+        : Path extends `${string}[${string}]${string}`
+          ? PublicPage<T, PageProps<Path>>
+          : PublicPage<T>;
+    };
 
-export type SiteOptions<T = unknown> = Omit<FarmConfig, "metadata" | "renderer"> & {
+export type SiteOptions<T = unknown, Paths extends string = string> = Omit<
+  FarmConfig,
+  "metadata" | "renderer"
+> & {
   /**
    * The site's metadata with its `url`. Every page's own goes over it. Its name and description
    * also open llms.txt, structured data and MCP.
@@ -53,10 +91,10 @@ export type SiteOptions<T = unknown> = Omit<FarmConfig, "metadata" | "renderer">
   /** Replace the generated rules. They allow every crawler and link the sitemap. */
   robotsTxt?: string;
 } & (
-    | { renderer?: never; pages: Pages; notFound?: NotFoundPage }
+    | { renderer?: never; pages: Pages<string, Paths>; notFound?: NotFoundPage }
     | {
         renderer: FarmRenderer | MiniRenderer<T>;
-        pages: Pages<NoInfer<T>>;
+        pages: Pages<NoInfer<T>, Paths>;
         notFound?: NotFoundPage<NoInfer<T>>;
       }
   );
@@ -73,7 +111,7 @@ export interface Listing {
 
 export type ReadableListing = Listing & { markdown: Markdown };
 
-interface Entry {
+export interface Entry {
   file: PublicFile;
   alternate?: PublicFile | undefined;
 }
@@ -88,6 +126,7 @@ export interface Site {
   /** The served pages and Markdown files. */
   paths(): Iterable<string>;
   find(path: string): Entry | undefined;
+  match?: ((path: string) => (() => Promise<Entry | undefined>) | undefined) | undefined;
   missing: Entry;
   hasNotFound: boolean;
   readable(): ReadableListing[];
@@ -116,7 +155,7 @@ function readMarkdown(path: string, base: string, source: PublicPage["markdown"]
     typeof source === "string"
       ? { path: path === "/" ? "/index.md" : path + ".md", content: source }
       : (source ?? {});
-  if (!isPublicPath(target) || !target.endsWith(".md")) {
+  if (typeof source !== "string" && (!isPublicPath(target) || !target.endsWith(".md"))) {
     throw new MiniError("INVALID_INPUT", "Provide a local `markdown.path` such as /docs/guide.md.");
   }
   return { path: target, url: base + target, content: text(content, "markdown.content") };
@@ -139,8 +178,11 @@ async function named<T>(source: string, work: Promise<T>): Promise<T> {
   }
 }
 
-/** Render every page and derive the files that search engines and agents look for. */
-export async function createSite(options: SiteOptions, mcp: boolean): Promise<Site> {
+/** Prepare public snapshots and, for a running handler, register request-time pages. */
+export async function createSite(
+  options: SiteOptions,
+  { mcp = false, exporting = false }: { mcp?: boolean; exporting?: boolean },
+): Promise<Site> {
   const { pages: source, notFound: fallback, llmsTxt, robotsTxt, ...config } = options ?? {};
   const directory = typeof source === "string" || source instanceof URL;
   if (!directory && (!record(source) || !Object.keys(source).length)) {
@@ -168,9 +210,18 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
       );
     }
   }
+  let patterns: ReturnType<typeof createRoutes> | undefined;
+  async function checkPaths(paths: string[]) {
+    if (paths.some((path) => path.includes("["))) {
+      patterns = (await import("./dynamic.js")).createRoutes(paths, checkPath);
+    } else {
+      for (const path of paths) checkPath(path);
+    }
+  }
   const { pages, notFound } = directory
-    ? await (await import("./directory.js")).loadPages(source, config.root, fallback, checkPath)
+    ? await (await import("./directory.js")).loadPages(source, config.root, fallback, checkPaths)
     : { pages: source, notFound: fallback };
+  if (!directory) await checkPaths(Object.keys(pages));
 
   /** Structured data for a page, in front of any the app adds. */
   function webPage({ title, description, lastModified }: Listing, url: string) {
@@ -191,7 +242,11 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
     };
   }
 
-  async function prepare(path: string, page: PublicPage<unknown>): Promise<Snapshot> {
+  async function prepare(
+    path: string,
+    page: SitePage<unknown>,
+    params?: Record<string, string>,
+  ): Promise<Snapshot> {
     const url = base + path;
     let canonical = url;
     let listing: Listing | undefined;
@@ -217,7 +272,9 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
         jsonLd: [webPage(listing, canonical), ...list(merged.jsonLd)],
       };
     };
-    const document = await render(page, {}, { path, complete });
+    const document = params
+      ? await render(page as PublicPage<unknown, PageProps>, { params }, { path, complete })
+      : await render(page as PublicPage<unknown>, {}, { path, complete });
     const markdown = listing?.markdown;
     if (!markdown) return { listing, file: publicFile(document, "text/html") };
     return {
@@ -257,7 +314,7 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
   }
 
   const files = new Map<string, Entry>();
-  const routes = new Map<string, { page: PublicPage<unknown>; snapshot: Snapshot }>();
+  const routes = new Map<string, { page: SitePage<unknown>; snapshot: Snapshot }>();
   const listings = () => [...routes.values()].flatMap(({ snapshot }) => snapshot.listing ?? []);
   const readable = () => listings().filter((page): page is ReadableListing => !!page.markdown);
 
@@ -319,7 +376,7 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
     return entry;
   }
 
-  function publish(path: string, page: PublicPage<unknown>, snapshot: Snapshot) {
+  function publish(path: string, page: SitePage<unknown>, snapshot: Snapshot) {
     const previous = routes.get(path)?.snapshot.listing?.markdown?.path;
     const next = snapshot.listing?.markdown?.path;
     // Another page can claim the same alternate while the renderer is awaiting data.
@@ -334,9 +391,72 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
     for (const name of Object.keys(generated)) files.delete(name);
   }
 
+  const live = new Map<string, SitePage<unknown>>();
   for (const [path, page] of Object.entries(pages)) {
-    if (!directory) checkPath(path);
-    publish(path, page, await named(JSON.stringify(path), prepare(path, page)));
+    const pattern = path.includes("[");
+    if (page?.dynamic !== undefined && (pattern || page.dynamic !== "force-dynamic")) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        `Use \`dynamic = "force-dynamic"\` only on literal paths. Check ${path}.`,
+      );
+    }
+    if (
+      page?.generateStaticParams !== undefined &&
+      (!pattern || typeof page.generateStaticParams !== "function")
+    ) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        `Use a \`generateStaticParams\` function only on parameterized pages. Check ${path}.`,
+      );
+    }
+    if (!pattern && !page?.dynamic) {
+      publish(path, page, await named(JSON.stringify(path), prepare(path, page)));
+      continue;
+    }
+    if (
+      typeof page?.default !== "function" ||
+      (page.generateMetadata !== undefined &&
+        (page.metadata !== undefined || typeof page.generateMetadata !== "function"))
+    ) {
+      throw new MiniError(
+        "INVALID_INPUT",
+        `Export a default page function and either \`metadata\` or \`generateMetadata\` for ${path}.`,
+      );
+    }
+    if (page.markdown !== undefined) text(page.markdown, `markdown for ${path}`);
+    if (!exporting) {
+      live.set(path, page);
+    } else if (pattern) {
+      if (!page.generateStaticParams) {
+        throw new MiniError(
+          "INVALID_INPUT",
+          `Export \`generateStaticParams\` from ${path} to list the paths to write.`,
+        );
+      }
+      for (const item of patterns!.expand(path, await page.generateStaticParams())) {
+        publish(
+          item.path,
+          page,
+          await named(JSON.stringify(item.path), prepare(item.path, page, item.params)),
+        );
+      }
+    }
+  }
+
+  function match(request: string) {
+    const markdown = request.endsWith(".md");
+    const raw = markdown ? (request === "/index.md" ? "/" : request.slice(0, -3)) : request;
+    const found = patterns?.match(raw);
+    if (patterns && !found) return;
+    const path = found?.path ?? raw;
+    if (reserved.has(path)) return;
+    const page = live.get(found?.pattern ?? raw);
+    if (!page || (markdown && page.markdown === undefined)) return;
+    return async () => {
+      const snapshot = await prepare(path, page, found?.params ?? {});
+      if (!markdown) return snapshot;
+      if (snapshot.alternate) return { file: snapshot.alternate };
+    };
   }
 
   const pending = new Map<string, Promise<void>>();
@@ -344,6 +464,7 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
     base,
     name,
     find,
+    match: live.size ? match : undefined,
     readable,
     paths: () => [...files.keys()],
     hasNotFound: notFound !== undefined,
@@ -362,10 +483,14 @@ export async function createSite(options: SiteOptions, mcp: boolean): Promise<Si
     },
     async revalidatePath(path, replacement) {
       const route = routes.get(path);
-      if (!route) {
+      if (
+        !route ||
+        replacement?.dynamic !== undefined ||
+        replacement?.generateStaticParams !== undefined
+      ) {
         throw new MiniError(
           "INVALID_INPUT",
-          "Pass a registered HTML path from `pages` to `revalidatePath`.",
+          "Pass a registered static HTML path and a static page to `revalidatePath`.",
         );
       }
       const refresh = async () => {

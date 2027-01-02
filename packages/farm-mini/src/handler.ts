@@ -13,13 +13,14 @@ import {
   createSite,
   GENERATED,
   isPublicPath,
+  type Entry,
   type PublicPage,
   type Site,
   type SiteOptions,
 } from "./site.js";
 import { MiniError, record } from "./text.js";
 
-export type HandlerOptions<T = unknown> = SiteOptions<T> & {
+export type HandlerOptions<T = unknown, Paths extends string = string> = SiteOptions<T, Paths> & {
   /** Paths that moved for good, each with the path this handler serves instead. */
   redirects?: Readonly<Record<string, string>>;
   /** Serve a read-only MCP server at /mcp for pages with Markdown. Defaults to true. */
@@ -36,13 +37,19 @@ export interface PublicHandler<T = string> extends RequestListener {
   revalidatePath(path: string, page?: PublicPage<T>): Promise<void>;
 }
 
-function readRedirects(redirects: unknown, { find }: Site) {
+function readRedirects(redirects: unknown, { find, match }: Site) {
   if (!record(redirects)) {
     throw new MiniError("INVALID_OPTIONS", "Pass `redirects` as an object keyed by the old path.");
   }
   const moved = new Map<string, string>();
   for (const [from, to] of Object.entries(redirects)) {
-    if (!isPublicPath(from) || find(from) || typeof to !== "string" || !find(to)) {
+    if (
+      !isPublicPath(from) ||
+      find(from) ||
+      !isPublicPath(to) ||
+      Object.hasOwn(redirects, to) ||
+      !(find(to) || match?.(to))
+    ) {
       throw new MiniError(
         "INVALID_OPTIONS",
         `Point \`redirects\` from an unused path to a served path. Check ${JSON.stringify(from)}.`,
@@ -58,8 +65,8 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
   if (typeof mcp !== "boolean") {
     throw new MiniError("INVALID_OPTIONS", "Set `mcp` to true or false.");
   }
-  const site = await createSite(siteOptions as SiteOptions, mcp);
-  const { find, missing, readable, revalidatePath } = site;
+  const site = await createSite(siteOptions as SiteOptions, { mcp });
+  const { find, match, missing, readable, revalidatePath } = site;
   const moved = readRedirects(redirects, site);
   const answerMcp = createMcp(site);
 
@@ -68,11 +75,13 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
     return (target.length === 4 || target[4] === "?") && readable().length > 0;
   }
 
+  type HeadersIn = Pick<IncomingHttpHeaders, "accept" | "accept-encoding" | "if-none-match">;
+
   function answer(
     method: string | undefined,
     target: string,
-    headers: Pick<IncomingHttpHeaders, "accept" | "accept-encoding" | "if-none-match">,
-  ): Answer {
+    headers: HeadersIn,
+  ): Answer | Promise<Answer> {
     if (method !== "GET" && method !== "HEAD") {
       return { status: 405, headers: { Allow: "GET, HEAD" } };
     }
@@ -80,14 +89,36 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
     const path = query === -1 ? target : target.slice(0, query);
     const entry = find(path);
     if (!entry) {
-      const bare = path.endsWith("/") ? path.slice(0, -1) : "";
-      const location = moved.get(path) ?? (find(bare) ? bare : undefined);
+      const bare = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : "";
+      const location =
+        moved.get(path) ?? (bare && (find(bare) || match?.(bare)) ? bare : undefined);
       if (location) {
         const search = query === -1 ? "" : target.slice(query);
         const headers = { Location: location + search, "Cache-Control": CACHE_CONTROL };
         return { status: 301, headers };
       }
+      const render = match?.(path);
+      if (render) {
+        return render()
+          .then((result) => select(result, method, path, target, query, headers, true))
+          .catch((error): Answer => {
+            console.error(error);
+            return { status: 500, headers: { "Cache-Control": "private, no-store" } };
+          });
+      }
     }
+    return select(entry, method, path, target, query, headers);
+  }
+
+  function select(
+    entry: Entry | undefined,
+    method: string,
+    path: string,
+    target: string,
+    query: number,
+    headers: HeadersIn,
+    live = false,
+  ): Answer {
     const { file, alternate } = entry ?? missing;
     const markdown =
       alternate && (prefersMarkdown(headers.accept) || (!entry && path.endsWith(".md")));
@@ -96,15 +127,20 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
       query === -1 || !whole.markdown ? undefined : readPart(whole.markdown, target.slice(query));
     const selected = part
       ? publicFile(part.text, "text/markdown", { Vary: "Accept", Link: String(whole.headers.Link) })
-      : encode(whole, headers["accept-encoding"]);
+      : live
+        ? whole
+        : encode(whole, headers["accept-encoding"]);
+    const sent = live
+      ? { ...selected.headers, "Cache-Control": "private, no-store" }
+      : selected.headers;
     const status = entry ? (part?.status ?? 200) : 404;
     const condition = headers["if-none-match"];
     if (status === 200 && condition && matches(condition, selected.tag)) {
-      return { status: 304, headers: selected.headers };
+      return { status: 304, headers: sent };
     }
     return {
       status,
-      headers: selected.headers,
+      headers: sent,
       body: method === "HEAD" ? undefined : selected.body,
     };
   }
@@ -125,8 +161,12 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
     // A proxy may send the whole URL, and Node passes it on as is.
     const target = url.startsWith("/") ? url : readTarget(url);
     if (isMcp(target)) return serveMcp(req, res);
-    const { status, headers, body } = answer(req.method, target, req.headers);
-    res.writeHead(status, headers).end(body);
+    const result = answer(req.method, target, req.headers);
+    if (result instanceof Promise) {
+      void result.then(({ status, headers, body }) => {
+        if (!res.destroyed) res.writeHead(status, headers).end(body);
+      });
+    } else res.writeHead(result.status, result.headers).end(result.body);
   };
 
   async function fetch(request: Request) {
@@ -136,7 +176,7 @@ export async function createHandler(options: HandlerOptions): Promise<PublicHand
     const header = (name: string) => request.headers.get(name) ?? undefined;
     const { status, headers, body } = isMcp(target)
       ? await answerMcp({ method, host, header, read: (limit) => readStream(request, limit) })
-      : answer(method, target, {
+      : await answer(method, target, {
           accept: header("accept"),
           "if-none-match": header("if-none-match"),
         });
@@ -184,7 +224,7 @@ async function readStream({ body }: Request, limit: number) {
 }
 
 export async function renderFiles(options: SiteOptions): Promise<Map<string, Buffer>> {
-  const site = await createSite(options, false);
+  const site = await createSite(options, { exporting: true });
   const files = new Map<string, Buffer>();
   function add(name: string, body: Buffer) {
     if (files.has(name)) {
