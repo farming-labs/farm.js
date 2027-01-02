@@ -3706,12 +3706,10 @@ function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   dependencies.clear();
   for (const file of PROJECT_ALIAS_FILES) dependencies.add(path.join(projectRoot, file));
   const aliases = [
-    ...layerAliases.map(([name, directory]) => ({
-      prefix: `${name}/`,
-      suffix: "",
-      wildcard: true,
-      targets: [path.join(directory, "*")],
-    })),
+    ...layerAliases.flatMap(([name, directory]) => [
+      { prefix: name, suffix: "", wildcard: false, targets: [directory] },
+      { prefix: `${name}/`, suffix: "", wildcard: true, targets: [path.join(directory, "*")] },
+    ]),
     ...readTsconfigPathAliases(projectRoot, dependencies),
     ...readPackageImportAliases(projectRoot),
   ];
