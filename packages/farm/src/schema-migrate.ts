@@ -704,7 +704,8 @@ function readMariaDbDefault(value: string | null): string | null {
 
 /**
  * MySQL and MariaDB keep their catalog in three-byte UTF-8, so a default with an
- * emoji works but is reported with question marks. The rest of it is compared.
+ * emoji works but is reported with one question mark for it, or one for each of
+ * its four bytes. The rest of the default is compared.
  */
 function isSameDefault(
   expected: string | null,
@@ -713,9 +714,10 @@ function isSameDefault(
 ): boolean {
   if (expected === actual) return true;
   if (dialect !== "mysql" || expected === null || actual === null) return false;
-  if (!/[\u{10000}-\u{10ffff}]/u.test(expected)) return false;
-  const reported = (value: string) => value.replace(/[?\u{10000}-\u{10ffff}]+/gu, "?");
-  return reported(expected) === reported(actual);
+  const parts = expected.split(/[\u{10000}-\u{10ffff}]/u);
+  if (parts.length === 1) return false;
+  const literals = parts.map((part) => part.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&"));
+  return new RegExp(`^${literals.join("\\?(?:\\?{3})?")}$`, "u").test(actual);
 }
 
 function normalizeDatabaseDefault(

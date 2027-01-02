@@ -1346,6 +1346,7 @@ describe("dialect-specific introspection", () => {
             theme: { type: "string", default: "it's \\ dark" },
             quoted: { type: "string", default: "'x'" },
             icon: { type: "string", default: "é 📄 page" },
+            help: { type: "string", default: "(a|b)? 📄📁?" },
             raw: { type: "string", default: "5\\% \\t\t\r\n\x1a" },
             note: { type: "string", nullable: true },
             ratio: { type: "number", default: 1e-7 },
@@ -1382,6 +1383,7 @@ describe("dialect-specific introspection", () => {
       ["theme", "varchar(255)", false, "'it''s \\\\ dark'"],
       ["quoted", "varchar(255)", false, "'''x'''"],
       ["icon", "varchar(255)", false, "'é ? page'"],
+      ["help", "varchar(255)", false, "'(a|b)? ?????????'"],
       // The form it writes for a default in parentheses, with every escape it knows.
       ["raw", "varchar(255)", false, "'5\\\\% \\\\t\t\\r\\n\\Z'"],
       ["note", "varchar(255)", true, "NULL"],
@@ -1395,6 +1397,7 @@ describe("dialect-specific introspection", () => {
       ["theme", "varchar(255)", false, "it's \\ dark"],
       ["quoted", "varchar(255)", false, "'x'"],
       ["icon", "varchar(255)", false, "é ? page"],
+      ["help", "varchar(255)", false, "(a|b)? ???"],
       ["raw", "varchar(255)", false, "5\\% \\t\t\r\n\x1a"],
       ["note", "varchar(255)", true, null],
       ["ratio", "double", false, "0.0000001"],
@@ -1424,6 +1427,7 @@ describe("dialect-specific introspection", () => {
       const changed = mariaDbColumns.map((column): Column => {
         if (column[0] === "theme") return ["theme", "varchar(255)", false, "'light'"];
         if (column[0] === "icon") return ["icon", "varchar(255)", false, "'é ? pages'"];
+        if (column[0] === "help") return ["help", "varchar(255)", false, "'(a|b)? ????'"];
         if (column[0] === "note") return ["note", "varchar(255)", true, "'NULL'"];
         if (column[0] === "data") return ["data", "text", true, "NULL"];
         return column;
@@ -1443,6 +1447,7 @@ describe("dialect-specific introspection", () => {
       ).toEqual([
         ["theme", ["default"], '"light"'],
         ["icon", ["default"], '"é ? pages"'],
+        ["help", ["default"], '"(a|b)? ????"'],
         ["note", ["default"], '"NULL"'],
         ["data", ["type"], null],
       ]);
