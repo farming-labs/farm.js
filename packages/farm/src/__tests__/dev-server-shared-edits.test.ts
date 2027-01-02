@@ -57,6 +57,16 @@ export default function Page() {
   const [count, setCount] = useState(0);
   return <main><button id="count" onClick={() => setCount(count + 1)}>{count}</button><Card /><Badge /></main>;
 }`,
+  "src/menu.module.css": ".menu { color: rgb(1, 2, 3); }",
+  "src/menu.tsx": `"use client";
+import { useState } from "react";
+import styles from "./menu.module.css";
+export function Menu() {
+  const [open, setOpen] = useState(false);
+  return <button id="menu" className={styles.menu} onClick={() => setOpen(!open)}>Menu {open ? "open" : "closed"}</button>;
+}`,
+  "src/app/menu/page.tsx": `import { Menu } from "../../menu";
+export default function Page() { return <main><Menu /></main>; }`,
   "src/app/shell/layout.tsx": `"use client";
 import { useState } from "react";
 export default function Shell({ children }) {
@@ -137,6 +147,25 @@ it.each([
       await openLivePage();
       await editCard("In the browser");
       expect(await count.textContent()).toBe("1");
+
+      // In islands mode a client component waits for the first use of the page. Vite knows it from
+      // an earlier visit, and sends an update for code that this page does not run yet.
+      const menu = page.locator("#menu");
+      await page.goto(`${origin}/menu`, { waitUntil: "networkidle" });
+      await menu.click();
+      await expect.poll(() => menu.textContent(), { timeout: 15_000 }).toBe("Menu open");
+      await page.goto(`${origin}/menu`, { waitUntil: "networkidle" });
+      await edit("src/menu.tsx", FILES["src/menu.tsx"].replace(">Menu {", ">List {"));
+      await expect.poll(() => menu.textContent(), { timeout: 10_000 }).toBe("List closed");
+      await page.waitForLoadState("networkidle");
+      await edit("src/menu.module.css", ".menu { color: rgb(4, 5, 6); }");
+      await expect
+        .poll(() => menu.evaluate((element) => getComputedStyle(element).color), {
+          timeout: 10_000,
+        })
+        .toBe("rgb(4, 5, 6)");
+      await menu.click();
+      await expect.poll(() => menu.textContent(), { timeout: 15_000 }).toBe("List open");
     } finally {
       await browser.close();
     }
