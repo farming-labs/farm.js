@@ -44,6 +44,10 @@ export async function startDevServer(
  * server answers requests a little earlier than the start ends. While no server listens, such an
  * error still ends the process, since the start may never end. The returned function says that it
  * has: a restart after a config edit then has no listening server for a moment.
+ *
+ * Any listening server counts, also one that a plugin opened for itself. The start then goes on
+ * with the error in the log. With `--unhandled-rejections=warn` Node itself reports a rejection
+ * and goes on, so this listener does not see it.
  */
 export function keepRunningAfterUncaughtErrors(): () => void {
   let started = false;
