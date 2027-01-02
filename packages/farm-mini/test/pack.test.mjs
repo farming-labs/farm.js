@@ -6,20 +6,35 @@ import { pack } from "./pack.mjs";
 
 test("packed JS and declarations work without native addons or a renderer", (t) => {
   const { node, compile } = pack(t);
-  compile("consumer.mts");
-  node("--no-addons", "consumer.mjs");
+  compile("consumer.ts");
+  node("--no-addons", "consumer.js");
   compile(
-    "node-consumer.mts",
+    "node-consumer.ts",
     "--typeRoots",
     fileURLToPath(new URL("../node_modules/@types", import.meta.url)),
     "--types",
     "node",
   );
-  node("--no-addons", "node-consumer.mjs");
+  node("--no-addons", "node-consumer.js");
 });
 
 test("a host that only calls createApp never loads the public docs code", (t) => {
   const { dir, node } = pack(t);
+  for (const file of ["directory", "dynamic", "router"]) {
+    unlinkSync(join(dir, "dist", file + ".js"));
+  }
+  node(
+    "--no-addons",
+    "--input-type=module",
+    "-e",
+    `
+    import { createHandler, renderFiles } from "@farm.js/mini/node";
+    const page = { metadata: { title: "Guide" }, default: () => "Hello" };
+    const site = { metadata: { url: "https://example.org" }, pages: { "/": page } };
+    await createHandler(site);
+    await renderFiles(site);
+  `,
+  );
   for (const file of ["handler", "site", "response", "mcp", "markdown"]) {
     unlinkSync(join(dir, "dist", file + ".js"));
   }

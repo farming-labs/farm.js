@@ -20,7 +20,7 @@ export interface FarmRenderer {
 }
 
 export type FarmConfig<T = unknown> = {
-  /** Directory from which Node resolves a renderer descriptor. */
+  /** Directory from which Node resolves a renderer descriptor and relative page directories. */
   root?: string;
   lang?: string;
   /** The site's metadata. Every page's own goes over it. */

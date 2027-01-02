@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { createApp } from "@farm.js/mini/rust";
-import { serve } from "./server.mjs";
+import { serve } from "../server/index.js";
 
 test("serve live documents from Rust without Bun, hide failures and release the port", async () => {
   const app = createApp();
@@ -113,8 +113,8 @@ test("reject route patterns and unusable responses before listening", async () =
 });
 
 test("start the production example, render a fresh React page and shut down", async (t) => {
-  const child = spawn(process.execPath, ["server.mjs"], {
-    cwd: new URL(".", import.meta.url),
+  const child = spawn(process.execPath, ["--import", "tsx", "server/index.js"], {
+    cwd: new URL("../", import.meta.url),
     env: { ...process.env, NODE_ENV: "production" },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -137,8 +137,8 @@ test("start the production example, render a fresh React page and shut down", as
     const res = await fetch(url);
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.match(html, /<h1>Run locally<\/h1>/);
-    assert.match(html, /<meta property="og:title" content="Run locally">/);
+    assert.match(html, /<h1>Live render<\/h1>/);
+    assert.match(html, /<meta property="og:title" content="Live render">/);
     const id = html.match(/data-request="([^"]+)"/)?.[1];
     assert.ok(id);
     ids.add(id);

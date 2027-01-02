@@ -568,9 +568,9 @@ test("an error names the page or option to fix", async () => {
   await assert.rejects(create({ pages: { "/a": { ...page, metadata: { title: "a\0" } } } }), {
     message: 'Remove NUL and unpaired surrogates from `metadata.title`. Check "/a".',
   });
-  await assert.rejects(create({ pages: { "/a": page, "/blog/[slug]": page } }), {
+  await assert.rejects(create({ pages: { "/a": page, "/blog/[slug": page } }), {
     code: "INVALID_INPUT",
-    message: /such as \/docs\/guide .+ Check "\/blog\/\[slug\]"\.$/,
+    message: /such as \/docs\/guide .+ Check "\/blog\/\[slug"\.$/,
   });
 
   const unknown = (names) => ({

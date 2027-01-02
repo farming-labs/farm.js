@@ -3,19 +3,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node example.mjs",
-    "build:server": "pnpm --filter @farm.js/mini build:rust && node build-server.mjs",
-    "serve": "node node.mjs",
+    "dev": "pnpm --filter @farm.js/mini run compile --noCheck && tsx watch --include \"src/**/*\" server.ts",
+    "build": "tsx scripts/prepare-build.ts && tsc",
+    "serve": "tsx server.ts",
+    "start": "node .farm/build/server.js",
+    "render": "tsx scripts/render.ts",
+    "export:files": "tsx scripts/export-files.ts",
+    "type-check": "tsc --noEmit",
     "test": "pnpm --filter @farm.js/mini build && pnpm run test:node",
-    "test:node": "node --no-addons --test node.test.mjs",
-    "serve:native": "node server.mjs",
-    "serve:links": "node server.mjs --links",
-    "test:links": "pnpm run build:server && node --test links.test.mjs",
-    "test:server": "pnpm run build:server && node --test server.test.mjs",
-    "export:files": "node export-files.mjs",
-    "export:static": "node export-static.mjs",
+    "test:node": "pnpm run build && node --import tsx --no-addons --test test/node.test.js",
+    "build:server": "pnpm --filter @farm.js/mini build:rust && node server/build.js",
+    "serve:native": "tsx server/index.js",
+    "serve:links": "tsx server/index.js --links",
+    "test:links": "pnpm run build:server && node --test test/links.test.js",
+    "test:server": "pnpm run build:server && node --test test/server.test.js",
+    "export:static": "tsx server/export.ts",
     "serve:static": "cargo run --manifest-path server/Cargo.toml --release --locked -- .farm/public.json",
-    "test:static": "pnpm --filter @farm.js/mini build:rust && cargo build --manifest-path server/Cargo.toml --release --locked && node --test static.test.mjs"
+    "test:static": "pnpm --filter @farm.js/mini build:rust && cargo build --manifest-path server/Cargo.toml --release --locked && node --test test/static.test.js"
   },
   "dependencies": {
     "@farm.js/mini": "workspace:*",
@@ -23,6 +27,11 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.52.0"
+    "@playwright/test": "^1.52.0",
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "tsx": "4.21.0",
+    "typescript": "^5.3.3"
   }
 }

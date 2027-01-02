@@ -7,6 +7,7 @@ export const options = {
   renderer: { renderToString: (body) => body },
   pages: {
     "/share": { metadata: { title: "Share a file" }, markdown, default: () => html },
+    "/files/[id]": { metadata: { title: "File" }, default: ({ params }) => "File " + params.id },
   },
   redirects: { "/old": "/share" },
 };

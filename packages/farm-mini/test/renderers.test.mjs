@@ -47,7 +47,13 @@ for (const [descriptor, element, render] of [
     const handler = await createHandler({
       ...config,
       metadata: { url: "https://example.org" },
-      pages: { "/docs": { metadata: page.metadata, default: () => element("h1", null, name) } },
+      pages: {
+        "/docs": { metadata: page.metadata, default: () => element("h1", null, name) },
+        "/people/[id]": {
+          metadata: page.metadata,
+          default: ({ params }) => element("h1", null, params.id),
+        },
+      },
     });
     const server = createServer(handler).listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -56,6 +62,8 @@ for (const [descriptor, element, render] of [
     const doc = await result.text();
     assert.ok(doc.includes('<link rel="canonical" href="https://example.org/docs">'));
     assert.ok(doc.includes(`<body>${expected}</body>`));
+    const profile = await fetch(new URL("/people/" + encodeURIComponent(name), result.url));
+    assert.ok((await profile.text()).includes(`<body>${expected}</body>`));
     await handler.revalidatePath("/docs", {
       metadata: page.metadata,
       default: () => element("h1", null, "New & improved"),

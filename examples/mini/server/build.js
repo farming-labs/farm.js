@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = fileURLToPath(new URL(".", import.meta.url));
+const root = join(import.meta.dirname, "..");
 const target = join(root, "server", "target");
 execFileSync(
   "cargo",

@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { chromium } from "@playwright/test";
 
 test("the optional reader keeps real links, history and full document fallbacks", async (t) => {
-  const server = spawn(process.execPath, ["server.mjs", "--links"], {
-    cwd: new URL(".", import.meta.url),
+  const server = spawn(process.execPath, ["--import", "tsx", "server/index.js", "--links"], {
+    cwd: new URL("../", import.meta.url),
     stdio: ["ignore", "pipe", "inherit"],
   });
   const ended = once(server, "exit");
@@ -33,10 +33,10 @@ test("the optional reader keeps real links, history and full document fallbacks"
   assert.equal(await page.locator('a[href="/live"]').count(), 1);
   assert.equal(await page.evaluate(() => Boolean(window.navigation)), true);
   const origin = await page.evaluate(() => performance.timeOrigin);
-  const next = page.getByRole("link", { name: "Run locally" });
+  const next = page.getByRole("link", { name: "Live render" });
   await next.click();
-  await page.getByRole("heading", { name: "Run locally" }).waitFor();
-  assert.equal(await page.title(), "Run locally");
+  await page.getByRole("heading", { name: "Live render" }).waitFor();
+  assert.equal(await page.title(), "Live render");
   assert.equal(await page.evaluate(() => performance.timeOrigin), origin);
   await page.goBack();
   await next.waitFor();
@@ -55,7 +55,7 @@ test("the optional reader keeps real links, history and full document fallbacks"
     '<title>Stale</title><meta name="description" content="Stale"><main>Stale</main><a rel="next" href="/live">Stale</a>';
   await pending.fulfill({ status: 200, contentType: "text/html", body });
   // This load ends after the stale one, so a wrong update would show by now.
-  await page.evaluate(() => fetch("/reader.mjs").then((response) => response.text()));
+  await page.evaluate(() => fetch("/reader.js").then((response) => response.text()));
   assert.equal(await next.count(), 1);
   assert.equal(await page.title(), "Create & run a Farm.js app");
   assert.equal(page.url(), url);
@@ -66,7 +66,7 @@ test("the optional reader keeps real links, history and full document fallbacks"
       : route.fulfill({ status: 503, body: "unavailable" }),
   );
   await next.click();
-  await page.getByRole("heading", { name: "Run locally" }).waitFor();
+  await page.getByRole("heading", { name: "Live render" }).waitFor();
   assert.notEqual(await page.evaluate(() => performance.timeOrigin), origin);
   assert.deepEqual(errors, []);
   await page.close();
@@ -75,7 +75,7 @@ test("the optional reader keeps real links, history and full document fallbacks"
     viewport: { width: 390, height: 844 },
   });
   await plain.goto(url);
-  await plain.getByRole("link", { name: "Run locally" }).click();
-  await plain.getByRole("heading", { name: "Run locally" }).waitFor();
+  await plain.getByRole("link", { name: "Live render" }).click();
+  await plain.getByRole("heading", { name: "Live render" }).waitFor();
   await plain.close();
 });

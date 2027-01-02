@@ -1,125 +1,91 @@
-# Mini example
+# Farm.js Mini
 
-**A docs site on [`@farm.js/mini`](../../packages/farm-mini/README.md), served by Node.js without an app build.**
+**One file per route, with React on the server and plain HTML in the browser.**
+The example uses the workspace build of Mini. It sends no client JavaScript.
 
-From the repository root, after `pnpm install`, run
+## Run it
 
-```sh
-pnpm --filter @farm.js/mini build
-pnpm --filter farm-mini-example serve
-```
-
-Open the printed URL. [`node.mjs`](./node.mjs) renders `/docs/start` once and serves `/live`
-separately with React on each request. Neither path loads a native addon. Stop with Ctrl+C.
-
-- `pnpm --filter farm-mini-example start` prints one document.
-- `pnpm --filter farm-mini-example export:files` writes the [static export](./export-files.mjs) to
-  `.farm/site`.
-
-The rest of this page covers experiments that need a Rust toolchain. None of them is part of the
-npm package.
-
-## Rust listener
-
-Build the two native modules with Rust 1.88 or newer.
+From the Farm.js repository root, use Node.js 22.13 or newer.
 
 ```sh
-pnpm --filter farm-mini-example build:server
-pnpm --filter farm-mini-example serve:native
+pnpm install
+pnpm --filter farm-mini-example dev
 ```
 
-Open `/live` at the printed loopback address. Each request gets a fresh
-`data-request` value on `<main>`. The [Rust listener](./server/src/lib.rs)
-accepts HTTP connections, matches paths and writes responses. Node runs
-[the React component](./src/app/live/page.mjs) and React DOM
-in the same process. Mini's Rust writer builds the document. No Bun installation
-or second server is needed. React and the listener belong to the example.
+Open the printed URL. The home page links to each example. Edit a file and
+refresh to see the change. Use `PORT` to change the port and Ctrl+C to stop.
 
-The [host](./server.mjs) also renders `/docs/start` once with a
-custom renderer. Rust serves that page directly from memory, ignoring cookies and
-query strings. Use this only for content every visitor may see. Restart after edits.
+| File in [`src/app`](./src/app)                             | Try it                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [`page.jsx`](./src/app/page.jsx)                           | Open `/` to see the routes.                                               |
+| [`docs/start/page.tsx`](./src/app/docs/start/page.tsx)     | Edit a command and refresh `/docs/start` and `/docs/start.md`.            |
+| [`users/[id]/page.tsx`](./src/app/users/%5Bid%5D/page.tsx) | Switch between `/users/ada` and `/users/grace` to see `params.id` change. |
+| [`live/page.tsx`](./src/app/live/page.tsx)                 | Open `/live` and select **Render again** for a new request ID.            |
+| [`not-found.tsx`](./src/app/not-found.tsx)                 | Visit `/missing` for the shared 404.                                      |
 
-In the example, `await serve({ files, paths, render })` reads each public `Response`
-in the `files` map before listening. List literal live paths in `paths`. If omitted,
-`render(request)` handles every path outside the public map. Return document bytes,
-a string, a buffered Web response or `null` for a 404. GET and HEAD run the same
-handler. Rust sets the body length and omits the bytes on HEAD. The host rejects
-connection-specific response headers and reports render failures as a generic 500.
-It provides no authentication, compression, request body or streaming support.
+## Add a page
 
-Stop with Ctrl+C or `await server.stop()`. The listener caps both connections and
-pending renders at 256. It waits up to 30 seconds for a render and five seconds to
-drain connections on shutdown. A timeout does not cancel application work.
-Run `pnpm --filter farm-mini-example test:server` to exercise the listener.
+Create `src/app/posts/[slug]/page.tsx` and open `/posts/hello`.
 
-## Try in-page navigation
+```tsx
+import type { PageProps } from "@farm.js/mini/node";
 
-This demo runs on the Rust listener, so build that first.
+export const metadata = { title: "Post" };
 
-```sh
-pnpm --filter farm-mini-example build:server
-pnpm --filter farm-mini-example serve:links
+export default function Post({ params }: PageProps<"/posts/[slug]">) {
+  return <h1>{params.slug}</h1>;
+}
 ```
 
-Open the printed URL and follow **Run locally**. Use Back to return to the first page.
-Both URLs work directly and without JavaScript. No page is prefetched.
+The directory registers the route. The links on the home page are ordinary
+anchors. You can add a link there if you want this page in the list.
 
-The [example browser helper](./links.mjs) uses the Navigation API
-only for the two listed public paths. They share one layout, set of scripts and
-security policy. Each visit fetches the complete HTML document. The [reader](./reader.mjs)
-updates the title, description, article and link synchronously. The browser owns
-history and cancels superseded loads. If an update fails, the browser reloads the
-destination. With no Navigation API, links keep their native behavior.
+## How it works
 
-Keep unrelated pages, downloads, personalized content and pages with different
-head requirements on normal document navigation. The helper returns a function
-that removes its listener. It belongs to the example and adds no code to Mini.
-To exercise it in Chrome, run
-`PLAYWRIGHT_CHANNEL=chrome pnpm --filter farm-mini-example test:links`. Omit the
-environment variable to use Playwright's installed Chromium.
+[`server.ts`](./server.ts) gives the Node server a single request handler.
 
-## Serve an exported site with Rust
+```ts
+import { createServer } from "node:http";
+import { createHandler } from "@farm.js/mini/node";
+import { site } from "./src/site.ts";
 
-For a small, public, text-only site, you can render once and serve the result without
-a JS process. This optional example uses Rust 1.88 or newer. Run from the repository
-root with the workspace dependencies installed.
-
-```sh
-pnpm --filter @farm.js/mini build:rust
-pnpm --filter farm-mini-example export:static
-pnpm --filter farm-mini-example serve:static
+const docs = await createHandler(site);
+createServer(docs).listen(3000);
 ```
 
-Open `/docs/start` at the printed loopback address. The [exporter](./export-static.mjs)
-uses the Rust writer. The [server](./server/src/main.rs) accepts the
-same UTF-8 output from any renderer. Decode native writer bytes with
-`new TextDecoder("utf-8", { fatal: true }).decode(bytes)` before writing the JSON.
+[`src/site.ts`](./src/site.ts) points Mini at the pages directory, sets the
+public origin and supplies React's `createElement` and `renderToString`. Mini
+matches the URL and passes the props. [Your renderer](../../packages/farm-mini/README.md#use-a-renderer)
+turns the component into HTML. [`src/shell.html`](./src/shell.html) holds the
+shared navigation and CSS. Keep private content outside the pages directory.
 
-`serve:static` builds a standalone binary and runs it with `.farm/public.json` from the
-example. To serve your own export, pass your file instead.
+## Build and export
 
-```sh
-cargo run --manifest-path examples/mini/server/Cargo.toml --release --locked -- path/to/export.json
+Run these commands in `examples/mini` after building the workspace package
+with `pnpm --filter @farm.js/mini build` or starting the dev server once.
+
+| Command                    | Result                                                                |
+| -------------------------- | --------------------------------------------------------------------- |
+| `pnpm dev`                 | Run the source with file watching.                                    |
+| `pnpm build && pnpm start` | Type-check, then serve compiled JavaScript without a JSX loader.      |
+| `pnpm render`              | Print the guide as one HTML document.                                 |
+| `pnpm export:files`        | Write the [static export](./scripts/export-files.ts) to `.farm/site`. |
+
+Mini prepares fixed pages once. Bracket routes and pages marked
+`dynamic = "force-dynamic"` render on demand. For static export, each bracket
+route needs a list of public paths. Add this to the post above to write
+`posts/hello.html`.
+
+```ts
+export function generateStaticParams() {
+  return [{ slug: "hello" }];
+}
 ```
 
-The file holds an array like this.
+The running server still matches other slugs. The export includes only
+`/users/ada` for the user example and omits `/live`. The export script supplies
+an `exporting` prop to hide links that require a server. Configure the host
+to serve clean URLs and use `404.html` for missing pages.
 
-```json
-[
-  { "path": "/", "kind": "html", "body": "<!doctype html><title>Guide</title>" },
-  { "path": "/reader.css", "kind": "css", "body": "body { margin: auto }", "revalidate": true }
-]
-```
-
-Use `html`, `css`, `js` or `svg`. Enter each path once. Use `/` or literal path segments
-made of ASCII letters, digits, underscores and hyphens, with optional dotted extensions.
-The server validates the entire export before listening. It holds the responses in
-memory, accepts GET and HEAD and ignores query strings and cookies. Only include
-trusted content that every visitor may see. Responses use identity encoding and
-`Cache-Control: private, no-store` by default. Set `revalidate: true` on a public file
-to allow storage with `Cache-Control: public, max-age=0, must-revalidate`. The
-listener sends the full file on each GET. It has no validators, filesystem lookup,
-live route or renderer on a request. Stop with Ctrl+C, export again and restart
-to update content. The release build uses link-time optimization, which adds
-compilation work the first time you build the optional server.
-Use `pnpm --filter farm-mini-example test:static` to test both standalone release binaries.
+The [optional Rust examples](./server/README.md) cover a native listener,
+in-page navigation and a standalone static server.

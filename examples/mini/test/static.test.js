@@ -11,7 +11,7 @@ import { createApp } from "@farm.js/mini/rust";
 
 const target = process.env.CARGO_TARGET_DIR
   ? resolve(process.env.CARGO_TARGET_DIR)
-  : fileURLToPath(new URL("./server/target/", import.meta.url));
+  : fileURLToPath(new URL("../server/target/", import.meta.url));
 const binary = join(
   target,
   "release",
