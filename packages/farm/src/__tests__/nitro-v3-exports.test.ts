@@ -26,7 +26,7 @@ describe("Nitro v3 package entry points", () => {
       version?: string;
     };
 
-    expect(packageJSON.version).toBe("3.0.260903-beta");
+    expect(packageJSON.version).toBe("3.0.261221-rc");
     expect(packageJSON.exports).toMatchObject({
       "./app": expect.any(String),
       "./builder": expect.any(String),

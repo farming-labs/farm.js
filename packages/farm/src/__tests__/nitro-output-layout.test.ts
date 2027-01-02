@@ -46,7 +46,9 @@ describe("Farm Nitro output layout", () => {
     expect(options.output?.serverDir).toContain("_worker.js");
   });
 
-  it("matches Nitro's own Netlify layout with Farm's default Netlify output", async () => {
+  // Nitro moved to `.netlify/v1/functions`. Netlify reads this folder too, and it is the one
+  // Farm.js documents.
+  it("keeps Farm's documented Netlify folder, with Nitro's public files", async () => {
     const rootDir = process.cwd();
     const native = await loadOptions({ preset: "netlify", rootDir, serverDir: rootDir });
     const farm = await loadOptions({
@@ -59,7 +61,6 @@ describe("Farm Nitro output layout", () => {
       ),
     });
 
-    expect(farm.output?.serverDir).toBe(native.output?.serverDir);
     expect(farm.output?.publicDir).toBe(native.output?.publicDir);
     expect(path.resolve(farm.output?.serverDir ?? "")).toBe(
       path.join(rootDir, ".netlify", "functions-internal", "server"),

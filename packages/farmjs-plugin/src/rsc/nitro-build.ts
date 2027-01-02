@@ -402,15 +402,19 @@ export default defineEventHandler(async (event) => {
       prerenderedPagesModule ? "\n    readPrerenderedPage: readFarmPrerenderedPage," : ""
     }
   });
-  // H3's prepared headers override Response headers. Keep both the runtime's
-  // fields (e.g. Accept-Encoding from static middleware) and the app's fields.
+  // H3 appends the event's Vary (e.g. Accept-Encoding from static middleware) to the response's
+  // own, which the app and the runtime both add to. Name each field once, on the response.
   const vary = [event.res.headers.get('vary'), response.headers.get('vary')]
     .filter(Boolean).join(',').split(',').map(value => value.trim()).filter(Boolean);
-  if (vary.length) {
-    const fields = new Map(vary.map(value => [value.toLowerCase(), value]));
-    event.res.headers.set('vary', fields.has('*') ? '*' : [...fields.values()].join(', '));
-  }
-  return response;
+  if (!vary.length) return response;
+  const fields = new Map(vary.map(value => [value.toLowerCase(), value]));
+  const merged = fields.has('*') ? '*' : [...fields.values()].join(', ');
+  event.res.headers.delete('vary');
+  if (response.headers.get('vary') === merged) return response;
+  // Copied, because the app may return the same Response again.
+  const headers = new Headers(response.headers);
+  headers.set('vary', merged);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 });
 `.trim();
   const entryPath = path.join(buildDir, "rsc-entry.mjs");
@@ -628,6 +632,7 @@ async function prerenderRscPages(
     });
   });
   let seedError: { message?: string } | undefined;
+  let seedAnswered = false;
   let listed: Record<string, PrerenderedPage> = {};
   const failedPages: string[] = [];
   const pagePaths: string[] = [];
@@ -644,6 +649,7 @@ async function prerenderRscPages(
       }
       return;
     }
+    seedAnswered = true;
     seedError = route.error;
     listed = readListedPages(route.contents);
     removeSeedOutput(nitro, route.fileName);
@@ -654,11 +660,16 @@ async function prerenderRscPages(
     // Without it the entry lists no page that config headers apply to.
     FARM_RSC_PRERENDER_HEADERS: sendsStaticFileHeaders(nitro) ? "1" : undefined,
   });
+  // Nitro throws when no route rendered, also with `failOnError: false`.
+  let failure: unknown;
   try {
     await prerender(nitro);
+  } catch (error) {
+    failure = error;
   } finally {
     restoreEnv();
   }
+  if (failure && !seedAnswered) seedError = failure as { message?: string };
   if (seedError) {
     // The server could not start in place (for example, a runtime package only the server output
     // carries). Every page still renders on request, so the build goes on without static files.
@@ -671,6 +682,7 @@ async function prerenderRscPages(
     // A page that asks to be static and fails to render fails the build, as in Next.js.
     throw new Error(`[FARM] Prerendering failed for:\n  ${failedPages.join("\n  ")}`);
   }
+  if (failure) throw failure;
   const pages = new Map(
     pagePaths.map((page) => [page, listed[page] ?? { markdown: null, headers: [] }]),
   );
@@ -1090,7 +1102,11 @@ async function writeAzureEntry(buildDir: string): Promise<Pick<NitroConfig, "ent
   const entry = path.join(buildDir, "farm-azure-entry.mjs");
   const nitroAzureUtils = core.resolveNitroAzureUtils(runtimeRequire.resolve("nitro"));
   writeFileSync(entry, core.createFarmAzureEntry({ nitroAzureUtils }), "utf-8");
-  return { entry, azure: { config: { platform: { apiRuntime: core.AZURE_API_RUNTIME } } } };
+  return {
+    entry,
+    // Farm.js's entry exports the `handle` function that Azure's version 3 model calls.
+    azure: { functionsVersion: 3, config: { platform: { apiRuntime: core.AZURE_API_RUNTIME } } },
+  };
 }
 
 export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void> {

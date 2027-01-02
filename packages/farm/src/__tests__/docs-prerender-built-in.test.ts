@@ -80,7 +80,8 @@ interface VercelRoute {
 }
 
 /**
- * The route Vercel ends at before it serves a static file, or null when none matches. As in
+ * What Vercel's routes decide before it serves a static file: the route it ends at, with the
+ * headers of the `continue` routes that matched on the way, or null when none matches. As in
  * Vercel's router, `src` matches the whole pathname, a matching route without `continue` ends
  * routing in that phase, and a `has` header condition must match. Its value is anchored here,
  * the stricter reading.
@@ -90,8 +91,10 @@ function matchVercelRouteBeforeFilesystem(
   pathname: string,
   headers: Record<string, string>,
 ): VercelRoute | null {
+  let continued: Record<string, string> | undefined;
+  const unfinished = () => (continued ? { headers: continued } : null);
   for (const route of routes) {
-    if (route.handle === "filesystem") return null;
+    if (route.handle === "filesystem") return unfinished();
     if (route.handle || route.middlewarePath || !route.src) continue;
     const src = `${route.src.startsWith("^") ? "" : "^"}${route.src}${route.src.endsWith("$") ? "" : "$"}`;
     if (!new RegExp(src).test(pathname)) continue;
@@ -101,9 +104,10 @@ function matchVercelRouteBeforeFilesystem(
       return condition.value === undefined || new RegExp(`^(?:${condition.value})$`).test(value);
     });
     if (!hasMatches) continue;
-    if (!route.continue) return route;
+    if (!route.continue) return { ...route, headers: { ...continued, ...route.headers } };
+    if (route.headers) continued = { ...continued, ...route.headers };
   }
-  return null;
+  return unfinished();
 }
 
 describe("docs.prerender with Farm's built-in docs renderer", () => {

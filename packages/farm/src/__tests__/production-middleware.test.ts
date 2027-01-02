@@ -228,10 +228,7 @@ describe("production middleware runtime", () => {
         ),
       ).toBe(false);
       expect(
-        preservedSourceRoutes.every(
-          (route: { handle?: string; continue?: boolean }) =>
-            route.handle === undefined && route.continue !== true,
-        ),
+        preservedSourceRoutes.every((route: { handle?: string }) => route.handle === undefined),
       ).toBe(true);
 
       const staticAssetsDir = path.join(root, ".vercel", "output", "static", "assets");

@@ -54,6 +54,12 @@ const shared = new Response(null, { status: 204, headers: { "x-app": "1" } });
 globalThis.__farmSharedResponse = shared;
 export async function GET() { return shared; }
 `,
+  "src/app/api/vary/route.ts": `
+export async function GET(request) {
+  const any = new URL(request.url).searchParams.has("any");
+  return new Response("ok", { headers: { Vary: any ? "*" : "Accept-Language, origin" } });
+}
+`,
   "src/app/api/inspect/route.ts": `
 export async function GET() {
   return Response.json([...(globalThis.__farmSharedResponse?.headers ?? [])]);
@@ -120,6 +126,8 @@ describe("production responses Farm owns", () => {
           { source: "/", headers: [{ key: "x-configured", value: "1" }] },
           { source: "/stream", headers: [{ key: "x-configured", value: "1" }] },
         ],
+        // Nitro answers with `Vary: origin` for this rule, next to what the route sets.
+        routeRules: { "/api/vary": { cors: { origin: ["https://app.example"] } } },
         generateBuildId: () => "owned-response-test",
       },
       "production",
@@ -182,6 +190,17 @@ describe("production responses Farm owns", () => {
     expect(
       headerCount(response, "vary").filter((value) => value === "Accept-Encoding"),
     ).toHaveLength(1);
+  });
+
+  it("lists each Vary name of a route and its route rule once", async () => {
+    const headers = { origin: "https://app.example" };
+    const response = await fetch(`${base}/api/vary`, { headers });
+    expect(response.headers.get("access-control-allow-origin")).toBe("https://app.example");
+    const names = headerCount(response, "vary").map((name) => name.toLowerCase());
+    expect(names).toEqual(expect.arrayContaining(["accept-language", "origin"]));
+    expect(new Set(names).size).toBe(names.length);
+    const any = await fetch(`${base}/api/vary?any`, { headers });
+    expect(any.headers.get("vary")).toBe("*");
   });
 
   it("never modifies a Response the app returns on every request", async () => {

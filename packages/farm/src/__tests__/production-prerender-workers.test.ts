@@ -214,7 +214,7 @@ describe("prerender workers", () => {
     );
     const config = await resolveFixtureConfig(root);
     await expect(build(config, { root, preset: config.deploy.preset })).rejects.toThrow(
-      /prerender errors/,
+      /Prerendered 0 routes/,
     );
     await expect(
       fs.stat(path.join(root, ".farm", ".output", "public", "posts", "0", "index.html")),

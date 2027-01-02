@@ -193,7 +193,7 @@ import {
 } from "../app-markdown";
 import { resolveFarmMdxComponentsModulePath, resolveMdxConfig } from "../app-markdown-config";
 import type { ProgrammaticRedirectRoute } from "../routes";
-import type { Nitro, NitroConfig } from "nitro/types";
+import type { Nitro, NitroConfig, RollupConfig } from "nitro/types";
 import { resolveFarmVercelSkewProtection } from "./vercel-skew-protection";
 import { applyFarmCspHashesToHtml, createFarmCspNonce } from "../security";
 import { _runWithFarmCspNonce } from "../server/request";
@@ -214,7 +214,7 @@ import {
   isPrerenderRouteRule,
   nitroRouteRulesBelowBasePath,
   routeRulesToNitroRouteRules,
-  setVercelSwrLifetimes,
+  mapVercelSwrRules,
 } from "../route-rules";
 import { findFarmConfigFile, getFarmAppDirectories, getFarmConfigSourceFiles } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
@@ -2458,6 +2458,17 @@ function varyFarmNitroCacheRules(
       return [source, { ...rule, cache: { ...cache, varies } }];
     }),
   );
+}
+
+/** Runs `change` on the bundler config of a Nitro build before it starts. */
+function hookBundlerConfig(
+  nitro: Pick<Nitro, "hooks">,
+  change: (config: RollupConfig) => void,
+): void {
+  nitro.hooks.hook("build:config", (_nitro, config) => {
+    const bundlerConfig = config.rollup ?? config.rolldown;
+    if (bundlerConfig) change(bundlerConfig as RollupConfig);
+  });
 }
 
 /**
@@ -19044,16 +19055,15 @@ function keepFarmPrivateCacheControl(event, cacheControl) {
 `
       : ""
   }
-function mergeVaryHeaders(target, source) {
-  const values = new Set(
-    [target.get('Vary'), source]
-      .filter(Boolean)
-      .flatMap((value) => value.split(','))
-      .map((value) => value.trim())
-      .filter(Boolean),
-  )
-
-  if (values.size > 0) target.set('Vary', Array.from(values).join(', '))
+// H3 appends the event's Vary to the response's own, so leave only the names Farm did not set.
+function mergeVaryHeaders(nitroHeaders, farmVary) {
+  const names = (vary) => vary.split(',').map((name) => name.trim()).filter(Boolean)
+  const farmNames = new Set(names(farmVary).map((name) => name.toLowerCase()))
+  const rest = farmNames.has('*')
+    ? []
+    : names(nitroHeaders.get('Vary')).filter((name) => !farmNames.has(name.toLowerCase()))
+  if (rest.length > 0) nitroHeaders.set('Vary', rest.join(', '))
+  else nitroHeaders.delete('Vary')
 }
 
 // The peer address the server adapter already knows. The Request handed to
@@ -19168,10 +19178,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       : ""
   }
 
-  // Nitro records asset compression negotiation on the event response. Merge
-  // Farm's cache signals there so H3 preserves both sets of Vary values. Only
-  // merge into a Vary Nitro set: any event header makes H3 rebuild the response
-  // around its body, and without one H3 keeps Farm's Vary as it is.
+  // Nitro records asset compression negotiation on the event response, and H3 adds it to Farm's
+  // own Vary. Any event header makes H3 rebuild the response around its body, so none is left
+  // there that Farm's response already has.
   const nitroHeaders = event.res.headers
   if (nitroHeaders.has('Vary')) {
     const farmVary = response.headers.get('Vary')
@@ -19307,7 +19316,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   );
   const nitroRouteRules = routeRulesToNitroRouteRules(config.routeRules);
   const configuredNitroRouteRules = nitroRouteRulesBelowBasePath(
-    varyFarmNitroCacheRules(isVercel ? setVercelSwrLifetimes(nitroRouteRules) : nitroRouteRules, [
+    varyFarmNitroCacheRules(isVercel ? mapVercelSwrRules(nitroRouteRules) : nitroRouteRules, [
       ...(config.md.enabled ? ["accept"] : []),
       ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
       ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
@@ -19429,7 +19438,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     ...(farmAzureEntryPath
       ? {
           entry: farmAzureEntryPath,
-          azure: { config: { platform: { apiRuntime: AZURE_API_RUNTIME } } },
+          // Farm's entry exports the handler `function.json` names (the v3 programming model).
+          azure: {
+            functionsVersion: 3,
+            config: { platform: { apiRuntime: AZURE_API_RUNTIME } },
+          },
         }
       : {}),
     // The response hooks that keep Farm's headers under a route rule's (nitro-entry).
@@ -19997,7 +20010,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     const workerEntry = "#farm/prerender-worker";
     prerenderer.options.virtual[workerEntry] = prerenderWorkerEntry(prerenderer.options.entry);
     prerenderer.options.entry = workerEntry;
-    prerenderer.hooks.hook("rollup:before", (_prerenderNitro, rollupConfig) => {
+    hookBundlerConfig(prerenderer, (rollupConfig) => {
       nameCodeSplittingGroups(rollupConfig);
       skipImportAttributesParse(rollupConfig.plugins, ssrOutputDir);
       // Nitro's virtual modules (storage, tasks, ...) emit bare imports of
@@ -20046,7 +20059,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     // import for that temporary server so it can render the static routes.
     nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
       if (useRolldownBuilder) {
-        prerenderer.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+        hookBundlerConfig(prerenderer, (rollupConfig) => {
           const rolldownConfig = rollupConfig as typeof rollupConfig & {
             inject?: unknown;
             jsx?: unknown;
@@ -20082,7 +20095,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       });
     });
   }
-  nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+  hookBundlerConfig(nitroInstance, (rollupConfig) => {
     nameCodeSplittingGroups(rollupConfig);
     skipImportAttributesParse(rollupConfig.plugins, ssrOutputDir);
     if (runsOnDeno(preset)) prefixNodeBuiltinImports(rollupConfig);
@@ -20099,18 +20112,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       farmBuildRecordPlugin(),
     ];
   };
-  nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+  hookBundlerConfig(nitroInstance, (rollupConfig) => {
     recordBundleModules(rollupConfig);
   });
   nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
-    prerenderer.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+    hookBundlerConfig(prerenderer, (rollupConfig) => {
       recordBundleModules(rollupConfig);
     });
   });
   if (serverChunkMinifier || useRolldownBuilder) {
     // Register after Nitro and user hooks are prepared so the minifier is the
     // final renderChunk transform, matching Nitro's Terser ordering.
-    nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+    hookBundlerConfig(nitroInstance, (rollupConfig) => {
       if (useRolldownBuilder) {
         // Nitro 3 alpha still emits transform options that this Rolldown API
         // rejects. The generated native Node adapter contains neither JSX nor
@@ -20446,8 +20459,8 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   logger.success(`✅ Nitro build completed with preset: ${preset}`);
 }
 
-// Nitro's queue logs rejected tasks but only counts HTTP errors towards failOnError.
-// A failed fetch, body read or write never reaches prerender:route. A deliberate skip does.
+// Nitro fails the build for a route whose fetch, body read or write failed, but its error doesn't
+// name the route. Such a route never reaches prerender:route. A deliberate skip does.
 async function prerenderFarmRoutes(
   builder: FarmNitroBuilder,
   nitro: Nitro,
@@ -20486,18 +20499,23 @@ async function prerenderFarmRoutes(
   const unhook = nitro.hooks.hook("prerender:route", ({ route }) => {
     pending.delete(route);
   });
+  let failure: unknown;
   try {
     await builder.prerender(nitro);
+  } catch (error) {
+    failure = error;
   } finally {
     prerender.ignore = ignore;
     unhook();
   }
 
   if (pending.size > 0) {
-    throw new Error(
+    const error = new Error(
       `Prerendering did not finish for ${[...pending].join(", ")}. Check the preceding error and run the build again.`,
     );
+    throw failure ? Object.assign(error, { cause: failure }) : error;
   }
+  if (failure) throw failure;
 }
 
 /**

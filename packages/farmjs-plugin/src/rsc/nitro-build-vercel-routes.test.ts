@@ -34,6 +34,7 @@ interface VercelRoute {
   src?: string;
   dest?: string;
   handle?: string;
+  continue?: boolean;
   headers?: Record<string, string>;
   methods?: string[];
   has?: { key: string; value: string }[];
@@ -87,7 +88,8 @@ describe("prerendered pages of an RSC build on Vercel", () => {
       if (!new RegExp(`^(?:${route.src})$`).test(pathname)) continue;
       if (route.methods && !route.methods.includes(method)) continue;
       if (route.has?.some(({ value }) => !new RegExp(`^(?:${value})$`).test(accept))) continue;
-      // A page's header route names no destination: it ends the routing, and the file is served.
+      // A page's header route adds its headers and leaves the destination to the routes after it.
+      if (route.continue) continue;
       return route.dest ?? "files";
     }
   }
@@ -112,7 +114,7 @@ describe("prerendered pages of an RSC build on Vercel", () => {
   });
 
   it("sends a page's file with its headers and the link to its Markdown", () => {
-    // Vercel stops at the first route that matches the URL, so a page's headers come from there.
+    // A page's headers come from the one header route that matches its URL.
     const headers = (page: string) => {
       const route = routes.find(
         ({ src, has }) => src && !has && new RegExp(`^(?:${src})$`).test(page),
