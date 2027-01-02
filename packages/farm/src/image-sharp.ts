@@ -23,9 +23,20 @@ export function createSharpImageTransformer(): FarmImageTransformer {
     // a startup dependency or native-module initialization cost.
     const { default: sharp } = await import("sharp");
     throwIfAborted(signal);
-    const outputFormat = selectOutputFormat(accept, formats);
+    const animated = sourceType === "image/gif" || sourceType === "image/webp";
+    let outputFormat = selectOutputFormat(accept, formats);
+    if (animated && outputFormat === "image/avif") {
+      // Sharp writes AVIF as one still picture, with the frames of an animation below each other.
+      const { pages = 1 } = await sharp(source).metadata();
+      if (pages > 1) {
+        outputFormat = selectOutputFormat(
+          accept,
+          formats.filter((format) => format !== "image/avif"),
+        );
+      }
+    }
     let pipeline = sharp(source, {
-      animated: sourceType === "image/gif" || sourceType === "image/webp",
+      animated,
       failOn: "warning",
       limitInputPixels: 268_402_689,
     })

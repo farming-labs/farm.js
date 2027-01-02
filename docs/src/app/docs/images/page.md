@@ -165,6 +165,8 @@ export default defineConfig({
 | `localPatterns`       | Allowed same-origin paths. The default is `/**`.                                                                                               |
 | `remotePatterns`      | Allowed remote protocols, hostnames, ports, paths, and queries.                                                                                |
 
+Animated GIF and WebP images stay animated. With AVIF in `formats`, Sharp still encodes them as WebP or GIF.
+
 Pass a `loader` prop when an application already uses an image CDN. The loader receives `src`, `width`, and the configured `quality` and must return the final URL.
 
 ## Security model
