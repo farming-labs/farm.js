@@ -150,6 +150,8 @@ describe("Sharp image adapter", () => {
         signal,
       });
 
+    const limit = _getMaximumConcurrentTransforms();
+    const wanted = limit + 10;
     let most = 0;
     const count = () => {
       const { queue, process } = sharp.counters();
@@ -158,22 +160,22 @@ describe("Sharp image adapter", () => {
     sharp.queue.on("change", count);
     const encoded = vi.spyOn(sharp.prototype, "toBuffer");
     try {
-      const images = Array.from({ length: 12 }, () => encode());
+      const images = Array.from({ length: wanted }, () => encode());
       const abandoned = expect(encode(gone.signal)).rejects.toThrow("The visitor left");
       await vi.waitFor(() => expect(encoded).toHaveBeenCalled());
-      expect(encoded.mock.calls.length).toBeLessThan(12);
+      expect(encoded.mock.calls.length).toBeLessThan(wanted);
       gone.abort(new Error("The visitor left"));
       // It leaves the queue at once, and is never encoded.
       await abandoned;
-      expect(encoded.mock.calls.length).toBeLessThan(12);
+      expect(encoded.mock.calls.length).toBeLessThan(wanted);
       const results = await Promise.all([...images, encode()]);
       expect(results.every((result) => result.contentType === "image/webp")).toBe(true);
-      expect(encoded).toHaveBeenCalledTimes(13);
+      expect(encoded).toHaveBeenCalledTimes(wanted + 1);
     } finally {
       encoded.mockRestore();
       sharp.queue.off("change", count);
     }
-    expect(most).toBe(_getMaximumConcurrentTransforms());
+    expect(most).toBe(limit);
   });
 
   it("encodes as many images at once as there are processors and threads for", () => {

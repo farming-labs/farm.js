@@ -56,7 +56,7 @@ function waitForTurn(signal: AbortSignal): Promise<void> {
     // Nobody wants this image any more, so its source does not stay in memory until its turn.
     const leave = () => {
       waitingTransforms.splice(waitingTransforms.indexOf(start), 1);
-      reject(signal.reason);
+      reject(getAbortError(signal));
     };
     waitingTransforms.push(start);
     signal.addEventListener("abort", leave, { once: true });
@@ -203,9 +203,11 @@ function toImageRequestError(error: unknown): unknown {
 }
 
 function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new DOMException("The image request was aborted", "AbortError");
-  }
+  if (signal.aborted) throw getAbortError(signal);
+}
+
+function getAbortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The image request was aborted", "AbortError");
 }
