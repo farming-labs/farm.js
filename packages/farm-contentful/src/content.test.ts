@@ -50,6 +50,55 @@ describe("contentfulSource", () => {
     expect(getEntries.mock.calls[1]![0]).toMatchObject({ skip: 1000 });
   });
 
+  it.each([
+    ["all entries", undefined, 1200, [1000, 500, 250, 250, 250, 250, 250]],
+    ["as many entries as `limit` asks for", 700, 700, [700, 350, 175, 175, 175, 175]],
+  ])("loads %s in smaller pages when a page is over 7 MB", async (_, limit, count, sizes) => {
+    const all = Array.from({ length: 1200 }, (_, index) =>
+      entry(`a${index}`, { slug: `a${index}` }),
+    );
+    const getEntries = vi.fn(async (query: { skip: number; limit: number }) => {
+      if (query.limit > 300) {
+        // What the client makes of the answer with status 400.
+        const error = new Error(
+          JSON.stringify({
+            status: 400,
+            statusText: "Bad Request",
+            message: "Response size too big. Maximum allowed response size: 7340032B.",
+          }),
+        );
+        error.name = "BadRequest";
+        throw error;
+      }
+      return { items: all.slice(query.skip, query.skip + query.limit), total: all.length };
+    });
+    const client = { getEntries } as unknown as ContentfulClientApi<undefined>;
+    const source = contentfulSource({ client, contentType: "post", query: { limit } });
+
+    expect((await source.fetch()).map((document) => document.id)).toEqual(
+      all.slice(0, count).map((item) => item.sys.id),
+    );
+    // The size that was found is kept for the next pages.
+    expect(getEntries.mock.calls.map(([query]) => query.limit)).toEqual(sizes);
+  });
+
+  it("does not repeat a request that failed for another reason, or for one entry", async () => {
+    const getEntries = vi.fn().mockRejectedValue(new Error("The access token is invalid"));
+    const client = { getEntries } as unknown as ContentfulClientApi<undefined>;
+    await expect(contentfulSource({ client, contentType: "post" }).fetch()).rejects.toThrow(
+      "The access token is invalid",
+    );
+    expect(getEntries).toHaveBeenCalledTimes(1);
+
+    getEntries.mockReset().mockRejectedValue(new Error("Response size too big."));
+    await expect(contentfulSource({ client, contentType: "post" }).fetch()).rejects.toThrow(
+      "Response size too big",
+    );
+    expect(getEntries.mock.calls.map(([query]) => query.limit)).toEqual([
+      1000, 500, 250, 125, 63, 32, 16, 8, 4, 2, 1,
+    ]);
+  });
+
   it("limit caps the total entries loaded, matching Contentful's own semantics", async () => {
     const { client, getEntries } = stubClient([
       {
