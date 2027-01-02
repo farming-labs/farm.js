@@ -35,7 +35,7 @@ function runtime(mode: FarmPreloadMode = "enforce") {
     "filterFarmCspNonces",
     "getFarmSecurityHeader",
     "Headers",
-    `${generatePreloadResponseRuntimeSource()}; return { getFarmBufferedPreloadMarker, rememberFarmBufferedHtml, getFarmOwnedBufferedHtml, applyFarmPreloadBudget, applyFarmPageCspNonce };`,
+    `${generatePreloadResponseRuntimeSource()}; return { getFarmBufferedPreloadMarker, rememberFarmBufferedHtml, getFarmOwnedBufferedHtml, farmOwnedHtmlResponse, applyFarmPreloadBudget, applyFarmPageCspNonce };`,
   )(
     hasFarmHtmlPreloadToken,
     manageFarmDocumentPreloads,
@@ -55,6 +55,7 @@ function runtime(mode: FarmPreloadMode = "enforce") {
     getFarmBufferedPreloadMarker(html: unknown): string;
     rememberFarmBufferedHtml(response: Response, html: string): Response;
     getFarmOwnedBufferedHtml(response: Response): string | undefined;
+    farmOwnedHtmlResponse(html: string, init: ResponseInit): Response;
     applyFarmPreloadBudget(response: Response, pathname: string): Promise<Response>;
     applyFarmPageCspNonce(
       response: Response,
@@ -378,11 +379,13 @@ describe("production preload response processing", () => {
     const r = runtime();
     const policy = "script-src 'self' 'nonce-abc123'";
     const html = '<script nonce="abc123">hello()</script><p>🌱</p><script>x()</script>';
-    const own = r.owned(html, { status: 404, headers: { "content-length": "9" } });
-    const body = own.body;
+    const own = r.farmOwnedHtmlResponse(html, {
+      status: 404,
+      headers: { "content-type": "text/html; charset=utf-8", "content-length": "9" },
+    });
     const kept = r.applyFarmPageCspNonce(own, nonceSecurity, "abc123");
-    // Nothing to remove, so the body Farm already made goes out.
-    expect(kept.body).toBe(body);
+    // Nothing to remove, so the response Farm already made goes out.
+    expect(kept).toBe(own);
     expect(kept.status).toBe(404);
     expect(kept.headers.get("content-security-policy")).toBe(policy);
     expect(kept.headers.has("content-length")).toBe(false);
