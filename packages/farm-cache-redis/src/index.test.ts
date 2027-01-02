@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FarmCacheEntry } from "@farm.js/core/cache";
 import { redisCache, redisRateLimitStorage, type FarmRedisClient } from "./index";
+
+const isVersion = (version: unknown) => Number.isSafeInteger(version) && Number(version) > 0;
 
 describe("redisCache", () => {
   it("stores entries, increments tag versions, and owns leases", async () => {
@@ -22,7 +24,7 @@ describe("redisCache", () => {
 
     await adapter.invalidateTags?.(["products"]);
     await expect(adapter.getTagVersions?.(["products"])).resolves.toEqual({
-      products: 1,
+      products: expect.toSatisfy(isVersion),
     });
 
     const lease = await adapter.acquireLease?.("product:1", 1_000);
@@ -61,6 +63,45 @@ describe("redisCache", () => {
   });
 });
 
+describe("redisCache tag versions", () => {
+  const versionOf = async (adapter: ReturnType<typeof redisCache>) =>
+    (await adapter.getTagVersions!(["posts"])).posts!;
+
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("grow with every invalidation, also within one millisecond", async () => {
+    const adapter = redisCache({ client: new FakeRedis() });
+    const versions: number[] = [];
+    for (let round = 0; round < 3; round += 1) {
+      await adapter.invalidateTags!(["posts"]);
+      versions.push(await versionOf(adapter));
+    }
+    expect(versions).toEqual([Date.now(), Date.now() + 1, Date.now() + 2]);
+  });
+
+  it("stay above the versions from before Redis evicted the key", async () => {
+    const client = new FakeRedis();
+    const adapter = redisCache({ client });
+    for (let round = 0; round < 5; round += 1) await adapter.invalidateTags!(["posts"]);
+    const before = await versionOf(adapter);
+
+    await client.del("farm-cache:tag-version:posts");
+    vi.setSystemTime(Date.now() + 1_000);
+    await adapter.invalidateTags!(["posts"]);
+
+    expect(await versionOf(adapter)).toBeGreaterThan(before);
+  });
+
+  it("continue from a count that an earlier release stored", async () => {
+    const client = new FakeRedis();
+    const adapter = redisCache({ client });
+    await client.set("farm-cache:tag-version:posts", "5");
+    await adapter.invalidateTags!(["posts"]);
+    expect(await versionOf(adapter)).toBeGreaterThan(5);
+  });
+});
+
 describe("redisCache clear", () => {
   const entry = (key: string) => ({ key, value: 1, tags: [], createdAt: 1 });
 
@@ -78,7 +119,7 @@ describe("redisCache clear", () => {
     for (const key of removed) await expect(adapter.get(key)).resolves.toBeNull();
     for (const key of kept) await expect(adapter.get(key)).resolves.toEqual(entry(key));
     await expect(adapter.getTagVersions?.(["shop:tag:products"])).resolves.toEqual({
-      "shop:tag:products": 1,
+      "shop:tag:products": expect.toSatisfy(isVersion),
     });
     await expect(client.get("session:1")).resolves.toBe("other data");
   });
@@ -95,7 +136,7 @@ describe("redisCache clear", () => {
     await expect(adapter.get("shop:entry:a")).resolves.toBeNull();
     await expect(adapter.get("blog:entry:a")).resolves.toBeNull();
     await expect(adapter.getTagVersions?.(["shop:tag:products"])).resolves.toEqual({
-      "shop:tag:products": 1,
+      "shop:tag:products": expect.toSatisfy(isVersion),
     });
   });
 
@@ -220,6 +261,11 @@ class FakeRedis implements FarmRedisClient {
       const matches = [...this.values.keys()].filter((candidate) => matcher.test(candidate));
       for (const match of matches.slice(0, 2)) await this.del(match);
       return matches.length > 2 ? "7" : "0";
+    }
+
+    if (script.includes("math.max(current + 1")) {
+      this.values.set(key, String(Math.max(Number(this.read(key) ?? 0) + 1, Number(arg))));
+      return 1;
     }
 
     if (script.includes('redis.call("INCR"')) {

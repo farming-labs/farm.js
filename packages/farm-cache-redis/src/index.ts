@@ -56,6 +56,17 @@ end
 return page[1]
 `;
 
+// A tag's version is the time of its invalidation, and always more than the version before. A plain
+// count starts again at 1 once Redis evicts the key, and every entry from before looks newer then.
+// The clocks of two servers may differ a little: the key would have to be evicted in between, and
+// Redis evicts what was used last at the very end.
+const INVALIDATE_TAG_SCRIPT = `
+local current = tonumber(redis.call("GET", KEYS[1]) or "0") or 0
+local version = math.max(current + 1, tonumber(ARGV[1]))
+redis.call("SET", KEYS[1], string.format("%.0f", version))
+return 1
+`;
+
 const INCREMENT_RATE_LIMIT_SCRIPT = `
 local count = redis.call("INCR", KEYS[1])
 local ttl = redis.call("PTTL", KEYS[1])
@@ -132,8 +143,8 @@ export function redisCache(options: RedisCacheOptions): FarmCacheAdapter {
     async delete(cacheKey: string): Promise<void> {
       await (await getClient()).del(key(cacheKey));
     },
-    // The tag versions stay. They count up, so after a reset, an entry that is being written with
-    // the old count would look newer than the next invalidations.
+    // The tag versions stay: without them, an entry that is being written right now would be read as
+    // stale once.
     async clear(keyPrefix?: string): Promise<void> {
       const client = await getClient();
       const entries = keyPrefix === undefined ? "*:entry:*" : `${escapeGlob(keyPrefix)}*`;
@@ -153,7 +164,10 @@ export function redisCache(options: RedisCacheOptions): FarmCacheAdapter {
     },
     async invalidateTags(tags: readonly string[]): Promise<void> {
       const client = await getClient();
-      await Promise.all(tags.map((tag) => client.incr(key(`tag-version:${tag}`))));
+      const now = String(Date.now());
+      await Promise.all(
+        tags.map((tag) => client.eval(INVALIDATE_TAG_SCRIPT, 1, key(`tag-version:${tag}`), now)),
+      );
     },
     async acquireLease(leaseKey: string, ttlMs: number): Promise<string | null> {
       const token = createLeaseToken();

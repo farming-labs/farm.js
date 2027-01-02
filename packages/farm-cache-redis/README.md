@@ -40,6 +40,13 @@ plus one more `revalidate` window of stale serving (at least 60 seconds). Entrie
 Entries of other namespaces and other data in the same database stay. In a Redis Cluster, it reaches
 only the entries on one node.
 
+Redis may remove keys on its own when it is full (`maxmemory-policy allkeys-lru`), the version of a
+tag included. Entries that were written with a version are then regenerated, and the next
+invalidation still reaches every entry from before. One case stays open: if Redis removes the
+version of a tag after its very first invalidation, entries from before that invalidation look
+fresh again. With `volatile-lru`, Redis never removes a version, but also keeps every entry that has
+no `revalidate`.
+
 Use a distinct namespace for each application or deployment environment. Do not put
 user-specific values in shared keys unless the key includes the user or tenant identity.
 

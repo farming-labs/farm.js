@@ -63,6 +63,28 @@ describe("a cache adapter shared by two servers", () => {
     expect(clear.mock.calls).toEqual([["shop:entry:"]]);
   });
 
+  it("reads a value again once the store has lost the version of its tag", async () => {
+    const store = new Map<string, string>();
+    const server = () => new FarmDataCache({ adapter: jsonAdapter(store), namespace: "app" });
+    let price = 1;
+    const read = () => server().getOrSet("price", () => price, { tags: ["prices"] });
+
+    await server().revalidateTagAsync("prices");
+    expect(await read()).toBe(1);
+    price = 2;
+    expect(await read()).toBe(1);
+
+    // A Redis that is full removes keys on its own. The value may be older than an invalidation.
+    store.delete("app:tag:prices");
+    expect(await read()).toBe(2);
+
+    // Only once: the new value was written without a version, and the next invalidation counts.
+    price = 3;
+    expect(await read()).toBe(2);
+    await server().revalidateTagAsync("prices");
+    expect(await read()).toBe(3);
+  });
+
   it("sees an entry the other server replaces or deletes", async () => {
     const { first, second } = twoServers();
     await first.setAsync("price", 1);
