@@ -17,7 +17,7 @@ export interface ContentfulSourceOptions {
   contentType: string;
   /**
    * Extra `getEntries` parameters: `order`, `include`, field filters. `skip`
-   * and `content_type` are owned by the source; `limit` caps the page size.
+   * and `content_type` are owned by the source; `limit` caps the total entries.
    */
   query?: Record<string, unknown>;
   /** Existing Contentful client. When provided, Farm does not construct its own. */
@@ -43,7 +43,7 @@ export interface ContentfulSourceOptions {
   refreshInterval?: number;
 }
 
-/** Contentful caps a single page at 1000 entries. */
+/** Contentful caps a single page at 1000 entries, and at 7 MB. */
 const PAGE_SIZE = 1000;
 
 /**
@@ -99,10 +99,7 @@ export function contentfulSource(options: ContentfulSourceOptions): ContentRemot
           ? Math.max(Math.floor(requestedLimit), 0)
           : Infinity;
       if (maximumEntries === 0) return [];
-      const pageSize = Math.min(
-        maximumEntries === Infinity ? PAGE_SIZE : maximumEntries,
-        PAGE_SIZE,
-      );
+      let pageSize = Math.min(maximumEntries, PAGE_SIZE);
       const entries: ContentfulEntryLike[] = [];
 
       // getEntries pages at most 1000 entries per call. `limit` caps the
@@ -110,16 +107,23 @@ export function contentfulSource(options: ContentfulSourceOptions): ContentRemot
       // the loop is bounded by `total` and by page progress, so a
       // misbehaving provider that repeats a page cannot spin config loading
       // forever.
-      for (let skip = 0; ; skip += pageSize) {
-        const page = (await resolved.getEntries({
-          ...options.query,
-          content_type: options.contentType,
-          limit: Math.min(
-            pageSize,
-            maximumEntries === Infinity ? pageSize : maximumEntries - entries.length,
-          ),
-          skip,
-        })) as unknown as ContentfulQueryResult;
+      let skip = 0;
+      for (;;) {
+        const limit = Math.min(pageSize, maximumEntries - entries.length);
+        let page: ContentfulQueryResult;
+        try {
+          page = (await resolved.getEntries({
+            ...options.query,
+            content_type: options.contentType,
+            limit,
+            skip,
+          })) as unknown as ContentfulQueryResult;
+        } catch (error) {
+          // Long entries, or entries that link to others, fill a page before it has 1000.
+          if (limit === 1 || !isResponseTooBig(error)) throw error;
+          pageSize = Math.ceil(limit / 2);
+          continue;
+        }
         if (!page || !Array.isArray(page.items)) {
           throw new Error(
             `contentfulSource(${JSON.stringify(name)}) received a response without items`,
@@ -131,7 +135,8 @@ export function contentfulSource(options: ContentfulSourceOptions): ContentRemot
           break;
         }
         if (entries.length >= page.total || page.items.length === 0) break;
-        if (skip + pageSize >= page.total) break;
+        skip += limit;
+        if (skip >= page.total) break;
       }
 
       return entries.map((entry, index) => {
@@ -156,6 +161,11 @@ export function contentfulSource(options: ContentfulSourceOptions): ContentRemot
       });
     },
   };
+}
+
+/** The client puts the answer of Contentful, which has no error code of its own, into the message. */
+function isResponseTooBig(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("Response size too big");
 }
 
 function defaultEntryId(entry: { sys: { id: string }; fields: Record<string, unknown> }): string {
