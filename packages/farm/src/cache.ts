@@ -2,6 +2,7 @@ import { emitFarmEvent } from "./observability";
 import { notifyFarmCacheInvalidation, notifyFarmCacheTask } from "./cache-invalidation";
 import { getActiveFarmI18nSnapshot } from "./i18n/bridge";
 import { _runInSharedCacheScope } from "./server/request-bridge";
+import { getCurrentRequestOrNull } from "./server/request";
 import {
   createFarmCacheKey,
   createRouteDataCacheKey,
@@ -353,6 +354,35 @@ interface FarmCacheStaleEntry {
 interface FarmCacheValue<T> {
   value: T;
   createdAt: number;
+}
+
+// One in-flight read per adapter tag, so parallel queries share it, then it is dropped.
+// A resolved version is kept only for the current request: the next request must see
+// another server's revalidateTag.
+const tagVersionReads = new WeakMap<FarmCacheAdapter, Map<string, Promise<number>>>();
+const tagVersionEpoch = new WeakMap<FarmCacheAdapter, number>();
+const requestTagVersions = new WeakMap<Request, WeakMap<FarmCacheAdapter, Map<string, number>>>();
+
+function tagVersionsForRequest(
+  request: Request,
+  adapter: FarmCacheAdapter,
+): Map<string, number> {
+  let byAdapter = requestTagVersions.get(request);
+  if (!byAdapter) requestTagVersions.set(request, (byAdapter = new WeakMap()));
+  let versions = byAdapter.get(adapter);
+  if (!versions) byAdapter.set(adapter, (versions = new Map()));
+  return versions;
+}
+
+function dropTagVersionReads(adapter: FarmCacheAdapter, physicalTags: readonly string[]): void {
+  tagVersionEpoch.set(adapter, (tagVersionEpoch.get(adapter) ?? 0) + 1);
+  const inflight = tagVersionReads.get(adapter);
+  const request = getCurrentRequestOrNull();
+  const remembered = request ? requestTagVersions.get(request)?.get(adapter) : undefined;
+  for (const tag of physicalTags) {
+    inflight?.delete(tag);
+    remembered?.delete(tag);
+  }
 }
 
 export class FarmDataCache {
@@ -1175,6 +1205,9 @@ export class FarmDataCache {
   private async invalidateAdapterTags(physicalTags: readonly string[]): Promise<void> {
     const adapter = this.adapter;
     if (!adapter) return;
+    // Drop this request's snapshot before the bump is visible, so a read that starts now
+    // cannot join a fetch from before the invalidation or reuse the old version.
+    dropTagVersionReads(adapter, physicalTags);
     if (adapter.invalidateTags) {
       await adapter.invalidateTags(physicalTags);
       return;
@@ -1194,6 +1227,20 @@ export class FarmDataCache {
     );
   }
 
+  private async fetchAdapterTagVersions(
+    adapter: FarmCacheAdapter,
+    physicalTags: readonly string[],
+  ): Promise<Readonly<Record<string, unknown>>> {
+    if (adapter.getTagVersions) return adapter.getTagVersions(physicalTags);
+    return Object.fromEntries(
+      await Promise.all(
+        physicalTags.map(
+          async (tag) => [tag, (await adapter.get<number>(tag))?.value] as const,
+        ),
+      ),
+    );
+  }
+
   private async getAdapterTagVersions(
     tags: readonly string[],
     adapter = this.adapter,
@@ -1203,20 +1250,70 @@ export class FarmDataCache {
 
     const normalized = tags.map(normalizeCacheTag);
     const physicalTags = normalized.map((tag) => `${namespace}:tag:${tag}`);
-    const versions: Readonly<Record<string, unknown>> = adapter.getTagVersions
-      ? await adapter.getTagVersions(physicalTags)
-      : Object.fromEntries(
-          await Promise.all(
-            physicalTags.map(
-              async (tag) => [tag, (await adapter.get<number>(tag))?.value] as const,
-            ),
-          ),
+    const request = getCurrentRequestOrNull();
+    const remembered = request ? tagVersionsForRequest(request, adapter) : undefined;
+    const epoch = tagVersionEpoch.get(adapter) ?? 0;
+    let inflight = tagVersionReads.get(adapter);
+    if (!inflight) tagVersionReads.set(adapter, (inflight = new Map()));
+
+    const resolved = new Array<number>(physicalTags.length);
+    const pending: Promise<void>[] = [];
+    const missing: string[] = [];
+
+    for (let index = 0; index < physicalTags.length; index++) {
+      const physical = physicalTags[index]!;
+      const cached = remembered?.get(physical);
+      if (cached !== undefined) {
+        resolved[index] = cached;
+        continue;
+      }
+      const reading = inflight.get(physical);
+      if (reading) {
+        const at = index;
+        pending.push(
+          reading.then((version) => {
+            resolved[at] = version;
+          }),
         );
+        continue;
+      }
+      missing.push(physical);
+    }
+
+    if (missing.length > 0) {
+      const loading = this.fetchAdapterTagVersions(adapter, missing).then((versions) => {
+        const values = new Map<string, number>();
+        for (const physical of missing) {
+          values.set(physical, normalizeAdapterVersion(versions[physical]));
+        }
+        return values;
+      });
+      for (const physical of missing) {
+        const one = loading.then((versions) => versions.get(physical) ?? 0);
+        inflight.set(physical, one);
+        void one.finally(() => {
+          if (inflight.get(physical) === one) inflight.delete(physical);
+        });
+      }
+      pending.push(
+        loading.then((versions) => {
+          for (let index = 0; index < physicalTags.length; index++) {
+            const version = versions.get(physicalTags[index]!);
+            if (version !== undefined) resolved[index] = version;
+          }
+        }),
+      );
+    }
+
+    await Promise.all(pending);
+    if (remembered && (tagVersionEpoch.get(adapter) ?? 0) === epoch) {
+      for (let index = 0; index < physicalTags.length; index++) {
+        const version = resolved[index];
+        if (version !== undefined) remembered.set(physicalTags[index]!, version);
+      }
+    }
     return Object.fromEntries(
-      normalized.map((tag, index) => [
-        tag,
-        normalizeAdapterVersion(versions[physicalTags[index]!]),
-      ]),
+      normalized.map((tag, index) => [tag, resolved[index] ?? 0]),
     );
   }
 
