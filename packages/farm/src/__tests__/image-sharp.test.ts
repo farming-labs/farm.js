@@ -9,6 +9,7 @@ import {
   _getMaximumConcurrentTransforms,
 } from "../image-sharp";
 import { resolveFarmImageConfig } from "../image-config";
+import { createFarmImageHandler } from "../image-server";
 
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
 
@@ -16,6 +17,19 @@ vi.mock("node:http", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:http")>()),
   request: requestMock,
 }));
+
+async function createAnimation(format: "gif" | "webp"): Promise<Buffer> {
+  const frames = await Promise.all(
+    ["#f00", "#0f0", "#00f"].map((background) =>
+      sharp({ create: { width: 20, height: 10, channels: 4, background } })
+        .png()
+        .toBuffer(),
+    ),
+  );
+  return sharp(frames, { join: { animated: true } })
+    .toFormat(format)
+    .toBuffer();
+}
 
 describe("Sharp image adapter", () => {
   it("rejects invalid upstream status codes without constructing a Response", async () => {
@@ -223,5 +237,66 @@ describe("Sharp image adapter", () => {
     expect(avif.contentType).toBe("image/avif");
     expect(avif.body.byteLength).toBeLessThan(webp.body.byteLength);
     expect(await difference(avif.body)).toBeLessThan(await difference(webp.body));
+  });
+
+  it.each([
+    { source: "gif", accept: "image/avif,image/webp,*/*", type: "image/webp" },
+    { source: "gif", accept: "image/avif,*/*", type: "image/gif" },
+    { source: "webp", accept: "image/avif,*/*", type: "image/webp" },
+  ] as const)("keeps a $source animated for a browser that accepts $accept", async (example) => {
+    const source = await createAnimation(example.source);
+    const result = await createSharpImageTransformer()({
+      source,
+      sourceUrl: new URL(`https://example.test/animation.${example.source}`),
+      sourceType: `image/${example.source}`,
+      width: 640,
+      quality: 75,
+      accept: example.accept,
+      formats: ["image/avif", "image/webp"],
+      signal: new AbortController().signal,
+    });
+
+    expect(result.contentType).toBe(example.type);
+    expect(await sharp(result.body).metadata()).toMatchObject({ pages: 3, width: 20, height: 10 });
+  });
+
+  it("keeps an animation apart for browsers that accept other formats", async () => {
+    const source = await createAnimation("gif");
+    const handler = createFarmImageHandler(
+      resolveFarmImageConfig({ formats: ["image/avif", "image/webp"] }),
+      {
+        fetch: (async () => new Response(new Uint8Array(source))) as typeof fetch,
+        transform: createSharpImageTransformer(),
+      },
+    );
+    const load = async (accept: string) => {
+      const url = "https://app.example.test/_farm/image?url=/animation.gif&w=640&q=75";
+      const response = await handler(new Request(url, { headers: { accept } }));
+      return response?.headers.get("content-type");
+    };
+
+    expect(await load("image/avif,image/webp,*/*")).toBe("image/webp");
+    expect(await load("image/avif,*/*")).toBe("image/gif");
+  });
+
+  it("still makes AVIF files of pictures without animation", async () => {
+    const source = await sharp({
+      create: { width: 20, height: 10, channels: 4, background: "#318253" },
+    })
+      .gif()
+      .toBuffer();
+    const result = await createSharpImageTransformer()({
+      source,
+      sourceUrl: new URL("https://example.test/still.gif"),
+      sourceType: "image/gif",
+      width: 640,
+      quality: 75,
+      accept: "image/avif",
+      formats: ["image/avif"],
+      signal: new AbortController().signal,
+    });
+
+    expect(result.contentType).toBe("image/avif");
+    expect((await sharp(result.body).metadata()).format).toBe("heif");
   });
 });
