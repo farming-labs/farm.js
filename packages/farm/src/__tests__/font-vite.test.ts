@@ -471,6 +471,75 @@ console.log(demo);`,
     }
   });
 
+  it("downloads a remote font once in development, also for the next start", async () => {
+    const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-font-remote-dev-"));
+    const root = await fs.realpath(temporaryRoot);
+    let online = true;
+    let running = 0;
+    let mostAtOnce = 0;
+    const fetchMock = vi.fn(async (url: URL) => {
+      running += 1;
+      mostAtOnce = Math.max(mostAtOnce, running);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      running -= 1;
+      if (!online) throw new TypeError("fetch failed");
+      return new Response(Buffer.from(`font of ${url.pathname}`));
+    });
+    const entry = path.join(root, "entry.ts");
+    const writeEntry = (family: string) =>
+      fs.writeFile(
+        entry,
+        `import { remoteFont } from "@farm.js/core/font";
+export const regular = remoteFont({
+  src: [
+    { path: "https://fonts.example.test/400.woff2", weight: 400 },
+    { path: "https://fonts.example.test/700.woff2", weight: 700 },
+  ],
+  family: ${JSON.stringify(family)},
+});
+export const mono = remoteFont({ src: "https://fonts.example.test/mono.woff2", family: "Mono" });`,
+      );
+    const start = () => {
+      // Another process knows nothing of this one.
+      (globalThis as Record<symbol, unknown>)[Symbol.for("farm.fontRegistries")] = undefined;
+      vi.resetModules();
+      return import("../font-vite").then(({ farmFontImportsPlugin: plugin }) =>
+        createServer({
+          root,
+          configFile: false,
+          logLevel: "silent",
+          plugins: [fontRuntimeStub(), plugin({ root })],
+          server: { middlewareMode: true, watch: null },
+        }),
+      );
+    };
+    vi.stubGlobal("fetch", fetchMock);
+    await writeEntry("First");
+    let vite = await start();
+
+    try {
+      expect((await vite.transformRequest("/entry.ts"))?.code).toContain("First");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(mostAtOnce).toBe(3);
+
+      await writeEntry("Second");
+      vite.moduleGraph.invalidateAll();
+      expect((await vite.transformRequest("/entry.ts"))?.code).toContain("Second");
+      expect((await vite.transformRequest("/entry.ts", { ssr: true }))?.code).toContain("Second");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      await vite.close();
+      online = false;
+      vite = await start();
+      expect((await vite.transformRequest("/entry.ts"))?.code).toContain("Second");
+    } finally {
+      await vite.close();
+      await vi.waitFor(() => expect(running).toBe(0));
+      vi.unstubAllGlobals();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("stops reading a remote font as soon as it exceeds 20 MB", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-font-remote-limit-"));
     const cancel = vi.fn();
