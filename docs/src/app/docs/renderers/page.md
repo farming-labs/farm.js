@@ -373,9 +373,12 @@ import { useEffect, useState } from "my-renderer";
 import { createRendererRouter, type FarmClientStore } from "@farm.js/core/renderer-client";
 
 export function useFarmStore<T>(store: FarmClientStore<T>): T {
-  const [snapshot, setSnapshot] = useState(() => store.getSnapshot());
+  // Start from what the server rendered, so the first render matches its HTML.
+  const [snapshot, setSnapshot] = useState(() =>
+    store.getServerSnapshot ? store.getServerSnapshot() : store.getSnapshot(),
+  );
   useEffect(() => {
-    // Catch a change between the first render and the subscription.
+    // Move on to the current state, which may have changed before the subscription.
     setSnapshot(store.getSnapshot());
     return store.subscribe(() => setSnapshot(store.getSnapshot()));
   }, [store]);

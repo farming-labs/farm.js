@@ -102,10 +102,12 @@ describe("Farm stores while Solid hydrates", () => {
       );
     }
     container.innerHTML = '<main data-hk="00"><i data-hk="010">closed</i></main>';
+    const serverElement = container.querySelector("main");
     await Promise.resolve();
     cart.open.set(true);
 
     const root = hydrateRoot(container, createElement(Cart));
+    expect(container.querySelector("main")).toBe(serverElement);
     expect(container.textContent).toBe("open");
     root.unmount();
   });
