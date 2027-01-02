@@ -186,7 +186,8 @@ describe("createSanityWebhookRoute", () => {
     expect(await response.json()).toEqual({ targets: 1 });
   });
 
-  it("returns 500 when onChange throws so Sanity retries", async () => {
+  it("logs the error and returns 500 when onChange throws, so Sanity retries", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const invalidation = fakeInvalidation();
     const route = createSanityWebhookRoute(
       {
@@ -202,6 +203,11 @@ describe("createSanityWebhookRoute", () => {
 
     expect(response.status).toBe(500);
     expect(invalidation.invalidate).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      "[Farm.js] Sanity webhook: applying a change failed:",
+      expect.objectContaining({ message: "database down" }),
+    );
+    error.mockRestore();
   });
 
   it("does not leak the error message to the caller", async () => {

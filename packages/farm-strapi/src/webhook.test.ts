@@ -98,7 +98,8 @@ describe("createStrapiWebhookRoute", () => {
     expect(invalidation.revalidatePath).toHaveBeenCalledTimes(2);
   });
 
-  it("returns 500 without leaking application errors", async () => {
+  it("logs application errors and returns 500 without leaking them", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const route = createStrapiWebhookRoute({
       secret: SECRET,
       onChange: () => {
@@ -111,5 +112,10 @@ describe("createStrapiWebhookRoute", () => {
 
     expect(response.status).toBe(500);
     expect(body).not.toContain("postgres://");
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      "[Farm.js] Strapi webhook: applying a change failed:",
+      expect.objectContaining({ message: "postgres://user:password@host" }),
+    );
+    error.mockRestore();
   });
 });

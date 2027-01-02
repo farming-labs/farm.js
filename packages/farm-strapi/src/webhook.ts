@@ -90,9 +90,10 @@ export function createStrapiWebhookRoute(
         const change = await options.onChange(payload);
         const targets = await applyStrapiWebhookChange(change, invalidation);
         return json(200, { targets });
-      } catch {
+      } catch (error) {
         // A mapping or cache failure should be visible to the webhook sender,
         // without reflecting application errors or credentials in the body.
+        console.error("[Farm.js] Strapi webhook: applying a change failed:", error);
         return json(500, { error: "Failed to apply change" });
       }
     },
