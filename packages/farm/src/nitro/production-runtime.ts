@@ -248,6 +248,8 @@ export { isDeferred, prepareDeferredData, snapshotDeferredData } from "../deferr
 export {
   applyFarmCspNonceToResponse,
   createFarmCspNonce,
+  filterFarmCspNonces,
+  getFarmSecurityHeader,
   resolveFarmSecurityConfig,
   stampFarmCspNonce,
 } from "../security";

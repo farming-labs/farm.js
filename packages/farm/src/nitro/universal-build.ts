@@ -9704,8 +9704,8 @@ export function generatePreloadResponseRuntimeSource(): string {
 // re-encoding the body: the preload budget scans it, and compression compresses
 // it in one call. Header-only rebuilds (middleware and configured headers) pass
 // the same stream through and keep the entry; anything that changes the body
-// (plugins, CSP nonces, clone/tee) creates a new stream and falls back to
-// reading it, so a changed body is never paired with a stale string.
+// (plugins, clone/tee) creates a new stream and falls back to reading it, so a
+// changed body is never paired with a stale string.
 const farmOwnedResponses = (globalThis[Symbol.for("farm.ownedResponses")] ??= new WeakSet());
 const farmBufferedHtml = new WeakMap();
 
@@ -9799,6 +9799,30 @@ function getFarmOwnedBufferedHtml(response) {
   const body = response.body;
   if (!body || response.bodyUsed || body.locked) return undefined;
   return farmBufferedHtml.get(body);
+}
+
+// The nonce policy for a page. One that Farm holds as text is filtered as text and stays a
+// buffered page; a body that streams goes through the filter chunk by chunk.
+function applyFarmPageCspNonce(response, security, nonce) {
+  const html = response.headers.get("content-type")?.toLowerCase().includes("text/html")
+    ? getFarmOwnedBufferedHtml(response)
+    : undefined;
+  if (html === undefined) return applyFarmCspNonceToResponse(response, security, nonce);
+  const policy = getFarmSecurityHeader(security, nonce);
+  const edit = (headers) => {
+    headers.set(policy.key, policy.value);
+    headers.delete("content-length");
+  };
+  const filtered = filterFarmCspNonces(html, nonce);
+  if (filtered === html) return farmPreloadHeadersResponse(response, edit);
+  if (!farmLazyBufferedHtml.has(response)) response.body?.cancel().catch(() => {});
+  const headers = new Headers(response.headers);
+  edit(headers);
+  return farmOwnedHtmlResponse(filtered, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function getFarmBufferedPreloadMarker(html) {
@@ -10685,6 +10709,8 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   applyFarmBasePath,
   applyFarmCspNonceToResponse,
   createFarmCspNonce,
+  filterFarmCspNonces,
+  getFarmSecurityHeader,
   createBootClickHoldScript,
   createPreHydrationClickQueueScript,
   stampFarmCspNonce,
@@ -17541,7 +17567,7 @@ async function handleFarmFetch(request, context) {${
             farmDeploymentCookiePath,
           );
           const nonceApplied = cspNonce
-            ? applyFarmCspNonceToResponse(cookieApplied, farmSecurityConfig, cspNonce)
+            ? applyFarmPageCspNonce(cookieApplied, farmSecurityConfig, cspNonce)
             : cookieApplied;
           return applyFarmPreloadBudget(nonceApplied, routePathname, runtimeRequest);
         };
