@@ -856,6 +856,10 @@ These drivers create or use a key/value table for Farm.js KV storage. They do no
 models, joins, or arbitrary SQL through `getStorage()`. For models on the same database, connect
 the ORM as shown in [SQL databases and models](#sql-databases-and-models).
 
+When the database closes the connection, for example in a restart or after an idle time, or when
+it cannot be reached at first, the next read or write connects again. A `db0` database that you
+pass yourself keeps its own connection.
+
 ### Complete built-in driver set
 
 Farm.js also accepts the built-in driver names exported by its installed `unstorage` version.
