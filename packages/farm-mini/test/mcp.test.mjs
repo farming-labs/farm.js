@@ -235,10 +235,16 @@ test("no query or page can stall the server", async (t) => {
     .slice(0, 200);
   const { structuredContent } = await tool("search_pages", { query, limit: 50 });
   assert.equal(structuredContent.pages.length, 50);
+  // Windows counts CPU time in steps of 16 ms, so measure until a step no longer matters.
   async function cost(args) {
     const start = process.cpuUsage();
-    for (let i = 0; i < 10; i++) await tool("search_pages", args);
-    return process.cpuUsage(start).user;
+    let calls = 0;
+    let used = 0;
+    for (; calls < 10 || used < 300_000; used = process.cpuUsage(start).user) {
+      await tool("search_pages", args);
+      calls++;
+    }
+    return used / calls;
   }
   // Compare with one ordinary word, so that a slow machine changes both.
   const word = { query: query.slice(0, 3), limit: 1 };
