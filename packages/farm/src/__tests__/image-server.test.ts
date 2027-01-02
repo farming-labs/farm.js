@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { resolveFarmImageConfig, type FarmImageConfig } from "../image-config";
-import { createNodeImageFetcher } from "../image-sharp";
+import { createNodeImageFetcher, createNodeImageUrlValidator } from "../image-sharp";
 import {
   _withFarmImageSourceClientAddress,
   createCloudflareImageTransformer,
@@ -625,7 +625,7 @@ describe("images that are kept", () => {
       expect(response?.status).toBe(200);
       return { body: await response!.text(), etag: response!.headers.get("etag") };
     };
-    return { load, fetcher, transform, validateRemoteUrl };
+    return { handler, load, fetcher, transform, validateRemoteUrl };
   }
 
   it("are encoded again only when their source changed", async () => {
@@ -649,6 +649,82 @@ describe("images that are kept", () => {
       expect(changed.body).toContain("version 2");
       expect(changed.etag).not.toBe(first.etag);
       expect(app.transform).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["answers 503", () => new Response("down", { status: 503 })],
+    ["answers 429", () => new Response("slow down", { status: 429 })],
+    ["refuses the connection", () => Promise.reject(new TypeError("fetch failed"))],
+    [
+      "breaks off while it sends the image",
+      () =>
+        new Response(new ReadableStream({ pull: (stream) => stream.error(new Error("reset")) })),
+    ],
+  ])("are served while the host of their source %s", async (_case, fail) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let version = 1;
+      const app = createApp(() => Buffer.from(`version ${version}`), { minimumCacheTTL: 3_600 });
+      const first = await app.load("/photo.png");
+
+      app.fetcher.mockImplementation(fail as never);
+      vi.advanceTimersByTime(3_601_000);
+      expect(await app.load("/photo.png")).toEqual(first);
+      expect(await app.load("/photo.png")).toEqual(first);
+      // The host is asked once a minute, not for every visitor, and also not only after an hour.
+      expect(app.fetcher).toHaveBeenCalledTimes(2);
+
+      version = 2;
+      app.fetcher.mockReset();
+      app.fetcher.mockImplementation(
+        async () => new Response(Buffer.concat([PNG, Buffer.from("version 2")])),
+      );
+      vi.advanceTimersByTime(61_000);
+      expect((await app.load("/photo.png")).body).toContain("version 2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("are served while the name of their host cannot be resolved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const config = { remotePatterns: [{ hostname: "images.example.invalid" }] };
+      const app = createApp(() => Buffer.from("remote"), config);
+      const first = await app.load("https://images.example.invalid/photo.png");
+
+      const validate = createNodeImageUrlValidator(resolveFarmImageConfig(config));
+      app.validateRemoteUrl.mockImplementation(validate);
+      vi.advanceTimersByTime(61_000);
+      expect(await app.load("https://images.example.invalid/photo.png")).toEqual(first);
+      expect(app.validateRemoteUrl).toHaveBeenCalledTimes(2);
+      expect(app.fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [404, 404],
+    [403, 502],
+    [410, 502],
+  ])("are gone once their source answers %i", async (sourceStatus, status) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const app = createApp(() => Buffer.from("photo"));
+      await app.load("/photo.png");
+
+      app.fetcher.mockImplementation(async () => new Response("gone", { status: sourceStatus }));
+      vi.advanceTimersByTime(61_000);
+      const load = () => app.handler(new Request(optimizerUrl("/photo.png")));
+      expect((await load())?.status).toBe(status);
+
+      // Also when the host is down afterwards.
+      app.fetcher.mockImplementation(async () => new Response("down", { status: 503 }));
+      expect((await load())?.status).toBe(502);
     } finally {
       vi.useRealTimers();
     }

@@ -72,6 +72,7 @@ type FarmImageRequestErrorCode =
   | "INVALID_METHOD"
   | "INVALID_PARAMETER"
   | "PRIVATE_SOURCE"
+  | "SOURCE_UNAVAILABLE"
   | "TOO_MANY_REDIRECTS"
   | "UNSUPPORTED_IMAGE";
 
@@ -99,6 +100,14 @@ export function createFarmImageHandler(
   const inflight = new Map<string, InflightOptimization>();
   const allowedWidths = new Set([...config.deviceSizes, ...config.imageSizes]);
   const allowedQualities = new Set(config.qualities);
+  const reportError = (error: unknown, request: Request) => {
+    if (error instanceof FarmImageRequestError || isAbortError(error)) return;
+    try {
+      options.onError?.(error, request);
+    } catch {
+      // Error reporting must not replace the optimizer's sanitized response.
+    }
+  };
 
   return async function handleFarmImage(request, context): Promise<Response | null> {
     const requestUrl = new URL(request.url);
@@ -145,20 +154,35 @@ export function createFarmImageHandler(
 
       if (!optimized) {
         optimized = await runCoalesced(inflight, cacheKey, request.signal, async (signal) => {
-          const fetchedSource = await fetchImageSource(
-            sourceUrl,
-            requestUrl.origin,
-            trustedLocalOrigin,
-            config,
-            fetcher,
-            options.fetchRemote,
-            options.validateRemoteUrl,
-            signal,
-          );
-          const source = await readResponseWithLimit(
-            fetchedSource.response,
-            config.maximumResponseBody,
-          );
+          let fetchedSource: { response: Response; url: URL };
+          let source: Uint8Array;
+          try {
+            fetchedSource = await fetchImageSource(
+              sourceUrl,
+              requestUrl.origin,
+              trustedLocalOrigin,
+              config,
+              fetcher,
+              options.fetchRemote,
+              options.validateRemoteUrl,
+              signal,
+            );
+            source = await readResponseWithLimit(
+              fetchedSource.response,
+              config.maximumResponseBody,
+            );
+          } catch (error) {
+            if (!kept || signal.aborted) throw error;
+            if (!isSourceUnavailable(error)) {
+              cache.delete(cacheKey);
+              throw error;
+            }
+            // The image that is kept is better than none while the host of its source is down.
+            reportError(error, request);
+            const entry = { ...kept, expiresAt: getRetryTime(config) };
+            cache.set(cacheKey, entry);
+            return entry;
+          }
           const sourceType = detectImageContentType(source);
           validateSourceType(sourceType, config);
           const sourceHash = await hashImageSource(source);
@@ -201,13 +225,7 @@ export function createFarmImageHandler(
 
       return createOptimizedImageResponse(request, optimized);
     } catch (error) {
-      if (!(error instanceof FarmImageRequestError) && !isAbortError(error)) {
-        try {
-          options.onError?.(error, request);
-        } catch {
-          // Error reporting must not replace the optimizer's sanitized response.
-        }
-      }
+      reportError(error, request);
       return createFarmImageErrorResponse(error);
     }
   };
@@ -440,7 +458,9 @@ async function fetchImageSource(
       if (!response.ok) {
         await cancelResponseBody(response);
         throw new FarmImageRequestError(
-          "UNSUPPORTED_IMAGE",
+          TEMPORARY_STATUSES.has(response.status) || response.status >= 500
+            ? "SOURCE_UNAVAILABLE"
+            : "UNSUPPORTED_IMAGE",
           response.status === 404 ? 404 : 502,
           "Could not fetch source image",
         );
@@ -465,6 +485,14 @@ async function fetchImageSource(
     currentUrl = new URL(location, currentUrl);
     validateImageSourceUrl(currentUrl, requestOrigin, trustedLocalOrigin, config);
   }
+}
+
+/** Request Timeout, Too Early and Too Many Requests. Any other 4xx is an answer about the image. */
+const TEMPORARY_STATUSES = new Set([408, 425, 429]);
+
+/** Whether reading a source failed for a reason that says nothing about the image. */
+function isSourceUnavailable(error: unknown): boolean {
+  return !(error instanceof FarmImageRequestError) || error.code === "SOURCE_UNAVAILABLE";
 }
 
 const FARM_IMAGE_SOURCE_HEADER = "x-farm-image-source";
@@ -802,6 +830,11 @@ function getExpiry(config: ResolvedFarmImageConfig): number {
   return Date.now() + config.minimumCacheTTL * 1_000;
 }
 
+/** When to ask for a source again that could not be read: in a minute, or sooner. */
+function getRetryTime(config: ResolvedFarmImageConfig): number {
+  return Math.min(getExpiry(config), Date.now() + 60_000);
+}
+
 async function hashImageSource(bytes: Uint8Array): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -849,7 +882,7 @@ class FarmImageMemoryCache {
     }
   }
 
-  private delete(key: string): void {
+  delete(key: string): void {
     const value = this.entries.get(key);
     if (!value) return;
     this.entries.delete(key);
