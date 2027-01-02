@@ -183,11 +183,16 @@ describe("a read from a cache adapter", () => {
 
   it("gives a value in the same form on the server that stored it", async () => {
     const { first, second } = twoServers();
-    const produce = () => ({ at: new Date(0) as Date | string });
-    await first.getOrSet("post", produce);
-    const expected = { at: "1970-01-01T00:00:00.000Z" };
-    expect(await first.getOrSet("post", produce)).toEqual(expected);
-    expect(await second.getOrSet("post", produce)).toEqual(expected);
+    class Money {
+      constructor(readonly cents: number) {}
+      toJSON() {
+        return (this.cents / 100).toFixed(2);
+      }
+    }
+    const produce = () => ({ price: new Money(999) as Money | string });
+    await first.getOrSet("product", produce);
+    expect(await first.getOrSet("product", produce)).toEqual({ price: "9.99" });
+    expect(await second.getOrSet("product", produce)).toEqual({ price: "9.99" });
   });
 
   it("reports a failed tag read to its caller only", async () => {

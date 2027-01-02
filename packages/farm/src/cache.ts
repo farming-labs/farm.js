@@ -8,6 +8,7 @@ import {
   getFunctionCacheIdentity,
   type RouteDataCacheKey,
 } from "./cache-key";
+import { decodeCacheValue, encodeCacheValue } from "./cache-value";
 
 export { applyFarmCacheInvalidations } from "./cache-invalidation";
 export { createFarmCacheInvalidationStream } from "./cache-invalidation-stream";
@@ -418,7 +419,7 @@ export class FarmDataCache {
    * Adapter entries this process read a moment ago. A hit still checks tag versions, so another
    * server's revalidateTag is visible at once; an entry it deleted or replaced is read again
    * after ADAPTER_READ_REUSE_MS. Entries this process writes are not kept: the adapter may store
-   * them in another form (a Date as a string), and every read has to answer the same.
+   * them in another form (a class instance as plain data), and every read has to answer the same.
    */
   private adapterMemory = new Map<string, { entry: FarmCacheEntry; readAt: number }>();
   /** Counts writes, so a read that started before one is not remembered after it. */
@@ -611,13 +612,14 @@ export class FarmDataCache {
       stale,
     });
 
+    const read = { ...entry, key, value: decodeCacheValue(entry.value) };
     if (this.local && !stale) {
-      this.hydrateLocalEntry(entry);
+      this.hydrateLocalEntry(read);
     }
     if (!stale && writes === this.adapterWrites) {
-      this.rememberAdapterEntry({ ...entry, key }, readAt);
+      this.rememberAdapterEntry(read, readAt);
     }
-    return { ...entry, key };
+    return { ...read };
   }
 
   set<T>(key: string, value: T, options: FarmCacheSetOptions = {}): FarmCacheEntry<T> {
@@ -738,7 +740,10 @@ export class FarmDataCache {
     if (this.adapter) {
       this.forgetAdapterEntry(key);
       try {
-        await this.adapter.set(this.createAdapterKey(key), entry);
+        await this.adapter.set(this.createAdapterKey(key), {
+          ...entry,
+          value: encodeCacheValue(value),
+        });
       } finally {
         this.forgetAdapterEntry(key);
       }
@@ -1060,7 +1065,7 @@ export class FarmDataCache {
           revalidate: entry.revalidate,
           stale: false,
         });
-        return { ...entry, key };
+        return { ...entry, key, value: decodeCacheValue(entry.value) };
       }
     }
     return undefined;
