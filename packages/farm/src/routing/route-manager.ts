@@ -21,7 +21,6 @@ import {
   parseRoutePath,
   matchRoute,
   matchRouteParts,
-  matchRoutePrefix,
   matchRoutePrefixParts,
   splitRoutePath,
   resolveAppPath,
@@ -2524,14 +2523,15 @@ export class RouteManager {
     route?: RouteEntry | null,
   ): RouteEntry[] {
     const normalizedPath = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
+    const pathnameParts = splitRoutePath(normalizedPath);
     const matches: RouteEntry[] = [];
     let page = route;
 
     for (const boundaryEntry of boundaries.values()) {
-      if (!matchRoutePrefix(normalizedPath, boundaryEntry.route.segments)) continue;
+      if (!matchRoutePrefixParts(pathnameParts, boundaryEntry.route.segments)) continue;
       const scope = getRouteFolderScope(boundaryEntry.pattern);
       if (scope !== null) {
-        if (page === undefined) page = this.matchPageRoute(splitRoutePath(normalizedPath));
+        if (page === undefined) page = this.matchPageRoute(pathnameParts);
         if (!isInRouteFolderScope(page && getRouteEntryDirectory(page), scope)) continue;
       }
       matches.push(boundaryEntry);

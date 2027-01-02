@@ -350,14 +350,24 @@ interface FarmCacheStaleEntry {
   revalidate?: number | false;
 }
 
+interface FarmCacheValue<T> {
+  value: T;
+  createdAt: number;
+}
+
 export class FarmDataCache {
   private entries = new Map<string, InternalFarmCacheEntry>();
   /** Fills new readers may join; invalidating one of a fill's tags removes it. */
-  private inflight = new Map<string, { promise: Promise<unknown>; tags: readonly string[] }>();
+  private inflight = new Map<string, { promise: Promise<FarmCacheValue<unknown>>; tags: readonly string[] }>();
   /** Local entries by tag, so tag counts and pruning never scan unrelated entries. */
   private entriesByTag = new Map<string, Set<InternalFarmCacheEntry>>();
   private invalidatedTagVersions = new Map<string, number>();
   private activeGenerations = new Set<{ tags: ReadonlySet<string>; createdVersion: number }>();
+  /**
+   * Adapter entries this process has already read or written. A hit still checks tag versions,
+   * so another server's revalidateTag is visible, but the entry itself is not fetched again.
+   */
+  private adapterMemory = new Map<string, FarmCacheEntry>();
   private version = 0;
   private generation = 0;
   private adapter?: FarmCacheAdapter;
@@ -385,6 +395,7 @@ export class FarmDataCache {
     this.generation++;
     this.entries.clear();
     this.entriesByTag.clear();
+    this.adapterMemory.clear();
     this.inflight.clear();
     this.invalidatedTagVersions.clear();
     this.activeGenerations.clear();
@@ -493,12 +504,16 @@ export class FarmDataCache {
       return this.local ? undefined : this.getEntry<T>(key, options);
     }
 
+    const remembered = await this.matchAdapterMemory<T>(key, options);
+    if (remembered) return remembered;
+
     const generation = this.generation;
     const adapter = this.adapter;
     const namespace = this.namespace;
     const entry = await adapter.get<T>(`${namespace}:entry:${key}`);
     if (generation !== this.generation) return undefined;
     if (!entry || isForeignAdapterEntry(entry, key)) {
+      this.adapterMemory.delete(key);
       emitFarmEvent({ type: "cache.miss", key, ...(entry ? { reason: "key-mismatch" } : {}) });
       return undefined;
     }
@@ -506,6 +521,7 @@ export class FarmDataCache {
     assertFarmCacheEntry(entry, key);
     if (typeof entry.expiresAt === "number" && entry.expiresAt <= (options.now ?? Date.now())) {
       // Adapters without native expiry keep expired entries until something removes them.
+      this.adapterMemory.delete(key);
       emitFarmEvent({ type: "cache.miss", key, reason: "expired" });
       try {
         await adapter.delete(`${namespace}:entry:${key}`);
@@ -540,6 +556,7 @@ export class FarmDataCache {
     if (this.local && !stale) {
       this.hydrateLocalEntry(entry);
     }
+    if (!stale) this.rememberAdapterEntry({ ...entry, key });
     return { ...entry, key };
   }
 
@@ -660,6 +677,7 @@ export class FarmDataCache {
     }
     if (this.adapter) {
       await this.adapter.set(this.createAdapterKey(key), entry);
+      this.rememberAdapterEntry(entry);
     }
 
     emitFarmEvent({
@@ -673,12 +691,14 @@ export class FarmDataCache {
 
   delete(key: string): boolean {
     const deleted = this.deleteLocalEntry(key);
+    this.adapterMemory.delete(key);
     emitFarmEvent({ type: "cache.delete", key, deleted });
     return deleted;
   }
 
   async deleteAsync(key: string): Promise<boolean> {
     const deleted = this.deleteLocalEntry(key);
+    this.adapterMemory.delete(key);
     if (this.adapter) {
       await this.adapter.delete(this.createAdapterKey(key));
     }
@@ -697,6 +717,7 @@ export class FarmDataCache {
     this.generation++;
     this.entries.clear();
     this.entriesByTag.clear();
+    this.adapterMemory.clear();
     this.inflight.clear();
     this.invalidatedTagVersions.clear();
     this.activeGenerations.clear();
@@ -816,16 +837,28 @@ export class FarmDataCache {
     producer: () => Promise<T> | T,
     options: FarmCacheOptions = {},
   ): Promise<T> {
+    return (await this.getOrSetResult(key, producer, options)).value;
+  }
+
+  /**
+   * `getOrSet`, plus the timestamp of the entry that served the value.
+   * One adapter read covers both: callers used to load the entry again only for `createdAt`.
+   */
+  async getOrSetResult<T>(
+    key: string,
+    producer: () => Promise<T> | T,
+    options: FarmCacheOptions = {},
+  ): Promise<FarmCacheValue<T>> {
     normalizeRevalidate(options.revalidate);
     const cached = await this.getEntryAsync<T>(key);
     if (cached) {
-      return cached.value;
+      return { value: cached.value, createdAt: cached.createdAt };
     }
 
     const inflight = this.inflight.get(key);
     if (inflight) {
       emitFarmEvent({ type: "cache.dedupe", key });
-      return inflight.promise as Promise<T>;
+      return inflight.promise as Promise<FarmCacheValue<T>>;
     }
 
     const tags = Array.from(normalizeCacheOptionsTags(options));
@@ -851,7 +884,7 @@ export class FarmDataCache {
     options: FarmCacheOptions,
     tags: readonly string[],
     generation: number,
-  ): Promise<T> {
+  ): Promise<FarmCacheValue<T>> {
     const adapter = this.adapter;
     const namespace = this.namespace;
     const lease = { ...this.lease };
@@ -870,7 +903,7 @@ export class FarmDataCache {
         );
         if (shared) {
           emitFarmEvent({ type: "cache.dedupe", key });
-          return shared.value;
+          return { value: shared.value, createdAt: shared.createdAt };
         }
         if (generation === this.generation) {
           leaseToken = await adapter.acquireLease(leaseKey, lease.ttlMs);
@@ -888,10 +921,19 @@ export class FarmDataCache {
     try {
       const initialTagVersions = await this.getAdapterTagVersions(tags, adapter, namespace);
       const value = await producer();
+      let createdAt: number | undefined;
       if (generation === this.generation) {
-        await this.writeAsync(key, value, options, initialTagVersions, initialCreatedVersion);
+        createdAt = (
+          await this.writeAsync(key, value, options, initialTagVersions, initialCreatedVersion)
+        ).createdAt;
       }
-      return value;
+      // The cache was reconfigured while the value was produced, so this result was not stored.
+      // A stale entry left behind still owns the timestamp, matching a follow-up allowStale read.
+      if (createdAt === undefined) {
+        createdAt =
+          (await this.getEntryAsync<T>(key, { allowStale: true }))?.createdAt ?? Date.now();
+      }
+      return { value, createdAt };
     } finally {
       this.activeGenerations.delete(activeGeneration);
       this.pruneInvalidatedTagVersions(activeGeneration.tags);
@@ -961,6 +1003,7 @@ export class FarmDataCache {
     const count = this.entriesByTag.get(normalizedTag)?.size ?? 0;
     this.invalidatedTagVersions.delete(normalizedTag);
     this.invalidatedTagVersions.set(normalizedTag, ++this.version);
+    this.forgetAdapterMemoryTag(normalizedTag);
     this.pruneInvalidatedTagVersions([normalizedTag]);
     // A running fill may have read the old data, so no later reader may join it. Remove it now:
     // the version set above can be pruned while the fill still awaits its lease release.
@@ -1061,6 +1104,63 @@ export class FarmDataCache {
 
   private createAdapterKey(key: string): string {
     return `${this.namespace}:entry:${key}`;
+  }
+
+  private rememberAdapterEntry(entry: FarmCacheEntry): void {
+    if (!this.adapter) return;
+    this.adapterMemory.delete(entry.key);
+    this.adapterMemory.set(entry.key, entry);
+    while (this.adapterMemory.size > this.maxEntries) {
+      const oldest = this.adapterMemory.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.adapterMemory.delete(oldest);
+    }
+  }
+
+  private forgetAdapterMemoryTag(tag: string): void {
+    if (this.adapterMemory.size === 0) return;
+    for (const [key, entry] of this.adapterMemory) {
+      if (entry.tags.includes(tag)) this.adapterMemory.delete(key);
+    }
+  }
+
+  /**
+   * A fresh entry this process already holds. Tag versions are still read, so a shared adapter
+   * stays the source of truth for invalidation. A stale or expired copy is dropped and the
+   * caller reads the adapter, which may have a newer value from another server.
+   */
+  private async matchAdapterMemory<T>(
+    key: string,
+    options: GetFarmCacheEntryOptions,
+  ): Promise<FarmCacheEntry<T> | undefined> {
+    const hot = this.adapterMemory.get(key) as FarmCacheEntry<T> | undefined;
+    if (!hot) return undefined;
+    if (isForeignAdapterEntry(hot, key)) {
+      this.adapterMemory.delete(key);
+      return undefined;
+    }
+    const now = options.now ?? Date.now();
+    if (typeof hot.expiresAt === "number" && hot.expiresAt <= now) {
+      this.adapterMemory.delete(key);
+      return undefined;
+    }
+    const generation = this.generation;
+    const stale = await this.isAdapterEntryStale(hot, now);
+    if (generation !== this.generation || this.adapterMemory.get(key) !== hot) return undefined;
+    if (stale) {
+      this.adapterMemory.delete(key);
+      return undefined;
+    }
+    this.adapterMemory.delete(key);
+    this.adapterMemory.set(key, hot);
+    emitFarmEvent({
+      type: "cache.hit",
+      key,
+      tags: [...hot.tags],
+      revalidate: hot.revalidate,
+      stale: false,
+    });
+    return { ...hot, key };
   }
 
   private createAdapterTag(tag: string): string {

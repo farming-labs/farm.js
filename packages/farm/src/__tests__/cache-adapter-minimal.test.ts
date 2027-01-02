@@ -41,6 +41,31 @@ describe("a cache adapter with only get, set and delete", () => {
     expect(await reader.getOrSet("pricing", produce, { paths: ["/pricing"] })).toBe(4);
   });
 
+  it("serves a hot entry without reading it from the adapter again", async () => {
+    const store = new Map<string, FarmCacheEntry>();
+    const inner = minimalAdapter(store);
+    let entryReads = 0;
+    const adapter: FarmCacheAdapter = {
+      ...inner,
+      async get<T>(key: string) {
+        if (key.includes(":entry:")) entryReads += 1;
+        return inner.get(key);
+      },
+    };
+    const cache = new FarmDataCache({ adapter, namespace: "app" });
+    let calls = 0;
+
+    expect(await cache.getOrSet("product", () => ++calls, { tags: ["products"] })).toBe(1);
+    const readsAfterMiss = entryReads;
+    expect(await cache.getOrSet("product", () => ++calls, { tags: ["products"] })).toBe(1);
+    expect(entryReads).toBe(readsAfterMiss);
+    expect(calls).toBe(1);
+
+    await cache.revalidateTagAsync("products");
+    expect(await cache.getOrSet("product", () => ++calls, { tags: ["products"] })).toBe(2);
+    expect(calls).toBe(2);
+  });
+
   it("keeps entries without a revalidated tag", async () => {
     const store = new Map<string, FarmCacheEntry>();
     const cache = new FarmDataCache({ adapter: minimalAdapter(store), namespace: "app" });
