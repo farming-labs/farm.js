@@ -1,5 +1,6 @@
 import type { ResolvedFarmImageConfig } from "./image-config";
 import {
+  _selectAnimatedOutputFormat,
   FarmImageRequestError,
   selectOutputFormat,
   type FarmImageTransformer,
@@ -26,14 +27,8 @@ export function createSharpImageTransformer(): FarmImageTransformer {
     const animated = sourceType === "image/gif" || sourceType === "image/webp";
     let outputFormat = selectOutputFormat(accept, formats);
     if (animated && outputFormat === "image/avif") {
-      // Sharp writes AVIF as one still picture, with the frames of an animation below each other.
       const { pages = 1 } = await sharp(source).metadata();
-      if (pages > 1) {
-        outputFormat = selectOutputFormat(
-          accept,
-          formats.filter((format) => format !== "image/avif"),
-        );
-      }
+      if (pages > 1) outputFormat = _selectAnimatedOutputFormat(accept, formats);
     }
     let pipeline = sharp(source, {
       animated,

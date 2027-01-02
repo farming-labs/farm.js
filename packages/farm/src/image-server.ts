@@ -135,12 +135,13 @@ export function createFarmImageHandler(
       const accept = request.headers.get("accept") ?? "";
       // Key on the format the Accept header negotiates to, not the header text.
       // Both transformers derive their output from `selectOutputFormat(accept,
-      // formats)` alone, so every header that negotiates to the same format
-      // produces byte-identical output. Keying on the raw header let a caller
-      // vary it freely (`image/webp,*/*;q=0.8`, reordered lists, extra params)
-      // and force an uncached fetch and transform each time.
+      // formats)` alone, or its animated form, so every header that negotiates to
+      // the same formats produces byte-identical output. Keying on the raw header
+      // let a caller vary it freely (`image/webp,*/*;q=0.8`, reordered lists, extra
+      // params) and force an uncached fetch and transform each time.
       const negotiatedFormat = selectOutputFormat(accept, config.formats) ?? "";
-      const cacheKey = `${sourceUrl.href}\n${width}\n${quality}\n${negotiatedFormat}`;
+      const animatedFormat = _selectAnimatedOutputFormat(accept, config.formats) ?? "";
+      const cacheKey = `${sourceUrl.href}\n${width}\n${quality}\n${negotiatedFormat}\n${animatedFormat}`;
       let optimized = cache.get(cacheKey);
 
       if (!optimized) {
@@ -295,6 +296,20 @@ export function selectOutputFormat(
     }
   }
   return selected;
+}
+
+/**
+ * @internal The format for a source with more than one frame. Sharp writes AVIF as one still
+ * picture, with the frames of an animation below each other.
+ */
+export function _selectAnimatedOutputFormat(
+  accept: string,
+  formats: readonly FarmImageFormat[],
+): FarmImageFormat | undefined {
+  return selectOutputFormat(
+    accept,
+    formats.filter((format) => format !== "image/avif"),
+  );
 }
 
 /**
