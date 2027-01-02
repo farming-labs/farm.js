@@ -160,12 +160,11 @@ export function createFarmImageHandler(
           );
           const sourceType = detectImageContentType(source);
           validateSourceType(sourceType, config);
-          const expiresAt = Date.now() + config.minimumCacheTTL * 1_000;
           const sourceHash = await hashImageSource(source);
           throwIfAborted(signal);
           // Encoding takes far longer than reading the source, and most sources never change.
           if (kept?.sourceHash === sourceHash) {
-            const entry = { ...kept, expiresAt };
+            const entry = { ...kept, expiresAt: getExpiry(config) };
             cache.set(cacheKey, entry);
             return entry;
           }
@@ -191,7 +190,7 @@ export function createFarmImageHandler(
               config.minimumCacheTTL,
               60,
             )}`,
-            expiresAt,
+            expiresAt: getExpiry(config),
             sourceHash,
           };
           cache.set(cacheKey, entry);
@@ -782,6 +781,10 @@ function createImageEtag(bytes: Uint8Array): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return `W/"farm-${bytes.byteLength.toString(16)}-${(hash >>> 0).toString(16)}"`;
+}
+
+function getExpiry(config: ResolvedFarmImageConfig): number {
+  return Date.now() + config.minimumCacheTTL * 1_000;
 }
 
 async function hashImageSource(bytes: Uint8Array): Promise<string> {
