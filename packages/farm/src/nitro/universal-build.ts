@@ -109,7 +109,7 @@ import {
   stripRouteGroups,
   type FarmClientLayoutScope,
 } from "../routing/route-groups";
-import type { APIRouteManager } from "../api/route-manager";
+import type { APIRouteEndpointSource, APIRouteManager } from "../api/route-manager";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
 import { applyFarmBasePath, normalizeFarmBasePath } from "../base-path";
 import { normalizeFarmTrailingSlashPathname } from "../trailing-slash";
@@ -519,6 +519,15 @@ type NitroOutputPackage = {
   [key: string]: unknown;
 };
 type FarmNitroBuilder = typeof import("nitro/builder");
+
+interface UniversalAPIRoute {
+  path: string;
+  /** The exports that handle the methods of this path. Empty when only a plugin handles it. */
+  sources: APIRouteEndpointSource[];
+  methods: string[];
+  pluginMethods?: string[];
+}
+
 type UniversalPageRoute = {
   pattern: string;
   /** Directory pattern when route groups make it differ from `pattern`. */
@@ -8772,16 +8781,11 @@ async function buildSSRInMemory(
   );
 
   // Generate API route manifest
-  const apiRoutes: Array<{
-    path: string;
-    filePath: string;
-    methods: string[];
-    pluginMethods?: string[];
-  }> = [];
+  const apiRoutes: UniversalAPIRoute[] = [];
   for (const [routePath, route] of apiRouteManager.getRoutes()) {
     apiRoutes.push({
       path: routePath,
-      filePath: route.filePath,
+      sources: apiRouteManager.getEndpointSources(routePath),
       methods: route.methods,
       pluginMethods: route.pluginMethods,
     });
@@ -9915,7 +9919,7 @@ ReactDOMServer.configureApp(__farmAppSetup);`;
 }
 
 function generateVirtualEntryCode(
-  apiRoutes: Array<{ path: string; filePath: string; methods: string[]; pluginMethods?: string[] }>,
+  apiRoutes: UniversalAPIRoute[],
   pageRoutes: UniversalPageRoute[],
   layoutRoutes: Array<{ pattern: string; modulePath: string }>,
   routeSlots: UniversalRouteSlot[],
@@ -10274,22 +10278,36 @@ function generateVirtualEntryCode(
   const apiRegistrations: string[] = [];
   const nativeAPIRoutes: string[] = [];
 
-  apiRoutes.forEach((route, index) => {
-    if (!route.filePath) return;
-    const varName = `apiRoute${index}`;
-    apiImports.push(
-      `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.filePath)};`,
-    );
-    if (isPolyrouteRouteFileName(path.basename(route.filePath))) {
-      nativeAPIRoutes.push(`[${JSON.stringify(route.path)}, ${varName}]`);
+  const apiModuleNames = new Map<string, string>();
+  const getAPIModuleName = (filePath: string) => {
+    let name = apiModuleNames.get(filePath);
+    if (!name) {
+      name = `apiModule${apiModuleNames.size}`;
+      apiModuleNames.set(filePath, name);
+      apiImports.push(`import * as ${name} from ${toVirtualEntryImportSpecifier(filePath)};`);
     }
+    return name;
+  };
+
+  for (const route of apiRoutes) {
+    // Only a plugin handles this path.
+    if (route.sources.length === 0) continue;
+    for (const filePath of new Set(route.sources.map((source) => source.filePath))) {
+      if (!isPolyrouteRouteFileName(path.basename(filePath))) continue;
+      nativeAPIRoutes.push(`[${JSON.stringify(route.path)}, ${getAPIModuleName(filePath)}]`);
+    }
+    // Layers and routes files can each add methods to a path, under any export name.
+    const endpoints = route.sources.map(
+      ({ method, filePath, exportName }) =>
+        `${method}: ${getAPIModuleName(filePath)}[${JSON.stringify(exportName)}]`,
+    );
     apiRegistrations.push(`
   {
     path: ${JSON.stringify(route.path)},
-    methods: ${JSON.stringify(route.methods.filter((method) => !route.pluginMethods?.includes(method)))},
-    endpoints: ${varName},
+    methods: ${JSON.stringify(route.sources.map((source) => source.method))},
+    endpoints: { ${endpoints.join(", ")} },
   }`);
-  });
+  }
 
   // Generate imports for all page routes
   const pageImports: string[] = [];
