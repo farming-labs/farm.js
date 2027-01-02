@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { collection, content, files } from "./index.js";
+import { collection, content, files, remote } from "./index.js";
 
 const roots: string[] = [];
 
@@ -115,6 +115,58 @@ describe("content plugin", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "full-reload" }));
     expect(send).toHaveBeenCalledOnce();
     expect(invalidateModule).toHaveBeenCalledOnce();
+  });
+
+  it("takes the error off the screen when a remote source answers again", async () => {
+    const root = await createFixture();
+    let down = false;
+    const fetchPosts = vi.fn(async () => {
+      if (down) throw new Error("The CMS is down");
+      return [{ id: "first", data: { title: "First" } }];
+    });
+    const plugin = content({
+      collections: {
+        posts: collection({
+          source: remote({ name: "cms", fetch: fetchPosts, refreshInterval: 100 }),
+          schema: { parse: (value: unknown) => value as { title: string } },
+        }),
+      },
+    });
+    const configured = await plugin.configure?.({ root, plugins: [plugin] }, {
+      config: {} as never,
+      isDev: true,
+      isProd: false,
+    } as never);
+    const sent: string[] = [];
+    const closers: Array<() => void> = [];
+    (configured as any).vite.plugins[0].configureServer({
+      watcher: { on: () => {} },
+      moduleGraph: { getModulesByFile: () => undefined, invalidateModule: () => {} },
+      ws: { send: (payload: { type: string }) => void sent.push(payload.type) },
+      httpServer: { once: (_event: string, listener: () => void) => void closers.push(listener) },
+    });
+    const soon = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
+    const polls = async (count: number) => {
+      const until = fetchPosts.mock.calls.length + count;
+      await soon(() => expect(fetchPosts.mock.calls.length).toBeGreaterThanOrEqual(until));
+    };
+
+    try {
+      await polls(2);
+      expect(sent).toEqual([]);
+
+      for (const outage of [1, 2]) {
+        down = true;
+        await soon(() => expect(sent).toHaveLength(outage * 2 - 1));
+        await polls(2);
+        down = false;
+        await soon(() => expect(sent).toHaveLength(outage * 2));
+        await polls(2);
+      }
+      expect(sent).toEqual(["error", "full-reload", "error", "full-reload"]);
+    } finally {
+      for (const close of closers) close();
+    }
   });
 
   it("takes in many changed files with one rebuild", async () => {
