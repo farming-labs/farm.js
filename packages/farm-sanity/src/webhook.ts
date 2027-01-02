@@ -71,7 +71,8 @@ export function createSanityWebhookRoute(
         const change = await options.onChange(payload);
         const invalidated = await applySanityWebhookChange(change, invalidation);
         return json(200, { targets: invalidated });
-      } catch {
+      } catch (error) {
+        console.error("[Farm.js] Sanity webhook: applying a change failed:", error);
         return json(500, { error: "Failed to apply change" });
       }
     },

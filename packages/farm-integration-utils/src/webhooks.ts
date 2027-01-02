@@ -130,3 +130,30 @@ export function normalizeWebhookConfig<TEvent extends FarmWebhookEvent = FarmWeb
 
   return normalized;
 }
+
+/** The webhooks whose missing secret was logged. Anyone can send a request, so once is enough. */
+const loggedWithoutSecret = new WeakSet<object>();
+
+/**
+ * Logs why an integration answered a webhook with an error, when only the server can explain it:
+ * the event was verified and then handling it failed, or the webhook has no secret. The provider
+ * only shows a failed delivery. A request with a wrong signature is not logged, as anyone can
+ * send one, and neither is an error that the definition's own `onError` received.
+ */
+export function logFarmWebhookFailure(input: {
+  /** The provider's name as it reads in a sentence, such as `Stripe`. */
+  provider: string;
+  definition: Pick<FarmNormalizedWebhookDefinition, "name" | "secret" | "onError">;
+  /** Set once the signature was verified. */
+  event: Pick<FarmWebhookEvent, "id" | "type"> | undefined;
+  error: unknown;
+}): void {
+  const { provider, definition, event, error } = input;
+  if (definition.onError) return;
+  if (!event) {
+    if (definition.secret || loggedWithoutSecret.has(definition)) return;
+    loggedWithoutSecret.add(definition);
+  }
+  const subject = event ? `event ${event.type} (${event.id})` : "event";
+  console.error(`[Farm.js] ${provider} webhook "${definition.name}": ${subject} failed:`, error);
+}

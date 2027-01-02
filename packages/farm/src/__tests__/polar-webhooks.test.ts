@@ -191,6 +191,61 @@ describe("polar webhooks", () => {
     ]);
   });
 
+  it("logs an event whose handler failed, and not a wrong signature", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const body = JSON.stringify(createProductWebhookPayload());
+    const signed = await signPolarWebhook(body);
+    const receive = (definition: { secret?: string; onError?: () => void }) => {
+      const integration = polar({
+        accessToken: "polar_test_token",
+        webhooks: {
+          path: "/billing/webhook",
+          ...definition,
+          onEvent: async () => {
+            throw new Error("the database is down");
+          },
+        },
+        billing: { resolveOwner: () => null },
+      });
+      const route = integration.routes.find((candidate) => candidate.path === "/billing/webhook")!;
+      return async () => {
+        const request = new Request("http://example.com/billing/webhook", {
+          method: "POST",
+          headers: signed.headers,
+          body,
+        });
+        return route.handler(
+          request,
+          createContext(request, "POST", "/billing/webhook", integration.instance),
+        );
+      };
+    };
+
+    expect((await receive({ secret: "wrong_secret" })()).status).toBe(403);
+    const onError = vi.fn();
+    expect((await receive({ secret: signed.secret, onError })()).status).toBe(400);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(error).not.toHaveBeenCalled();
+
+    expect((await receive({ secret: signed.secret })()).status).toBe(400);
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      '[Farm.js] Polar webhook "default": event product.created (wh_123) failed:',
+      expect.objectContaining({ message: "the database is down" }),
+    );
+
+    // Without a secret nothing can be verified, so each request fails. That is logged once.
+    error.mockClear();
+    vi.stubEnv("POLAR_WEBHOOK_SECRET", undefined);
+    const withoutSecret = receive({});
+    expect((await withoutSecret()).status).toBe(400);
+    expect((await withoutSecret()).status).toBe(400);
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      '[Farm.js] Polar webhook "default": event failed:',
+      expect.objectContaining({ message: expect.stringContaining("secret is required") }),
+    );
+    vi.unstubAllEnvs();
+  });
+
   it("returns a 403 response for Polar signature verification failures", async () => {
     const body = JSON.stringify(createProductWebhookPayload());
     const signed = await signPolarWebhook(body);

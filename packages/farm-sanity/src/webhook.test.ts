@@ -1,5 +1,5 @@
 import { encodeSignatureHeader, SIGNATURE_HEADER_NAME } from "@sanity/webhook";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSanityWebhookRoute,
   DEFAULT_SANITY_WEBHOOK_PATH,
@@ -29,6 +29,10 @@ async function signedRequest(payload: unknown, secret = SECRET, method = "POST")
 function call(route: ReturnType<typeof createSanityWebhookRoute>, request: Request) {
   return route.handler(request, {} as never);
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("createSanityWebhookRoute", () => {
   it("uses the default path and only accepts POST", () => {
@@ -186,7 +190,8 @@ describe("createSanityWebhookRoute", () => {
     expect(await response.json()).toEqual({ targets: 1 });
   });
 
-  it("returns 500 when onChange throws so Sanity retries", async () => {
+  it("logs the error and returns 500 when onChange throws, so Sanity retries", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const invalidation = fakeInvalidation();
     const route = createSanityWebhookRoute(
       {
@@ -202,6 +207,10 @@ describe("createSanityWebhookRoute", () => {
 
     expect(response.status).toBe(500);
     expect(invalidation.invalidate).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      "[Farm.js] Sanity webhook: applying a change failed:",
+      expect.objectContaining({ message: "database down" }),
+    );
   });
 
   it("does not leak the error message to the caller", async () => {

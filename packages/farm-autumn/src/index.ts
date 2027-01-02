@@ -27,6 +27,7 @@ import {
 } from "@farm.js/core/integrations";
 import {
   integrationConfig,
+  logFarmWebhookFailure,
   normalizeWebhookConfig,
   resolveAppPath,
   toAbsoluteUrl,
@@ -1373,6 +1374,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
           },
         };
 
+        let event: AutumnWebhookEvent | undefined;
         try {
           if (!definition.secret) {
             throw new Error("Autumn webhook secret is required to verify webhook events.");
@@ -1387,7 +1389,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
             request.headers.get("svix-id") ??
             request.headers.get("webhook-id") ??
             `${payload.type}:${Date.now()}`;
-          const event: AutumnWebhookEvent = {
+          event = {
             provider: "autumn",
             id: eventId,
             type: payload.type,
@@ -1405,6 +1407,7 @@ export function autumn<TInput extends AutumnIntegrationInput>(
             type: event.type,
           } satisfies FarmWebhookAckResult);
         } catch (error) {
+          logFarmWebhookFailure({ provider: "Autumn", definition, event, error });
           const override = await definition.onError?.(error, webhookContext);
           if (override) {
             return override;
