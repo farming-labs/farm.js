@@ -405,7 +405,7 @@ async function describeTable(
   const [sql, params]: [string, unknown[]] =
     dialect === "mysql"
       ? [
-          "select column_name, data_type, column_type, is_nullable, column_default, collation_name, version() as server_version from information_schema.columns where table_name = ? and table_schema = database() order by ordinal_position",
+          "select column_name, data_type, column_type, is_nullable, column_default, extra, collation_name, version() as server_version from information_schema.columns where table_name = ? and table_schema = database() order by ordinal_position",
           [table],
         ]
       : [
@@ -424,7 +424,11 @@ async function describeTable(
       name: String(readRowValue(row, "column_name")),
       type: isMariaDbJsonColumn(row, type) ? "json" : normalizeColumnType(dialect, String(type)),
       nullable: String(readRowValue(row, "is_nullable")).toUpperCase() === "YES",
-      rawDefault: isMariaDbRow(row) ? readMariaDbDefault(rawDefault) : rawDefault,
+      rawDefault: isMariaDbRow(row)
+        ? readMariaDbDefault(rawDefault)
+        : dialect === "mysql"
+          ? readMysqlExpressionDefault(rawDefault, readRowValue(row, "extra"))
+          : rawDefault,
       primaryKey: false,
     };
   });
@@ -679,13 +683,43 @@ function isMariaDbJsonColumn(row: Record<string, unknown>, type: unknown): boole
   );
 }
 
-// The server writes only these, `\'` and a doubled backslash; a tab or `%` is reported as it is.
-const MARIADB_STRING_ESCAPES: Record<string, string> = {
+// The servers write only these, `\'` and a doubled backslash; a tab or `%` is reported as it is.
+const MYSQL_STRING_ESCAPES: Record<string, string> = {
   "0": "\0",
   n: "\n",
   r: "\r",
   Z: "\x1a",
 };
+
+/** The value of what stands between the quotes of a MySQL or MariaDB string literal. */
+function unescapeMysqlString(value: string): string {
+  return value.replace(
+    /\\([\s\S])|''/gu,
+    (_match, escaped?: string) =>
+      (escaped === undefined ? "'" : MYSQL_STRING_ESCAPES[escaped]) ?? escaped!,
+  );
+}
+
+/**
+ * MySQL reports an expression default, the only kind a `TEXT` or `JSON` column
+ * can have, as SQL that is escaped once more: `_utf8mb4\'dark\'` for `('dark')`.
+ */
+function readMysqlExpressionDefault(value: string | null, extra: unknown): string | null {
+  if (value === null || !/default_generated/iu.test(String(extra ?? ""))) return value;
+  const literal = /^(?:_\w+)?'([\s\S]*)'$/u.exec(unescapeMysqlString(value));
+  return literal ? decodeTwiceEncoded(unescapeMysqlString(literal[1]!)) : value;
+}
+
+/** MySQL reports the UTF-8 bytes of an expression as one character each: `Ã©` for `é`. */
+function decodeTwiceEncoded(value: string): string {
+  if (!/[\u0080-\u00ff]/u.test(value) || /[\u0100-\u{10ffff}]/u.test(value)) return value;
+  try {
+    const bytes = Uint8Array.from(value, (character) => character.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return value;
+  }
+}
 
 /**
  * MySQL reports the value of a default, and no default as null. MariaDB reports
@@ -694,12 +728,7 @@ const MARIADB_STRING_ESCAPES: Record<string, string> = {
 function readMariaDbDefault(value: string | null): string | null {
   if (value === null || value.toUpperCase() === "NULL") return null;
   const literal = /^'([\s\S]*)'$/u.exec(value);
-  if (!literal) return value;
-  return literal[1]!.replace(
-    /\\([\s\S])|''/gu,
-    (_match, escaped?: string) =>
-      (escaped === undefined ? "'" : MARIADB_STRING_ESCAPES[escaped]) ?? escaped!,
-  );
+  return literal ? unescapeMysqlString(literal[1]!) : value;
 }
 
 /**
@@ -1082,11 +1111,7 @@ function addColumnStatement(dialect: FarmSqlDialect, table: string, field: Resol
 
 /** Why a column cannot be added to a table that may hold rows, if it cannot. */
 function unsupportedColumnReason(field: ResolvedSchemaField, dialect: FarmSqlDialect) {
-  const type = getSqlColumnType(field, dialect);
   const defaultValue = getSqlDefaultExpression(field, dialect);
-  if (dialect === "mysql" && defaultValue && (type === "TEXT" || type === "JSON")) {
-    return `MySQL cannot give a ${type} column a default. Make it nullable without a default.`;
-  }
   if (dialect === "sqlite" && defaultValue === "CURRENT_TIMESTAMP") {
     return "SQLite cannot add a column whose default is the current time. Make it nullable.";
   }

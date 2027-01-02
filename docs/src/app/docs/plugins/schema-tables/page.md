@@ -579,6 +579,9 @@ Application and unenforced references stay available in schema metadata, but
 SQL/ORM generation and the runtime ORM do not create a database constraint for
 them.
 
+On MySQL, the default of a `text` or `json` field is written as an expression,
+the only form it accepts for those columns. That needs MySQL 8.0.13 or newer.
+
 Database-enforced internal references are dependency ordered so parent tables
 are created before their dependents, and a table can reference itself. Farm.js
 rejects cross-table cycles of database-enforced references before emitting SQL

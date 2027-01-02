@@ -396,7 +396,11 @@ export function getSqlDefaultExpression(field: ResolvedSchemaField, dialect: Far
   }
 
   if (typeof field.default === "string") {
-    return `'${escapeSqlString(field.default, dialect)}'`;
+    const literal = `'${escapeSqlString(field.default, dialect)}'`;
+    // MySQL takes a default for these types only as an expression, not as a literal.
+    return dialect === "mysql" && (field.type === "text" || field.type === "json")
+      ? `(${literal})`
+      : literal;
   }
 
   if (typeof field.default === "number") {
