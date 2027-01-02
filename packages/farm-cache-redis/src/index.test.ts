@@ -63,6 +63,38 @@ describe("redisCache", () => {
   });
 });
 
+describe("redisCache in a Redis Cluster", () => {
+  it("reads the tag versions one by one once the cluster refuses them together", async () => {
+    const client = new FakeRedis();
+    const mget = vi.fn(async () => {
+      throw new Error("CROSSSLOT Keys in request don't hash to the same slot");
+    });
+    const adapter = redisCache({ client: Object.assign(client, { mget }) });
+    await adapter.invalidateTags!(["posts"]);
+    const get = vi.spyOn(client, "get");
+
+    for (let round = 0; round < 2; round += 1) {
+      const versions = await adapter.getTagVersions!(["posts", "authors"]);
+      expect(Object.keys(versions)).toEqual(["posts", "authors"]);
+      expect(versions.posts).toBeGreaterThan(0);
+      expect(versions.authors).toBe(0);
+      expect(get.mock.calls.splice(0)).toEqual([
+        ["farm-cache:tag-version:posts"],
+        ["farm-cache:tag-version:authors"],
+      ]);
+    }
+    expect(mget).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports any other failure of the read", async () => {
+    const mget = async () => {
+      throw new Error("Connection is closed.");
+    };
+    const adapter = redisCache({ client: Object.assign(new FakeRedis(), { mget }) });
+    await expect(adapter.getTagVersions!(["posts", "authors"])).rejects.toThrow("is closed");
+  });
+});
+
 describe("redisCache tag versions", () => {
   const versionOf = async (adapter: ReturnType<typeof redisCache>) =>
     (await adapter.getTagVersions!(["posts"])).posts!;
