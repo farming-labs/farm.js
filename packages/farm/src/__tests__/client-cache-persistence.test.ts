@@ -82,6 +82,54 @@ describe("client cache persistence engine", () => {
     expect(cache.get("user:profile")).toBeUndefined();
   });
 
+  it("loads dates, maps and big integers as they were after a reload", async () => {
+    // Stores text, as the localStorage adapter of the docs does.
+    const store = new Map<string, string>();
+    const adapter: FarmClientCacheAdapter = {
+      keys: async () => Array.from(store.keys()),
+      get: async (key) => JSON.parse(store.get(key) ?? "null") as PersistedEntry | null,
+      set: async (key, entry) => void store.set(key, JSON.stringify(entry)),
+      delete: async (key) => void store.delete(key),
+      clear: async () => store.clear(),
+    };
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cache = getFarmClientDataCache();
+    const data = {
+      posts: [{ id: 1n, createdAt: new Date("2026-12-31T23:59:59.999Z"), title: "A" }],
+      counts: new Map([["a", 1]]),
+    };
+
+    initPersistedClientCache(adapter, { flushDelayMs: 0 });
+    await microtasks();
+    cache.set("posts", {
+      data,
+      updatedAt: Date.now(),
+      staleAt: Date.now() + 60_000,
+      status: "success",
+      error: null,
+      persist: true,
+    });
+    await flushPersistedClientCache();
+
+    const reload = async () => {
+      disposePersistedClientCache();
+      cache.clear();
+      initPersistedClientCache(adapter, { flushDelayMs: 0 });
+      await vi.waitFor(() => expect(cache.get("posts")).toBeTruthy());
+      await flushPersistedClientCache();
+      return cache.get("posts")?.data;
+    };
+    expect(await reload()).toStrictEqual(data);
+
+    // An entry under the key of an older version is stored again, under the new one.
+    store.set('["posts"]', store.get("posts")!);
+    store.delete("posts");
+    expect(await reload()).toStrictEqual(data);
+    expect(Array.from(store.keys())).toEqual(["posts"]);
+    expect(await reload()).toStrictEqual(data);
+    expect(reported).not.toHaveBeenCalled();
+  });
+
   it("does not resurrect an in-flight write after the cache is cleared on logout", async () => {
     const store = new Map<string, PersistedEntry>();
     let releaseSet!: () => void;

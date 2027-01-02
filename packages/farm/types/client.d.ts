@@ -791,6 +791,8 @@ declare module "@farm.js/core/client" {
     staleAt: number;
     gcAt?: number;
     version: string;
+    /** The calls of server queries that `data` answers, by which the next load finds it. */
+    calls?: string[];
   };
 
   export type FarmClientCacheAdapter = {

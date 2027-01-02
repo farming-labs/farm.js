@@ -4,20 +4,24 @@ import {
   type FarmClientCachePersistenceSink,
   type FarmClientDataCache,
 } from "./client-cache";
+import { decodeCacheValue, encodeCacheValue } from "./cache-value";
 
 /**
  * Protocol version stamped into every persisted entry. Bump when the
  * persisted shape changes; mismatched entries are dropped on load.
  */
-export const FARM_CLIENT_CACHE_PERSIST_VERSION = "1";
+export const FARM_CLIENT_CACHE_PERSIST_VERSION = "2";
 
 /** Snapshot of a confirmed cache entry as stored by an adapter. */
 export type PersistedEntry = {
+  /** JSON keeps all of it: a `Date`, `Map` or `BigInt` in it is in a form that Farm.js restores. */
   data: unknown;
   updatedAt: number;
   staleAt: number;
   gcAt?: number;
   version: string;
+  /** The calls of server queries that `data` answers, by which the next load finds it. */
+  calls?: string[];
 };
 
 /**
@@ -201,11 +205,15 @@ async function flushEngine(engine: PersistenceEngine): Promise<void> {
       !engine.clearing &&
       (engine.pendingSets.size > 0 || engine.pendingDeletes.size > 0)
     ) {
-      const sets = Array.from(engine.pendingSets.entries());
+      const changed = Array.from(engine.pendingSets);
       const deletes = Array.from(engine.pendingDeletes);
       engine.pendingSets.clear();
       engine.pendingDeletes.clear();
       try {
+        const sets = changed.map(([key, entry]): [string, PersistedEntry] => [
+          key,
+          { ...entry, data: encodeCacheValue(entry.data) },
+        ]);
         if (sets.length > 0) {
           if (engine.adapter.setMany) await engine.adapter.setMany(sets);
           else for (const [key, entry] of sets) await engine.adapter.set(key, entry);
@@ -265,22 +273,28 @@ async function hydrateEngine(engine: PersistenceEngine): Promise<void> {
 
       // A live entry came from this session's server work and always wins.
       if (engine.cache.get(key, now)) continue;
+      const data = decodeCacheValue(entry.data);
       if (storedKey !== key) {
         engine.pendingDeletes.delete(storedKey);
-        engine.pendingSets.set(storedKey, entry);
+        engine.pendingSets.set(storedKey, { ...entry, data });
       }
 
       // Stale-but-visible: render the persisted data immediately and let the
-      // normal SWR path revalidate it on first read.
+      // normal SWR path revalidate it on first read. A server query can have
+      // made its call already, and shows the data while it waits.
+      const calls = entry.calls ?? [];
+      const fetching = calls.some((call) => engine.cache.get(call)?.fetching);
       engine.cache.set(key, {
-        data: entry.data,
+        data,
         updatedAt: entry.updatedAt,
         staleAt: 0,
         gcAt: entry.gcAt,
-        status: "success",
+        status: fetching ? "pending" : "success",
         error: null,
+        fetching,
         persist: true,
       });
+      for (const call of calls) engine.cache.alias(call, key);
     }
   } finally {
     engine.hydrating = false;
@@ -294,6 +308,7 @@ function createSink(engine: PersistenceEngine): FarmClientCachePersistenceSink {
       if (engine.disabled || engine.hydrating) return;
       if (!entry.persist || entry.fetching || entry.error || entry.status === "pending") return;
       if (engine.persistKey && !engine.persistKey(key)) return;
+      const calls = engine.cache.storedCalls(key);
       engine.pendingDeletes.delete(key);
       engine.pendingSets.set(key, {
         data: entry.data,
@@ -301,6 +316,7 @@ function createSink(engine: PersistenceEngine): FarmClientCachePersistenceSink {
         staleAt: entry.staleAt,
         gcAt: entry.gcAt,
         version: engine.version,
+        ...(calls.length > 0 ? { calls } : {}),
       });
       scheduleFlush(engine);
     },

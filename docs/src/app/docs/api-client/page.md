@@ -1129,6 +1129,9 @@ export default defineClientCacheAdapter({
 Farm.js owns every policy decision — what may be stored, when writes flush, how entries load — and
 the adapter is plain keyed storage. `set` is an upsert; there is no separate create.
 
+An adapter can store entries as JSON, as this one does. A `Date`, `Map`, `Set` or `BigInt` in the result
+of a server query is still one after a reload.
+
 - **Other storage.** An adapter over IndexedDB, OPFS, or a native bridge has the same shape, and
   the optional `setMany`/`getMany` batch methods let it use one transaction per flush.
 - **Key-value clients.** `storageClientCacheAdapter` wraps any Farm.js/unstorage-style key-value
@@ -1178,6 +1181,9 @@ background. Private and credentialed API caches never reach the adapter regardle
 - **Startup.** Persisted entries load **stale-but-visible**: the data renders immediately and the
   normal stale-while-revalidate path refreshes it on first read, so freshness semantics do not
   change. Expired and version-mismatched entries are dropped during load.
+- **Server queries.** A stored result shows as soon as the query makes its first request, and stays
+  until the answer comes. When the request fails, for example offline, the component has the stored
+  `data` beside the `error`.
 - **Deletes.** Deletes, garbage collection, and `clear()` mirror to the adapter.
 - **Adapter failures.** If the adapter fails — quota, private browsing, a broken driver —
   persistence disables itself for the session and the app continues memory-only; the cache is
