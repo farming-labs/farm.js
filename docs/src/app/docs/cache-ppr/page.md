@@ -377,8 +377,9 @@ read per tag on each lookup and is not atomic, so implement both when the backen
 A version must be higher than every earlier one, also after the backend has lost it. A Redis with
 `maxmemory-policy allkeys-lru`, for example, removes keys on its own, and a count that starts again
 at 1 makes entries from before look newer than the next invalidation. Use the larger of the current
-time in milliseconds and the stored version plus one, as `redisCache` does. An entry whose tag has
-no version any more is read as stale.
+time in milliseconds and the stored version plus one, as `redisCache` does. An entry that was
+written with a version is read as stale when its tag has none any more. An entry from before the
+first invalidation of its tag was written without one, so it cannot tell that the version is gone.
 
 Provider-specific adapters should do this atomically when their backing service supports it.
 Lease-capable adapters return an ownership token from `acquireLease` and only release the lease

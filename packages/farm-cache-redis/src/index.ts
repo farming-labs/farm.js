@@ -58,6 +58,8 @@ return page[1]
 
 // A tag's version is the time of its invalidation, and always more than the version before. A plain
 // count starts again at 1 once Redis evicts the key, and every entry from before looks newer then.
+// The clocks of two servers may differ a little: the key would have to be evicted in between, and
+// Redis evicts what was used last at the very end.
 const INVALIDATE_TAG_SCRIPT = `
 local current = tonumber(redis.call("GET", KEYS[1]) or "0") or 0
 local version = math.max(current + 1, tonumber(ARGV[1]))
