@@ -153,4 +153,16 @@ describe("SyncModelStore", () => {
 
     expect(s.get("1")!.title).toBe("second");
   });
+
+  it("does not bring a deleted row back from the rows of an earlier visit", () => {
+    const s = store();
+    const layer = { type: "delete" as const, key: "1" };
+    s.addLayer(layer);
+    s.commitLayer(layer, null);
+
+    // The server read the keys before the delete.
+    s.seed([{ id: "1" }, { id: "2" }]);
+    s.applyServerRows([], { full: false, cursor: null, keys: ["1", "2"], revision: 0 });
+    expect(s.getRows().map((r) => r.id)).toEqual(["2"]);
+  });
 });

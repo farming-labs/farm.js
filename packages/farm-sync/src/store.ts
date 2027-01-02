@@ -70,7 +70,10 @@ export class SyncModelStore {
   private nextFailureId = 1;
   /** Bumped on every local commit, so a list can tell which commits it raced. */
   revision = 0;
+  /** When this client last wrote or deleted a row, by key, for lists still on their way. */
   private committedAt = new Map<string, number>();
+  private listsSent = 0;
+  private listApplied = 0;
 
   constructor(
     readonly name: string,
@@ -115,9 +118,9 @@ export class SyncModelStore {
    * delta carrying `keys` also drops confirmed rows the server no longer lists:
    * deleted ones, and ones that left this caller's scope.
    *
-   * `revision` is the store's revision when the list was sent. A row this
-   * client committed after that was written after the server read its keys,
-   * so its absence from `keys` means nothing and it is kept.
+   * `revision` is the store's revision when the list was sent. The server may
+   * have read a row before a write or delete that this client committed since,
+   * so for such a row this client's own version counts, not the list's.
    */
   applyServerRows(
     rows: SyncRow[],
@@ -125,21 +128,35 @@ export class SyncModelStore {
       full: boolean;
       cursor: string | null;
       keys?: unknown[];
+      list?: number;
       revision?: number;
       scope?: string | null;
     },
   ): void {
+    this.listApplied = options.list ?? this.listApplied;
+    const sentAt = options.revision ?? this.revision;
+    // Undefined for a row that this client deleted.
+    const own = new Map<string, SyncRow | undefined>();
+    for (const [id, committedAt] of this.committedAt) {
+      if (committedAt > sentAt) own.set(id, this.confirmed.get(id));
+      // Lists sent before this one are not applied anymore, so nothing asks for it again.
+      else this.committedAt.delete(id);
+    }
+
     if (options.full) this.confirmed.clear();
     for (const row of rows) {
-      this.confirmed.set(String(row[this.descriptor.key]), row);
+      const id = String(row[this.descriptor.key]);
+      const kept = own.has(id) && !this.isLater(row, own.get(id)) ? own.get(id) : row;
+      own.delete(id);
+      if (kept) this.confirmed.set(id, kept);
+    }
+    for (const [id, row] of own) {
+      if (row) this.confirmed.set(id, row);
     }
     if (!options.full && options.keys) {
       const listed = new Set(options.keys.map(String));
-      const sentAt = options.revision ?? this.revision;
       for (const id of this.confirmed.keys()) {
-        if (listed.has(id) || (this.committedAt.get(id) ?? 0) > sentAt) continue;
-        this.confirmed.delete(id);
-        this.committedAt.delete(id);
+        if (!listed.has(id) && !this.committedAt.has(id)) this.confirmed.delete(id);
       }
     }
     this.cursor = options.cursor ?? this.cursor;
@@ -147,6 +164,28 @@ export class SyncModelStore {
     this.status = "ready";
     this.error = null;
     this.invalidate();
+  }
+
+  /**
+   * Whether the cursor column shows that a listed row is later than this client's version. A row
+   * that this client deleted stays gone: a later cursor then only says that someone changed it
+   * before the delete, which the server read before it too.
+   */
+  private isLater(listed: SyncRow, own: SyncRow | undefined): boolean {
+    const field = this.descriptor.cursor;
+    if (!field || !own) return false;
+    return new Date(listed[field] as string) > new Date(own[field] as string);
+  }
+
+  /** Number a list before it is sent, for `isOutdated` and `applyServerRows`. */
+  startList(): number {
+    this.listsSent += 1;
+    return this.listsSent;
+  }
+
+  /** Whether the rows of a list that was sent later are in the store already. */
+  isOutdated(list: number): boolean {
+    return list < this.listApplied;
   }
 
   addLayer(layer: OptimisticLayer): () => void {
@@ -170,7 +209,7 @@ export class SyncModelStore {
     this.revision += 1;
     if (layer.type === "delete") {
       this.confirmed.delete(String(layer.key));
-      this.committedAt.delete(String(layer.key));
+      this.committedAt.set(String(layer.key), this.revision);
     } else {
       const id = String((confirmed && confirmed[this.descriptor.key]) ?? layer.key);
       this.confirmed.set(id, confirmed ?? layer.row);
@@ -225,7 +264,8 @@ export class SyncModelStore {
   seed(rows: SyncRow[]): void {
     for (const row of rows) {
       const id = String(row[this.descriptor.key]);
-      if (!this.confirmed.has(id)) this.confirmed.set(id, row);
+      // One that this client wrote and that is not here anymore was deleted.
+      if (!this.confirmed.has(id) && !this.committedAt.has(id)) this.confirmed.set(id, row);
     }
     this.invalidate();
   }
