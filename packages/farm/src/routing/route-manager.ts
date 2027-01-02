@@ -930,8 +930,13 @@ export class RouteManager {
     const routePathname = localeMatch?.pathname || this.toRoutePathname(pathname);
     const normalizedPath = routePathname === "/" ? "/" : routePathname.replace(/\/$/, "");
     const urlParts = splitRoutePath(normalizedPath);
+    // A literal first segment that is not this path's cannot match. Root redirects and
+    // parameter or catch-all heads are still tested, and the first real match still wins.
+    const head = urlParts[0];
 
     for (const redirectEntry of this.redirects.values()) {
+      const first = redirectEntry.route.segments[0];
+      if (first && !first.isDynamic && first.segment !== head) continue;
       const match = matchRouteParts(urlParts, redirectEntry.route.segments);
       if (!match.matches) continue;
 
@@ -2373,8 +2378,13 @@ export class RouteManager {
     route: RouteEntry | null,
   ): RouteEntry[] {
     const matchingLayouts: RouteEntry[] = [];
+    // A literal first segment that differs from the path cannot be a prefix. Root layouts
+    // (no segments) and dynamic or catch-all heads are still tested.
+    const head = pathnameParts[0];
 
     for (const { entry, scope } of this.orderedLayouts) {
+      const first = entry.route.segments[0];
+      if (first && !first.isDynamic && first.segment !== head) continue;
       if (!matchRoutePrefixParts(pathnameParts, entry.route.segments)) continue;
       if (scope !== null && !isInRouteFolderScope(route && getRouteEntryDirectory(route), scope)) {
         continue;
