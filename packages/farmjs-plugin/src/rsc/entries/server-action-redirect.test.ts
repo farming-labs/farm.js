@@ -116,6 +116,50 @@ describe("server action redirect reaches the browser", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("answers a redirect without the page it leaves, and asks for that page if it stays", async () => {
+    const entry = generateRscEntry(context);
+    const answered = entry.indexOf("return answerActionCall();");
+    expect(entry.slice(entry.lastIndexOf("if (", answered), answered)).toContain(
+      "|| returnValue.redirect",
+    );
+
+    const client = generateClientEntry(context);
+    const start = client.indexOf("if (!p.returnValue || !p.returnValue.ok) {");
+    const source = client.slice(
+      start,
+      client.indexOf("debug('Server action failed:', id);", start),
+    );
+    const run = new Function(
+      "p",
+      "hasPage",
+      "location",
+      "farmNavigateRef",
+      "farmRefetchRef",
+      "debug",
+      `return (async () => { ${source} } })();`,
+    );
+    const redirected = { returnValue: { ok: false, redirect: { url: "/dashboard", status: 303 } } };
+    const location = { href: "https://app.test/settings" };
+    for (const [left, hasPage, asked] of [
+      [undefined, false, 0],
+      // useBlocker kept the visitor on the page.
+      [false, false, 1],
+      // A server from before this answers with the page.
+      [false, true, 0],
+    ] as const) {
+      const refetch = vi.fn();
+      await run(
+        redirected,
+        hasPage,
+        location,
+        { current: async () => left },
+        { current: refetch },
+        () => {},
+      );
+      expect(refetch).toHaveBeenCalledTimes(asked);
+    }
+  });
+
   it("resolves every identifier the action callback uses at module scope", () => {
     // The previous version of this fix called refetch() directly, which is
     // declared inside main() and therefore unreachable from the action
