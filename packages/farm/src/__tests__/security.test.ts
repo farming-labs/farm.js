@@ -15,6 +15,7 @@ import {
   serializeFarmCspDirectives,
   stampFarmCspNonce,
 } from "../security";
+import { createPreviousCspNonceRewriter } from "../__benchmarks__/controls/csp-nonce-rewriter";
 import { getCspNonce } from "../headers";
 import { _runWithFarmCspNonce } from "../server/request";
 
@@ -261,6 +262,71 @@ describe("security.csp", () => {
       expect(result?.header.value).toBe(`script-src 'self' '${hashes[0]}' '${hashes[1]}'`);
     },
   );
+
+  it.each(["<my-", "<x:", "</my-", "<a1-"])(
+    "keeps a tag cut off after %s in one piece",
+    (start) => {
+      const html = `${start}tag title='<script nonce="old">'><script nonce="old">x()</script>`;
+      const rewriter = createFarmCspNonceRewriter("abc123");
+      expect(rewriter.write(start)).toBe("");
+      expect(rewriter.write(html.slice(start.length)) + rewriter.write("", true)).toBe(
+        `${start}tag title='<script nonce="old">'><script>x()</script>`,
+      );
+    },
+  );
+
+  it("filters the same script tags as the previous filter, in chunks of any size", () => {
+    const parts = [
+      "<",
+      ">",
+      "/",
+      "</",
+      "<!--",
+      "-->",
+      "<!",
+      "-",
+      "_",
+      ":",
+      "=",
+      " ",
+      "\n",
+      "'",
+      '"',
+    ]
+      .concat(["a", "b1", "İ", "<script", "</script", "</script>", "</ScRiPt >", "<script>"])
+      .concat(["nonce", "abc123"].map((value) => `<script nonce="${value}">`))
+      .concat(['<script NONCE=abc123 src="/a>b.js">', '<script nonce="old"/>', "<script/>"])
+      .concat(['<script_x nonce="old">', '<script-x nonce="old">', "<x:y>", "<a->", "<1>", "</>"])
+      .concat(["<style>", "</style>", "<title>", "</title>", "<textarea>", "</textarea>"])
+      .concat(["<xmp>", "</xmp>", "<iframe srcdoc='<script>'>", "</iframe>", "<plaintext>"])
+      .concat(["<div class='x'>", "</div>", '<a title="<script nonce=old>">', ' nonce="abc123"']);
+    let seed = 1;
+    const random = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return (seed >> 8) % limit;
+    };
+
+    let filtered = 0;
+    for (let page = 0; page < 5_000; page++) {
+      const html = Array.from({ length: 1 + random(30) }, () => parts[random(parts.length)]).join(
+        "",
+      );
+      const rewriter = createFarmCspNonceRewriter("abc123");
+      const previous = createPreviousCspNonceRewriter("abc123");
+      let output = "";
+      for (let offset = 0; offset < html.length; ) {
+        const chunk = html.slice(offset, (offset += 1 + random(12)));
+        const written = rewriter.write(chunk);
+        expect(written, html).toBe(previous.write(chunk));
+        output += written;
+      }
+      const rest = rewriter.write("", true);
+      expect(rest, html).toBe(previous.write("", true));
+      expect(filterFarmCspNonces(html, "abc123"), html).toBe(output + rest);
+      if (output + rest !== html) filtered++;
+    }
+    expect(filtered).toBeGreaterThan(1_000);
+  });
 
   it.each(["script", "style", "textarea", "title", "iframe", "noembed", "noframes", "xmp"])(
     "preserves Unicode in %s and finds following scripts across every chunk boundary",

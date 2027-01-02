@@ -465,107 +465,102 @@ export function createFarmCspNonceRewriter(nonce: string) {
   return createFarmScriptTagRewriter((tag) => keepOwnScriptNonce(tag, nonce));
 }
 
+/**
+ * Passes `html` through and hands each opening script tag to `transformScriptTag`. It runs for
+ * every page with a nonce policy, and nearly all tags of a page are of no interest here, so it
+ * steps over them in place and copies the text between two script tags in one piece.
+ */
 function createFarmScriptTagRewriter(transformScriptTag: (tag: string) => string) {
   let pending = "";
   let rawTextElement: string | undefined;
 
   return {
     write(chunk: string, final = false): string {
-      pending += chunk;
+      const html = pending + chunk;
       let output = "";
+      /** Everything before this is in `output`. */
+      let copied = 0;
+      /** Everything before this is done. The rest waits for the next chunk. */
+      let offset = 0;
 
-      while (pending) {
+      while (offset < html.length) {
         if (rawTextElement) {
-          if (rawTextElement === "plaintext") {
-            output += pending;
-            pending = "";
+          const closing =
+            rawTextElement === "plaintext" ? -1 : findRawTextEnd(html, rawTextElement, offset);
+          if (closing === -1) {
+            const unfinished =
+              final || rawTextElement === "plaintext"
+                ? 0
+                : matchingSuffixLength(html, `</${rawTextElement}`, offset);
+            offset = html.length - unfinished;
             break;
           }
-          const closing = `</${rawTextElement}`;
-          const start = findRawTextEnd(pending, rawTextElement);
-          if (start === -1) {
-            if (final) {
-              output += pending;
-              pending = "";
-            } else {
-              const keep = matchingSuffixLength(pending, closing);
-              output += pending.slice(0, pending.length - keep);
-              pending = pending.slice(pending.length - keep);
-            }
-            break;
-          }
-
-          output += pending.slice(0, start);
-          pending = pending.slice(start);
-          const end = findHtmlTagEnd(pending);
+          const end = findHtmlTagEnd(html, closing);
           if (end === -1) {
-            if (final) {
-              output += pending;
-              pending = "";
-            }
+            offset = final ? html.length : closing;
             break;
           }
-          output += pending.slice(0, end + 1);
-          pending = pending.slice(end + 1);
+          offset = end + 1;
           rawTextElement = undefined;
           continue;
         }
 
-        const start = pending.indexOf("<");
-        if (start === -1) {
-          output += pending;
-          pending = "";
+        offset = html.indexOf("<", offset);
+        if (offset === -1) {
+          offset = html.length;
           break;
         }
-        output += pending.slice(0, start);
-        pending = pending.slice(start);
 
-        if (pending.startsWith("<!--")) {
-          const end = pending.indexOf("-->", 4);
+        if (html.startsWith("<!--", offset)) {
+          const end = html.indexOf("-->", offset + 4);
           if (end === -1) {
-            if (final) {
-              output += pending;
-              pending = "";
-            }
+            if (final) offset = html.length;
             break;
           }
-          output += pending.slice(0, end + 3);
-          pending = pending.slice(end + 3);
+          offset = end + 3;
           continue;
         }
-        if (!final && "<!--".startsWith(pending)) break;
+        if (!final && html.length - offset < 4 && "<!--".startsWith(html.slice(offset))) break;
 
-        const tagNameMatch = pending.match(/^<\/?([a-z][a-z0-9:-]*)\b/i);
-        if (!tagNameMatch) {
-          if (!final && /^<\/?[a-z][a-z0-9:-]*$/i.test(pending)) break;
-          output += pending[0];
-          pending = pending.slice(1);
+        // A name that the end of the chunk cut off, such as `<my-`, is found up to its last letter.
+        // Its tag has no end yet, so it waits below for the next chunk.
+        const nameEnd = findHtmlTagNameEnd(html, offset);
+        if (nameEnd === -1) {
+          offset++;
           continue;
         }
 
-        const end = findHtmlTagEnd(pending);
+        const end = findHtmlTagEnd(html, offset);
         if (end === -1) {
-          if (!final) break;
-          output += pending;
-          pending = "";
+          if (final) offset = html.length;
           break;
         }
 
-        const tag = pending.slice(0, end + 1);
-        const tagName = tagNameMatch[1]!.toLowerCase();
-        const isClosing = pending.startsWith("</");
-        const isSelfClosing = /\/\s*>$/.test(tag);
-        output += !isClosing && tagName === "script" ? transformScriptTag(tag) : tag;
-        pending = pending.slice(end + 1);
-        if (!isClosing && !isSelfClosing && rawTextElements.has(tagName)) {
-          rawTextElement = tagName;
+        const tagStart = offset;
+        offset = end + 1;
+        if (html.charCodeAt(tagStart + 1) === slashCode) continue;
+        const nameLength = nameEnd - tagStart - 1;
+        if (nameLength < shortestRawTextName || nameLength > longestRawTextName) continue;
+        const tagName = html.slice(tagStart + 1, nameEnd).toLowerCase();
+        if (!rawTextElements.has(tagName)) continue;
+
+        const tag = html.slice(tagStart, offset);
+        if (tagName === "script") {
+          output += html.slice(copied, tagStart) + transformScriptTag(tag);
+          copied = offset;
         }
+        if (!/\/\s*>$/.test(tag)) rawTextElement = tagName;
       }
 
-      return output;
+      pending = html.slice(offset);
+      return output + html.slice(copied, offset);
     },
   };
 }
+
+const slashCode = 47;
+const shortestRawTextName = "xmp".length;
+const longestRawTextName = "plaintext".length;
 
 const rawTextElements = new Map<string, RegExp | null>([
   ["iframe", /<\/iframe(?=[\s/>]|$)/gi],
@@ -712,23 +707,42 @@ function findRawTextEnd(input: string, tagName: string, offset = 0): number {
   return closing.exec(input)?.index ?? -1;
 }
 
-function matchingSuffixLength(input: string, token: string): number {
-  const limit = Math.min(token.length - 1, input.length);
+function matchingSuffixLength(input: string, token: string, offset: number): number {
+  const limit = Math.min(token.length - 1, input.length - offset);
   for (let length = limit; length > 0; length--) {
     if (token.startsWith(input.slice(-length).toLowerCase())) return length;
   }
   return 0;
 }
 
-function findHtmlTagEnd(tag: string): number {
-  let quote: '"' | "'" | undefined;
-  for (let index = 1; index < tag.length; index++) {
-    const character = tag[index];
+/** The index after the name of the tag at `offset`, or -1 when `<` starts no tag there. */
+function findHtmlTagNameEnd(html: string, offset: number): number {
+  const nameStart = html.charCodeAt(offset + 1) === slashCode ? offset + 2 : offset + 1;
+  let index = nameStart;
+  for (; index < html.length; index++) {
+    const code = html.charCodeAt(index);
+    const isLetter = (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
+    if (isLetter || (index > nameStart && code >= 48 && code <= 57)) continue;
+    // A plain name, as nearly every tag has: a space, a slash or the end of the tag follows.
+    if (index > nameStart && (code === 32 || code === 62 || code === slashCode)) return index;
+    break;
+  }
+  htmlTagName.lastIndex = offset;
+  return htmlTagName.test(html) ? htmlTagName.lastIndex : -1;
+}
+
+const htmlTagName = /<\/?[a-z][a-z0-9:-]*\b/iy;
+
+/** The index of the `>` that ends the tag at `offset`, or -1. */
+function findHtmlTagEnd(html: string, offset = 0): number {
+  let quote = 0;
+  for (let index = offset + 1; index < html.length; index++) {
+    const code = html.charCodeAt(index);
     if (quote) {
-      if (character === quote) quote = undefined;
-    } else if (character === '"' || character === "'") {
-      quote = character;
-    } else if (character === ">") {
+      if (code === quote) quote = 0;
+    } else if (code === 34 || code === 39) {
+      quote = code;
+    } else if (code === 62) {
       return index;
     }
   }
