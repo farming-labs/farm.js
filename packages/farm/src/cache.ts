@@ -1391,12 +1391,12 @@ export class FarmDataCache {
 
     const currentVersions = await this.getAdapterTagVersions(entry.tags, adapter, namespace);
     for (const tag of entry.tags) {
-      if (
-        normalizeAdapterVersion(currentVersions[tag]) >
-        normalizeAdapterVersion(entry.tagVersions?.[tag])
-      ) {
-        return true;
-      }
+      const current = normalizeAdapterVersion(currentVersions[tag]);
+      const captured = normalizeAdapterVersion(entry.tagVersions?.[tag]);
+      if (current > captured) return true;
+      // The store lost the version, as a Redis that evicts keys does. Nobody can say any more
+      // whether the tag was invalidated after this entry was written.
+      if (current === 0 && captured > 0) return true;
     }
     return false;
   }

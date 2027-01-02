@@ -374,9 +374,16 @@ An adapter without them still invalidates: Farm.js keeps each tag's version as a
 through `get` and `set`, under a `<namespace>:tag:` key that no cached value uses. That costs a
 read per tag on each lookup and is not atomic, so implement both when the backend can.
 
-Provider-specific adapters should use atomic increments or transactions when their backing service
-supports them. Lease-capable adapters return an ownership token from `acquireLease` and only
-release the lease when `releaseLease(key, token)` still matches that owner.
+A version must be higher than every earlier one, also after the backend has lost it. A Redis with
+`maxmemory-policy allkeys-lru`, for example, removes keys on its own, and a count that starts again
+at 1 makes entries from before look newer than the next invalidation. Use the larger of the current
+time in milliseconds and the stored version plus one, as `redisCache` does. An entry that was
+written with a version is read as stale when its tag has none any more. An entry from before the
+first invalidation of its tag was written without one, so it cannot tell that the version is gone.
+
+Provider-specific adapters should do this atomically when their backing service supports it.
+Lease-capable adapters return an ownership token from `acquireLease` and only release the lease
+when `releaseLease(key, token)` still matches that owner.
 
 ### Adapter keys
 
@@ -419,7 +426,7 @@ baseline:
   that support `ttl` (memory, Redis, Upstash, Cloudflare KV, and others) drop expired entries;
   drivers that ignore it rely on the delete-on-read cleanup.
 
-`@farm.js/cache-redis` adds Redis-native atomic tag increments, regeneration leases, and `PX`
+`@farm.js/cache-redis` adds Redis-native atomic tag versions, regeneration leases, and `PX`
 expiry.
 
 ## PPR with Suspense holes
